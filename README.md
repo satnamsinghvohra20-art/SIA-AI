@@ -1,5 +1,11 @@
 # Sia — Multi-Model Orchestrator
 
+<!-- portfolio-summary:start -->
+## Project overview
+**About:** Multi-model AI assistant and orchestration platform with secure access controls and connected automation tools.
+**Deployment:** Not publicly deployed. Configure SIA_PASSWORD and private AI-provider credentials before hosting.
+<!-- portfolio-summary:end -->
+
 One chat box. Every message gets classified and routed to whichever AI model
 is currently best suited for that kind of task — coding to Claude, deep
 reasoning to o3, research to Perplexity Sonar, vision to Gemini, and so on.
