@@ -20,6 +20,7 @@ function resolvePath(inputPath) {
 }
 
 async function assertInsideRoot(target, { allowMissing = false } = {}) {
+  await fs.mkdir(getDeviceRoot(), { recursive: true });
   const root = await fs.realpath(getDeviceRoot());
   let resolved;
   try {
