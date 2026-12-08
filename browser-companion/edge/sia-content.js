@@ -1,4 +1,5 @@
 (() => {
+  const api = globalThis.browser || globalThis.chrome;
   if (window.__siaCompanionPaired) return;
   window.__siaCompanionPaired = true;
   async function pair() {
@@ -8,12 +9,12 @@
       });
       if (!response.ok) throw new Error("Pairing request returned " + response.status);
       const payload = await response.json();
-      await chrome.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
+      await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
     } catch (error) {
       console.warn("[SIA Companion] Pairing unavailable:", error.message);
     }
   }
-  chrome.runtime.onMessage.addListener((message) => {
+  api.runtime.onMessage.addListener((message) => {
     if (message && message.type === "SIA_REPAIR") pair();
   });
   pair();
