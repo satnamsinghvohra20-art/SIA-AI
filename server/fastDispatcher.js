@@ -69,6 +69,23 @@ async function executeSingleIntent(rawInput, context = {}) {
     };
   }
 
+  // Parse the natural "send a WhatsApp message to NAME. MESSAGE" form before the broad fallback.
+  const waSendTo = raw.match(/^(?:send|text|message)\\s+(?:a\\s+)?whatsapp\\s+message\\s+to\\s+(.+)$/i);
+  if (waSendTo) {
+    const remainder = waSendTo[1].trim();
+    const parts = remainder.match(/^(.*?)\\s+(?:saying|that)\\s+(.+)$/i)
+      || remainder.match(/^(.*?)\\s*:\\s*(.+)$/)
+      || remainder.match(/^(.*?)\\.\\s+(.+)$/);
+    if (!parts || !parts[1].trim() || !parts[2].trim()) {
+      const error = "Please include both the WhatsApp contact name and the message, for example: send a WhatsApp message to Anuj: Hey bro.";
+      return { action: "send_whatsapp_message", params: { to: remainder, message: "" }, summary: error, result: { ok: false, error } };
+    }
+    const to = parts[1].trim().replace(/[,:;]+$/, "");
+    const message = parts[2].trim().replace(/^["']|["']$/g, "");
+    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
+    return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
+  }
+
   // 2A. Flexible WhatsApp: "send <msg> to <recipient> on whatsapp" / "tell <recipient> on whatsapp <msg>"
   const waMsgFirst = raw.match(/^(?:send|text|message|tell)\s+(.+?)\s+to\s+([a-zA-Z0-9\s+._-]+?)\s+on\s+whatsapp$/i);
   if (waMsgFirst) {
