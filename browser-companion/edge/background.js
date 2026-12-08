@@ -49,7 +49,14 @@ function connect(data) {
       if (command.type === "ping") { ws.send(JSON.stringify({ type: "pong" })); return; }
       if (!command.id) return;
       try {
-        const result = await sendViaWhatsApp(command.params || {});
+        let result;
+        if (command.type === "SIA_OPEN_URL") {
+          result = await openOrReuseSiteTab(command.params || {});
+        } else if (command.type === "send_whatsapp") {
+          result = await sendViaWhatsApp(command.params || {});
+        } else {
+          throw new Error("Unsupported SIA browser command.");
+        }
         ws.send(JSON.stringify({ id: command.id, ok: true, result: result }));
       } catch (error) {
         ws.send(JSON.stringify({ id: command.id, ok: false, error: error.message }));
@@ -80,6 +87,63 @@ async function waitForReady(tabId) {
   throw new Error("WhatsApp Web did not finish loading. Check that you are signed in.");
 }
 
+function siteKey(hostname) {
+  const rawHost = String(hostname || "").toLowerCase();
+  const host = rawHost.startsWith("www.") ? rawHost.slice(4) : rawHost;
+  if (host === "youtu.be" || host.endsWith(".youtube.com") || host === "youtube.com") return "youtube.com";
+  if (host === "web.whatsapp.com" || host.endsWith(".whatsapp.com") || host === "whatsapp.com") return "whatsapp.com";
+  if (host === "google.com") return "google.com";
+  return host;
+}
+
+async function waitForBrowserTab(tabId, timeoutMs = 30000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      const tab = await api.tabs.get(tabId);
+      if (tab.status === "complete") return tab;
+    } catch (_) {}
+    await sleep(250);
+  }
+  throw new Error("The requested website did not finish loading.");
+}
+
+async function openOrReuseSiteTab(params) {
+  const requestedUrl = String(params.url || "").trim();
+  if (!requestedUrl) throw new Error("A website URL is required.");
+  let destination;
+  try { destination = new URL(requestedUrl); }
+  catch (_) { throw new Error("SIA received an invalid website URL."); }
+  if (!["http:", "https:"].includes(destination.protocol)) {
+    throw new Error("SIA can only open http or https websites in a browser tab.");
+  }
+
+  const requestedSite = siteKey(destination.hostname);
+  const tabs = await api.tabs.query({});
+  const matches = tabs.filter((tab) => {
+    try {
+      const candidate = new URL(String(tab.url || ""));
+      return ["http:", "https:"].includes(candidate.protocol) && siteKey(candidate.hostname) === requestedSite;
+    } catch (_) {
+      return false;
+    }
+  });
+  const existing = matches.find((tab) => tab.active) || matches[0];
+  if (existing && Number.isInteger(existing.id)) {
+    if (!params.reuseOnly && String(existing.url || "") !== destination.href) {
+      await updateTabAndWait(existing.id, { url: destination.href, active: true });
+    } else {
+      await api.tabs.update(existing.id, { active: true });
+    }
+    return { opened: true, reusedTab: true, url: destination.href, tabId: existing.id };
+  }
+
+  const created = await api.tabs.create({ url: destination.href, active: true });
+  if (!Number.isInteger(created.id)) throw new Error("The browser did not create the requested tab.");
+  await waitForBrowserTab(created.id);
+  return { opened: true, reusedTab: false, url: destination.href, tabId: created.id };
+}
+
 async function sendViaWhatsApp(params) {
   const to = String(params.to || "").trim();
   const message = String(params.message || "");
@@ -88,28 +152,18 @@ async function sendViaWhatsApp(params) {
   const number = digits.length >= 7 ? digits : null;
   const waTabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
   const active = (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
-  const allTabs = await api.tabs.query({});
-  const isSiaTab = (tab) => [
-    "https://sia-production-b745073e.up.railway.app/",
-    "https://sia-ai-b56c.onrender.com/"
-  ].some((prefix) => String(tab.url || "").startsWith(prefix));
-  const blankUrls = [
-    "edge://newtab", "edge://newtab/", "chrome://newtab", "chrome://newtab/",
-    "brave://newtab", "brave://newtab/", "vivaldi://newtab", "vivaldi://newtab/",
-    "opera://startpage", "opera://startpage/", "about:newtab"
-  ];
-  const blankTab = allTabs.find((tab) => blankUrls.includes(String(tab.url || "")));
-  const target = waTabs.find((tab) => tab.active) || waTabs[0] ||
-    blankTab || (active && !isSiaTab(active) ? active : allTabs.find((tab) => !isSiaTab(tab)));
-  if (!target || !target.id) throw new Error("NO_WHATSAPP_TAB: no WhatsApp tab or other reusable tab is open. No new tab was opened.");
   const reuseWhatsApp = waTabs.length > 0;
-  const originalUrl = target.url;
   const originalActiveId = active && active.id;
   const destination = number ? "https://web.whatsapp.com/send?phone=" + number : "https://web.whatsapp.com/";
+  let target = waTabs.find((tab) => tab.active) || waTabs[0] || null;
+  if (!target) {
+    target = await api.tabs.create({ url: destination, active: true });
+    if (!target || !Number.isInteger(target.id)) throw new Error("Could not open a WhatsApp tab.");
+  }
   try {
-    if (!reuseWhatsApp || (number && !String(target.url).includes("phone=" + number))) {
+    if (reuseWhatsApp && number && !String(target.url).includes("phone=" + number)) {
       await updateTabAndWait(target.id, { url: destination, active: true });
-    } else {
+    } else if (reuseWhatsApp) {
       await api.tabs.update(target.id, { active: true });
     }
     await waitForReady(target.id);
@@ -117,10 +171,11 @@ async function sendViaWhatsApp(params) {
       type: "SIA_WA_SEND", params: { to: to, message: message, number: number }
     });
     if (!result || !result.sent || !result.verified) throw new Error((result && result.error) || "WhatsApp could not verify the message as sent.");
-    return { sent: true, verified: true, reusedTab: true, whatsappTabWasOpen: reuseWhatsApp, recipient: to };
+    return { sent: true, verified: true, reusedTab: reuseWhatsApp, createdNewTab: !reuseWhatsApp, whatsappTabWasOpen: reuseWhatsApp, recipient: to };
   } finally {
-    if (!reuseWhatsApp && originalUrl) await api.tabs.update(target.id, { url: originalUrl }).catch(() => {});
-    if (reuseWhatsApp && originalActiveId && originalActiveId !== target.id) await api.tabs.update(originalActiveId, { active: true }).catch(() => {});
+    if (reuseWhatsApp && originalActiveId && originalActiveId !== target.id) {
+      await api.tabs.update(originalActiveId, { active: true }).catch(() => {});
+    }
   }
 }
 
