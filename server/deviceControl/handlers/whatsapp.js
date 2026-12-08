@@ -286,8 +286,22 @@ if ($wsh.AppActivate("WhatsApp")) {
   const waUrl = number
     ? `https://web.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(message)}`
     : `https://web.whatsapp.com/send?text=${encodeURIComponent(message)}`;
-  await system.openUrl({ url: waUrl });
 
+  // A hosted Linux service has no desktop or logged-in WhatsApp session.
+  // Return the prepared link honestly instead of trying xdg-open on the server.
+  if (PLATFORM === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return {
+      to: recipient || "contact",
+      opened: "WhatsApp Web",
+      url: waUrl,
+      message,
+      status: "drafted",
+      method: "WhatsApp Web link",
+      note: "Draft prepared. This hosted SIA service cannot open a browser or send the message; open the link on a device with WhatsApp Web signed in.",
+    };
+  }
+
+  await system.openUrl({ url: waUrl });
   return { to: recipient || "contact", opened: "WhatsApp", url: waUrl, message, status: "drafted", method: "WhatsApp Web" };
 }
 
