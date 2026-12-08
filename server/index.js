@@ -195,6 +195,43 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
 
 // Protected Endpoints (Requires auth cookie if SIA_PASSWORD is set)
 app.use("/api", auth.requireAuth);
+// Transcribe browser-recorded audio for the chat and Device Control microphones.
+// The browser sends raw audio bytes; provider credentials remain on the server.
+app.post("/api/voice/transcribe", chatLimiter, express.raw({
+  type: (req) => String(req.headers["content-type"] || "").toLowerCase().startsWith("audio/"),
+  limit: "20mb",
+}), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+    return res.status(400).json({ error: "Audio recording is empty or has an unsupported content type." });
+  }
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({ error: "Voice transcription is unavailable because SIA has no speech provider key configured." });
+  }
+
+  const mimeType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim().toLowerCase();
+  const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("m4a") ? "m4a" : mimeType.includes("wav") ? "wav" : "webm";
+  try {
+    const form = new FormData();
+    form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
+    form.append("model", "openai/whisper-1");
+    const provider = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + apiKey },
+      body: form,
+    });
+    const result = await provider.json().catch(() => ({}));
+    if (!provider.ok) {
+      console.error("[VoiceTranscription] Provider returned", provider.status, result.error?.message || "");
+      return res.status(502).json({ error: "SIA could not transcribe this audio. Check the OpenRouter account and try again." });
+    }
+    return res.json({ text: String(result.text || "").trim() });
+  } catch (err) {
+    console.error("[VoiceTranscription] Failed:", err.message);
+    return res.status(502).json({ error: "SIA could not reach the speech transcription service. Try again." });
+  }
+});
+
 
 // Creates a one-minute pairing token for the Edge companion, scoped to this authenticated SIA session.
 app.post("/api/browser-companion/pair", (req, res) => {
