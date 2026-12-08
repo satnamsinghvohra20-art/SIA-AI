@@ -8,8 +8,8 @@ const FREE_COUNCIL_MODELS = [
     specialty: "Deep Reasoning, Math & Systems Architecture",
   },
   {
-    id: "cohere/north-mini-code:free",
-    label: "Cohere North Mini Code",
+    id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "NVIDIA Nemotron 3 Ultra 550B",
     specialty: "Code Engineering, Logic & Tactical Precision",
   },
   {
@@ -18,7 +18,7 @@ const FREE_COUNCIL_MODELS = [
     specialty: "1M-Context Knowledge & Structured Synthesis",
   },
 ];
-const FREE_SYNTHESIS_MODEL = "cohere/north-mini-code:free";
+const FREE_SYNTHESIS_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
 
 const PAID_COUNCIL_MODELS = [
   {
@@ -169,8 +169,8 @@ async function runSuperBlend({ message, history = [], onProgress }) {
         },
         isCoding
           ? {
-              id: "cohere/north-mini-code:free",
-              label: "Cohere North Mini Code",
+              id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+              label: "NVIDIA Nemotron 3 Ultra 550B",
               specialty: "Code Generation & Bug-Free Implementation",
             }
           : {
