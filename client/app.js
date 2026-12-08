@@ -907,6 +907,7 @@ if ("speechSynthesis" in window) {
 // Browser-independent voice capture for chat and Device Control
 // -------------------------------------------------------------
 let activeVoiceCapture = null;
+let voiceCaptureStarting = false;
 const defaultMicPlaceholder = input ? input.placeholder : "";
 
 function voiceErrorMessage(error) {
@@ -955,6 +956,9 @@ async function toggleVoiceCapture(button, onTranscript) {
     showVoiceCaptureError(button, new Error("Voice recording requires a secure HTTPS page and a browser with audio recording support."));
     return;
   }
+  if (voiceCaptureStarting) return;
+  voiceCaptureStarting = true;
+  setVoiceCaptureStatus(button, "recording", "Waiting for microphone access…");
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -963,11 +967,13 @@ async function toggleVoiceCapture(button, onTranscript) {
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     const capture = { button, recorder, stream, chunks: [], timer: null };
     activeVoiceCapture = capture;
+    voiceCaptureStarting = false;
     recorder.addEventListener("dataavailable", (event) => { if (event.data && event.data.size) capture.chunks.push(event.data); });
     recorder.addEventListener("stop", async () => {
       if (capture.timer) window.clearTimeout(capture.timer);
       stream.getTracks().forEach((track) => track.stop());
       if (activeVoiceCapture === capture) setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
+      let transcriptionFailed = false;
       try {
         const audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
         if (!audio.size) throw new Error("No audio was captured. Try again and speak after recording starts.");
@@ -984,10 +990,12 @@ async function toggleVoiceCapture(button, onTranscript) {
         if (!transcript) throw new Error("SIA did not hear any words. Try again closer to your microphone.");
         await onTranscript(transcript);
       } catch (error) {
+        transcriptionFailed = true;
         showVoiceCaptureError(button, error);
       } finally {
         if (activeVoiceCapture === capture) activeVoiceCapture = null;
-        setVoiceCaptureStatus(button, "idle");
+        if (!transcriptionFailed) setVoiceCaptureStatus(button, "idle");
+        else { button.disabled = false; button.classList.remove("listening"); }
       }
     }, { once: true });
     recorder.start();
@@ -999,6 +1007,7 @@ async function toggleVoiceCapture(button, onTranscript) {
       }
     }, 60000);
   } catch (error) {
+    voiceCaptureStarting = false;
     if (stream) stream.getTracks().forEach((track) => track.stop());
     if (activeVoiceCapture && activeVoiceCapture.button === button) activeVoiceCapture = null;
     showVoiceCaptureError(button, error);
