@@ -942,87 +942,8 @@ function showVoiceCaptureError(button, error) {
   }
 }
 
-// Prefer the browser's built-in speech recognition when available. This avoids a
-// paid transcription request for push-to-talk voice in Chromium browsers.
-let activeBrowserVoiceCapture = null;
-
-function startBrowserVoiceCapture(button, onTranscript) {
-  if (typeof SpeechRecognition === "undefined") return false;
-  const recognition = new SpeechRecognition();
-  const capture = { button, recognition, onTranscript, transcript: "", finished: false };
-  activeBrowserVoiceCapture = capture;
-  recognition.lang = document.documentElement.lang || navigator.language || "en-US";
-  recognition.continuous = false;
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
-
-  recognition.onresult = (event) => {
-    const parts = [];
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      if (event.results[i].isFinal) parts.push(event.results[i][0].transcript);
-    }
-    if (parts.length) capture.transcript = parts.join(" ").trim();
-  };
-  recognition.onerror = (event) => {
-    if (capture.finished) return;
-    capture.finished = true;
-    if (activeBrowserVoiceCapture === capture) activeBrowserVoiceCapture = null;
-    const messages = {
-      "not-allowed": "Microphone blocked. Allow microphone access for this SIA site in browser settings, then try again.",
-      "service-not-allowed": "Browser speech recognition is unavailable. Check browser speech service settings.",
-      "no-speech": "SIA did not hear any words. Try again closer to your microphone.",
-      "audio-capture": "No microphone audio was available. Check your microphone and browser permissions."
-    };
-    showVoiceCaptureError(button, new Error(messages[event.error] || "Browser speech recognition failed. Please try again."));
-  };
-  recognition.onend = async () => {
-    if (capture.finished) return;
-    capture.finished = true;
-    if (activeBrowserVoiceCapture === capture) activeBrowserVoiceCapture = null;
-    const transcript = capture.transcript.trim();
-    if (!transcript) {
-      showVoiceCaptureError(button, new Error("SIA did not hear any words. Try again closer to your microphone."));
-      return;
-    }
-    setVoiceCaptureStatus(button, "transcribing", "Using your voice instruction…");
-    try {
-      await onTranscript(transcript);
-      setVoiceCaptureStatus(button, "idle");
-    } catch (error) {
-      showVoiceCaptureError(button, error);
-    }
-  };
-
-  try {
-    recognition.start();
-    setVoiceCaptureStatus(button, "recording", "Listening… click again when you’re done");
-    return true;
-  } catch (error) {
-    capture.finished = true;
-    if (activeBrowserVoiceCapture === capture) activeBrowserVoiceCapture = null;
-    throw error;
-  }
-}
-
 async function toggleVoiceCapture(button, onTranscript) {
   if (!button) return;
-  if (activeBrowserVoiceCapture) {
-    if (activeBrowserVoiceCapture.button !== button) {
-      showVoiceCaptureError(button, new Error("Finish the current recording first."));
-      return;
-    }
-    setVoiceCaptureStatus(button, "transcribing", "Transcribing your voice…");
-    activeBrowserVoiceCapture.recognition.stop();
-    return;
-  }
-  if (SpeechRecognition && !activeVoiceCapture) {
-    try {
-      if (startBrowserVoiceCapture(button, onTranscript)) return;
-    } catch (error) {
-      // Fall through to recorded-audio transcription if browser recognition cannot start.
-      console.warn("[SIA Voice] Browser speech recognition could not start:", error.message);
-    }
-  }
   if (activeVoiceCapture) {
     if (activeVoiceCapture.button !== button) {
       showVoiceCaptureError(button, new Error("Finish the current recording first."));
