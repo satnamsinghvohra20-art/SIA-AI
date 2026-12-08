@@ -92,19 +92,39 @@ async function chooseContact(name) {
   const activateContactRow = async (row) => {
     const target = row.matches('[data-testid="cell-frame-container"]')
       ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
-    target.scrollIntoView({ block: "nearest", inline: "nearest" });
-    target.focus?.();
-    target.click();
+    const activate = (element) => {
+      if (!element) return;
+      element.scrollIntoView({ block: "nearest", inline: "nearest" });
+      element.focus?.();
+      const bounds = element.getBoundingClientRect();
+      const clientX = bounds.left + Math.max(1, Math.min(bounds.width - 1, bounds.width / 2));
+      const clientY = bounds.top + Math.max(1, Math.min(bounds.height - 1, bounds.height / 2));
+      const pointer = { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX, clientY, pointerId: 1, pointerType: "mouse", isPrimary: true };
+      const mouse = { bubbles: true, cancelable: true, view: window, button: 0, buttons: 1, clientX, clientY };
+      element.dispatchEvent(new PointerEvent("pointerover", pointer));
+      element.dispatchEvent(new MouseEvent("mouseover", mouse));
+      element.dispatchEvent(new PointerEvent("pointerdown", pointer));
+      element.dispatchEvent(new MouseEvent("mousedown", mouse));
+      element.dispatchEvent(new PointerEvent("pointerup", { ...pointer, buttons: 0 }));
+      element.dispatchEvent(new MouseEvent("mouseup", { ...mouse, buttons: 0 }));
+      element.dispatchEvent(new MouseEvent("click", { ...mouse, buttons: 0 }));
+      element.click();
+    };
+    activate(target);
     if (await waitFor(() => activeRecipientMatches(name), 1200)) return;
     const listItem = target.matches('[role="listitem"]') ? target : target.closest('[role="listitem"]');
     if (listItem && listItem !== target) {
-      listItem.click();
+      activate(listItem);
       if (await waitFor(() => activeRecipientMatches(name), 1200)) return;
     }
     const bounds = target.getBoundingClientRect();
     if (bounds.width > 0 && bounds.height > 0) {
       const hit = document.elementFromPoint(bounds.left + Math.min(bounds.width - 1, bounds.width * 0.5), bounds.top + Math.min(bounds.height - 1, bounds.height * 0.5));
-      if (hit && (hit === target || target.contains(hit))) hit.click();
+      if (hit && (hit === target || target.contains(hit))) {
+        activate(hit);
+        hit.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+        hit.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+      }
     }
   };
   let rows = matchingRows();
