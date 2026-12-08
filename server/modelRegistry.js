@@ -15,24 +15,24 @@ const MODEL_REGISTRY = {
   // 1. Heavy coding, system architecture, refactoring & bug fixing
   coding: {
     model: "anthropic/claude-sonnet-5.5",
-    freeModel: "cohere/north-mini-code:free",
-    label: "Claude Sonnet 5.5 / North Mini Code (Coding Flagship)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "Claude Sonnet 5.5 / Nemotron 3 Ultra 550B (Coding Flagship)",
     why: "Industry-leading software architecture, multi-file refactoring, and agentic coding",
   },
 
   // 2. High-speed, high-accuracy code generation & scripting
   coding_fast: {
     model: "deepseek/deepseek-v4.1-flash",
-    freeModel: "cohere/north-mini-code:free",
-    label: "DeepSeek V4.1 Flash / North Mini Code (Fast Code)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "DeepSeek V4.1 Flash / Nemotron 3 Ultra 550B (Fast Code)",
     why: "Ultra-low latency, specialized for fast syntax, algorithms, and script generation",
   },
 
   // 3. Python, backend, APIs, databases & logic architecture
   coding_python: {
     model: "qwen/qwen3-coder-next",
-    freeModel: "cohere/north-mini-code:free",
-    label: "Qwen3 Coder Next / North Mini Code (Python & Backend)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "Qwen3 Coder Next / Nemotron 3 Ultra 550B (Python & Backend)",
     why: "Deep code specialist optimized for Python, APIs, terminal commands, and backend logic",
   },
 
@@ -119,16 +119,16 @@ const MODEL_REGISTRY = {
   // 14. High-speed general everyday knowledge & conversation
   fast_general: {
     model: "openai/gpt-6-luna",
-    freeModel: "cohere/north-mini-code:free",
-    label: "GPT-6 Luna / North Mini Code (Fast General)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "GPT-6 Luna / Nemotron 3 Ultra 550B (Fast General)",
     why: "Low latency, high reliability, and broad general intelligence",
   },
 
   // 15. Lowest latency instant conversational chat
   ultra_fast_chat: {
     model: "openai/gpt-6-luna",
-    freeModel: "cohere/north-mini-code:free",
-    label: "GPT-6 Luna / North Mini Code (Ultra-Fast)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "GPT-6 Luna / Nemotron 3 Ultra 550B (Ultra-Fast)",
     why: "Fastest verified response speed for quick answers and rapid dialogue",
   },
 
@@ -159,8 +159,8 @@ const MODEL_REGISTRY = {
   // 19. Device-control agent loop (tool calling for Edge, Windows & Mobile)
   device_control: {
     model: "openai/gpt-6-luna",
-    freeModel: "cohere/north-mini-code:free",
-    label: "GPT-6 Luna / North Mini Code (Device & Tool Agent)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "GPT-6 Luna / Nemotron 3 Ultra 550B (Device & Tool Agent)",
     why: "High-precision function/tool calling for multi-step Windows & Mobile control",
   },
 
@@ -231,8 +231,8 @@ const MODEL_REGISTRY = {
   // 28. Universal default intelligent orchestrator
   default: {
     model: "openai/gpt-6-luna",
-    freeModel: "cohere/north-mini-code:free",
-    label: "GPT-6 Luna / North Mini Code (Default Master)",
+    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    label: "GPT-6 Luna / Nemotron 3 Ultra 550B (Default Master)",
     why: "Fast, reliable frontier generalist model for comprehensive orchestration",
   },
 };
