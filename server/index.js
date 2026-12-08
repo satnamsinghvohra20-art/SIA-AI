@@ -204,26 +204,53 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
   if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
     return res.status(400).json({ error: "Audio recording is empty or has an unsupported content type." });
   }
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    return res.status(503).json({ error: "Voice transcription is unavailable because SIA has no speech provider key configured." });
-  }
 
   const mimeType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim().toLowerCase();
   const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("m4a") ? "m4a" : mimeType.includes("wav") ? "wav" : "webm";
   try {
+    const elevenLabsKey = process.env.ELEVENLABS_API_KEY;
+    if (elevenLabsKey) {
+      const form = new FormData();
+      form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
+      form.append("model_id", "scribe_v2");
+      const provider = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+        method: "POST",
+        headers: { "xi-api-key": elevenLabsKey },
+        body: form,
+      });
+      const result = await provider.json().catch(() => ({}));
+      if (!provider.ok) {
+        const details = result.detail?.message || result.detail || result.message || "";
+        console.error("[VoiceTranscription] ElevenLabs returned", provider.status, details);
+        const message = provider.status === 401 || provider.status === 403
+          ? "SIA's ElevenLabs speech key was rejected. Check that ELEVENLABS_API_KEY is valid and can use Speech to Text."
+          : provider.status === 402 || provider.status === 429
+            ? "SIA's ElevenLabs Speech to Text quota or credits are exhausted."
+            : "ElevenLabs could not transcribe this recording. Check its account and try again.";
+        return res.status(502).json({ error: message });
+      }
+      return res.json({ text: String(result.text || "").trim() });
+    }
+
+    const openRouterKey = process.env.OPENROUTER_API_KEY;
+    if (!openRouterKey) {
+      return res.status(503).json({ error: "Voice transcription is unavailable because SIA has no speech provider key configured." });
+    }
     const form = new FormData();
     form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
     form.append("model", "openai/whisper-1");
     const provider = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
       method: "POST",
-      headers: { Authorization: "Bearer " + apiKey },
+      headers: { Authorization: "Bearer " + openRouterKey },
       body: form,
     });
     const result = await provider.json().catch(() => ({}));
     if (!provider.ok) {
-      console.error("[VoiceTranscription] Provider returned", provider.status, result.error?.message || "");
-      return res.status(502).json({ error: "SIA could not transcribe this audio. Check the OpenRouter account and try again." });
+      const details = result.error?.message || "";
+      console.error("[VoiceTranscription] OpenRouter returned", provider.status, details);
+      return res.status(502).json({ error: provider.status === 402
+        ? "SIA's OpenRouter account has no transcription credits. Add an ElevenLabs Speech to Text key or OpenRouter credits."
+        : "SIA could not transcribe this audio. Check the OpenRouter account and try again." });
     }
     return res.json({ text: String(result.text || "").trim() });
   } catch (err) {
@@ -231,7 +258,6 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
     return res.status(502).json({ error: "SIA could not reach the speech transcription service. Try again." });
   }
 });
-
 
 // Creates a one-minute pairing token for the Edge companion, scoped to this authenticated SIA session.
 app.post("/api/browser-companion/pair", (req, res) => {
