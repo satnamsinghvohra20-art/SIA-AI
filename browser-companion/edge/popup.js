@@ -1,4 +1,5 @@
-chrome.runtime.sendMessage({ type: "SIA_STATUS" }).then((result) => {
+const api = globalThis.browser || globalThis.chrome;
+api.runtime.sendMessage({ type: "SIA_STATUS" }).then((result) => {
   const status = document.getElementById("status");
   const session = document.getElementById("session");
   const copy = document.getElementById("copy");
