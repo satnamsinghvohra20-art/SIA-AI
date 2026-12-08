@@ -20,28 +20,14 @@ function fill(el, value) {
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
 }
 async function fillAndVerify(el, value) {
+  // send() checks for an empty composer first. Insert exactly once: repeatedly
+  // calling execCommand("selectAll") does not reliably select WhatsApp's editor
+  // and can append duplicates on every retry.
+  el.focus();
+  document.execCommand("insertText", false, value);
+  el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
   const expected = normalizeMessage(value);
-  const characters = Array.from(value);
-  const replace = (chunkSize) => {
-    el.focus();
-    document.execCommand("selectAll", false, null);
-    document.execCommand("delete", false, null);
-    if (chunkSize >= characters.length) {
-      document.execCommand("insertText", false, value);
-    } else {
-      for (let i = 0; i < characters.length; i += chunkSize) {
-        document.execCommand("insertText", false, characters.slice(i, i + chunkSize).join(""));
-      }
-    }
-    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
-  };
-
-  for (const chunkSize of [characters.length || 1, 64, 1]) {
-    replace(chunkSize);
-    const actual = await waitFor(() => normalizeMessage(el.innerText) === expected ? el.innerText : null, 900);
-    if (actual !== null) return true;
-  }
-  return false;
+  return Boolean(await waitFor(() => normalizeMessage(el.innerText) === expected ? true : null, 2500));
 }
 function findContactSearchField() {
   const fields = [...document.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
@@ -77,8 +63,10 @@ async function chooseContact(name) {
   const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
   const expected = normalized(name);
   const matchingRows = () => {
-    const chatList = document.querySelector("#pane-side") || document;
-    const matches = [...chatList.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
+    // WhatsApp renders regular chats in #pane-side, but contact search results
+    // may live in a separate dialog. Search both without matching the whole app.
+    const roots = [document.querySelector("#pane-side"), ...document.querySelectorAll('[role="dialog"]')].filter(Boolean);
+    const matches = [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]))]
       .filter(isVisible)
       .filter((row) => {
       const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
@@ -175,13 +163,9 @@ async function send(params) {
   if (!field) throw new Error("Could not find WhatsApp's message field.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   if (!await fillAndVerify(field, params.message)) {
-    field.focus();
-    document.execCommand("selectAll", false, null);
-    document.execCommand("delete", false, null);
-    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
     const actualLength = Array.from(normalizeMessage(field.innerText)).length;
     const expectedLength = Array.from(normalizeMessage(params.message)).length;
-    throw new Error(`WhatsApp composer accepted ${actualLength} of ${expectedLength} characters. The draft was not sent; please retry.`);
+    throw new Error(`WhatsApp composer contains ${actualLength} characters but the requested message has ${expectedLength}. Nothing was sent; the draft was left visible so it can be checked safely.`);
   }
   const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
     .find((el) => /^(send)$/i.test(el.getAttribute("aria-label") || el.title || "")));
