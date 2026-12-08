@@ -1,6 +1,6 @@
 # SIA Companion
 
-This browser extension connects the signed-in SIA page to the user's existing WhatsApp Web session. It uses an existing WhatsApp tab when one is open. If WhatsApp is not open, it temporarily reuses an already-open non-SIA tab and restores that tab when the task finishes. It never creates a new tab.
+This browser extension connects the signed-in SIA page to the browser companion. Before a browser task, it searches for an already-open tab for the requested site and focuses/reuses it; if that site is not open, it creates a new tab. WhatsApp tasks reuse an existing WhatsApp Web tab, or open one when none exists. Other tabs are left alone.
 
 ## Supported browsers
 
