@@ -65,12 +65,8 @@ async function chooseContact(name) {
     return matches.filter((row) => !matches.some((other) => other !== row && other.contains(row)));
   };
   const activateContactRow = (row) => {
-    const controls = [...row.querySelectorAll('button, [role="button"], [data-testid="cell-frame-container"]')].filter(isVisible);
-    const exactControl = controls.find((el) => [el.getAttribute("aria-label"), el.getAttribute("title"), String(el.innerText || "").split("\n")[0]]
-      .some((value) => normalized(value) === expected));
-    const target = exactControl || controls.find((el) => el.matches('[data-testid="cell-frame-container"]')) || controls[0] || row;
-    target.scrollIntoView({ block: "nearest", inline: "nearest" });
-    target.click();
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    row.click();
   };
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
@@ -109,11 +105,11 @@ function activeRecipientMatches(expected) {
 async function send(params) {
   if (!String(params.message || "").trim()) throw new Error("Message cannot be empty.");
   const recipient = String(params.to || "").trim();
-  if (!params.number) {
+  if (!activeRecipientMatches(recipient) && !params.number) {
     await chooseContact(recipient);
     const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
-  } else if (!await waitFor(() => activeRecipientMatches(recipient), 5000)) {
+  } else if (params.number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
     throw new Error("The open WhatsApp chat does not match the requested phone number. No message was typed or sent.");
   }
   const field = await waitFor(composer);
