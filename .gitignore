@@ -36,3 +36,6 @@ test*.js
 # Build / Bundle output
 dist/
 build/
+
+data/knowledge.json
+data/live-status.json
