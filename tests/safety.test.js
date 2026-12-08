@@ -79,6 +79,57 @@ test("risky device actions require approval before running", async () => {
   }
 });
 
+test("device executor reports handler-declared failures as failures", async () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const { executeAction } = require("../server/deviceControl/executor");
+  const original = ACTIONS.get_system_info.handler;
+  ACTIONS.get_system_info.handler = async () => ({ success: false, error: "desktop is unavailable" });
+  try {
+    const result = await executeAction("get_system_info", {});
+    assert.equal(result.ok, false);
+    assert.match(result.error, /desktop is unavailable/);
+  } finally {
+    ACTIONS.get_system_info.handler = original;
+  }
+});
+
+test("hosted fast dispatch refuses local computer actions instead of targeting the server", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const original = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  try {
+    const result = await tryFastDispatch("mute");
+    assert.equal(result.matched, true);
+    assert.equal(result.ok, false);
+    assert.match(result.answer, /cannot run on SIA's hosted server/);
+    assert.equal(result.steps[0].result.ok, false);
+    const compound = await tryFastDispatch("open youtube and pause music");
+    assert.equal(compound.ok, false);
+    assert.match(compound.answer, /cannot run on SIA's hosted server/);
+  } finally {
+    if (original === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = original;
+  }
+});
+
+test("fast-dispatched website tasks carry the browser companion session", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const system = require("../server/deviceControl/handlers/system");
+  const original = system.openApp;
+  let receivedContext;
+  system.openApp = async (_params, context) => {
+    receivedContext = context;
+    return { opened: "Flipkart", mode: "website_opened" };
+  };
+  try {
+    const result = await tryFastDispatch("open flipkart", { sessionId: "browser-test-session" });
+    assert.equal(result.ok, true);
+    assert.equal(receivedContext.sessionId, "browser-test-session");
+  } finally {
+    system.openApp = original;
+  }
+});
+
 test("file handlers are limited to the configured device root", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-"));
   const files = require("../server/deviceControl/handlers/files");

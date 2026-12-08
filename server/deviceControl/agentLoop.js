@@ -57,24 +57,32 @@ async function runOfflineHeuristic(task, { onStep = null } = {}) {
     if (!instruction) return false;
 
     // 1. Fast Dispatcher (<50ms execution)
-    const fastRes = await tryFastDispatch(instruction);
+    const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId });
     if (fastRes && fastRes.matched) {
       console.log(`[DeviceAgent] Sovereign offline fast-dispatch resolved: "${instruction}"`);
-      task.status = "done";
-      task.finalAnswer = fastRes.answer || "Command executed successfully via sovereign device engine, sir.";
+      const allStepsSucceeded = (fastRes.steps || []).every((step) => {
+        const result = step.result;
+        return !result || (result.ok !== false && result.success !== false && !result.error);
+      });
+      const succeeded = fastRes.ok !== false && allStepsSucceeded;
+      task.status = succeeded ? "done" : "error";
+      task.finalAnswer = fastRes.answer || (succeeded
+        ? "Command executed successfully via local device engine."
+        : "The device action did not complete successfully.");
       for (const step of (fastRes.steps || [])) {
+        const result = step.result && typeof step.result === "object" ? step.result : { value: step.result };
         const entry = {
           type: "action",
           action: step.action,
           params: step.params,
-          result: { ok: true, ...(typeof step.result === "object" ? step.result : { value: step.result }) },
+          result: { ...result, ok: result.ok !== false && result.success !== false && !result.error },
         };
         task.log.push(entry);
         if (onStep) onStep(entry);
       }
       const finalEntry = { type: "final", content: task.finalAnswer };
-      task.log.push(finalEntry);
-      if (onStep) onStep(finalEntry);
+      task.log.push(succeeded ? finalEntry : { type: "error", content: task.finalAnswer });
+      if (onStep) onStep(succeeded ? finalEntry : { type: "error", content: task.finalAnswer });
       return true;
     }
 

@@ -30,7 +30,35 @@ function stepSucceeded(result) {
   if (!result || typeof result !== "object") return true;
   if (result.ok === false || result.success === false) return false;
   if (typeof result.error === "string" && result.error.length > 0) return false;
+  if (result.result && typeof result.result === "object") return stepSucceeded(result.result);
   return true;
+}
+
+function failureText(result, fallback) {
+  const nested = result && typeof result === "object" ? result.result : null;
+  const error = result?.error || nested?.error;
+  return error ? `${fallback}: ${error}` : `${fallback}; the action reported that it did not complete.`;
+}
+
+function hostedRuntime() {
+  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
+}
+
+function hostedDeviceTaskError(text) {
+  const patterns = [
+    /^(?:mute|unmute|set\s+volume|turn\s+volume|volume\s+(?:up|down|to)|increase\s+volume|decrease\s+volume)/i,
+    /^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause|next track|next song|skip song|skip track|previous track|previous song|stop music|stop playback)$/i,
+    /^(?:take\s+)?screenshot$|^capture\s+screen$/i,
+    /^(?:show\s+desktop|minimize|maximize|restore|close\s+active\s+window|lock\s+(?:the\s+)?(?:screen|pc|computer|workstation))/i,
+    /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
+    /^(?:list|show)\s+(?:running\s+apps|open\s+windows|running\s+applications)|^what\s+apps\s+are\s+open$/i,
+    /^(?:system\s+(?:diagnostic|info|status)|hardware\s+diagnostic)$/i,
+    /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
+    /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
+    /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
+    /^(?:run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|powershell|cmd)\s+/i,
+  ];
+  return splitCompoundClauses(text).some((clause) => patterns.some((pattern) => pattern.test(clause)));
 }
 
 async function executeSingleIntent(rawInput, context = {}) {
@@ -43,7 +71,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (openAndTypeMatch) {
     const appName = openAndTypeMatch[1].trim();
     const toType = openAndTypeMatch[2].trim().replace(/^["']|["']$/g, "");
-    const openRes = await system.openApp({ app: appName });
+    const openRes = await system.openApp({ app: appName }, { sessionId: context.sessionId });
     await new Promise((r) => setTimeout(r, 550));
     const typeRes = await uiControl.typeText({ text: toType });
     return {
@@ -59,7 +87,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (openAndActionMatch) {
     const platform = openAndActionMatch[1].trim().toLowerCase();
     const item = openAndActionMatch[2].trim();
-    const res = await system.openApp({ app: platform, query: item });
+    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId });
     const prettyPlatform = platform.charAt(0).toUpperCase() + platform.slice(1);
     return {
       action: "open_app",
@@ -284,7 +312,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (playMatch && !/^(?:play\/pause|play or pause)$/i.test(text)) {
     const query = playMatch[1].trim();
     const targetApp = (playMatch[2] || (query.toLowerCase().includes("song") || query.toLowerCase().includes("track") ? "spotify" : "youtube")).toLowerCase();
-    const res = await system.openApp({ app: targetApp, query });
+    const res = await system.openApp({ app: targetApp, query }, { sessionId: context.sessionId });
     return {
       action: "open_app",
       params: { app: targetApp, query },
@@ -298,7 +326,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (buyMatch) {
     const item = buyMatch[1].trim();
     const platform = (buyMatch[2] || "flipkart").toLowerCase().trim();
-    const res = await system.openApp({ app: platform, query: item });
+    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId });
     const prettyPlatform = platform.charAt(0).toUpperCase() + platform.slice(1);
     return {
       action: "open_app",
@@ -316,10 +344,10 @@ async function executeSingleIntent(rawInput, context = {}) {
     let res;
     let actionName = "open_app";
     if (platform === "google") {
-      res = await system.openUrl({ url: `https://www.google.com/search?q=${encodeURIComponent(query)}` });
+      res = await system.openUrl({ url: `https://www.google.com/search?q=${encodeURIComponent(query)}` }, { sessionId: context.sessionId });
       actionName = "open_url";
     } else {
-      res = await system.openApp({ app: platform, query });
+      res = await system.openApp({ app: platform, query }, { sessionId: context.sessionId });
     }
     return {
       action: actionName,
@@ -344,11 +372,11 @@ async function executeSingleIntent(rawInput, context = {}) {
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
     if (/^https?:\/\//i.test(rawApp)) {
-      const res = await system.openUrl({ url: rawApp });
+      const res = await system.openUrl({ url: rawApp }, { sessionId: context.sessionId });
       return { action: "open_url", params: { url: rawApp }, summary: `Opened ${rawApp}`, result: res };
     }
 
-    const res = await system.openApp({ app: rawApp, query });
+    const res = await system.openApp({ app: rawApp, query }, { sessionId: context.sessionId });
     const prettyApp = rawApp.charAt(0).toUpperCase() + rawApp.slice(1);
     const summary = res?.reused
       ? `Switched to active ${prettyApp}`
@@ -536,16 +564,31 @@ async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
 
+  if (hostedRuntime() && hostedDeviceTaskError(text)) {
+    const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
+    return {
+      matched: true,
+      ok: false,
+      answer: error,
+      result: { ok: false, error },
+      steps: [{ action: "device_control", params: { instruction: text }, result: { ok: false, error } }],
+      category: "device_control",
+    };
+  }
+
   // 1. Try single intent on full text first
   const directMatch = await executeSingleIntent(text, context);
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
+    const answer = ok
+      ? (directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
+        ? directMatch.summary
+        : `${directMatch.summary}, sir.`)
+      : failureText(directMatch.result, directMatch.summary);
     return {
       matched: true,
       ok,
-      answer: directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
-        ? directMatch.summary
-        : `${directMatch.summary}, sir.`,
+      answer,
       result: directMatch.result,
       steps: [{ action: directMatch.action, params: directMatch.params, result: directMatch.result }],
       category: "device_control",
@@ -573,9 +616,10 @@ async function tryFastDispatch(rawText, context = {}) {
         }
         openedApps.add(appKey);
       }
-      if (!stepSucceeded(res.result)) allOk = false;
+      const stepOk = stepSucceeded(res.result);
+      if (!stepOk) allOk = false;
       executedSteps.push({ action: res.action, params: res.params, result: res.result });
-      summaries.push(res.summary);
+      summaries.push(stepOk ? res.summary : failureText(res.result, res.summary));
     }
   }
 

@@ -19,6 +19,10 @@ const browserBridge = require("../browserBridge");
 
 const PLATFORM = os.platform(); // 'win32' | 'darwin' | 'linux'
 
+function isHostedRuntime() {
+  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
+}
+
 // Friendly app name -> platform-specific launch target. Extend this map
 // rather than allowing arbitrary executable paths, so "open app" can't be
 // used to launch something unexpected.
@@ -529,6 +533,10 @@ if ($p) {
     const targetUrl = deepUrl || webUrl;
     await openUrl({ url: targetUrl, reuseOnly: !explicitQuery }, { sessionId });
     return { opened: app, mode: "website_opened", url: targetUrl };
+  }
+
+  if (isHostedRuntime()) {
+    throw new Error(`"${app}" is a native desktop app or an unsupported service. SIA's hosted server cannot launch apps on your computer; connect a local SIA desktop companion or run SIA locally.`);
   }
 
   // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)

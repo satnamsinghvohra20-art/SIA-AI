@@ -1,6 +1,20 @@
 const { randomUUID } = require("crypto");
 const { ACTIONS } = require("./actionRegistry");
 
+// A hosted SIA process runs inside a container, not on the owner's computer.
+// Browser and Android companions have their own session-bound bridges; direct
+// OS actions must not quietly run against (or report success for) the server.
+const HOSTED_DEVICE_ACTIONS = new Set([
+  "close_app", "set_volume", "take_screenshot", "get_system_info", "system_power",
+  "media_control", "window_control", "clipboard_control", "set_brightness",
+  "lock_workstation", "list_running_apps", "run_command", "run_script",
+  "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
+]);
+
+function isHostedRuntime() {
+  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
+}
+
 /**
  * Execute only registered device actions. Actions with external or destructive
  * effects always pause for a session-bound approval before their handler runs.
@@ -8,6 +22,13 @@ const { ACTIONS } = require("./actionRegistry");
 async function executeAction(name, params, { confirmed = false, sessionId = null } = {}) {
   const action = ACTIONS[name];
   if (!action) return { ok: false, error: `Unknown action "${name}"` };
+
+  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name)) {
+    return {
+      ok: false,
+      error: `I can't perform ${name.replace(/_/g, " ")} on your computer from the hosted SIA server. This action needs a local SIA desktop companion or a local SIA server.`,
+    };
+  }
 
   if (action.risk === "risky" && !confirmed) {
     return {
@@ -22,6 +43,13 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
 
   try {
     const result = await action.handler(params || {}, { sessionId });
+    if (result && (result.ok === false || result.success === false || result.error)) {
+      return {
+        ok: false,
+        error: result.error || `The ${name.replace(/_/g, " ")} action did not complete successfully.`,
+        result,
+      };
+    }
     return { ok: true, result };
   } catch (err) {
     return { ok: false, error: err.message };
