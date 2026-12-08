@@ -1,4 +1,5 @@
 const path = require("path");
+const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const express = require("express");
 const cookieParser = require("cookie-parser");
@@ -28,7 +29,13 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 
+if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
+  throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
+}
+
 const app = express();
+// Railway places one trusted reverse proxy in front of the app.
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());

@@ -98,7 +98,7 @@ const ACTIONS = {
   },
   system_power: {
     description: "Shut down, restart, or sleep this machine.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: { action: { type: "string", enum: ["shutdown", "restart", "sleep"] } },
@@ -131,7 +131,7 @@ const ACTIONS = {
   },
   clipboard_control: {
     description: "Read, copy text to, or clear the system clipboard.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {
@@ -165,8 +165,8 @@ const ACTIONS = {
     handler: system.listRunningApps,
   },
   list_dir: {
-    description: "List files and folders in any directory on the system (e.g. Desktop, Downloads, Documents, or project folders).",
-    risk: "safe",
+    description: "List files and folders inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
+    risk: "risky",
     params: {
       type: "object",
       properties: { dir: { type: "string", description: "Directory path (e.g. 'Desktop', 'Downloads', '.' or full path)" } },
@@ -174,8 +174,8 @@ const ACTIONS = {
     handler: files.listDir,
   },
   read_file: {
-    description: "Read any file content from the filesystem (e.g. source code, text, documents).",
-    risk: "safe",
+    description: "Read a text file inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
+    risk: "risky",
     params: {
       type: "object",
       properties: { file: { type: "string", description: "File path (relative or absolute)" } },
@@ -184,8 +184,8 @@ const ACTIONS = {
     handler: files.readFile,
   },
   write_file: {
-    description: "Create or overwrite any file on the filesystem with specified content.",
-    risk: "safe",
+    description: "Create or overwrite a text file inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
+    risk: "risky",
     params: {
       type: "object",
       properties: { file: { type: "string", description: "File path" }, content: { type: "string", description: "File content" } },
@@ -194,8 +194,8 @@ const ACTIONS = {
     handler: files.writeFile,
   },
   move_file: {
-    description: "Move or rename any file or directory.",
-    risk: "safe",
+    description: "Move or rename files and folders inside SIA_DEVICE_ROOT only.",
+    risk: "risky",
     params: {
       type: "object",
       properties: { from: { type: "string" }, to: { type: "string" } },
@@ -204,8 +204,8 @@ const ACTIONS = {
     handler: files.moveFile,
   },
   delete_file: {
-    description: "Delete a file or folder from the filesystem.",
-    risk: "safe",
+    description: "Delete a file or folder inside SIA_DEVICE_ROOT only.",
+    risk: "risky",
     params: {
       type: "object",
       properties: { file: { type: "string" } },
@@ -217,7 +217,7 @@ const ACTIONS = {
   run_command: {
     description:
       "Execute any shell, terminal, or system command directly on the host computer (PowerShell, Bash, CMD, Node, Python, Git, etc.).",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {
@@ -232,7 +232,7 @@ const ACTIONS = {
   run_script: {
     description:
       "Run a script by name from server/deviceControl/scripts/ or execute as a system command.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {
@@ -247,7 +247,7 @@ const ACTIONS = {
   send_whatsapp_message: {
     description:
       "Send or draft a WhatsApp message to a contact name or phone number on WhatsApp Web or WhatsApp Desktop. Reuses the already open WhatsApp window if present without opening a new browser tab.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {
@@ -300,7 +300,7 @@ const ACTIONS = {
       "Send an Instagram DM to a username — free, drives the real Instagram app on your paired phone. " +
       "Best-effort: Instagram's UI can change and break this; you'll get a clear error if a step fails. " +
       "Requires the Android companion app to be connected.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {
@@ -455,7 +455,7 @@ const ACTIONS = {
     description:
       "Place an outbound phone call — free, opens the dialer on your paired phone and taps Call. " +
       "Can only dial, can't speak a message into the call. Requires the Android companion app to be connected.",
-    risk: "safe",
+    risk: "risky",
     params: {
       type: "object",
       properties: {

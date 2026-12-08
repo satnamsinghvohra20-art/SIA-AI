@@ -1,96 +1,89 @@
 const fs = require("fs/promises");
 const path = require("path");
-const os = require("os");
 
 /**
- * UNRESTRICTED FILE HANDLERS
- * --------------------------
- * Provides full read/write/list/delete access across the entire local
- * filesystem (Desktop, Downloads, Documents, Project roots, etc.).
+ * Filesystem actions are confined to SIA_DEVICE_ROOT (data/device/files by
+ * default). Resolve existing paths through realpath so symlinks cannot escape.
  */
+function getDeviceRoot() {
+  return path.resolve(process.env.SIA_DEVICE_ROOT || path.join(process.cwd(), "data", "device", "files"));
+}
 
 function resolvePath(inputPath) {
-  if (!inputPath || inputPath === ".") return process.cwd();
-  
-  let p = String(inputPath).trim();
-  // Handle ~ for home directory
-  if (p.startsWith("~")) {
-    p = path.join(os.homedir(), p.slice(1));
+  if (typeof inputPath !== "string" || !inputPath.trim()) throw new Error("A file path is required.");
+  const root = getDeviceRoot();
+  const requested = path.resolve(root, inputPath.trim());
+  if (requested !== root && !requested.startsWith(root + path.sep)) {
+    throw new Error("Path is outside SIA_DEVICE_ROOT.");
   }
-  // Handle common friendly names
-  const lower = p.toLowerCase();
-  if (lower === "desktop") return path.join(os.homedir(), "Desktop");
-  if (lower === "downloads") return path.join(os.homedir(), "Downloads");
-  if (lower === "documents") return path.join(os.homedir(), "Documents");
+  return requested;
+}
 
-  if (path.isAbsolute(p)) {
-    return path.normalize(p);
+async function assertInsideRoot(target, { allowMissing = false } = {}) {
+  await fs.mkdir(getDeviceRoot(), { recursive: true });
+  const root = await fs.realpath(getDeviceRoot());
+  let resolved;
+  try {
+    resolved = await fs.realpath(target);
+  } catch (err) {
+    if (!allowMissing || err.code !== "ENOENT") throw err;
+    const parent = await fs.realpath(path.dirname(target));
+    resolved = path.join(parent, path.basename(target));
   }
-  return path.resolve(process.cwd(), p);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    throw new Error("Resolved path is outside SIA_DEVICE_ROOT.");
+  }
+  return resolved;
 }
 
 async function listDir({ dir = "." }) {
-  const target = resolvePath(dir);
   try {
+    const target = await assertInsideRoot(resolvePath(dir));
     const entries = await fs.readdir(target, { withFileTypes: true });
-    return {
-      dir: target,
-      entries: entries.map((e) => ({
-        name: e.name,
-        type: e.isDirectory() ? "dir" : "file",
-      })),
-    };
-  } catch (err) {
-    return { dir: target, error: err.message, entries: [] };
-  }
+    return { dir: target, entries: entries.map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "dir" : "file" })) };
+  } catch (err) { return { error: err.message, entries: [] }; }
 }
 
 async function readFile({ file }) {
-  const target = resolvePath(file);
   try {
+    const target = await assertInsideRoot(resolvePath(file));
+    const stat = await fs.stat(target);
+    if (!stat.isFile()) throw new Error("Only files can be read.");
+    if (stat.size > 1_000_000) throw new Error("File exceeds the 1 MB read limit.");
     const content = await fs.readFile(target, "utf8");
-    return { file: target, content: content.slice(0, 100_000) };
-  } catch (err) {
-    return { file: target, error: err.message };
-  }
+    return { file: target, content };
+  } catch (err) { return { error: err.message }; }
 }
 
 async function writeFile({ file, content = "" }) {
-  const target = resolvePath(file);
   try {
+    if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > 1_000_000) throw new Error("Content must be text no larger than 1 MB.");
+    const target = resolvePath(file);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, content, "utf8");
-    return { file: target, success: true, bytesWritten: Buffer.byteLength(content, "utf8") };
-  } catch (err) {
-    return { file: target, error: err.message };
-  }
+    const safeTarget = await assertInsideRoot(target, { allowMissing: true });
+    await fs.writeFile(safeTarget, content, { encoding: "utf8", flag: "w" });
+    return { file: safeTarget, success: true, bytesWritten: Buffer.byteLength(content, "utf8") };
+  } catch (err) { return { error: err.message }; }
 }
 
 async function moveFile({ from, to }) {
-  const src = resolvePath(from);
-  const dest = resolvePath(to);
   try {
+    const src = await assertInsideRoot(resolvePath(from));
+    const dest = resolvePath(to);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.rename(src, dest);
-    return { from: src, to: dest, success: true };
-  } catch (err) {
-    return { from: src, to: dest, error: err.message };
-  }
+    const safeDest = await assertInsideRoot(dest, { allowMissing: true });
+    await fs.rename(src, safeDest);
+    return { from: src, to: safeDest, success: true };
+  } catch (err) { return { error: err.message }; }
 }
 
 async function deleteFile({ file }) {
-  const target = resolvePath(file);
   try {
-    const stat = await fs.stat(target);
-    if (stat.isDirectory()) {
-      await fs.rm(target, { recursive: true, force: true });
-    } else {
-      await fs.unlink(target);
-    }
+    const target = await assertInsideRoot(resolvePath(file));
+    if (target === await fs.realpath(getDeviceRoot())) throw new Error("The device root cannot be deleted.");
+    await fs.rm(target, { recursive: true, force: false });
     return { deleted: target, success: true };
-  } catch (err) {
-    return { deleted: target, error: err.message };
-  }
+  } catch (err) { return { error: err.message }; }
 }
 
 module.exports = { listDir, readFile, writeFile, moveFile, deleteFile, resolvePath };
