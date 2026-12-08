@@ -1,5 +1,22 @@
 const connections = new Map();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const companionTabPatterns = [
+  "https://sia-production-b745073e.up.railway.app/*",
+  "https://web.whatsapp.com/*"
+];
+
+async function refreshCompanionTabs() {
+  const tabs = await chrome.tabs.query({ url: companionTabPatterns });
+  await Promise.all(tabs.filter((tab) => Number.isInteger(tab.id)).map((tab) => new Promise((resolve) => {
+    chrome.tabs.reload(tab.id, {}, () => { void chrome.runtime.lastError; resolve(); });
+  })));
+}
+
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === "update" || details.reason === "install") {
+    setTimeout(() => { refreshCompanionTabs().catch(() => {}); }, 250);
+  }
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message && message.type === "SIA_STATUS") {
@@ -46,7 +63,7 @@ function connect(data) {
 }
 
 async function repair(sessionId) {
-  const tabs = await chrome.tabs.query({ url: ["https://sia-production-b745073e.up.railway.app/*"] });
+  const tabs = await chrome.tabs.query({ url: [companionTabPatterns[0]] });
   const tab = tabs.find((item) => item.status === "complete") || tabs[0];
   if (tab && tab.id) chrome.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" }).catch(() => {});
 }
@@ -122,4 +139,5 @@ function updateTabAndWait(tabId, update) {
     }
   });
 }
+
 
