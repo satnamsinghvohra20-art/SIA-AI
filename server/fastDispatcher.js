@@ -33,7 +33,7 @@ function stepSucceeded(result) {
   return true;
 }
 
-async function executeSingleIntent(rawInput) {
+async function executeSingleIntent(rawInput, context = {}) {
   const raw = (rawInput || "").trim();
   const text = raw.toLowerCase();
   if (!text) return null;
@@ -74,14 +74,14 @@ async function executeSingleIntent(rawInput) {
   if (waMsgFirst) {
     const message = waMsgFirst[1].trim().replace(/^["']|["']$/g, "");
     const to = waMsgFirst[2].trim();
-    const res = await whatsapp.sendWhatsappMessage({ to, message });
+    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
     return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
   }
   const waTellOn = raw.match(/^(?:tell|message|text)\s+([a-zA-Z0-9\s+._-]+?)\s+on\s+whatsapp\s*[:,-]?\s*(?:saying|that)?\s*(.+)$/i);
   if (waTellOn) {
     const to = waTellOn[1].trim();
     const message = waTellOn[2].trim().replace(/^["']|["']$/g, "");
-    const res = await whatsapp.sendWhatsappMessage({ to, message });
+    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
     return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
   }
 
@@ -90,7 +90,7 @@ async function executeSingleIntent(rawInput) {
   if (waMatch && !text.startsWith("send email") && !/^(?:message|text)\s+(?:file|folder)/i.test(text)) {
     const to = waMatch[1].trim();
     const message = waMatch[2] ? waMatch[2].trim() : "Hello";
-    const res = await whatsapp.sendWhatsappMessage({ to, message });
+    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
     return {
       action: "send_whatsapp_message",
       params: { to, message },
@@ -515,12 +515,12 @@ function splitCompoundClauses(text) {
   return [text];
 }
 
-async function tryFastDispatch(rawText) {
+async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
 
   // 1. Try single intent on full text first
-  const directMatch = await executeSingleIntent(text);
+  const directMatch = await executeSingleIntent(text, context);
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     return {
@@ -547,7 +547,7 @@ async function tryFastDispatch(rawText) {
   let allOk = true;
 
   for (const clause of clauses) {
-    const res = await executeSingleIntent(clause);
+    const res = await executeSingleIntent(clause, context);
     if (res) {
       if (res.action === "open_app" && res.params?.app) {
         const appKey = res.params.app.toLowerCase();
