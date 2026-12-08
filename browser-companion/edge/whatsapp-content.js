@@ -65,16 +65,27 @@ async function chooseContact(name) {
       ? row : row.querySelector('[data-testid="cell-frame-container"]') || row);
     return [...new Set(cells)];
   };
-  const activateContactRow = (row) => {
+  const activateContactRow = async (row) => {
     const target = row.matches('[data-testid="cell-frame-container"]')
       ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
     target.scrollIntoView({ block: "nearest", inline: "nearest" });
     target.focus?.();
     target.click();
+    if (await waitFor(() => activeRecipientMatches(name), 1200)) return;
+    const listItem = target.matches('[role="listitem"]') ? target : target.closest('[role="listitem"]');
+    if (listItem && listItem !== target) {
+      listItem.click();
+      if (await waitFor(() => activeRecipientMatches(name), 1200)) return;
+    }
+    const bounds = target.getBoundingClientRect();
+    if (bounds.width > 0 && bounds.height > 0) {
+      const hit = document.elementFromPoint(bounds.left + Math.min(bounds.width - 1, bounds.width * 0.5), bounds.top + Math.min(bounds.height - 1, bounds.height * 0.5));
+      if (hit && (hit === target || target.contains(hit))) hit.click();
+    }
   };
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
-  if (rows.length === 1) { activateContactRow(rows[0]); return; }
+  if (rows.length === 1) { await activateContactRow(rows[0]); return; }
 
   const field = await openContactSearch();
   if (!field) throw new Error("Could not open WhatsApp contact search. Use the Search or New chat control in WhatsApp Web, then retry.");
@@ -92,7 +103,7 @@ async function chooseContact(name) {
     return matches.length ? matches : null;
   }, 15000);
   if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
-  activateContactRow(rows[0]);
+  await activateContactRow(rows[0]);
 }
 function activeRecipientMatches(expected) {
   const header = document.querySelector("#main header, [data-testid='conversation-info-header']");
