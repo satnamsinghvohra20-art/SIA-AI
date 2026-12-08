@@ -2510,141 +2510,15 @@ if (deviceDenyBtn) {
 }
 
 // -------------------------------------------------------------
-// Device Control — Voice Input
+// Device Control voice input uses the same cross-browser recorder as chat.
 // -------------------------------------------------------------
-// A dedicated recognition instance (separate from the main chat mic above)
-// so the two don't fight over listening state. Same free, continuous,
-// no-word-limit Web Speech API — it keeps listening and appending final
-// results until you stop it or go quiet for a moment, instead of cutting
-// you off after one short utterance.
 const deviceMicBtn = document.getElementById("device-mic-btn");
-let deviceRecognition = null;
-let deviceShouldListen = false;
-let deviceIsListening = false;
-let deviceAccumulatedTranscript = "";
-let deviceSilenceTimer = null;
-const DEVICE_SILENCE_AUTOSUBMIT_MS = 1600;
-
-function setDeviceMicUI(listening) {
-  if (!deviceMicBtn) return;
-  deviceMicBtn.classList.toggle("listening", listening);
-  deviceMicBtn.title = listening ? "Listening... (click to stop)" : "Speak your instruction";
-}
-
-if (SpeechRecognition && deviceMicBtn) {
-  deviceRecognition = new SpeechRecognition();
-  deviceRecognition.continuous = true;
-  deviceRecognition.interimResults = true;
-  deviceRecognition.lang = "en-US";
-
-  deviceRecognition.onstart = () => {
-    deviceIsListening = true;
-    setDeviceMicUI(true);
-  };
-
-  deviceRecognition.onresult = (event) => {
-    let interim = "";
-    let final = "";
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (event.results[i].isFinal) {
-        final += event.results[i][0].transcript;
-      } else {
-        interim += event.results[i][0].transcript;
-      }
-    }
-    if (final) {
-      deviceAccumulatedTranscript = (deviceAccumulatedTranscript ? deviceAccumulatedTranscript + " " : "") + final.trim();
-    }
-    deviceInstruction.value = (deviceAccumulatedTranscript + (interim ? " " + interim : "")).trim();
-
-    // Auto-run once you've gone quiet for a bit after saying something —
-    // "voice command and it just does the task" instead of needing a
-    // manual tap on Run every time.
-    if (deviceSilenceTimer) clearTimeout(deviceSilenceTimer);
-    if (deviceAccumulatedTranscript) {
-      deviceSilenceTimer = setTimeout(() => {
-        if (deviceAccumulatedTranscript.trim()) {
-          stopDeviceListening();
-          deviceForm.requestSubmit();
-        }
-      }, DEVICE_SILENCE_AUTOSUBMIT_MS);
-    }
-  };
-
-  deviceRecognition.onerror = (event) => {
-    if (event.error === "no-speech") return;
-    console.warn("Device speech recognition error:", event.error);
-    if (["not-allowed", "service-not-allowed", "network", "audio-capture"].includes(event.error)) {
-      deviceShouldListen = false;
-      deviceIsListening = false;
-      setDeviceMicUI(false);
-      deviceLogLine("Microphone unavailable — check browser permissions.", "error");
-    }
-  };
-
-  deviceRecognition.onend = () => {
-    deviceIsListening = false;
-    if (deviceShouldListen) {
-      setTimeout(() => {
-        if (deviceShouldListen && !deviceIsListening) {
-          try { deviceRecognition.start(); } catch (_) { }
-        }
-      }, 100);
-    } else {
-      setDeviceMicUI(false);
-    }
-  };
-} else if (deviceMicBtn) {
-  deviceMicBtn.style.display = "none";
-}
-
-function startDeviceListening() {
-  if (!deviceRecognition) return;
-  deviceShouldListen = true;
-  deviceAccumulatedTranscript = "";
-  deviceInstruction.value = "";
-  if (deviceIsListening) return;
-  try {
-    deviceRecognition.start();
-  } catch (_) {
-    setTimeout(() => {
-      if (deviceShouldListen && !deviceIsListening) {
-        try { deviceRecognition.start(); } catch (_) { }
-      }
-    }, 150);
-  }
-}
-
-function stopDeviceListening() {
-  deviceShouldListen = false;
-  deviceIsListening = false;
-  if (deviceSilenceTimer) {
-    clearTimeout(deviceSilenceTimer);
-    deviceSilenceTimer = null;
-  }
-  setDeviceMicUI(false);
-  if (deviceRecognition) {
-    try { deviceRecognition.stop(); } catch (_) { }
-  }
-}
-
 if (deviceMicBtn) {
-  deviceMicBtn.addEventListener("click", () => {
-    if (deviceShouldListen) {
-      stopDeviceListening();
-    } else {
-      startDeviceListening();
-    }
-  });
-}
-
-// Stop listening (but don't lose whatever's already been said) whenever a
-// task starts running, and stop entirely when the panel closes.
-if (deviceForm) {
-  deviceForm.addEventListener("submit", () => stopDeviceListening());
-}
-if (deviceCloseBtn) {
-  deviceCloseBtn.addEventListener("click", () => stopDeviceListening());
+  deviceMicBtn.title = "Record a device instruction; click again to transcribe and run it.";
+  deviceMicBtn.addEventListener("click", () => toggleVoiceCapture(deviceMicBtn, async (transcript) => {
+    deviceInstruction.value = transcript;
+    if (deviceForm) deviceForm.requestSubmit();
+  }));
 }
 
 // ============================================================
