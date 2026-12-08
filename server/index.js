@@ -15,6 +15,7 @@ const deviceAgent = require("./deviceControl/agentLoop");
 const { ACTIONS } = require("./deviceControl/actionRegistry");
 const mobileBridge = require("./deviceControl/mobileBridge");
 const browserBridge = require("./deviceControl/browserBridge");
+const desktopBridge = require("./deviceControl/desktopBridge");
 const {
   streamOpenRouterCompletion,
   isFreeTierAccount,
@@ -277,6 +278,17 @@ app.post("/api/browser-companion/pair", (req, res) => {
   } catch (err) {
     console.error("[BrowserCompanion] Pairing failed:", err.message);
     return res.status(500).json({ error: "Unable to create an Edge companion pairing token." });
+  }
+});
+
+app.post("/api/desktop-companion/pair", (req, res) => {
+  try {
+    const sessionId = req.sessionId;
+    const pairToken = desktopBridge.createPairing(sessionId);
+    res.setHeader("Cache-Control", "no-store, private");
+    return res.json({ ok: true, sessionId, pairToken, command: `node desktop-companion/agent.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}` });
+  } catch (err) {
+    return res.status(500).json({ error: "Unable to create a local desktop pairing token." });
   }
 });
 
@@ -970,6 +982,7 @@ const httpServer = app.listen(PORT, HOST, () => {
 // Android companion app connects here: ws://<host>:<port>/ws/mobile?token=...&sessionId=...
 // Browser and Android companions share this server but use separate WebSocket paths.
 browserBridge.attach(httpServer);
+desktopBridge.attach(httpServer);
 mobileBridge.attach(httpServer);
 
 // Graceful shutdown handling

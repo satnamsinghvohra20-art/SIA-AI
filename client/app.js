@@ -2396,6 +2396,8 @@ composer.addEventListener("submit", async (e) => {
 // Device Control
 // ============================================================
 const deviceControlBtn = document.getElementById("device-control-btn");
+const desktopPairBtn = document.getElementById("desktop-pair-btn");
+const desktopPairStatus = document.getElementById("desktop-pair-status");
 const deviceOverlay = document.getElementById("device-overlay");
 const deviceCloseBtn = document.getElementById("device-close-btn");
 const deviceForm = document.getElementById("device-form");
@@ -2511,6 +2513,19 @@ function speakDeviceReply(text) {
 if (deviceControlBtn) {
   deviceControlBtn.addEventListener("click", openDevicePanel);
 }
+if (desktopPairBtn) desktopPairBtn.addEventListener("click", async () => {
+  desktopPairBtn.disabled = true;
+  try {
+    const response = await fetch("/api/desktop-companion/pair", { method: "POST", credentials: "same-origin" });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Pairing could not start.");
+    desktopPairStatus.hidden = false;
+    desktopPairStatus.textContent = `On this PC, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThis one-time code expires in five minutes. Keep the command private.`;
+  } catch (error) {
+    desktopPairStatus.hidden = false;
+    desktopPairStatus.textContent = error.message;
+  } finally { desktopPairBtn.disabled = false; }
+});
 if (deviceCloseBtn) {
   deviceCloseBtn.addEventListener("click", closeDevicePanel);
 }

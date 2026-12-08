@@ -1,5 +1,6 @@
 const { randomUUID } = require("crypto");
 const { ACTIONS } = require("./actionRegistry");
+const desktopBridge = require("./desktopBridge");
 
 // A hosted SIA process runs inside a container, not on the owner's computer.
 // Browser and Android companions have their own session-bound bridges; direct
@@ -23,7 +24,7 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   const action = ACTIONS[name];
   if (!action) return { ok: false, error: `Unknown action "${name}"` };
 
-  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name)) {
+  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name) && !desktopBridge.isConnected(sessionId)) {
     return {
       ok: false,
       error: `I can't perform ${name.replace(/_/g, " ")} on your computer from the hosted SIA server. This action needs a local SIA desktop companion or a local SIA server.`,
@@ -42,6 +43,12 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   }
 
   try {
+    if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name)) {
+      if (action.risk === "risky" && !confirmed) {
+        return { ok: false, needsConfirmation: true, confirmationId: randomUUID(), action: name, params, note: `"${name}" needs your approval before it runs.` };
+      }
+      return { ok: true, result: await desktopBridge.sendCommand(sessionId, name, params || {}) };
+    }
     const result = await action.handler(params || {}, { sessionId });
     if (result && (result.ok === false || result.success === false || result.error)) {
       return {

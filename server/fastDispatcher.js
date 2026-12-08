@@ -5,6 +5,7 @@ const whatsapp = require("./deviceControl/handlers/whatsapp");
 const uiControl = require("./deviceControl/handlers/uiControl");
 const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
+const desktopBridge = require("./deviceControl/desktopBridge");
 
 /**
  * FAST-PATH UNIVERSAL TASK DISPATCHER (<50ms Execution)
@@ -58,7 +59,8 @@ function hostedDeviceTaskError(text) {
     /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
     /^(?:run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|powershell|cmd)\s+/i,
   ];
-  return splitCompoundClauses(text).some((clause) => patterns.some((pattern) => pattern.test(clause)));
+  const needsPc = splitCompoundClauses(text).some((clause) => patterns.some((pattern) => pattern.test(clause)));
+  return needsPc;
 }
 
 async function executeSingleIntent(rawInput, context = {}) {
@@ -565,6 +567,7 @@ async function tryFastDispatch(rawText, context = {}) {
   if (!text) return { matched: false };
 
   if (hostedRuntime() && hostedDeviceTaskError(text)) {
+    if (desktopBridge.isConnected(context.sessionId)) return { matched: false };
     const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
     return {
       matched: true,
