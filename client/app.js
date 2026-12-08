@@ -145,10 +145,18 @@ fetch("/api/auth-status")
     loadModels();
   });
 
-function loadHistory() {
-  fetch("/api/history", {
-    credentials: "same-origin",
-  })
+let historyBefore = null;
+let historyHasMore = false;
+let historyLoading = false;
+function loadHistory(before = null) {
+  if (historyLoading) return;
+  historyLoading = true;
+  const previousHeight = chatWindow.scrollHeight;
+  const previousTop = chatWindow.scrollTop;
+  const previousFirst = chatWindow.querySelector(".msg");
+  const query = new URLSearchParams({ limit: "50" });
+  if (before) query.set("before", before);
+  fetch(`/api/history?${query}`, { credentials: "same-origin" })
     .then((r) => {
       if (r.status === 401) {
         showLogin();
@@ -159,8 +167,22 @@ function loadHistory() {
     .then((data) => {
       if (!data) return;
       const { messages } = data;
+      historyBefore = data.nextBefore;
+      historyHasMore = Boolean(data.hasMore);
+      let olderButton = document.getElementById("load-older-history");
+      if (!olderButton && historyHasMore) {
+        olderButton = document.createElement("button");
+        olderButton.id = "load-older-history";
+        olderButton.type = "button";
+        olderButton.className = "load-older-history";
+        olderButton.textContent = "Load older messages";
+        olderButton.addEventListener("click", () => loadHistory(historyBefore));
+        chatWindow.prepend(olderButton);
+      }
+      if (olderButton) olderButton.hidden = !historyHasMore;
       if (!messages || messages.length === 0) return;
-      emptyState.remove();
+      if (emptyState && emptyState.parentElement) emptyState.remove();
+      const existingCount = chatWindow.querySelectorAll(".msg").length;
       for (const m of messages) {
         if (m.role === "user") {
           addUserMessage(m.content);
@@ -168,8 +190,16 @@ function loadHistory() {
           addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false);
         }
       }
+      if (before) {
+        const newlyRendered = [...chatWindow.querySelectorAll(".msg")].slice(existingCount);
+        const fragment = document.createDocumentFragment();
+        newlyRendered.forEach((el) => fragment.appendChild(el));
+        chatWindow.insertBefore(fragment, previousFirst || (olderButton ? olderButton.nextSibling : chatWindow.firstChild));
+        chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
+      }
     })
-    .catch(() => { });
+    .catch(() => { })
+    .finally(() => { historyLoading = false; });
 }
 
 const CATEGORY_ICONS = {

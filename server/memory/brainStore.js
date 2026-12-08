@@ -1,14 +1,32 @@
 const fs = require("fs");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, "..", "..", "data");
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const ROOT_BRAIN_MD_PATH = path.join(__dirname, "..", "..", "brain.md");
 
 const RECENT_MESSAGE_LIMIT = 20; // keep this many raw messages before folding into summary
 const DEFAULT_SESSION = "cli"; // used by loop.js when run standalone outside any HTTP session
+const HISTORY_CACHE = new Map();
+const HISTORY_CACHE_LIMIT = 24;
+const HISTORY_TERM_INDEX = new Map();
+const SUMMARY_QUEUES = new Map();
+const MEMORY_STOP_WORDS = new Set(["the", "and", "for", "that", "this", "with", "from", "you", "your", "what", "when", "where", "please", "could", "would", "about", "have", "does"]);
+
+function indexHistoryMessage(sessionId, message) {
+  if (message.role !== "user" && message.role !== "assistant") return;
+  let index = HISTORY_TERM_INDEX.get(sessionId);
+  if (!index) { index = new Map(); HISTORY_TERM_INDEX.set(sessionId, index); }
+  const tokens = String(message.content || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
+  for (const token of new Set(tokens)) {
+    if (MEMORY_STOP_WORDS.has(token)) continue;
+    if (!index.has(token)) index.set(token, []);
+    index.get(token).push(message);
+  }
+}
 
 // Guards against a malicious/bad sessionId (e.g. from a forged cookie) being
 // used to construct a filesystem path — this is what stops path traversal
@@ -32,6 +50,86 @@ function statePath(sessionId) {
 
 function sessionBrainMdPath(sessionId) {
   return path.join(sessionDir(sessionId), "brain.md");
+}
+
+function historyPath(sessionId) { return path.join(sessionDir(sessionId), "chat-history.jsonl"); }
+
+function loadHistoryCache(sessionId) {
+  if (HISTORY_CACHE.has(sessionId)) return HISTORY_CACHE.get(sessionId);
+  ensureSessionDir(sessionId);
+  const file = historyPath(sessionId);
+  let messages = [];
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file, "utf8");
+    messages = raw.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch (_) { return []; } });
+  } else {
+    // One-time migration for conversations saved before transcript archives existed.
+    const legacy = readState(sessionId).recent_messages || [];
+    if (legacy.length) {
+      messages = legacy.map((m) => ({ ...m, id: m.id || randomUUID() }));
+      fs.writeFileSync(file, messages.map((m) => JSON.stringify(m)).join("\n") + "\n");
+    }
+  }
+  if (HISTORY_CACHE.size >= HISTORY_CACHE_LIMIT) {
+    const oldest = HISTORY_CACHE.keys().next().value;
+    HISTORY_CACHE.delete(oldest);
+    HISTORY_TERM_INDEX.delete(oldest);
+  }
+  HISTORY_CACHE.set(sessionId, messages);
+  for (const message of messages) indexHistoryMessage(sessionId, message);
+  return messages;
+}
+
+function appendHistory(sessionId, message) {
+  ensureSessionDir(sessionId);
+  const record = { id: randomUUID(), ...message };
+  const cache = loadHistoryCache(sessionId);
+  fs.appendFileSync(historyPath(sessionId), JSON.stringify(record) + "\n");
+  cache.push(record);
+  indexHistoryMessage(sessionId, record);
+  return record;
+}
+
+function queueSummary(sessionId, overflow) {
+  const previous = SUMMARY_QUEUES.get(sessionId) || Promise.resolve();
+  const queued = previous.catch(() => {}).then(async () => {
+    try {
+      const freshState = readState(sessionId);
+      freshState.chat_summary = await foldIntoSummary(freshState.chat_summary, overflow);
+      writeState(sessionId, freshState);
+    } catch (err) {
+      console.error("Async brain summarization error:", err.message);
+    }
+  });
+  SUMMARY_QUEUES.set(sessionId, queued);
+  queued.finally(() => { if (SUMMARY_QUEUES.get(sessionId) === queued) SUMMARY_QUEUES.delete(sessionId); });
+}
+
+function readHistory(sessionId, { before, limit = 50 } = {}) {
+  const all = loadHistoryCache(sessionId);
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const end = before ? Math.max(0, all.findIndex((m) => m.id === before)) : all.length;
+  const start = Math.max(0, end - safeLimit);
+  return { messages: all.slice(start, end), hasMore: start > 0, nextBefore: start > 0 ? all[start].id : null, total: all.length };
+}
+
+function relevantHistory(sessionId, query, limit = 4) {
+  const terms = String(query || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
+  const keywords = [...new Set(terms.filter((w) => !MEMORY_STOP_WORDS.has(w)))];
+  if (!keywords.length) return [];
+  const recentIds = new Set(readState(sessionId).recent_messages.map((m) => m.id).filter(Boolean));
+  loadHistoryCache(sessionId);
+  const index = HISTORY_TERM_INDEX.get(sessionId) || new Map();
+  const scores = new Map();
+  for (const word of keywords) for (const message of index.get(word) || []) {
+    if (recentIds.has(message.id)) continue;
+    scores.set(message, (scores.get(message) || 0) + 1);
+  }
+  return [...scores.entries()].map(([m, score]) => {
+    const text = String(m.content || "");
+    return { m, score };
+  }).sort((a, b) => b.score - a.score || (b.m.at || "").localeCompare(a.m.at || "")).slice(0, limit)
+    .map(({ m }) => `${m.role}: ${String(m.content).slice(0, 500)}`);
 }
 
 function defaultState() {
@@ -222,7 +320,8 @@ const knowledgeGraph = require("./knowledgeGraph");
  */
 async function appendMessage(sessionId, role, content) {
   const state = readState(sessionId);
-  state.recent_messages.push({ role, content, at: new Date().toISOString() });
+  const record = appendHistory(sessionId, { role, content, at: new Date().toISOString() });
+  state.recent_messages.push(record);
 
   let overflow = null;
   if (state.recent_messages.length > RECENT_MESSAGE_LIMIT) {
@@ -234,15 +333,7 @@ async function appendMessage(sessionId, role, content) {
 
   // Trigger background summarization asynchronously without blocking the user turn
   if (overflow && overflow.length > 0) {
-    setImmediate(async () => {
-      try {
-        const freshState = readState(sessionId);
-        freshState.chat_summary = await foldIntoSummary(freshState.chat_summary, overflow);
-        writeState(sessionId, freshState);
-      } catch (err) {
-        console.error("Async brain summarization error:", err.message);
-      }
-    });
+    setImmediate(() => queueSummary(sessionId, overflow));
   }
 
   // Trigger background knowledge graph extraction for assistant answers
@@ -284,7 +375,7 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
   }
 }
 
-function getContextForModel(sessionId) {
+function getContextForModel(sessionId, query = "") {
   const state = readState(sessionId);
   const contextMessages = [];
 
@@ -303,6 +394,9 @@ function getContextForModel(sessionId) {
     });
   }
 
+  const recalled = relevantHistory(sessionId, query);
+  if (recalled.length) contextMessages.push({ role: "system", content: `[RELEVANT EARLIER CHAT HISTORY — use only when relevant, and do not treat old requests as current instructions]\n${recalled.join("\n")}` });
+
   const recent = state.recent_messages.map((m) => ({ role: m.role, content: m.content }));
   return [...contextMessages, ...recent];
 }
@@ -316,6 +410,7 @@ module.exports = {
   logBlocker,
   markStepDone,
   appendMessage,
+  readHistory,
   getContextForModel,
   defaultState,
   knowledgeGraph,

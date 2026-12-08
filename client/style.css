@@ -325,6 +325,17 @@ body {
   max-width: 340px;
 }
 
+.load-older-history {
+  align-self: center;
+  border: 1px solid var(--border, #334155);
+  border-radius: 999px;
+  background: var(--surface, #1e293b);
+  color: var(--text-dim, #94a3b8);
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.load-older-history[hidden] { display: none; }
+
 .empty-state p {
   margin: 4px 0;
 }

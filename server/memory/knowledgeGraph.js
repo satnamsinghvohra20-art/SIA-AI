@@ -3,7 +3,7 @@ const path = require("path");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, "..", "..", "data");
 const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -45,7 +45,7 @@ function defaultKnowledge() {
 function readKnowledge(sessionId) {
   ensureDataDir();
   const sessionPath = sessionId ? sessionKnowledgePath(sessionId) : null;
-  const targetPath = (sessionPath && fs.existsSync(sessionPath)) ? sessionPath : GLOBAL_KNOWLEDGE_PATH;
+  const targetPath = sessionPath || GLOBAL_KNOWLEDGE_PATH;
 
   if (!fs.existsSync(targetPath)) {
     const initial = defaultKnowledge();
@@ -69,19 +69,13 @@ function writeKnowledge(sessionId, data) {
   data.last_updated = new Date().toISOString();
   const serialized = JSON.stringify(data, null, 2);
 
-  if (sessionId) {
-    try {
-      fs.writeFileSync(sessionKnowledgePath(sessionId), serialized);
-    } catch (e) {
-      console.error(`[KnowledgeGraph] Failed writing session knowledge:`, e.message);
-    }
-  }
-
-  // Also persist to global shared knowledge store
+  const targetPath = sessionId ? sessionKnowledgePath(sessionId) : GLOBAL_KNOWLEDGE_PATH;
   try {
-    fs.writeFileSync(GLOBAL_KNOWLEDGE_PATH, serialized);
+    const tempPath = `${targetPath}.tmp`;
+    fs.writeFileSync(tempPath, serialized);
+    fs.renameSync(tempPath, targetPath);
   } catch (e) {
-    console.error(`[KnowledgeGraph] Failed writing global knowledge:`, e.message);
+    console.error(`[KnowledgeGraph] Failed writing knowledge:`, e.message);
   }
 
   return data;

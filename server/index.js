@@ -182,7 +182,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
         taskId: snapshot.taskId,
       });
     }
-    const persistedHistory = brain.getContextForModel(sid);
+    const persistedHistory = brain.getContextForModel(sid, text);
     const result = await route({ message: text, history: persistedHistory, forceModel });
     await brain.appendMessage(sid, "user", text);
     await brain.appendMessage(sid, "assistant", result.answer);
@@ -379,7 +379,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         modelLabel: "⚡ Super-Blend Fusion (Multi-Model Synthesis)",
         why: "Running top specialized AI models in parallel and fusing their strongest outputs.",
       });
-      const persistedHistory = brain.getContextForModel(sessionId);
+      const persistedHistory = brain.getContextForModel(sessionId, userText);
       const blend = await runSuperBlend({
         message: userText,
         history: persistedHistory,
@@ -472,7 +472,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       why,
     });
 
-    const persistedHistory = brain.getContextForModel(sessionId);
+    const persistedHistory = brain.getContextForModel(sessionId, userText);
     const multimodalUserContent = formatMultimodalMessage(userText, files);
 
     const messages = [
@@ -542,7 +542,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
   const sessionId = req.sessionId;
 
   try {
-    const persistedHistory = brain.getContextForModel(sessionId);
+    const persistedHistory = brain.getContextForModel(sessionId, message);
     const result = await runCouncilConsensus({ message, history: persistedHistory });
 
     await brain.appendMessage(sessionId, "user", `[Council Consensus Request] ${message}`);
@@ -687,7 +687,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       }
     }
 
-    const persistedHistory = brain.getContextForModel(sessionId);
+    const persistedHistory = brain.getContextForModel(sessionId, message);
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 
@@ -736,8 +736,9 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 // Restores this session's chat on page load
 app.get("/api/history", (req, res) => {
   const state = brain.readState(req.sessionId);
+  const page = brain.readHistory(req.sessionId, { before: req.query.before, limit: req.query.limit });
   res.json({
-    messages: state.recent_messages,
+    ...page,
     summary: state.chat_summary,
     current_task: state.current_task,
   });

@@ -84,7 +84,7 @@ async function handleCommand(wavFile) {
     });
     if (snapshot.finalAnswer) await speak(snapshot.finalAnswer);
   } else {
-    const persistedHistory = brain.getContextForModel(VOICE_SESSION_ID);
+    const persistedHistory = brain.getContextForModel(VOICE_SESSION_ID, cleanedText);
     const result = await route({ message: cleanedText, history: persistedHistory });
     await brain.appendMessage(VOICE_SESSION_ID, "user", rawText);
     await brain.appendMessage(VOICE_SESSION_ID, "assistant", result.answer);

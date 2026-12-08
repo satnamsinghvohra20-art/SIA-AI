@@ -36,7 +36,7 @@ async function planTask(goal) {
  * chat/task context so each step knows what came before.
  */
 async function executeStep(sessionId, stepText, state) {
-  const context = brain.getContextForModel(sessionId);
+  const context = brain.getContextForModel(sessionId, stepText);
   const contextPreamble = state.current_task.goal
     ? [{ role: "system", content: `Overall goal: ${state.current_task.goal}` }]
     : [];

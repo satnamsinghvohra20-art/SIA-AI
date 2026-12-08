@@ -1,0 +1,51 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+test("chat archives paginate, recall older turns, and keep memory session-private", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-memory-test-"));
+  const oldDataDir = process.env.SIA_DATA_DIR;
+  process.env.SIA_DATA_DIR = dataDir;
+
+  const openrouterPath = require.resolve("../server/openrouterClient");
+  const brainPath = require.resolve("../server/memory/brainStore");
+  const graphPath = require.resolve("../server/memory/knowledgeGraph");
+  const originals = new Map([openrouterPath, brainPath, graphPath].map((p) => [p, require.cache[p]]));
+  require.cache[openrouterPath] = { id: openrouterPath, filename: openrouterPath, loaded: true, exports: {
+    callOpenRouter: async () => "Conversation summary preserved.", isFreeTierAccount: () => true,
+  } };
+  delete require.cache[brainPath];
+  delete require.cache[graphPath];
+  const brain = require(brainPath);
+  const graph = brain.knowledgeGraph;
+
+  t.after(async () => {
+    for (const [p, original] of originals) {
+      delete require.cache[p];
+      if (original) require.cache[p] = original;
+    }
+    if (oldDataDir === undefined) delete process.env.SIA_DATA_DIR;
+    else process.env.SIA_DATA_DIR = oldDataDir;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  for (let i = 0; i < 30; i++) {
+    await brain.appendMessage("memory-test-a", "user", i === 0
+      ? "Remember the blue orchid project uses a PostgreSQL archive."
+      : `Conversation note number ${i}.`);
+  }
+  const newest = brain.readHistory("memory-test-a", { limit: 10 });
+  assert.equal(newest.messages.length, 10);
+  assert.equal(newest.total, 30);
+  assert.equal(newest.hasMore, true);
+  const older = brain.readHistory("memory-test-a", { before: newest.nextBefore, limit: 10 });
+  assert.equal(older.messages.length, 10);
+  assert.ok(older.messages[0].at <= newest.messages[0].at);
+  assert.match(brain.getContextForModel("memory-test-a", "What database does the blue orchid project use?").map((m) => m.content).join("\n"), /PostgreSQL archive/);
+
+  graph.addFact("memory-test-a", "user_preference", "tone", "concise");
+  assert.match(graph.formatKnowledgeForPrompt("memory-test-a"), /concise/);
+  assert.doesNotMatch(graph.formatKnowledgeForPrompt("memory-test-b") || "", /concise/);
+});

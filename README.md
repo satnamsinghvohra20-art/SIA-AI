@@ -263,3 +263,8 @@ without the Picovoice/Groq setup above.
   (or ElevenLabs if you've configured it), and the agent's final replies
   are now instructed to stay short and conversational since they're read
   aloud.
+# Chat history and memory persistence
+
+SIA archives each session's complete chat transcript and loads the latest messages first, with older messages available through **Load older messages**. Relevant earlier messages and the session's knowledge graph are supplied to the model as recall context. Sessions keep separate histories and facts.
+
+For hosted deployments, set `SIA_DATA_DIR` to a persistent disk mount path, or use a platform-provided `RAILWAY_VOLUME_MOUNT_PATH`. Without a persistent volume, a host may erase chat history and memory when it replaces the app container. Keep `SIA_PASSWORD` enabled on any public deployment because transcripts and memory are private to the authenticated session.
