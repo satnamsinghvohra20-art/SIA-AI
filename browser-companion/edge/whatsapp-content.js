@@ -47,12 +47,12 @@ async function openContactSearch() {
   return null;
 }
 async function chooseContact(name) {
-  const normalized = (value) => String(value || "").trim().replace(/\\s+/g, " ").toLocaleLowerCase();
+  const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
   const expected = normalized(name);
   const matchingRows = () => [...document.querySelectorAll('#pane-side [role="listitem"], [data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
     .filter(isVisible)
     .filter((row) => {
-      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\\n")[0]];
+      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
       return labels.some((value) => normalized(value) === expected);
     });
   let rows = matchingRows();
