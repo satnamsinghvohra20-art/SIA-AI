@@ -989,11 +989,12 @@ function stopVoiceCapture(capture, reason) {
   capture.recorder.stop();
 }
 
-function startVoiceActivityDetection(capture) {
+async function startVoiceActivityDetection(capture) {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass) return false;
   try {
     const context = new AudioContextClass();
+    if (context.state === "suspended") await context.resume();
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0;
@@ -1012,7 +1013,7 @@ function startVoiceActivityDetection(capture) {
       for (let i = 0; i < samples.length; i += 1) energy += samples[i] * samples[i];
       const rms = Math.sqrt(energy / samples.length);
       const elapsed = Date.now() - capture.startedAt;
-      const threshold = Math.min(0.035, Math.max(0.012, capture.noiseFloor * 2.4));
+      const threshold = Math.min(0.03, Math.max(0.008, capture.noiseFloor * 2.1));
       if (elapsed < 600) {
         capture.noiseFloor = Math.min(0.015, capture.noiseFloor * 0.85 + rms * 0.15);
       }
@@ -1105,7 +1106,7 @@ async function toggleVoiceCapture(button, onTranscript) {
       }
     }, { once: true });
     recorder.start();
-    const automaticStop = startVoiceActivityDetection(capture);
+    const automaticStop = await startVoiceActivityDetection(capture);
     setVoiceCaptureStatus(button, "recording", automaticStop
       ? "Listening… pause when you finish; SIA will transcribe automatically"
       : "Listening… automatic stop is unavailable; click the mic to finish");
@@ -2627,10 +2628,12 @@ if (deviceDenyBtn) {
 // -------------------------------------------------------------
 const deviceMicBtn = document.getElementById("device-mic-btn");
 if (deviceMicBtn) {
-  deviceMicBtn.title = "Record a device instruction; click again to transcribe and run it.";
+  deviceMicBtn.title = "Record a device instruction. Review the transcription, then press Run.";
   deviceMicBtn.addEventListener("click", () => toggleVoiceCapture(deviceMicBtn, async (transcript) => {
     deviceInstruction.value = transcript;
-    if (deviceForm) deviceForm.requestSubmit();
+    deviceInstruction.focus();
+    deviceInstruction.setSelectionRange(0, deviceInstruction.value.length);
+    deviceLogLine("SIA heard: “" + transcript + "”. Review it, then press Run to execute.", "info");
   }));
 }
 

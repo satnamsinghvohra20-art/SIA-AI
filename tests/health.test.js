@@ -1,0 +1,36 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+test("health probe is public while private APIs remain authenticated", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-health-test-"));
+  const port = 31000 + Math.floor(Math.random() * 20000);
+  const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...process.env, NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, HOST: "127.0.0.1", PORT: String(port) },
+    stdio: "ignore",
+  });
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  let health;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
+    try { health = await fetch(`${base}/api/health`); break; }
+    catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }
+  }
+  assert.ok(health, "SIA health route should become available");
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: "healthy" });
+  assert.equal((await fetch(`${base}/api/history`)).status, 401);
+  const authStatus = await fetch(`${base}/api/auth-status`);
+  assert.equal(authStatus.status, 200);
+  assert.deepEqual(await authStatus.json(), { authRequired: true });
+});

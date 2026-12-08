@@ -6,7 +6,7 @@ services:
     region: oregon
     buildCommand: npm install
     startCommand: node server/index.js
-    healthCheckPath: /api/auth-status
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production

@@ -99,6 +99,13 @@ app.get("/api/auth-status", (req, res) => {
   res.json({ authRequired: auth.authEnabled() });
 });
 
+// Public liveness probe for Railway/Render. Keep this before API auth so the
+// platform can check the process without receiving an SIA login cookie.
+app.get("/api/health", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ status: "healthy" });
+});
+
 // Expose public model registry, full 300+ model directory, and voice configuration
 app.get("/api/models", async (req, res) => {
   try {
@@ -911,20 +918,6 @@ app.post("/api/tts", async (req, res) => {
     console.error("ElevenLabs TTS error:", err);
     res.status(500).json({ error: "TTS generation failed: " + err.message });
   }
-});
-
-// --- System Health & Diagnostics ---
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "healthy",
-    uptimeSeconds: Math.floor(process.uptime()),
-    timestamp: new Date().toISOString(),
-    memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
-    modelsCatalogTotal: 470,
-    version: "2.5.0",
-    platform: process.platform,
-    arch: process.arch,
-  });
 });
 
 // Ambient Sentinel & Semantic Cache Telemetry Endpoints
