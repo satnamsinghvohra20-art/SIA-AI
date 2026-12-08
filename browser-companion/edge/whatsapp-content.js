@@ -18,10 +18,18 @@ function fill(el, value) {
 }
 async function chooseContact(name) {
   const exact = (value) => String(value || "").trim().toLocaleLowerCase() === name.toLocaleLowerCase();
-  let found = [...document.querySelectorAll('[title], [aria-label], [role="listitem"], [role="row"]')]
-    .filter(isVisible).find((el) => exact(el.getAttribute("title") || el.getAttribute("aria-label") || el.innerText));
-  if (found) {
-    (found.closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]') || found).click();
+  const matchingRows = () => [...document.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
+    .filter(isVisible)
+    .filter((row) => {
+      const title = row.querySelector("[title]")?.getAttribute("title");
+      const label = row.getAttribute("aria-label");
+      const firstLine = String(row.innerText || "").split("\n")[0];
+      return exact(title || label || firstLine);
+    });
+  let rows = matchingRows();
+  if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
+  if (rows.length === 1) {
+    rows[0].click();
     return;
   }
   let field = [...document.querySelectorAll('[contenteditable="true"],input')].filter(isVisible)
@@ -36,10 +44,13 @@ async function chooseContact(name) {
   if (!field) throw new Error("Could not find WhatsApp contact search.");
   if (field.isContentEditable) fill(field, name);
   else { field.value = name; field.dispatchEvent(new InputEvent("input", { bubbles: true, data: name })); }
-  found = await waitFor(() => [...document.querySelectorAll('[title], [aria-label], [role="listitem"], [role="row"]')]
-    .filter(isVisible).find((el) => exact(el.getAttribute("title") || el.getAttribute("aria-label") || el.innerText)));
-  if (!found) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
-  (found.closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]') || found).click();
+  rows = await waitFor(() => {
+    const matches = matchingRows();
+    if (matches.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number.");
+    return matches.length ? matches : null;
+  });
+  if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
+  rows[0].click();
 }
 async function send(params) {
   if (!String(params.message || "").trim()) throw new Error("Message cannot be empty.");
