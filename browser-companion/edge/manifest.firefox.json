@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "SIA Companion",
+  "version": "1.1.0",
+  "description": "Connects SIA to your signed-in WhatsApp Web tab.",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "https://sia-production-b745073e.up.railway.app/*",
+    "https://sia-ai-b56c.onrender.com/*",
+    "https://web.whatsapp.com/*"
+  ],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://sia-production-b745073e.up.railway.app/*",
+        "https://sia-ai-b56c.onrender.com/*"
+      ],
+      "js": ["sia-content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["whatsapp-content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": { "default_title": "SIA Companion", "default_popup": "popup.html" },
+  "browser_specific_settings": {
+    "gecko": { "id": "sia-companion@satnamsinghvohra20-art.github.io", "strict_min_version": "128.0" }
+  }
+}
