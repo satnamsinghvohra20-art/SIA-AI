@@ -1,5 +1,8 @@
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+function normalizeMessage(value) {
+  return String(value || "").replace(/[\u200b\u200e\u200f\ufeff]/g, "").replace(/\r\n?/g, "\n").trim();
+}
 function composer() {
   return [...document.querySelectorAll('[contenteditable="true"]')].filter(isVisible)
     .find((el) => /message/i.test((el.getAttribute("aria-label") || "") + " " + (el.getAttribute("data-tab") || "")));
@@ -91,20 +94,41 @@ async function chooseContact(name) {
   if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
   activateContactRow(rows[0]);
 }
+function activeRecipientMatches(expected) {
+  const header = document.querySelector("#main header, [data-testid='conversation-info-header']");
+  if (!header) return false;
+  const name = String(expected || "").trim().toLocaleLowerCase();
+  const candidates = [
+    ...[...header.querySelectorAll("[title], [aria-label]")].flatMap((el) => [el.getAttribute("title"), el.getAttribute("aria-label")]),
+    ...String(header.innerText || "").split("\n")
+  ].map((value) => String(value || "").replace(/\s+/g, " ").trim().toLocaleLowerCase()).filter(Boolean);
+  if (candidates.includes(name)) return true;
+  const digits = name.replace(/\D/g, "");
+  return digits.length >= 7 && candidates.some((value) => value.replace(/\D/g, "").includes(digits));
+}
 async function send(params) {
   if (!String(params.message || "").trim()) throw new Error("Message cannot be empty.");
-  if (!params.number) { await chooseContact(String(params.to || "").trim()); await sleep(400); }
+  const recipient = String(params.to || "").trim();
+  if (!params.number) {
+    await chooseContact(recipient);
+    const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
+    if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
+  } else if (!await waitFor(() => activeRecipientMatches(recipient), 5000)) {
+    throw new Error("The open WhatsApp chat does not match the requested phone number. No message was typed or sent.");
+  }
   const field = await waitFor(composer);
   if (!field) throw new Error("Could not find WhatsApp's message field.");
-  if (field.innerText.trim()) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
+  if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   fill(field, params.message);
-  if (field.innerText !== params.message) throw new Error("WhatsApp did not accept the complete message.");
+  if (normalizeMessage(field.innerText) !== normalizeMessage(params.message)) {
+    throw new Error("WhatsApp did not accept the complete message. The incomplete draft was not sent.");
+  }
   const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
     .find((el) => /^(send)$/i.test(el.getAttribute("aria-label") || el.title || "")));
   if (!sendButton) throw new Error("WhatsApp Send button is unavailable; the message was not sent.");
   sendButton.click();
-  const verified = await waitFor(() => [...document.querySelectorAll(".message-out,[data-testid='msg-container']")]
-    .filter(isVisible).some((el) => el.innerText.includes(params.message)), 12000);
+  const verified = await waitFor(() => [...document.querySelectorAll("#main .message-out")]
+    .filter(isVisible).some((el) => normalizeMessage(el.innerText).includes(normalizeMessage(params.message))), 12000);
   if (!verified) throw new Error("WhatsApp did not verify the sent message. Check the chat before retrying.");
   return { sent: true, verified: true };
 }
