@@ -8,9 +8,9 @@ const FREE_COUNCIL_MODELS = [
     specialty: "Deep Reasoning, Math & Systems Architecture",
   },
   {
-    id: "nvidia/nemotron-3-ultra-550b-a55b:free",
-    label: "NVIDIA Nemotron 3 Ultra 550B",
-    specialty: "Code Engineering, Logic & Tactical Precision",
+    id: "nvidia/nemotron-3.5-lightning:free",
+    label: "Nemotron 3.5 Lightning",
+    specialty: "Fast Code Engineering, Logic & Tactical Precision",
   },
   {
     id: "baidu/ernie-5.5-flash-preview:free",

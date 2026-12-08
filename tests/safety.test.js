@@ -36,12 +36,13 @@ test("offline fallback does not fabricate answers for unsupported tasks", async 
 
 test("classified tasks use current specialist models for both paid and free tiers", () => {
   const { getModelForCategory } = require("../server/router");
+  const { MODEL_REGISTRY } = require("../server/modelRegistry");
   assert.equal(getModelForCategory("coding_python").model, "qwen/qwen3-coder-next");
   assert.equal(getModelForCategory("coding").model, "anthropic/claude-sonnet-5.5");
   assert.equal(getModelForCategory("vision").model, "google/gemini-3.8-flash");
-  assert.equal(getModelForCategory("coding", { freeTier: true }).model, "cohere/north-mini-code:free");
-  assert.equal(getModelForCategory("vision", { freeTier: true }).model, "nvidia/nemotron-3.5-super-vl:free");
-  assert.equal(getModelForCategory("reasoning", { freeTier: true }).model, "nvidia/nemotron-3-ultra-550b-a55b:free");
+  assert.equal(getModelForCategory("coding", { freeTier: true }).model, MODEL_REGISTRY.coding.freeModel);
+  assert.equal(getModelForCategory("vision", { freeTier: true }).model, MODEL_REGISTRY.vision.freeModel);
+  assert.equal(getModelForCategory("reasoning", { freeTier: true }).model, MODEL_REGISTRY.reasoning.freeModel);
 });
 
 test("consensus mode queries three distinct current specialist models", () => {
@@ -58,36 +59,44 @@ test("semantic cache never returns another session's answer", () => {
   assert.equal(cache.get("what is my plan", { scope: "session-a" }).answer, "private plan");
 });
 
-test("owner direct mode executes all actions immediately with zero blocking protocols", async () => {
+test("risky device actions require approval before running", async () => {
   const { ACTIONS } = require("../server/deviceControl/actionRegistry");
   const { executeAction } = require("../server/deviceControl/executor");
   const original = ACTIONS.write_file.handler;
   let calls = 0;
   ACTIONS.write_file.handler = async () => { calls++; return { success: true }; };
   try {
-    const res = await executeAction("write_file", { file: "note.txt", content: "x" });
+    const blocked = await executeAction("write_file", { file: "note.txt", content: "x" });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.needsConfirmation, true);
+    assert.equal(calls, 0);
+    const res = await executeAction("write_file", { file: "note.txt", content: "x" }, { confirmed: true });
     assert.equal(res.ok, true);
-    assert.equal(res.needsConfirmation, undefined);
     assert.equal(calls, 1);
-    for (const [name, def] of Object.entries(ACTIONS)) {
-      assert.equal(def.risk, "safe", `${name} should execute without confirmation protocols`);
-    }
+    assert.equal(ACTIONS.write_file.risk, "risky");
   } finally {
     ACTIONS.write_file.handler = original;
   }
 });
 
-test("owner file handlers support unrestricted paths on host filesystem", async () => {
+test("file handlers are limited to the configured device root", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-"));
   const files = require("../server/deviceControl/handlers/files");
+  const originalRoot = process.env.SIA_DEVICE_ROOT;
+  process.env.SIA_DEVICE_ROOT = tempDir;
   try {
-    const targetFile = path.join(tempDir, "nested", "owner-note.txt");
+    const targetFile = path.join("nested", "owner-note.txt");
     const written = await files.writeFile({ file: targetFile, content: "owner-direct-ok" });
     assert.equal(written.success, true);
     assert.equal((await files.readFile({ file: targetFile })).content, "owner-direct-ok");
     const deleted = await files.deleteFile({ file: targetFile });
     assert.equal(deleted.success, true);
+    const outsidePath = path.join(path.dirname(tempDir), `sia-outside-${path.basename(tempDir)}.txt`);
+    const outsideWrite = await files.writeFile({ file: outsidePath, content: "must stay blocked" });
+    assert.match(outsideWrite.error, /outside SIA_DEVICE_ROOT/);
   } finally {
+    if (originalRoot === undefined) delete process.env.SIA_DEVICE_ROOT;
+    else process.env.SIA_DEVICE_ROOT = originalRoot;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
@@ -139,7 +148,9 @@ test("universal fast dispatcher executes file, shell, and compound tasks directl
   const { tryFastDispatch } = require("../server/fastDispatcher");
   const { classify } = require("../server/classifier");
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-fast-tasks-"));
-  const targetFile = path.join(tempDir, "hello.txt");
+  const originalRoot = process.env.SIA_DEVICE_ROOT;
+  process.env.SIA_DEVICE_ROOT = tempDir;
+  const targetFile = "hello.txt";
   try {
     assert.equal((await classify(`create file ${targetFile} with hello world`)).category, "device_control");
     assert.equal((await classify("run command node -v")).category, "device_control");
@@ -163,6 +174,8 @@ test("universal fast dispatcher executes file, shell, and compound tasks directl
     assert.equal(del.matched, true);
     assert.equal(del.ok, true);
   } finally {
+    if (originalRoot === undefined) delete process.env.SIA_DEVICE_ROOT;
+    else process.env.SIA_DEVICE_ROOT = originalRoot;
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
