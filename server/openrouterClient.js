@@ -1,10 +1,9 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
 
-// Verified live 2026 free models on OpenRouter (benchmarked HTTP 200 OK & non-empty content)
+// Free-tier model routes, with unavailable models quarantined and failover enabled.
 // Ordered by empirical reliability, non-empty output, and measured speed.
 const FREE_FALLBACK_MODELS = [
-  "cohere/north-mini-code:free",                        // ~2.5s 100% reliable, tools + coding + crisp answers
   "nvidia/nemotron-3-ultra-550b-a55b:free",             // ~3.4s 550B flagship MoE, 100% reliable
   "baidu/ernie-5.5-flash-preview:free",                 // 1M ctx multilingual & structured output
   "dots-studio/dots-3-note-preview:free",               // 512k multimodal creative
@@ -16,7 +15,6 @@ const FREE_FALLBACK_MODELS = [
 ];
 
 const FREE_FALLBACK_TOOL_MODELS = [
-  "cohere/north-mini-code:free",
   "nvidia/nemotron-3-ultra-550b-a55b:free",
   "baidu/ernie-5.5-flash-preview:free",
   "nvidia/nemotron-3.5-lightning:free",
@@ -244,13 +242,13 @@ function mapPaidToFreeSpecialist(model = "") {
     return "nvidia/nemotron-3.5-super-vl:free";
   }
   if (id.includes("code") || id.includes("coder") || id.includes("devstral") || id.includes("sonnet")) {
-    return "cohere/north-mini-code:free";
+    return "nvidia/nemotron-3-ultra-550b-a55b:free";
   }
   if (id.includes("opus") || id.includes("o3") || id.includes("o4") || id.includes("r1") || id.includes("sol") || id.includes("pro") || id.includes("ultra") || id.includes("math")) {
     return "nvidia/nemotron-3-ultra-550b-a55b:free";
   }
   if (id.includes("luna") || id.includes("mini") || id.includes("nano") || id.includes("haiku") || id.includes("lite")) {
-    return "cohere/north-mini-code:free";
+    return "nvidia/nemotron-3-ultra-550b-a55b:free";
   }
   if (id.includes("qwen") || id.includes("ernie")) {
     return "baidu/ernie-5.5-flash-preview:free";
@@ -258,7 +256,7 @@ function mapPaidToFreeSpecialist(model = "") {
   if (id.includes("fable") || id.includes("grok") || id.includes("creative")) {
     return "dots-studio/dots-3-note-preview:free";
   }
-  return "cohere/north-mini-code:free";
+  return "nvidia/nemotron-3-ultra-550b-a55b:free";
 }
 
 function messagesContainImages(messages = []) {
