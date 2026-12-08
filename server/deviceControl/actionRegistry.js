@@ -165,7 +165,7 @@ const ACTIONS = {
     handler: system.listRunningApps,
   },
   list_dir: {
-    description: "List files and folders in any directory on the system (e.g. Desktop, Downloads, Documents, or project folders).",
+    description: "List files and folders inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
     risk: "risky",
     params: {
       type: "object",
@@ -174,7 +174,7 @@ const ACTIONS = {
     handler: files.listDir,
   },
   read_file: {
-    description: "Read any file content from the filesystem (e.g. source code, text, documents).",
+    description: "Read a text file inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
     risk: "risky",
     params: {
       type: "object",
@@ -184,7 +184,7 @@ const ACTIONS = {
     handler: files.readFile,
   },
   write_file: {
-    description: "Create or overwrite any file on the filesystem with specified content.",
+    description: "Create or overwrite a text file inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
     risk: "risky",
     params: {
       type: "object",
@@ -194,7 +194,7 @@ const ACTIONS = {
     handler: files.writeFile,
   },
   move_file: {
-    description: "Move or rename any file or directory.",
+    description: "Move or rename files and folders inside SIA_DEVICE_ROOT only.",
     risk: "risky",
     params: {
       type: "object",
@@ -204,7 +204,7 @@ const ACTIONS = {
     handler: files.moveFile,
   },
   delete_file: {
-    description: "Delete a file or folder from the filesystem.",
+    description: "Delete a file or folder inside SIA_DEVICE_ROOT only.",
     risk: "risky",
     params: {
       type: "object",
