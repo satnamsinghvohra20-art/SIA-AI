@@ -28,7 +28,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 
-const app = express();
+if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {\n  throw new Error("SIA_PASSWORD must be configured before Sia can start in production.");\n}\n\nconst app = express();
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
