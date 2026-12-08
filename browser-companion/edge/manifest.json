@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SIA Companion",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Connects SIA to your signed-in WhatsApp Web tab.",
   "permissions": ["tabs"],
   "host_permissions": ["https://sia-production-b745073e.up.railway.app/*", "https://sia-ai-b56c.onrender.com/*", "https://web.whatsapp.com/*"],
