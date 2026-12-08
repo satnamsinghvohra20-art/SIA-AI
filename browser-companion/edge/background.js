@@ -67,13 +67,14 @@ async function sendViaWhatsApp(params) {
   const to = String(params.to || "").trim();
   const message = String(params.message || "");
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
-  const digits = to.replace(/\\D/g, "");
+  const digits = to.replace(/\D/g, "");
   const number = digits.length >= 7 ? digits : null;
   const waTabs = await chrome.tabs.query({ url: ["https://web.whatsapp.com/*"] });
   const active = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const allTabs = await chrome.tabs.query({});
   const isSiaTab = (tab) => String(tab.url || "").startsWith("https://sia-production-b745073e.up.railway.app/");
-  const blankTab = allTabs.find((tab) => /^(edge|chrome):\\/\\/newtab\\/?$/.test(String(tab.url || "")));
+  const blankUrls = ["edge://newtab", "edge://newtab/", "chrome://newtab", "chrome://newtab/"];
+  const blankTab = allTabs.find((tab) => blankUrls.includes(String(tab.url || "")));
   const target = waTabs.find((tab) => tab.active) || waTabs[0] ||
     blankTab || (active && !isSiaTab(active) ? active : allTabs.find((tab) => !isSiaTab(tab)));
   if (!target || !target.id) throw new Error("NO_WHATSAPP_TAB: no WhatsApp tab or other reusable tab is open. No new tab was opened.");
