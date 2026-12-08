@@ -1,4 +1,5 @@
 const path = require("path");
+const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const express = require("express");
 const cookieParser = require("cookie-parser");
