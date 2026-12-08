@@ -147,7 +147,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   try {
     // 1. Fast-Path Direct Dispatch (<50ms execution)
     if (!forceModel) {
-      const fastResult = await tryFastDispatch(text);
+      const fastResult = await tryFastDispatch(text, { sessionId: sid });
       if (fastResult.matched) {
         await brain.appendMessage(sid, "user", text);
         await brain.appendMessage(sid, "assistant", fastResult.answer);
@@ -266,7 +266,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       }
 
       // 1B. Fast-Path Direct Dispatch (<10ms execution)
-      const fastResult = await tryFastDispatch(userText);
+      const fastResult = await tryFastDispatch(userText, { sessionId });
       if (fastResult.matched) {
         await brain.appendMessage(sessionId, "user", userText);
         await brain.appendMessage(sessionId, "assistant", fastResult.answer);
@@ -606,7 +606,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
          return res.json({ ...cached, cached: true });
       }
 
-      const fastResult = await tryFastDispatch(message);
+      const fastResult = await tryFastDispatch(message, { sessionId });
       if (fastResult.matched) {
         await brain.appendMessage(sessionId, "user", message);
         await brain.appendMessage(sessionId, "assistant", fastResult.answer);
@@ -708,7 +708,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
   try {
     // 1. High-Performance Instant Dispatch (<50ms execution)
-    const fastResult = await tryFastDispatch(instruction);
+    const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId });
     if (fastResult && fastResult.matched) {
       console.log(`[DeviceCommand] Fast dispatch hit for: "${instruction}" (<50ms)`);
       const steps = (fastResult.steps || []).map((s) => {
