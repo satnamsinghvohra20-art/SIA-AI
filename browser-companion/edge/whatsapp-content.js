@@ -1,3 +1,4 @@
+const api = globalThis.browser || globalThis.chrome;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
 function normalizeMessage(value) {
@@ -175,7 +176,7 @@ async function send(params) {
   if (!verified) throw new Error("WhatsApp did not verify the sent message. Check the chat before retrying.");
   return { sent: true, verified: true };
 }
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
+api.runtime.onMessage.addListener((message, sender, respond) => {
   if (message && message.type === "SIA_WA_READY") {
     respond({ ready: document.readyState !== "loading" && !!document.querySelector("#app") });
     return false;
@@ -185,5 +186,4 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 });
-
 
