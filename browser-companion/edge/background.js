@@ -1,24 +1,24 @@
+const api = globalThis.browser || globalThis.chrome;
 const connections = new Map();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const companionTabPatterns = [
   "https://sia-production-b745073e.up.railway.app/*",
+  "https://sia-ai-b56c.onrender.com/*",
   "https://web.whatsapp.com/*"
 ];
 
 async function refreshCompanionTabs() {
-  const tabs = await chrome.tabs.query({ url: companionTabPatterns });
-  await Promise.all(tabs.filter((tab) => Number.isInteger(tab.id)).map((tab) => new Promise((resolve) => {
-    chrome.tabs.reload(tab.id, {}, () => { void chrome.runtime.lastError; resolve(); });
-  })));
+  const tabs = await api.tabs.query({ url: companionTabPatterns });
+  await Promise.allSettled(tabs.filter((tab) => Number.isInteger(tab.id)).map((tab) => api.tabs.reload(tab.id)));
 }
 
-chrome.runtime.onInstalled.addListener((details) => {
+api.runtime.onInstalled.addListener((details) => {
   if (details.reason === "update" || details.reason === "install") {
     setTimeout(() => { refreshCompanionTabs().catch(() => {}); }, 250);
   }
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message && message.type === "SIA_STATUS") {
     const active = [...connections.entries()].find((entry) => entry[1].readyState === WebSocket.OPEN);
     sendResponse({ connected: Boolean(active), sessionId: active ? active[0] : "" });
@@ -63,16 +63,16 @@ function connect(data) {
 }
 
 async function repair(sessionId) {
-  const tabs = await chrome.tabs.query({ url: [companionTabPatterns[0]] });
+  const tabs = await api.tabs.query({ url: [companionTabPatterns[0]] });
   const tab = tabs.find((item) => item.status === "complete") || tabs[0];
-  if (tab && tab.id) chrome.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" }).catch(() => {});
+  if (tab && tab.id) api.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" }).catch(() => {});
 }
 
 async function waitForReady(tabId) {
   const end = Date.now() + 30000;
   while (Date.now() < end) {
     try {
-      const result = await chrome.tabs.sendMessage(tabId, { type: "SIA_WA_READY" });
+      const result = await api.tabs.sendMessage(tabId, { type: "SIA_WA_READY" });
       if (result && result.ready) return;
     } catch (_) {}
     await sleep(400);
@@ -86,11 +86,18 @@ async function sendViaWhatsApp(params) {
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
   const digits = to.replace(/\D/g, "");
   const number = digits.length >= 7 ? digits : null;
-  const waTabs = await chrome.tabs.query({ url: ["https://web.whatsapp.com/*"] });
-  const active = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
-  const allTabs = await chrome.tabs.query({});
-  const isSiaTab = (tab) => String(tab.url || "").startsWith("https://sia-production-b745073e.up.railway.app/");
-  const blankUrls = ["edge://newtab", "edge://newtab/", "chrome://newtab", "chrome://newtab/"];
+  const waTabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
+  const active = (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const allTabs = await api.tabs.query({});
+  const isSiaTab = (tab) => [
+    "https://sia-production-b745073e.up.railway.app/",
+    "https://sia-ai-b56c.onrender.com/"
+  ].some((prefix) => String(tab.url || "").startsWith(prefix));
+  const blankUrls = [
+    "edge://newtab", "edge://newtab/", "chrome://newtab", "chrome://newtab/",
+    "brave://newtab", "brave://newtab/", "vivaldi://newtab", "vivaldi://newtab/",
+    "opera://startpage", "opera://startpage/", "about:newtab"
+  ];
   const blankTab = allTabs.find((tab) => blankUrls.includes(String(tab.url || "")));
   const target = waTabs.find((tab) => tab.active) || waTabs[0] ||
     blankTab || (active && !isSiaTab(active) ? active : allTabs.find((tab) => !isSiaTab(tab)));
@@ -103,41 +110,40 @@ async function sendViaWhatsApp(params) {
     if (!reuseWhatsApp || (number && !String(target.url).includes("phone=" + number))) {
       await updateTabAndWait(target.id, { url: destination, active: true });
     } else {
-      await chrome.tabs.update(target.id, { active: true });
+      await api.tabs.update(target.id, { active: true });
     }
     await waitForReady(target.id);
-    const result = await chrome.tabs.sendMessage(target.id, {
+    const result = await api.tabs.sendMessage(target.id, {
       type: "SIA_WA_SEND", params: { to: to, message: message, number: number }
     });
     if (!result || !result.sent || !result.verified) throw new Error((result && result.error) || "WhatsApp could not verify the message as sent.");
     return { sent: true, verified: true, reusedTab: true, whatsappTabWasOpen: reuseWhatsApp, recipient: to };
   } finally {
-    if (!reuseWhatsApp && originalUrl) await chrome.tabs.update(target.id, { url: originalUrl }).catch(() => {});
-    if (reuseWhatsApp && originalActiveId && originalActiveId !== target.id) await chrome.tabs.update(originalActiveId, { active: true }).catch(() => {});
+    if (!reuseWhatsApp && originalUrl) await api.tabs.update(target.id, { url: originalUrl }).catch(() => {});
+    if (reuseWhatsApp && originalActiveId && originalActiveId !== target.id) await api.tabs.update(originalActiveId, { active: true }).catch(() => {});
   }
 }
 
 function updateTabAndWait(tabId, update) {
   return new Promise(async (resolve, reject) => {
     const timer = setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(listener);
+      api.tabs.onUpdated.removeListener(listener);
       reject(new Error("WhatsApp tab navigation timed out."));
     }, 30000);
     const listener = (id, info) => {
       if (id === tabId && info.status === "complete") {
         clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(listener);
+        api.tabs.onUpdated.removeListener(listener);
         resolve();
       }
     };
-    chrome.tabs.onUpdated.addListener(listener);
-    try { await chrome.tabs.update(tabId, update); }
+    api.tabs.onUpdated.addListener(listener);
+    try { await api.tabs.update(tabId, update); }
     catch (error) {
       clearTimeout(timer);
-      chrome.tabs.onUpdated.removeListener(listener);
+      api.tabs.onUpdated.removeListener(listener);
       reject(error);
     }
   });
 }
-
 
