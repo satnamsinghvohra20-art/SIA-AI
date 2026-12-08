@@ -182,6 +182,12 @@ function normalizeUrl(targetUrl) {
 
 function launchDetached(cmd, args = []) {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (started) => {
+      if (settled) return;
+      settled = true;
+      resolve(started);
+    };
     try {
       const child = spawn(cmd, args, {
         detached: true,
@@ -189,10 +195,13 @@ function launchDetached(cmd, args = []) {
         windowsHide: true,
         shell: false,
       });
-      child.unref();
-      setTimeout(resolve, 100);
+      child.once("spawn", () => {
+        child.unref();
+        finish(true);
+      });
+      child.once("error", () => finish(false));
     } catch (_) {
-      resolve();
+      finish(false);
     }
   });
 }
