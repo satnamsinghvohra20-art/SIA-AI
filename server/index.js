@@ -14,6 +14,7 @@ const auth = require("./auth");
 const deviceAgent = require("./deviceControl/agentLoop");
 const { ACTIONS } = require("./deviceControl/actionRegistry");
 const mobileBridge = require("./deviceControl/mobileBridge");
+const browserBridge = require("./deviceControl/browserBridge");
 const {
   streamOpenRouterCompletion,
   isFreeTierAccount,
@@ -194,6 +195,20 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
 
 // Protected Endpoints (Requires auth cookie if SIA_PASSWORD is set)
 app.use("/api", auth.requireAuth);
+
+// Creates a one-minute pairing token for the Edge companion, scoped to this authenticated SIA session.
+app.post("/api/browser-companion/pair", (req, res) => {
+  try {
+    const sessionId = req.sessionId;
+    const pairToken = browserBridge.createPairing(sessionId);
+    res.setHeader("Cache-Control", "no-store, private");
+    res.setHeader("Pragma", "no-cache");
+    return res.json({ ok: true, sessionId, pairToken });
+  } catch (err) {
+    console.error("[BrowserCompanion] Pairing failed:", err.message);
+    return res.status(500).json({ error: "Unable to create an Edge companion pairing token." });
+  }
+});
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, async (req, res) => {
@@ -896,6 +911,8 @@ const httpServer = app.listen(PORT, HOST, () => {
 });
 
 // Android companion app connects here: ws://<host>:<port>/ws/mobile?token=...&sessionId=...
+// Browser and Android companions share this server but use separate WebSocket paths.
+browserBridge.attach(httpServer);
 mobileBridge.attach(httpServer);
 
 // Graceful shutdown handling
