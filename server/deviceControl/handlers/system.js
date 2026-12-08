@@ -2,6 +2,7 @@ const { execFile, spawn } = require("child_process");
 const os = require("os");
 const path = require("path");
 const fs = require("fs/promises");
+const browserBridge = require("../browserBridge");
 
 /**
  * SYSTEM HANDLERS
@@ -215,9 +216,19 @@ function run(cmd, args = [], opts = {}) {
   });
 }
 
-async function openUrl({ url, browser = "default" }) {
+async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null } = {}) {
   const fullUrl = normalizeUrl(url);
   const b = String(browser || "default").toLowerCase();
+
+  // Railway cannot control the browser running on the user's device directly.
+  // Route URL work through the connected companion, which reuses a matching
+  // open site tab and creates a tab only when that site is not already open.
+  if (sessionId && browserBridge.isConnected(sessionId)) {
+    return browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", { url: fullUrl, reuseOnly });
+  }
+  if (process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RAILWAY_SERVICE_ID) {
+    throw new Error("SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled.");
+  }
 
   // If opening WhatsApp base URL and WhatsApp is already open, just focus the existing window
   if (fullUrl.includes("web.whatsapp.com") && !fullUrl.includes("/send?")) {
@@ -249,14 +260,14 @@ async function openUrl({ url, browser = "default" }) {
   return { openedUrl: fullUrl, browser: "Browser" };
 }
 
-async function searchWeb({ query, engine = "google" }) {
+async function searchWeb({ query, engine = "google" }, { sessionId = null } = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("Search query is required");
   const eng = String(engine || "google").toLowerCase();
   const searchUrl = eng.includes("bing")
     ? `https://www.bing.com/search?q=${encodeURIComponent(q)}`
     : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-  return openUrl({ url: searchUrl, browser: "edge" });
+  return openUrl({ url: searchUrl, browser: "edge" }, { sessionId });
 }
 
 function buildDeepServiceUrl(serviceName, query) {
@@ -441,7 +452,7 @@ Write-Output "NOT_FOUND";
   return false;
 }
 
-async function openApp({ app, query }) {
+async function openApp({ app, query }, { sessionId = null } = {}) {
   let name = String(app || "").trim().toLowerCase();
   let explicitQuery = query ? String(query).trim() : "";
 
@@ -492,7 +503,7 @@ if ($p) {
     }
 
     const waUrl = explicitQuery ? `https://web.whatsapp.com/send?text=${encodeURIComponent(explicitQuery)}` : "https://web.whatsapp.com";
-    await openUrl({ url: waUrl });
+    await openUrl({ url: waUrl, reuseOnly: !explicitQuery }, { sessionId });
     return { opened: "WhatsApp", mode: "whatsapp_launched", url: waUrl };
   }
 
@@ -507,7 +518,7 @@ if ($p) {
   // 3. Check if it's a direct URL or domain name
   if (name.startsWith("http://") || name.startsWith("https://") || name.includes(".com") || name.includes(".org") || name.includes(".net") || name.includes(".io") || name.includes(".in") || name.includes(".co") || name.includes(".ai")) {
     const directUrl = name.startsWith("http") ? name : `https://${name}`;
-    return openUrl({ url: directUrl });
+    return openUrl({ url: directUrl }, { sessionId });
   }
 
   // 4. Check if it's a known web service or deep service URL
@@ -516,7 +527,7 @@ if ($p) {
 
   if (deepUrl || webUrl) {
     const targetUrl = deepUrl || webUrl;
-    await openUrl({ url: targetUrl });
+    await openUrl({ url: targetUrl, reuseOnly: !explicitQuery }, { sessionId });
     return { opened: app, mode: "website_opened", url: targetUrl };
   }
 
@@ -556,7 +567,7 @@ if ($p) {
   }
 
   const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(explicitQuery || app)}`;
-  await openUrl({ url: searchUrl });
+  await openUrl({ url: searchUrl }, { sessionId });
   return { opened: app, mode: "web_search_fallback", url: searchUrl };
 }
 
