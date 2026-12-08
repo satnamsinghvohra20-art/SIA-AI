@@ -16,39 +16,64 @@ function fill(el, value) {
   document.execCommand("insertText", false, value);
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
 }
+function findContactSearchField() {
+  const fields = [...document.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
+  return fields.find((el) => {
+    const label = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid")].filter(Boolean).join(" ");
+    return /search|contact|new chat/i.test(label);
+  });
+}
+function controlLabel(el) {
+  return [el.getAttribute("aria-label"), el.getAttribute("title"), el.getAttribute("data-testid"), el.innerText].filter(Boolean).join(" ").trim();
+}
+async function openContactSearch() {
+  let field = findContactSearchField();
+  if (field) return field;
+
+  const controls = [...document.querySelectorAll('button,[role="button"],[data-testid]')].filter(isVisible);
+  const search = controls.find((el) => /search/i.test(controlLabel(el)));
+  if (search) {
+    search.click();
+    field = await waitFor(findContactSearchField, 2500);
+    if (field) return field;
+  }
+
+  const newChat = controls.find((el) => /new.?chat|new.?conversation|start.?new.?chat/i.test(controlLabel(el)));
+  if (newChat) {
+    newChat.click();
+    field = await waitFor(findContactSearchField, 5000);
+    if (field) return field;
+  }
+  return null;
+}
 async function chooseContact(name) {
-  const exact = (value) => String(value || "").trim().toLocaleLowerCase() === name.toLocaleLowerCase();
-  const matchingRows = () => [...document.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
+  const normalized = (value) => String(value || "").trim().replace(/\\s+/g, " ").toLocaleLowerCase();
+  const expected = normalized(name);
+  const matchingRows = () => [...document.querySelectorAll('#pane-side [role="listitem"], [data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
     .filter(isVisible)
     .filter((row) => {
-      const title = row.querySelector("[title]")?.getAttribute("title");
-      const label = row.getAttribute("aria-label");
-      const firstLine = String(row.innerText || "").split("\n")[0];
-      return exact(title || label || firstLine);
+      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\\n")[0]];
+      return labels.some((value) => normalized(value) === expected);
     });
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
-  if (rows.length === 1) {
-    rows[0].click();
-    return;
-  }
-  let field = [...document.querySelectorAll('[contenteditable="true"],input')].filter(isVisible)
-    .find((el) => /search/i.test(el.getAttribute("aria-label") || el.getAttribute("placeholder") || ""));
-  if (!field) {
-    const button = [...document.querySelectorAll('button,[role="button"]')].find((el) => /search/i.test(el.getAttribute("aria-label") || el.title || ""));
-    if (button) button.click();
-    await sleep(250);
-    field = [...document.querySelectorAll('[contenteditable="true"],input')].filter(isVisible)
-      .find((el) => /search/i.test(el.getAttribute("aria-label") || el.getAttribute("placeholder") || ""));
-  }
-  if (!field) throw new Error("Could not find WhatsApp contact search.");
+  if (rows.length === 1) { rows[0].click(); return; }
+
+  const field = await openContactSearch();
+  if (!field) throw new Error("Could not open WhatsApp contact search. Use the Search or New chat control in WhatsApp Web, then retry.");
   if (field.isContentEditable) fill(field, name);
-  else { field.value = name; field.dispatchEvent(new InputEvent("input", { bubbles: true, data: name })); }
+  else {
+    const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (setter) setter.call(field, name); else field.value = name;
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: name }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   rows = await waitFor(() => {
     const matches = matchingRows();
-    if (matches.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number.");
+    if (matches.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
     return matches.length ? matches : null;
-  });
+  }, 15000);
   if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
   rows[0].click();
 }
