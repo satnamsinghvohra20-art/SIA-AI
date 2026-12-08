@@ -1,7 +1,7 @@
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
 function normalizeMessage(value) {
-  return String(value || "").replace(/[\u200b\u200e\u200f\ufeff]/g, "").replace(/\r\n?/g, "\n").trim();
+  return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\r\n?/g, "\n").replace(/[\t ]+\n/g, "\n").trim();
 }
 function composer() {
   return [...document.querySelectorAll('[contenteditable="true"]')].filter(isVisible)
@@ -18,6 +18,29 @@ function fill(el, value) {
   document.execCommand("delete", false, null);
   document.execCommand("insertText", false, value);
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+}
+async function fillAndVerify(el, value) {
+  const expected = normalizeMessage(value);
+  const replace = (chunkSize) => {
+    el.focus();
+    document.execCommand("selectAll", false, null);
+    document.execCommand("delete", false, null);
+    if (chunkSize >= value.length) {
+      document.execCommand("insertText", false, value);
+    } else {
+      for (let i = 0; i < value.length; i += chunkSize) {
+        document.execCommand("insertText", false, value.slice(i, i + chunkSize));
+      }
+    }
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+  };
+
+  for (const chunkSize of [value.length || 1, 64, 1]) {
+    replace(chunkSize);
+    const actual = await waitFor(() => normalizeMessage(el.innerText) === expected ? el.innerText : null, 900);
+    if (actual !== null) return true;
+  }
+  return false;
 }
 function findContactSearchField() {
   const fields = [...document.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
@@ -130,9 +153,10 @@ async function send(params) {
   const field = await waitFor(composer);
   if (!field) throw new Error("Could not find WhatsApp's message field.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
-  fill(field, params.message);
-  if (normalizeMessage(field.innerText) !== normalizeMessage(params.message)) {
-    throw new Error("WhatsApp did not accept the complete message. The incomplete draft was not sent.");
+  if (!await fillAndVerify(field, params.message)) {
+    const actualLength = [...normalizeMessage(field.innerText)].length;
+    const expectedLength = [...normalizeMessage(params.message)].length;
+    throw new Error(`WhatsApp composer accepted ${actualLength} of ${expectedLength} characters. The draft was not sent; please retry.`);
   }
   const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
     .find((el) => /^(send)$/i.test(el.getAttribute("aria-label") || el.title || "")));
