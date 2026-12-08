@@ -1,16 +1,29 @@
-# SIA Edge Companion
+# SIA Companion
 
-This Edge extension connects the signed-in SIA page to the user's existing WhatsApp Web session. It uses an existing WhatsApp tab when one is open. If WhatsApp is not open, it temporarily reuses an already-open non-SIA tab and restores that tab when the task finishes. It never creates a new tab.
+This browser extension connects the signed-in SIA page to the user's existing WhatsApp Web session. It uses an existing WhatsApp tab when one is open. If WhatsApp is not open, it temporarily reuses an already-open non-SIA tab and restores that tab when the task finishes. It never creates a new tab.
 
-## Install in Edge
+## Supported browsers
+
+The Chromium build works in Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. Use the Firefox package variant with Firefox. Safari requires a separately signed Safari Web Extension package and is not included.
+
+## Install in Chrome, Edge, Brave, Opera, Vivaldi, or Arc
 
 1. Extract this folder to a permanent location on your PC.
-2. Open edge://extensions.
+2. Open the browser's extensions page (`chrome://extensions` in Chrome, `edge://extensions` in Edge, or the equivalent in your browser).
 3. Enable Developer mode, choose Load unpacked, and select this folder.
-4. Open the SIA Railway site in Edge and sign in. Reload SIA after installing.
-5. Keep the SIA page open and sign in to WhatsApp Web once in the same Edge profile.
+4. Open the SIA Railway site in that browser and sign in. Reload SIA after installing.
+5. Keep the SIA page open and sign in to WhatsApp Web once in the same browser profile.
 
-The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token.
+## Install in Firefox
+
+1. Extract `SIA-Firefox-Companion.zip` to a permanent folder.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Choose **Load Temporary Add-on** and select the extracted folder's `manifest.json`.
+4. Open SIA and WhatsApp Web in the same Firefox profile and sign in to both.
+
+Firefox removes temporary add-ons when it restarts. A signed Firefox Add-ons release is needed for permanent installation.
+
+The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. The extension communicates only with SIA's listed hosted URLs and WhatsApp Web.
 
 ## Android companion
 
