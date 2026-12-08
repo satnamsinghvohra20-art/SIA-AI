@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "SIA Edge Companion",
-  "version": "1.0.0",
+  "name": "SIA Companion",
+  "version": "1.1.0",
   "description": "Connects SIA to your signed-in WhatsApp Web tab.",
   "permissions": ["tabs"],
-  "host_permissions": ["https://sia-production-b745073e.up.railway.app/*", "https://web.whatsapp.com/*"],
+  "host_permissions": ["https://sia-production-b745073e.up.railway.app/*", "https://sia-ai-b56c.onrender.com/*", "https://web.whatsapp.com/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
-    { "matches": ["https://sia-production-b745073e.up.railway.app/*"], "js": ["sia-content.js"], "run_at": "document_idle" },
+    { "matches": ["https://sia-production-b745073e.up.railway.app/*", "https://sia-ai-b56c.onrender.com/*"], "js": ["sia-content.js"], "run_at": "document_idle" },
     { "matches": ["https://web.whatsapp.com/*"], "js": ["whatsapp-content.js"], "run_at": "document_idle" }
   ],
-  "action": { "default_title": "SIA Edge Companion", "default_popup": "popup.html" }
+  "action": { "default_title": "SIA Companion", "default_popup": "popup.html" }
 }
 
