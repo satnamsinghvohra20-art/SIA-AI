@@ -61,9 +61,17 @@ async function chooseContact(name) {
     // outer chat cell once instead of treating each wrapper as a contact.
     return matches.filter((row) => !matches.some((other) => other !== row && other.contains(row)));
   };
+  const activateContactRow = (row) => {
+    const controls = [...row.querySelectorAll('button, [role="button"], [data-testid="cell-frame-container"]')].filter(isVisible);
+    const exactControl = controls.find((el) => [el.getAttribute("aria-label"), el.getAttribute("title"), String(el.innerText || "").split("\n")[0]]
+      .some((value) => normalized(value) === expected));
+    const target = exactControl || controls.find((el) => el.matches('[data-testid="cell-frame-container"]')) || controls[0] || row;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    target.click();
+  };
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
-  if (rows.length === 1) { rows[0].click(); return; }
+  if (rows.length === 1) { activateContactRow(rows[0]); return; }
 
   const field = await openContactSearch();
   if (!field) throw new Error("Could not open WhatsApp contact search. Use the Search or New chat control in WhatsApp Web, then retry.");
@@ -81,7 +89,7 @@ async function chooseContact(name) {
     return matches.length ? matches : null;
   }, 15000);
   if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
-  rows[0].click();
+  activateContactRow(rows[0]);
 }
 async function send(params) {
   if (!String(params.message || "").trim()) throw new Error("Message cannot be empty.");
