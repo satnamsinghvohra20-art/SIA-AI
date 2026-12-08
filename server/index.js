@@ -28,7 +28,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 
-if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {\n  throw new Error("SIA_PASSWORD must be configured before Sia can start in production.");\n}\n\nif (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
+if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
 }
 
