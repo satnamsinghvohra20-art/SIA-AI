@@ -21,21 +21,22 @@ function fill(el, value) {
 }
 async function fillAndVerify(el, value) {
   const expected = normalizeMessage(value);
+  const characters = Array.from(value);
   const replace = (chunkSize) => {
     el.focus();
     document.execCommand("selectAll", false, null);
     document.execCommand("delete", false, null);
-    if (chunkSize >= value.length) {
+    if (chunkSize >= characters.length) {
       document.execCommand("insertText", false, value);
     } else {
-      for (let i = 0; i < value.length; i += chunkSize) {
-        document.execCommand("insertText", false, value.slice(i, i + chunkSize));
+      for (let i = 0; i < characters.length; i += chunkSize) {
+        document.execCommand("insertText", false, characters.slice(i, i + chunkSize).join(""));
       }
     }
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
   };
 
-  for (const chunkSize of [value.length || 1, 64, 1]) {
+  for (const chunkSize of [characters.length || 1, 64, 1]) {
     replace(chunkSize);
     const actual = await waitFor(() => normalizeMessage(el.innerText) === expected ? el.innerText : null, 900);
     if (actual !== null) return true;
@@ -154,8 +155,12 @@ async function send(params) {
   if (!field) throw new Error("Could not find WhatsApp's message field.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   if (!await fillAndVerify(field, params.message)) {
-    const actualLength = [...normalizeMessage(field.innerText)].length;
-    const expectedLength = [...normalizeMessage(params.message)].length;
+    field.focus();
+    document.execCommand("selectAll", false, null);
+    document.execCommand("delete", false, null);
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+    const actualLength = Array.from(normalizeMessage(field.innerText)).length;
+    const expectedLength = Array.from(normalizeMessage(params.message)).length;
     throw new Error(`WhatsApp composer accepted ${actualLength} of ${expectedLength} characters. The draft was not sent; please retry.`);
   }
   const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
