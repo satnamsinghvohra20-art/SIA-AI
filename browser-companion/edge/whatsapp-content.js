@@ -60,13 +60,17 @@ async function chooseContact(name) {
       const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
       return labels.some((value) => normalized(value) === expected);
       });
-    // WhatsApp nests accessibility wrappers around each chat. Count the
-    // outer chat cell once instead of treating each wrapper as a contact.
-    return matches.filter((row) => !matches.some((other) => other !== row && other.contains(row)));
+    // Resolve nested accessible wrappers to WhatsApp's actionable chat cell.
+    const cells = matches.map((row) => row.matches('[data-testid="cell-frame-container"]')
+      ? row : row.querySelector('[data-testid="cell-frame-container"]') || row);
+    return [...new Set(cells)];
   };
   const activateContactRow = (row) => {
-    row.scrollIntoView({ block: "nearest", inline: "nearest" });
-    row.click();
+    const target = row.matches('[data-testid="cell-frame-container"]')
+      ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    target.focus?.();
+    target.click();
   };
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
