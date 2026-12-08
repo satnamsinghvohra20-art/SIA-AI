@@ -49,12 +49,18 @@ async function openContactSearch() {
 async function chooseContact(name) {
   const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
   const expected = normalized(name);
-  const matchingRows = () => [...document.querySelectorAll('#pane-side [role="listitem"], [data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
-    .filter(isVisible)
-    .filter((row) => {
+  const matchingRows = () => {
+    const chatList = document.querySelector("#pane-side") || document;
+    const matches = [...chatList.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]
+      .filter(isVisible)
+      .filter((row) => {
       const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
       return labels.some((value) => normalized(value) === expected);
-    });
+      });
+    // WhatsApp nests accessibility wrappers around each chat. Count the
+    // outer chat cell once instead of treating each wrapper as a contact.
+    return matches.filter((row) => !matches.some((other) => other !== row && other.contains(row)));
+  };
   let rows = matchingRows();
   if (rows.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
   if (rows.length === 1) { rows[0].click(); return; }
@@ -104,4 +110,5 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 });
+
 
