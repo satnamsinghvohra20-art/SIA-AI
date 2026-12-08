@@ -959,7 +959,7 @@ async function toggleVoiceCapture(button, onTranscript) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
-    const mimeType = preferredTypes.find((type) => MediaRecorder.isTypeSupported(type));
+    const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     const capture = { button, recorder, stream, chunks: [], timer: null };
     activeVoiceCapture = capture;
