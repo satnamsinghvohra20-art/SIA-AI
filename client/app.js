@@ -14,10 +14,14 @@ const loginError = document.getElementById("login-error");
 const newChatBtn = document.getElementById("new-chat-btn");
 const chatHistoryBtn = document.getElementById("chat-history-btn");
 const chatHistoryList = document.getElementById("chat-history-list");
+const chatHistoryItems = document.getElementById("chat-history-items");
+const chatHistorySearch = document.getElementById("chat-history-search");
 const ACTIVE_CONVERSATION_KEY = "sia_active_conversation";
 let activeConversationId = localStorage.getItem(ACTIVE_CONVERSATION_KEY) || "default";
 let conversationItems = [];
 let historyGeneration = 0;
+let conversationSearchTimer = null;
+let conversationSearchGeneration = 0;
 
 // 300+ Models Catalog Elements
 const modelsCatalogBtn = document.getElementById("models-catalog-btn");
@@ -213,24 +217,50 @@ function loadHistory(before = null) {
     .finally(() => { if (loadToken === historyLoadToken) historyLoading = false; });
 }
 
-function renderConversationList() {
-  if (!chatHistoryList) return;
-  chatHistoryList.replaceChildren();
-  if (!conversationItems.length) {
+function renderConversationList(items = conversationItems, emptyMessage = "No previous chats yet.") {
+  if (!chatHistoryItems) return;
+  chatHistoryItems.replaceChildren();
+  if (!items.length) {
     const empty = document.createElement("div");
     empty.className = "chat-history-empty";
-    empty.textContent = "No previous chats yet.";
-    chatHistoryList.appendChild(empty);
+    empty.textContent = emptyMessage;
+    chatHistoryItems.appendChild(empty);
     return;
   }
-  for (const item of conversationItems) {
+  for (const item of items) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `chat-history-item${item.id === activeConversationId ? " active" : ""}`;
-    button.dataset.conversationId = item.id;
-    button.textContent = item.title || "New chat";
-    button.title = item.title || "New chat";
-    chatHistoryList.appendChild(button);
+    button.className = `chat-history-item${(item.conversationId || item.id) === activeConversationId ? " active" : ""}`;
+    button.dataset.conversationId = item.conversationId || item.id;
+    const title = item.title || "New chat";
+    button.textContent = item.snippet ? `${title} — ${item.snippet}` : title;
+    button.title = item.snippet ? `${title}\n${item.snippet}` : title;
+    chatHistoryItems.appendChild(button);
+  }
+}
+
+async function searchConversations(query) {
+  const generation = ++conversationSearchGeneration;
+  const trimmed = query.trim();
+  if (!trimmed) {
+    renderConversationList();
+    return;
+  }
+  try {
+    const response = await fetch(`/api/conversations/search?q=${encodeURIComponent(trimmed)}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (response.status === 401) { showLogin(); return; }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not search previous chats.");
+    if (generation === conversationSearchGeneration) {
+      renderConversationList(data.results || [], "No matching chats.");
+    }
+  } catch (error) {
+    if (generation === conversationSearchGeneration) {
+      renderConversationList([], error.message || "Could not search previous chats.");
+    }
   }
 }
 
@@ -374,8 +404,13 @@ if (chatHistoryBtn && chatHistoryList) {
   chatHistoryBtn.addEventListener("click", async () => {
     try { await refreshConversationList(); }
     catch (error) { console.warn("SIA chat history could not be refreshed:", error.message); }
+    if (chatHistorySearch) {
+      chatHistorySearch.value = "";
+      renderConversationList();
+    }
     chatHistoryList.hidden = !chatHistoryList.hidden;
     chatHistoryBtn.setAttribute("aria-expanded", String(!chatHistoryList.hidden));
+    if (!chatHistoryList.hidden) chatHistorySearch?.focus();
   });
   chatHistoryList.addEventListener("click", (event) => {
     const item = event.target.closest("[data-conversation-id]");
@@ -386,6 +421,19 @@ if (chatHistoryBtn && chatHistoryList) {
       chatHistoryList.hidden = true;
       chatHistoryBtn.setAttribute("aria-expanded", "false");
     }
+  });
+}
+
+if (chatHistorySearch) {
+  chatHistorySearch.addEventListener("input", () => {
+    if (conversationSearchTimer) window.clearTimeout(conversationSearchTimer);
+    const query = chatHistorySearch.value;
+    if (!query.trim()) {
+      conversationSearchGeneration += 1;
+      renderConversationList();
+      return;
+    }
+    conversationSearchTimer = window.setTimeout(() => searchConversations(query), 220);
   });
 }
 

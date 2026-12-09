@@ -97,9 +97,30 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(conversation.id, /^[a-f0-9-]{36}$/i);
   const listed = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
   assert.equal((await listed.json()).conversations[0].id, conversation.id);
+  const sessionId = cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1];
+  assert.ok(sessionId, "login should establish an isolated SIA session");
+  const conversationScope = `${sessionId}_${conversation.id.replace(/-/g, "")}`;
+  const transcriptDir = path.join(dataDir, "sessions", conversationScope);
+  await fs.mkdir(transcriptDir, { recursive: true });
+  await fs.writeFile(path.join(transcriptDir, "chat-history.jsonl"), JSON.stringify({
+    id: "search-hit-1",
+    role: "user",
+    content: "Remember the cobalt orchid deployment plan",
+    at: "2026-12-10T00:00:00.000Z",
+  }) + "\n");
+  const searchResponse = await fetch(`${base}/api/conversations/search?q=cobalt%20orchid`, { headers: { Cookie: cookie } });
+  assert.equal(searchResponse.status, 200);
+  const searchResult = await searchResponse.json();
+  assert.ok(searchResult.results.length > 0, "search should return a matching transcript entry");
+  assert.equal(searchResult.results[0].conversationId, conversation.id);
+  assert.match(searchResult.results[0].snippet, /cobalt orchid/);
+  const overlongSearch = await fetch(`${base}/api/conversations/search?q=${"x".repeat(201)}`, { headers: { Cookie: cookie } });
+  assert.equal(overlongSearch.status, 400);
   const restored = await fetch(`${base}/api/history?conversationId=${encodeURIComponent(conversation.id)}`, { headers: { Cookie: cookie } });
   assert.equal(restored.status, 200);
-  assert.deepEqual((await restored.json()).messages, []);
+  const restoredHistory = await restored.json();
+  assert.equal(restoredHistory.messages.length, 1);
+  assert.match(restoredHistory.messages[0].content, /cobalt orchid/);
   const unknownConversation = await fetch(`${base}/api/history?conversationId=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`, { headers: { Cookie: cookie } });
   assert.equal(unknownConversation.status, 404);
 

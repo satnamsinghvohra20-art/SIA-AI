@@ -358,6 +358,22 @@ body {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
 }
 
+.chat-history-search {
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px var(--sans);
+}
+
+.chat-history-search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .chat-history-item {
   display: block;
   width: 100%;

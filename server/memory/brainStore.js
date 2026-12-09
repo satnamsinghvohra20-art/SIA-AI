@@ -113,6 +113,28 @@ function readHistory(sessionId, { before, limit = 50 } = {}) {
   return { messages: all.slice(start, end), hasMore: start > 0, nextBefore: start > 0 ? all[start].id : null, total: all.length };
 }
 
+function searchHistory(sessionId, query, limit = 10) {
+  const terms = [...new Set(String(query || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])]
+    .filter((word) => !MEMORY_STOP_WORDS.has(word));
+  if (!terms.length) return [];
+  loadHistoryCache(sessionId);
+  const index = HISTORY_TERM_INDEX.get(sessionId) || new Map();
+  const scores = new Map();
+  for (const term of terms) {
+    for (const message of index.get(term) || []) scores.set(message, (scores.get(message) || 0) + 1);
+  }
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1] || String(b[0].at || "").localeCompare(String(a[0].at || "")))
+    .slice(0, Math.max(1, Math.min(50, Number(limit) || 10)))
+    .map(([message, score]) => ({
+      id: message.id,
+      role: message.role,
+      content: String(message.content || "").slice(0, 600),
+      at: message.at || null,
+      score,
+    }));
+}
+
 function relevantHistory(sessionId, query, limit = 4) {
   const terms = String(query || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
   const keywords = [...new Set(terms.filter((w) => !MEMORY_STOP_WORDS.has(w)))];
@@ -411,6 +433,7 @@ module.exports = {
   markStepDone,
   appendMessage,
   readHistory,
+  searchHistory,
   getContextForModel,
   defaultState,
   knowledgeGraph,

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.2" />
+  <link rel="stylesheet" href="style.css?v=2.6.3" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -67,7 +67,10 @@
     <nav class="chat-session-controls" aria-label="Chat history">
       <button id="new-chat-btn" type="button">＋ New chat</button>
       <button id="chat-history-btn" type="button" aria-expanded="false" aria-controls="chat-history-list">Previous chats</button>
-      <div id="chat-history-list" class="chat-history-list" hidden></div>
+      <div id="chat-history-list" class="chat-history-list" hidden>
+        <input id="chat-history-search" class="chat-history-search" type="search" placeholder="Search previous chats…" aria-label="Search previous chats" autocomplete="off" />
+        <div id="chat-history-items"></div>
+      </div>
     </nav>
 
     <main class="chat-window" id="chat-window">
@@ -438,6 +441,6 @@
   </div>
 
   <script src="markdown.js?v=1.0.0"></script>
-  <script src="app.js?v=2.7.6"></script>
+  <script src="app.js?v=2.7.7"></script>
 </body>
 </html>

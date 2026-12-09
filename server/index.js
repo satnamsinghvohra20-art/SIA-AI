@@ -247,6 +247,35 @@ app.post("/api/conversations", (req, res) => {
     res.status(500).json({ error: "Could not create a new chat." });
   }
 });
+
+app.get("/api/conversations/search", chatLimiter, (req, res) => {
+  const query = String(req.query.q || "").trim();
+  if (query.length > 200) return res.status(400).json({ error: "Search must be 200 characters or fewer." });
+  res.set("Cache-Control", "no-store, private");
+  if (!query) return res.json({ results: [] });
+  try {
+    const results = [];
+    for (const conversation of conversations.list(req.sessionId)) {
+      const scope = conversations.resolveSessionId(req.sessionId, conversation.id);
+      for (const message of brain.searchHistory(scope, query, 10)) {
+        results.push({
+          conversationId: conversation.id,
+          title: conversation.title || "Previous chat",
+          messageId: message.id,
+          role: message.role,
+          snippet: message.content,
+          at: message.at,
+          score: message.score,
+        });
+      }
+    }
+    results.sort((a, b) => b.score - a.score || String(b.at || "").localeCompare(String(a.at || "")));
+    res.json({ results: results.slice(0, 50) });
+  } catch (error) {
+    console.error("Could not search conversations:", error.message);
+    res.status(500).json({ error: "Could not search previous chats." });
+  }
+});
 // Transcribe browser-recorded audio for the chat and Device Control microphones.
 // The browser sends raw audio bytes; provider credentials remain on the server.
 app.post("/api/voice/transcribe", chatLimiter, express.raw({
