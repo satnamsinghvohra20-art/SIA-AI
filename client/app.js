@@ -1227,6 +1227,9 @@ let liveSegmentDiscard = false;
 let liveSegmentLastVoiceAt = 0;
 let liveSegmentVoiceFrames = 0;
 let liveSegmentHadError = false;
+let liveSegmentHadVoice = false;
+let liveNoiseFloor = 0.003;
+const LIVE_SILENCE_END_MS = 700;
 
 function stopLiveSpeechSegment(discard = false) {
   if (discard) liveSegmentDiscard = true;
@@ -1247,6 +1250,7 @@ function startLiveSpeechSegment() {
     liveSegmentRecorder = recorder;
     liveSegmentChunks = [];
     liveSegmentDiscard = false;
+    liveSegmentHadVoice = false;
     liveSegmentLastVoiceAt = Date.now();
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data && event.data.size) liveSegmentChunks.push(event.data);
@@ -1258,11 +1262,13 @@ function startLiveSpeechSegment() {
     recorder.addEventListener("stop", async () => {
       const chunks = liveSegmentChunks;
       const discard = liveSegmentDiscard;
+      const hadVoice = liveSegmentHadVoice;
       liveSegmentChunks = [];
       liveSegmentRecorder = null;
+      liveSegmentHadVoice = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (discard || !isLiveModeActive || !chunks.length) return;
+      if (discard || !hadVoice || !isLiveModeActive || !chunks.length) return;
 
       const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       if (!audio.size) return;
@@ -1284,6 +1290,9 @@ function startLiveSpeechSegment() {
           accumulatedTranscript = transcript;
           lastSpokenText = transcript;
           handleLiveSpeechResult(transcript, true);
+        } else if (isLiveModeActive && !isLiveMuted && liveState === "LISTENING") {
+          liveUserCaption.textContent = "";
+          liveAssistantCaption.textContent = "I didn’t catch that. Say ‘Sia’ followed by your request.";
         }
       } catch (error) {
         liveSegmentHadError = true;
@@ -1291,13 +1300,12 @@ function startLiveSpeechSegment() {
         if (isLiveModeActive && liveState === "LISTENING") liveAssistantCaption.textContent = error.message || "SIA could not transcribe that recording. Try again.";
       } finally {
         liveSegmentTranscribing = false;
-        if (!liveSegmentHadError && isLiveModeActive && !isLiveMuted && liveState === "LISTENING" && !liveWakeWordHeard) {
-          liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+        if (isLiveModeActive && !isLiveMuted && liveState === "LISTENING") {
+          startLiveSpeechSegment();
         }
       }
     }, { once: true });
     recorder.start();
-    liveSegmentMaxTimer = window.setTimeout(() => stopLiveSpeechSegment(), 15000);
   } catch (error) {
     liveSegmentRecorder = null;
     console.warn("[SIA Live Voice] Could not start audio recording:", error.message);
@@ -1370,32 +1378,41 @@ async function startMicVisualizer() {
     liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const source = ctx.createMediaStreamSource(liveMicStream);
     liveAnalyser = ctx.createAnalyser();
-    liveAnalyser.fftSize = 256;
+    liveAnalyser.fftSize = 1024;
     source.connect(liveAnalyser);
 
-    const bufferLength = liveAnalyser.frequencyBinCount;
-    const dataArray = new Uint8Array(bufferLength);
+    const dataArray = new Uint8Array(liveAnalyser.fftSize);
+    if (liveSpeechFallbackActive) startLiveSpeechSegment();
 
     function checkEnergy() {
       if (!isLiveModeActive) return;
-      liveAnalyser.getByteFrequencyData(dataArray);
-      let sum = 0;
-      for (let i = 0; i < bufferLength; i++) {
-        sum += dataArray[i];
+      liveAnalyser.getByteTimeDomainData(dataArray);
+      let squareSum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const sample = (dataArray[i] - 128) / 128;
+        squareSum += sample * sample;
       }
-      const avg = sum / bufferLength;
-      isUserActivelySpeaking = avg > 20;
+      const rms = Math.sqrt(squareSum / dataArray.length);
+      const speechThreshold = Math.max(0.009, liveNoiseFloor * 2.6);
+      const speakingNow = rms > speechThreshold;
+      isUserActivelySpeaking = speakingNow;
+      if (!speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
 
       if (liveSpeechFallbackActive && isLiveModeActive && !isLiveMuted && liveState !== "THINKING") {
-        if (avg > 20) {
+        if (speakingNow) {
           liveSegmentVoiceFrames += 1;
           if (liveSegmentVoiceFrames >= 2) {
             liveSegmentLastVoiceAt = Date.now();
-            if (!liveSegmentRecorder && !liveSegmentTranscribing) startLiveSpeechSegment();
+            if (liveSegmentRecorder && !liveSegmentHadVoice) {
+              liveSegmentHadVoice = true;
+              liveSegmentMaxTimer = window.setTimeout(() => stopLiveSpeechSegment(), 15000);
+            } else if (!liveSegmentRecorder && !liveSegmentTranscribing) {
+              startLiveSpeechSegment();
+            }
           }
         } else {
           liveSegmentVoiceFrames = 0;
-          if (liveSegmentRecorder && Date.now() - liveSegmentLastVoiceAt >= 1100) stopLiveSpeechSegment();
+          if (liveSegmentRecorder && liveSegmentHadVoice && Date.now() - liveSegmentLastVoiceAt >= LIVE_SILENCE_END_MS) stopLiveSpeechSegment();
         }
       }
 
@@ -1541,10 +1558,10 @@ function handleLiveSpeechResult(text, isFinal = false) {
   // Live Voice stays armed, but only starts a command after the user says
   // “Sia”. This prevents room conversation from being sent as an instruction.
   if (!liveWakeWordHeard) {
-    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?sia\b[\s,.:;!?—-]*(.*)$/i);
+    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra)\b[\s,.:;!?—-]*(.*)$/i);
     if (!wakeMatch) {
       liveUserCaption.textContent = "";
-      liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+      liveAssistantCaption.textContent = `I heard “${text.trim()}”. Say ‘Sia’ followed by your request.`;
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       return;
     }
