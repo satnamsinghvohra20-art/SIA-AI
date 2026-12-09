@@ -112,6 +112,28 @@ test("hosted fast dispatch refuses local computer actions instead of targeting t
   }
 });
 
+test("hosted native app launches use the connected desktop companion", async () => {
+  const system = require("../server/deviceControl/handlers/system");
+  const desktopBridge = require("../server/deviceControl/desktopBridge");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (sessionId) => sessionId === "voice-session";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { opened: "calculator" }; };
+  try {
+    const result = await system.openApp({ app: "calculator" }, { sessionId: "voice-session" });
+    assert.deepEqual(result, { opened: "calculator" });
+    assert.deepEqual(sent, [["voice-session", "open_app", { app: "calculator", query: undefined }]]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
+
 test("fast-dispatched website tasks carry the browser companion session", async () => {
   const { tryFastDispatch } = require("../server/fastDispatcher");
   const system = require("../server/deviceControl/handlers/system");

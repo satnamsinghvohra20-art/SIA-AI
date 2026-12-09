@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs/promises");
 const browserBridge = require("../browserBridge");
+const desktopBridge = require("../desktopBridge");
 
 /**
  * SYSTEM HANDLERS
@@ -535,12 +536,15 @@ if ($p) {
     return { opened: app, mode: "website_opened", url: targetUrl };
   }
 
+  // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)
+  const desktopTarget = resolveApp(name);
   if (isHostedRuntime()) {
+    if (desktopTarget && sessionId && desktopBridge.isConnected(sessionId)) {
+      return desktopBridge.sendCommand(sessionId, "open_app", { app: name, query: explicitQuery || undefined });
+    }
     throw new Error(`"${app}" is a native desktop app or an unsupported service. SIA's hosted server cannot launch apps on your computer; connect a local SIA desktop companion or run SIA locally.`);
   }
 
-  // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)
-  const desktopTarget = resolveApp(name);
   if (desktopTarget) {
     try {
       if (PLATFORM === "darwin") {
