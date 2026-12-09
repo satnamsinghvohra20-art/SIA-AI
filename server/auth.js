@@ -20,6 +20,14 @@ function getSecret() {
   return process.env.SESSION_SECRET || `sia-fallback-${process.env.SIA_PASSWORD || ""}`;
 }
 
+// All authenticated sessions on this single-owner SIA instance share a
+// stable principal. This lets an explicitly paired desktop companion serve
+// the owner's other browser sessions without exposing its credential.
+function getOwnerId() {
+  if (!authEnabled()) return null;
+  return crypto.createHmac("sha256", getSecret()).update("sia-desktop-owner-v1").digest("hex");
+}
+
 function sign(value) {
   return crypto.createHmac("sha256", getSecret()).update(value).digest("hex");
 }
@@ -89,6 +97,7 @@ function requireAuth(req, res, next) {
 module.exports = {
   AUTH_COOKIE,
   authEnabled,
+  getOwnerId,
   checkPassword,
   issueAuthCookie,
   clearAuthCookie,

@@ -1,7 +1,9 @@
 const { WebSocketServer } = require("ws");
-const { randomBytes, randomUUID, timingSafeEqual } = require("crypto");
+const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require("crypto");
 const pairs = new Map();
 const clients = new Map();
+const ownerClients = new Map();
+const sessionOwners = new Map();
 const pending = new Map();
 const credentials = new Map();
 const PAIR_TTL_MS = 5 * 60_000;
@@ -20,7 +22,12 @@ function newCredential(sessionId) {
   return credential;
 }
 
-function createPairing(sessionId) {
+function ownerCredential(ownerId) {
+  const secret = process.env.SESSION_SECRET || `sia-fallback-${process.env.SIA_PASSWORD || ""}`;
+  return createHmac("sha256", secret).update(`sia-desktop-credential-v1:${ownerId}`).digest("hex");
+}
+
+function createPairing(sessionId, ownerId = null) {
   if (!sessionId) throw new Error("No SIA session is available.");
   for (const [token, pair] of pairs) {
     if (pair.expires <= Date.now()) pairs.delete(token);
@@ -29,8 +36,12 @@ function createPairing(sessionId) {
     if (credential.expires <= Date.now() && !clients.has(pairedSessionId)) credentials.delete(pairedSessionId);
   }
   const token = randomBytes(32).toString("hex");
-  pairs.set(token, { sessionId, expires: Date.now() + PAIR_TTL_MS });
+  pairs.set(token, { sessionId, ownerId, expires: Date.now() + PAIR_TTL_MS });
   return token;
+}
+
+function registerSessionOwner(sessionId, ownerId) {
+  if (sessionId && ownerId) sessionOwners.set(sessionId, ownerId);
 }
 
 function attach(server) {
@@ -40,11 +51,12 @@ function attach(server) {
     if (url.pathname !== "/ws/desktop") return;
     const token = url.searchParams.get("pairToken");
     const sessionId = url.searchParams.get("sessionId");
+    const ownerId = url.searchParams.get("ownerId") || null;
     const pair = pairs.get(token);
     const authorization = req.headers.authorization || "";
     const presentedCredential = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const storedCredential = credentials.get(sessionId);
-    const isInitialPair = Boolean(pair && pair.expires >= Date.now() && pair.sessionId === sessionId);
+    const storedCredential = ownerId ? { credential: ownerCredential(ownerId), expires: Date.now() + RECONNECT_TTL_MS } : credentials.get(sessionId);
+    const isInitialPair = Boolean(pair && pair.expires >= Date.now() && pair.sessionId === sessionId && pair.ownerId === ownerId);
     const isReconnect = Boolean(
       storedCredential && storedCredential.expires >= Date.now() &&
       safeEqual(presentedCredential, storedCredential.credential)
@@ -53,24 +65,29 @@ function attach(server) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return;
     }
     if (isInitialPair) pairs.delete(token);
-    const credential = isInitialPair ? newCredential(sessionId) : storedCredential.credential;
+    const credential = isInitialPair
+      ? (ownerId ? ownerCredential(ownerId) : newCredential(sessionId))
+      : storedCredential.credential;
     wss.handleUpgrade(req, socket, head, (ws) => {
-      clients.get(sessionId)?.close(4001, "New desktop companion connected");
-      clients.set(sessionId, ws);
+      const registry = ownerId ? ownerClients : clients;
+      const registryKey = ownerId || sessionId;
+      registry.get(registryKey)?.close(4001, "New desktop companion connected");
+      registry.set(registryKey, ws);
+      if (ownerId) sessionOwners.set(sessionId, ownerId);
       ws.send(JSON.stringify({ type: "desktop_companion_credential", credential }));
       ws.on("message", (raw) => {
         let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
         const waiter = pending.get(msg.id);
-        if (!waiter || waiter.sessionId !== sessionId) return;
+        if (!waiter || waiter.socket !== ws) return;
         clearTimeout(waiter.timer); pending.delete(msg.id);
         msg.ok ? waiter.resolve(msg.result) : waiter.reject(new Error(msg.error || "Desktop action failed."));
       });
-      ws.on("close", () => { if (clients.get(sessionId) === ws) clients.delete(sessionId); });
+      ws.on("close", () => { if (registry.get(registryKey) === ws) registry.delete(registryKey); });
     });
   });
 
   const heartbeat = setInterval(() => {
-    for (const [sessionId, ws] of clients) {
+    for (const ws of new Set([...clients.values(), ...ownerClients.values()])) {
       if (ws.readyState !== 1) continue;
       if (ws.isAlive === false) {
         ws.terminate();
@@ -84,15 +101,20 @@ function attach(server) {
   heartbeat.unref?.();
 }
 
-function isConnected(sessionId) { return clients.get(sessionId)?.readyState === 1; }
+function resolveClient(sessionId, ownerId = null) {
+  const effectiveOwnerId = ownerId || sessionOwners.get(sessionId);
+  return effectiveOwnerId ? ownerClients.get(effectiveOwnerId) : clients.get(sessionId);
+}
+
+function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
 function sendCommand(sessionId, action, params = {}) {
-  const ws = clients.get(sessionId);
+  const ws = resolveClient(sessionId);
   if (!ws || ws.readyState !== 1) return Promise.reject(new Error("Your local SIA Desktop Companion is not connected."));
   const id = randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error("Local desktop companion timed out.")); }, 20_000);
-    pending.set(id, { sessionId, resolve, reject, timer });
+    pending.set(id, { sessionId, socket: ws, resolve, reject, timer });
     ws.send(JSON.stringify({ id, action, params }));
   });
 }
-module.exports = { attach, createPairing, isConnected, sendCommand };
+module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand };

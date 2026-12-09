@@ -5,7 +5,7 @@ const path = require("path");
 const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
 
-const [argOrigin, argSessionId, pairToken] = process.argv.slice(2);
+const [argOrigin, argSessionId, pairToken, argOwnerId] = process.argv.slice(2);
 const stateDirectory = process.env.LOCALAPPDATA
   ? path.join(process.env.LOCALAPPDATA, "SIA")
   : path.join(os.homedir(), ".config", "sia");
@@ -19,6 +19,7 @@ function readSavedState() {
 let savedState = readSavedState();
 const origin = argOrigin || savedState?.origin;
 const sessionId = argSessionId || savedState?.sessionId;
+const ownerId = argOwnerId || savedState?.ownerId || null;
 let credential = pairToken ? null : savedState?.credential;
 
 if (!origin || !sessionId || (!pairToken && !credential)) {
@@ -29,6 +30,7 @@ if (!origin || !sessionId || (!pairToken && !credential)) {
 
 const wsUrl = new URL("/ws/desktop", origin.replace(/^http/, "ws"));
 wsUrl.searchParams.set("sessionId", sessionId);
+if (ownerId) wsUrl.searchParams.set("ownerId", ownerId);
 let activeSocket = null;
 let reconnectTimer = null;
 let reconnectDelay = 1000;
@@ -37,7 +39,7 @@ let stopped = false;
 function saveCredential(nextCredential) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const tempPath = `${statePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify({ origin, sessionId, credential: nextCredential }), { mode: 0o600 });
+  fs.writeFileSync(tempPath, JSON.stringify({ origin, sessionId, ownerId, credential: nextCredential }), { mode: 0o600 });
   fs.renameSync(tempPath, statePath);
   credential = nextCredential;
 }

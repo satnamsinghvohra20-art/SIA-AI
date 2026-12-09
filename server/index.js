@@ -202,7 +202,11 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
 });
 
 // Protected Endpoints (Requires auth cookie if SIA_PASSWORD is set)
-app.use("/api", auth.requireAuth);
+app.use("/api", auth.requireAuth, (req, _res, next) => {
+  req.ownerId = auth.getOwnerId();
+  desktopBridge.registerSessionOwner(req.sessionId, req.ownerId);
+  next();
+});
 // Transcribe browser-recorded audio for the chat and Device Control microphones.
 // The browser sends raw audio bytes; provider credentials remain on the server.
 app.post("/api/voice/transcribe", chatLimiter, express.raw({
@@ -284,9 +288,11 @@ app.post("/api/browser-companion/pair", (req, res) => {
 app.post("/api/desktop-companion/pair", (req, res) => {
   try {
     const sessionId = req.sessionId;
-    const pairToken = desktopBridge.createPairing(sessionId);
+    const ownerId = req.ownerId || null;
+    const pairToken = desktopBridge.createPairing(sessionId, ownerId);
     res.setHeader("Cache-Control", "no-store, private");
-    return res.json({ ok: true, sessionId, pairToken, command: `node desktop-companion/agent.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}` });
+    const ownerArg = ownerId ? ` ${ownerId}` : "";
+    return res.json({ ok: true, sessionId, pairToken, command: `node desktop-companion/agent.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}${ownerArg}` });
   } catch (err) {
     return res.status(500).json({ error: "Unable to create a local desktop pairing token." });
   }
@@ -294,7 +300,7 @@ app.post("/api/desktop-companion/pair", (req, res) => {
 
 app.get("/api/desktop-companion/status", (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId) });
+  return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId, req.ownerId) });
 });
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---

@@ -231,6 +231,13 @@ run it on the same machine as the server, or point it at a remote server
 by adapting it to hit `/api/voice-command` instead if you split them
 across machines.
 
+**Browser wake word:** click **Sia Live** once and allow microphone access. While
+that SIA tab remains open, it listens for **“Sia”**, then listens for your
+instruction. After replying, it waits for **“Sia”** again. The browser's
+speech-recognition service handles recognition; this does not wake a closed or
+backgrounded browser. For a PC-level wake word outside the browser, use the
+Picovoice voice agent above.
+
 **No wake-word setup yet?** `/api/voice-command` (text in, spoken-ready
 text out) works standalone right now — that's what both the iOS Shortcut
 and the Android app's own on-device speech recognition can hit directly,
@@ -271,4 +278,4 @@ For hosted deployments, set `SIA_DATA_DIR` to a persistent disk mount path, or u
 
 ## Pair this PC with hosted SIA
 
-When SIA runs on Railway or another host, its server cannot directly control your computer. Open Device Control in the hosted SIA page and choose **Pair this PC**. The page provides a short-lived, session-bound command for the local companion. Run it from the repository folder on the computer you want to control; keep the generated one-time token private. The companion connects outbound to SIA and accepts only supported device actions. Close the companion process to disconnect this computer.
+When SIA runs on Railway or another host, its server cannot directly control your computer. Pair the PC once from an authenticated SIA session by choosing **Pair this PC** and running the short-lived command from the repository folder on the computer you want to control. Keep the one-time token private. The companion connects outbound to SIA and accepts only supported device actions. After this owner-level pairing, other authenticated sessions on the same SIA installation can reuse that connected PC automatically. Close the companion process to disconnect this computer.

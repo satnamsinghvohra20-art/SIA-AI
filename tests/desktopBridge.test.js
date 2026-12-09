@@ -60,3 +60,44 @@ test("desktop companion reconnects with its saved session credential", async (t)
   reconnected.ws.close();
   await once(reconnected.ws, "close");
 });
+
+test("paired desktop companion is reusable from other authenticated sessions", async (t) => {
+  const server = http.createServer();
+  desktopBridge.attach(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+
+  const firstSession = `owner_first_${Date.now()}`;
+  const otherSession = `owner_second_${Date.now()}`;
+  const ownerId = `owner_${Date.now()}`;
+  const address = `ws://127.0.0.1:${server.address().port}/ws/desktop`;
+  const ticket = desktopBridge.createPairing(firstSession, ownerId);
+  const initialUrl = new URL(address);
+  initialUrl.searchParams.set("sessionId", firstSession);
+  initialUrl.searchParams.set("ownerId", ownerId);
+  initialUrl.searchParams.set("pairToken", ticket);
+
+  const companion = connect(initialUrl);
+  await once(companion.ws, "open");
+  const credential = await companion.credential;
+  desktopBridge.registerSessionOwner(otherSession, ownerId);
+
+  assert.equal(desktopBridge.isConnected(firstSession), true);
+  assert.equal(desktopBridge.isConnected(otherSession), true);
+  const result = await desktopBridge.sendCommand(otherSession, "take_screenshot");
+  assert.deepEqual(result, { action: "take_screenshot" });
+
+  companion.ws.close();
+  await once(companion.ws, "close");
+
+  const reconnectUrl = new URL(address);
+  reconnectUrl.searchParams.set("sessionId", firstSession);
+  reconnectUrl.searchParams.set("ownerId", ownerId);
+  const reconnected = connect(reconnectUrl, { headers: { Authorization: `Bearer ${credential}` } });
+  await once(reconnected.ws, "open");
+  assert.equal(await reconnected.credential, credential);
+  assert.equal(desktopBridge.isConnected(otherSession), true);
+  reconnected.ws.close();
+  await once(reconnected.ws, "close");
+});

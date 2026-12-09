@@ -1136,6 +1136,9 @@ let shouldBeListening = false;
 let accumulatedTranscript = "";
 let silenceTimer = null;
 let lastSpokenText = "";
+let liveWakeWordHeard = false;
+let wakeCommandTimeout = null;
+const LIVE_WAKE_WORD_TIMEOUT_MS = 12_000;
 
 if (SpeechRecognition) {
   recognition = new SpeechRecognition();
@@ -1417,6 +1420,41 @@ function detectAndLaunchImmediate(text) {
 
 function handleLiveSpeechResult(text, isFinal = false) {
   if (!text || text.trim().length === 0) return;
+
+  // Live Voice stays armed, but only starts a command after the user says
+  // “Sia”. This prevents room conversation from being sent as an instruction.
+  if (!liveWakeWordHeard) {
+    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?sia\b[\s,.:;!?—-]*(.*)$/i);
+    if (!wakeMatch) {
+      liveUserCaption.textContent = "";
+      liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+      return;
+    }
+
+    liveWakeWordHeard = true;
+    playChime("ready");
+    text = wakeMatch[1].trim();
+    if (!text) {
+      accumulatedTranscript = "";
+      lastSpokenText = "";
+      liveUserCaption.textContent = "‘Sia’";
+      liveAssistantCaption.textContent = "I’m listening. What can I do for you?";
+      if (wakeCommandTimeout) clearTimeout(wakeCommandTimeout);
+      wakeCommandTimeout = window.setTimeout(() => {
+        wakeCommandTimeout = null;
+        liveWakeWordHeard = false;
+        if (isLiveModeActive && liveState === "LISTENING") {
+          liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+        }
+      }, LIVE_WAKE_WORD_TIMEOUT_MS);
+      return;
+    }
+  }
+
+  // Ignore a final recognition result that only repeats the wake word.
+  if (/^(?:(?:hey|hi|okay|ok)\s+)?sia[\s,.:;!?—-]*$/i.test(text.trim())) return;
+  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
   liveUserCaption.textContent = `"${text}"`;
 
   // Natural voice interruption: if assistant is currently speaking when user starts talking, stop audio immediately
@@ -1450,6 +1488,9 @@ function cleanWakePrefix(raw) {
 
 async function dispatchLiveConversation(spokenText) {
   if (!spokenText || spokenText.trim().length === 0) return;
+
+  liveWakeWordHeard = false;
+  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
 
   if (silenceTimer) {
     clearTimeout(silenceTimer);
@@ -1556,11 +1597,12 @@ function openLiveMode() {
   playChime("start");
   isLiveModeActive = true;
   isLiveMuted = false;
+  liveWakeWordHeard = false;
   liveMuteBtn.classList.remove("muted");
   liveMuteLabel.textContent = "Mute";
   liveVoiceOverlay.hidden = false;
   liveUserCaption.textContent = "";
-  liveAssistantCaption.textContent = "Sia voice protocol active. Speak your command, sir...";
+  liveAssistantCaption.textContent = "Listening for ‘Sia’…";
   stopSpeaking(false);
   startListening();
   startMicVisualizer();
@@ -1569,6 +1611,8 @@ function openLiveMode() {
 function closeLiveMode() {
   playChime("interrupt");
   isLiveModeActive = false;
+  liveWakeWordHeard = false;
+  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
   liveVoiceOverlay.hidden = true;
   stopSpeaking(false);
   stopListening();
