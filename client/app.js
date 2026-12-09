@@ -1927,8 +1927,13 @@ async function handleFiles(fileList) {
 
   for (const f of Array.from(fileList)) {
     const reader = new FileReader();
+    reader.onerror = () => addErrorMessage(`Could not read ${f.name}: the browser could not open this file.`);
 
     if (f.type.startsWith("image/")) {
+      if (f.size > 10 * 1024 * 1024) {
+        addErrorMessage(`Could not attach ${f.name}: images must be 10 MB or smaller.`);
+        continue;
+      }
       reader.onload = async (e) => {
         try {
           const res = await fetch("/api/files/process", {
@@ -1940,13 +1945,15 @@ async function handleFiles(fileList) {
               dataUrl: e.target.result,
             }),
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || "SIA could not process this image.");
           if (data.ok && data.file) {
             pendingAttachedFiles.push(data.file);
             renderFileChips();
-          }
+          } else throw new Error("SIA did not return a processed image.");
         } catch (err) {
           console.error("File upload error:", err);
+          addErrorMessage(`Could not attach ${f.name}: ${err.message}`);
         }
       };
       reader.readAsDataURL(f);
@@ -1962,13 +1969,15 @@ async function handleFiles(fileList) {
               textContent: e.target.result,
             }),
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || "SIA could not process this file.");
           if (data.ok && data.file) {
             pendingAttachedFiles.push(data.file);
             renderFileChips();
-          }
+          } else throw new Error("SIA did not return a processed file.");
         } catch (err) {
           console.error("File processing error:", err);
+          addErrorMessage(`Could not attach ${f.name}: ${err.message}`);
         }
       };
       reader.readAsText(f);
