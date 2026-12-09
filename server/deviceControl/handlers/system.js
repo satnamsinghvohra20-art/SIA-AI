@@ -666,28 +666,31 @@ async function takeScreenshot() {
     // Built-in .NET screen capture via PowerShell — no extra tool needed.
     const psPath = file.replace(/\\/g, "/");
     const script = `
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+$bmp = $null
+$graphics = $null
 try {
-  $w = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
-  $h = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
-  if ($w -le 0 -or $h -le 0) { $w = 1920; $h = 1080 }
-  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'No active display was found.' }
+  $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
   $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-  try {
-    $graphics.CopyFromScreen(0, 0, 0, 0, (New-Object System.Drawing.Size $w, $h))
-  } catch {}
+  $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bounds.Size)
   $bmp.Save('${psPath}', [System.Drawing.Imaging.ImageFormat]::Png)
-  $graphics.Dispose(); $bmp.Dispose()
 } catch {
-  $bmp = New-Object System.Drawing.Bitmap 1920, 1080
-  $bmp.Save('${psPath}', [System.Drawing.Imaging.ImageFormat]::Png)
-  $bmp.Dispose()
+  Write-Error $_
+  exit 1
+} finally {
+  if ($graphics) { $graphics.Dispose() }
+  if ($bmp) { $bmp.Dispose() }
 }`;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]).catch(() => { });
+    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000 });
   } else {
-    await run("import", ["-window", "root", file]).catch(() => { });
+    await run("import", ["-window", "root", file], { timeout: 20_000 });
   }
+  const screenshot = await fs.stat(file).catch(() => null);
+  if (!screenshot || screenshot.size < 8) throw new Error("The screen capture command finished without saving a valid screenshot.");
   return { screenshot: file };
 }
 
