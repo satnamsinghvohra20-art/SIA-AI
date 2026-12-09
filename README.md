@@ -3,7 +3,7 @@
 <!-- portfolio-summary:start -->
 ## Project overview
 **About:** Multi-model AI assistant and orchestration platform with secure access controls and connected automation tools.
-**Deployment:** Not publicly deployed. Configure SIA_PASSWORD and private AI-provider credentials before hosting.
+**Deployment:** Hosted at https://sia-production-b745073e.up.railway.app. Configure SIA_PASSWORD and private AI-provider credentials before hosting another copy.
 <!-- portfolio-summary:end -->
 
 One chat box. Every message gets classified and routed to whichever AI model
@@ -268,3 +268,7 @@ without the Picovoice/Groq setup above.
 SIA archives each session's complete chat transcript and loads the latest messages first, with older messages available through **Load older messages**. Relevant earlier messages and the session's knowledge graph are supplied to the model as recall context. Sessions keep separate histories and facts.
 
 For hosted deployments, set `SIA_DATA_DIR` to a persistent disk mount path, or use a platform-provided `RAILWAY_VOLUME_MOUNT_PATH`. Without a persistent volume, a host may erase chat history and memory when it replaces the app container. Keep `SIA_PASSWORD` enabled on any public deployment because transcripts and memory are private to the authenticated session.
+
+## Pair this PC with hosted SIA
+
+When SIA runs on Railway or another host, its server cannot directly control your computer. Open Device Control in the hosted SIA page and choose **Pair this PC**. The page provides a short-lived, session-bound command for the local companion. Run it from the repository folder on the computer you want to control; keep the generated one-time token private. The companion connects outbound to SIA and accepts only supported device actions. Close the companion process to disconnect this computer.
