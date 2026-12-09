@@ -24,7 +24,7 @@ const {
   getModelHealthReport,
 } = require("./openrouterClient");
 const { runCouncilConsensus, runSuperBlend, getCouncilConfig } = require("./consensusEngine");
-const { processUploadedFile, formatMultimodalMessage } = require("./fileHandler");
+const { processUploadedFile, validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
 const mcpClient = require("./plugins/mcpClient");
 const { getModelByIdSync, matchBestModelFrom300, getAllModels } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
@@ -352,6 +352,11 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   const messageError = validateChatMessage(message, { required: false });
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
   if (!Array.isArray(files)) return res.status(400).json({ error: "files must be an array" });
+  try {
+    validateProcessedFiles(files);
+  } catch (error) {
+    return res.status(Number.isInteger(error.statusCode) ? error.statusCode : 400).json({ error: error.message });
+  }
   if (!message && (!files || files.length === 0)) {
     return res.status(400).json({ error: "message or attached file is required" });
   }
@@ -657,9 +662,12 @@ app.post("/api/files/process", (req, res) => {
 
   try {
     const processed = processUploadedFile({ name, type, dataUrl, textContent });
+    if (processed.kind === "unsupported") {
+      return res.status(415).json({ error: `Unsupported file type: ${name}` });
+    }
     res.json({ ok: true, file: processed });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(Number.isInteger(err.statusCode) ? err.statusCode : 500).json({ error: err.message });
   }
 });
 

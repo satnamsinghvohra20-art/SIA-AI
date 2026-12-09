@@ -61,6 +61,18 @@ test("health probe is public while private APIs remain authenticated", async (t)
     body: JSON.stringify({ message: { text: "not a string" } }),
   });
   assert.equal(invalidType.status, 400);
+  const invalidImage = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "bad.png", type: "image/png" }),
+  });
+  assert.equal(invalidImage.status, 400);
+  const forgedImageInChat = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Describe this", files: [{ kind: "image", name: "bad.png", dataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }] }),
+  });
+  assert.equal(forgedImageInChat.status, 400);
 
   const initialSessions = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
   assert.equal(initialSessions.status, 200);

@@ -8,6 +8,43 @@ const path = require("path");
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const MAX_DOC_CHARS = 100000;
+const MAX_FILES_PER_MESSAGE = 10;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+function inputError(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+}
+
+function validateImageDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") {
+    throw inputError("Image data is missing. Reattach the image and try again.");
+  }
+
+  const commaIndex = dataUrl.indexOf(",");
+  const headerMatch = commaIndex > 0
+    ? dataUrl.slice(0, commaIndex).match(/^data:(image\/[a-z0-9.+-]+);base64$/i)
+    : null;
+  const encoded = commaIndex > 0 ? dataUrl.slice(commaIndex + 1) : "";
+  if (
+    !headerMatch ||
+    !ALLOWED_IMAGE_MIME_TYPES.has(headerMatch[1].toLowerCase()) ||
+    !encoded ||
+    encoded.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ) {
+    throw inputError("Unsupported or malformed image. Use PNG, JPEG, WebP, or GIF.");
+  }
+
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  const sizeBytes = Math.floor((encoded.length * 3) / 4) - padding;
+  if (sizeBytes > MAX_IMAGE_SIZE_BYTES) {
+    throw inputError("Image is too large. The maximum supported size is 10 MB.");
+  }
+
+  return headerMatch[1].toLowerCase();
+}
 
 function isImageMime(mimeType = "") {
   return (
@@ -53,25 +90,37 @@ function parseCsvToMarkdown(csvText, fileName = "CSV Dataset", maxRows = 10) {
  * Normalizes uploaded files and builds OpenRouter-compatible multimodal payload.
  */
 function processUploadedFile({ name, type, dataUrl, textContent }) {
+  if (typeof name !== "string" || !name.trim() || name.length > 255) {
+    throw inputError("File name is required.");
+  }
+  if (type !== undefined && typeof type !== "string") {
+    throw inputError("File type is invalid.");
+  }
   const ext = path.extname(name || "").toLowerCase();
   const mime = type || "application/octet-stream";
 
   if (isImageMime(mime) || /\.(png|jpe?g|webp|gif)$/i.test(name)) {
+    const imageMime = validateImageDataUrl(dataUrl);
     return {
       kind: "image",
       name,
-      mime: mime.startsWith("image/") ? mime : "image/jpeg",
+      mime: imageMime,
       dataUrl, // Base64 data URL
       preview: `[Attached Image: ${name}]`,
     };
   }
 
+  if (textContent !== undefined && typeof textContent !== "string") {
+    throw inputError("Text file content is invalid.");
+  }
+
   if (isTabular(mime, name) && textContent) {
+    const boundedText = textContent.slice(0, MAX_DOC_CHARS);
     return {
       kind: "tabular",
       name,
-      summary: parseCsvToMarkdown(textContent, name),
-      rawText: textContent.slice(0, MAX_DOC_CHARS),
+      summary: parseCsvToMarkdown(boundedText, name),
+      rawText: boundedText,
       preview: `[CSV Dataset: ${name}]`,
     };
   }
@@ -92,6 +141,38 @@ function processUploadedFile({ name, type, dataUrl, textContent }) {
     name,
     preview: `[Attached File: ${name}]`,
   };
+}
+
+function validateProcessedFiles(files) {
+  if (!Array.isArray(files)) throw inputError("files must be an array.");
+  if (files.length > MAX_FILES_PER_MESSAGE) {
+    throw inputError(`Attach no more than ${MAX_FILES_PER_MESSAGE} files to one message.`);
+  }
+
+  for (const file of files) {
+    if (!file || typeof file !== "object" || typeof file.name !== "string" || !file.name.trim() || file.name.length > 255) {
+      throw inputError("An attachment has invalid file metadata.");
+    }
+    if (file.kind === "image") {
+      const mime = validateImageDataUrl(file.dataUrl);
+      if (file.mime && file.mime.toLowerCase() !== mime) {
+        throw inputError("Image type does not match its data. Reattach the image and try again.");
+      }
+      continue;
+    }
+    if (file.kind === "document" || file.kind === "tabular") {
+      if (typeof file.rawText !== "string" || file.rawText.length > MAX_DOC_CHARS) {
+        throw inputError("An attachment contains invalid or oversized text. Reattach the file and try again.");
+      }
+      if (file.kind === "tabular" && typeof file.summary !== "string") {
+        throw inputError("A spreadsheet attachment is incomplete. Reattach the file and try again.");
+      }
+      continue;
+    }
+    throw inputError(`Unsupported attachment: ${file.name}`);
+  }
+
+  return true;
 }
 
 /**
@@ -139,6 +220,10 @@ function formatMultimodalMessage(userText, files = []) {
 
 module.exports = {
   processUploadedFile,
+  validateProcessedFiles,
   formatMultimodalMessage,
   parseCsvToMarkdown,
+  MAX_IMAGE_SIZE_BYTES,
+  MAX_DOC_CHARS,
+  MAX_FILES_PER_MESSAGE,
 };
