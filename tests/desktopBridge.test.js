@@ -1,26 +1,62 @@
-const test = require("node:test");
 const assert = require("node:assert/strict");
-const http = require("http");
+const http = require("node:http");
+const { once } = require("node:events");
+const test = require("node:test");
 const WebSocket = require("ws");
-const bridge = require("../server/deviceControl/desktopBridge");
+const desktopBridge = require("../server/deviceControl/desktopBridge");
 
-test("desktop pairing is one-time, session-bound, and relays an action result", async () => {
+function waitForCredential(ws) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Timed out waiting for companion credential")), 3000);
+    ws.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "desktop_companion_credential") {
+        clearTimeout(timeout);
+        resolve(message.credential);
+      } else if (message.id) {
+        ws.send(JSON.stringify({ id: message.id, ok: true, result: { action: message.action } }));
+      }
+    });
+  });
+}
+
+function connect(url, options) {
+  const ws = new WebSocket(url, options);
+  const credential = waitForCredential(ws);
+  return { ws, credential };
+}
+
+test("desktop companion reconnects with its saved session credential", async (t) => {
   const server = http.createServer();
-  bridge.attach(server);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
-  const sessionId = "desktop-test-session";
-  const token = bridge.createPairing(sessionId);
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?sessionId=${sessionId}&pairToken=${token}`);
-  try {
-    await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-    assert.equal(bridge.isConnected(sessionId), true);
-    const resultPromise = bridge.sendCommand(sessionId, "get_system_info", {});
-    const command = await new Promise((resolve) => ws.once("message", (raw) => resolve(JSON.parse(raw.toString()))));
-    ws.send(JSON.stringify({ id: command.id, ok: true, result: { platform: "win32" } }));
-    assert.deepEqual(await resultPromise, { platform: "win32" });
-  } finally {
-    ws.close();
-    await new Promise((resolve) => server.close(resolve));
-  }
+  desktopBridge.attach(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+
+  const sessionId = `test_${Date.now()}`;
+  const address = `ws://127.0.0.1:${server.address().port}/ws/desktop`;
+  const ticket = desktopBridge.createPairing(sessionId);
+  const initialUrl = new URL(address);
+  initialUrl.searchParams.set("sessionId", sessionId);
+  initialUrl.searchParams.set("pairToken", ticket);
+
+  const first = connect(initialUrl);
+  await once(first.ws, "open");
+  const credential = await first.credential;
+  assert.equal(typeof credential, "string");
+  assert.equal(desktopBridge.isConnected(sessionId), true);
+  first.ws.close();
+  await once(first.ws, "close");
+
+  const reconnectUrl = new URL(address);
+  reconnectUrl.searchParams.set("sessionId", sessionId);
+  const reconnected = connect(reconnectUrl, { headers: { Authorization: `Bearer ${credential}` } });
+  await once(reconnected.ws, "open");
+  assert.equal(await reconnected.credential, credential);
+  assert.equal(desktopBridge.isConnected(sessionId), true);
+
+  const result = await desktopBridge.sendCommand(sessionId, "take_screenshot");
+  assert.deepEqual(result, { action: "take_screenshot" });
+  reconnected.ws.close();
+  await once(reconnected.ws, "close");
 });

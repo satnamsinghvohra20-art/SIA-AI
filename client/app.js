@@ -2424,7 +2424,7 @@ async function refreshDesktopPairStatus() {
     const payload = await response.json();
     if (payload.connected) {
       desktopPairStatus.hidden = false;
-      desktopPairStatus.textContent = "This PC is paired to this SIA session. Keep the companion window running to control this PC.";
+      desktopPairStatus.textContent = "This PC is connected to this SIA session. The companion reconnects automatically after temporary network interruptions.";
       desktopPairStatus.dataset.pairCommandActive = "false";
       desktopPairBtn.textContent = "PC connected";
       desktopPairBtn.disabled = true;
@@ -2571,7 +2571,7 @@ if (desktopPairBtn) desktopPairBtn.addEventListener("click", async () => {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Pairing could not start.");
     desktopPairStatus.hidden = false;
-    desktopPairStatus.textContent = `On this PC, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThis one-time code expires in five minutes. Keep the command private.`;
+    desktopPairStatus.textContent = `On this PC, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThe one-time pairing code expires in five minutes. After pairing, the companion saves a private reconnect credential on this PC. Keep the command private.`;
     desktopPairStatus.dataset.pairCommandActive = "true";
     desktopPairStartedAt = Date.now();
     startDesktopPairStatusPolling();
