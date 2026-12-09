@@ -32,6 +32,7 @@ const { validateChatMessage } = require("./chatValidation");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
+const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -878,7 +879,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       console.log(`[DeviceCommand] Fast dispatch hit for: "${instruction}" (<50ms)`);
       const steps = (fastResult.steps || []).map((s) => {
         const rawRes = typeof s.result === "object" && s.result !== null ? s.result : { value: s.result };
-        const stepOk = rawRes.ok !== false && rawRes.success !== false && !rawRes.error;
+        const stepOk = actionResultSucceeded(rawRes);
         return {
           type: "action",
           action: s.action,
@@ -907,7 +908,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId });
       const steps = (planResult.executedNodes || []).map((n) => {
         const rawRes = typeof n.result === "object" && n.result !== null ? n.result : { value: n.result };
-        const stepOk = rawRes.ok !== false && !rawRes.error;
+        const stepOk = actionResultSucceeded(rawRes);
         return {
           type: "action",
           action: n.action,

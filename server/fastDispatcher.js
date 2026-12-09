@@ -6,6 +6,7 @@ const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
 const desktopBridge = require("./deviceControl/desktopBridge");
 const { executeAction } = require("./deviceControl/executor");
+const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 
 /**
  * FAST-PATH UNIVERSAL TASK DISPATCHER (<50ms Execution)
@@ -28,11 +29,7 @@ function cleanCommand(text) {
 }
 
 function stepSucceeded(result) {
-  if (!result || typeof result !== "object") return true;
-  if (result.ok === false || result.success === false) return false;
-  if (typeof result.error === "string" && result.error.length > 0) return false;
-  if (result.result && typeof result.result === "object") return stepSucceeded(result.result);
-  return true;
+  return actionResultSucceeded(result);
 }
 
 function failureText(result, fallback) {

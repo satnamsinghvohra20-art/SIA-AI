@@ -308,3 +308,29 @@ test("hosted open-and-type tasks type on the paired PC, not the hosted server", 
     else process.env.RAILWAY_SERVICE_ID = originalServiceId;
   }
 });
+
+test("open-and-type fast dispatch fails when the companion reports typing failure", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const system = require("../server/deviceControl/handlers/system");
+  const desktopBridge = require("../server/deviceControl/desktopBridge");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const originalOpenApp = system.openApp;
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (sessionId) => sessionId === "paired-failure-session";
+  desktopBridge.sendCommand = async () => ({ ok: false, error: "Typing target was unavailable." });
+  system.openApp = async () => ({ opened: "Notepad" });
+  try {
+    const result = await tryFastDispatch("open notepad and type hello", { sessionId: "paired-failure-session" });
+    assert.equal(result.matched, true);
+    assert.equal(result.ok, false);
+    assert.match(result.answer, /did not complete/);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    system.openApp = originalOpenApp;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
