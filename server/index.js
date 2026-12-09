@@ -107,7 +107,9 @@ app.get("/api/auth-status", (req, res) => {
 // platform can check the process without receiving an SIA login cookie.
 app.get("/api/health", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  res.json({ status: "healthy" });
+  const health = { status: "healthy" };
+  if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
+  res.json(health);
 });
 
 // Expose public model registry, full 300+ model directory, and voice configuration

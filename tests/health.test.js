@@ -11,7 +11,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const port = 31000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -29,7 +29,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   }
   assert.ok(health, "SIA health route should become available");
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { status: "healthy" });
+  assert.deepEqual(await health.json(), { status: "healthy", revision: "test-commit-revision" });
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   const authStatus = await fetch(`${base}/api/auth-status`);
