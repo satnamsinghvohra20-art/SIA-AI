@@ -2,7 +2,6 @@ const fs = require("fs/promises");
 const path = require("path");
 const system = require("./deviceControl/handlers/system");
 const whatsapp = require("./deviceControl/handlers/whatsapp");
-const uiControl = require("./deviceControl/handlers/uiControl");
 const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
 const desktopBridge = require("./deviceControl/desktopBridge");
@@ -44,6 +43,16 @@ function failureText(result, fallback) {
 
 function hostedRuntime() {
   return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
+}
+
+// All OS actions go through the registry. On a hosted deployment this sends
+// them to the paired PC; locally it invokes the same registered handler.
+function dispatchDeviceAction(action, params, context = {}) {
+  return executeAction(action, params, { sessionId: context.sessionId });
+}
+
+function actionPayload(response) {
+  return response?.result ?? response;
 }
 
 function hostedDeviceTaskError(text) {
@@ -389,7 +398,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   const closeMatch = raw.match(/^(?:close|quit|exit|kill)\s+([a-zA-Z0-9.\s_-]+)$/i);
   if (closeMatch && !text.includes("window")) {
     const targetApp = closeMatch[1].trim();
-    const res = await system.closeApp({ app: targetApp });
+    const res = await dispatchDeviceAction("close_app", { app: targetApp }, context);
     return { action: "close_app", params: { app: targetApp }, summary: `Closed ${targetApp}`, result: res };
   }
 
@@ -423,20 +432,20 @@ async function executeSingleIntent(rawInput, context = {}) {
   const typeMatch = raw.match(/^type\s+(.+)$/i);
   if (typeMatch) {
     const toType = typeMatch[1].trim().replace(/^["']|["']$/g, "");
-    const res = await uiControl.typeText({ text: toType });
+    const res = await dispatchDeviceAction("ui_type", { text: toType }, context);
     return { action: "ui_type", params: { text: toType }, summary: `Typed "${toType.slice(0, 60)}"`, result: res };
   }
   const pressMatch = raw.match(/^press\s+(?:the\s+)?([a-zA-Z0-9+_-]+)(?:\s+key)?$/i);
   if (pressMatch) {
     const key = pressMatch[1].trim().toLowerCase();
-    const res = await uiControl.pressKey({ key });
+    const res = await dispatchDeviceAction("ui_press_key", { key }, context);
     return { action: "ui_press_key", params: { key }, summary: `Pressed ${key}`, result: res };
   }
   const scrollMatch = raw.match(/^scroll\s+(up|down)(?:\s+(\d+))?$/i);
   if (scrollMatch) {
     const direction = scrollMatch[1].toLowerCase();
     const amount = scrollMatch[2] ? parseInt(scrollMatch[2], 10) : 5;
-    const res = await uiControl.scroll({ direction, amount });
+    const res = await dispatchDeviceAction("ui_scroll", { direction, amount }, context);
     return { action: "ui_scroll", params: { direction, amount }, summary: `Scrolled ${direction}`, result: res };
   }
 
@@ -451,85 +460,86 @@ async function executeSingleIntent(rawInput, context = {}) {
 
   // 12. Volume & Audio Controls (Fixed: passes `level`, not `percent`!)
   if (text === "mute" || text === "mute volume" || text === "mute sound") {
-    const res = await system.setVolume({ mute: true });
+    const res = await dispatchDeviceAction("set_volume", { mute: true }, context);
     return { action: "set_volume", params: { mute: true }, summary: "Muted volume", result: res };
   }
   if (text === "unmute" || text === "unmute volume" || text === "unmute sound") {
-    const res = await system.setVolume({ mute: false });
+    const res = await dispatchDeviceAction("set_volume", { mute: false }, context);
     return { action: "set_volume", params: { mute: false }, summary: "Unmuted volume", result: res };
   }
   const exactVolMatch = text.match(/^(?:set\s+volume\s+(?:to\s+)?|turn\s+volume\s+(?:to\s+)?|volume\s+(?:to\s+)?)(\d+)%?$/i);
   if (exactVolMatch) {
     const level = Math.min(100, Math.max(0, parseInt(exactVolMatch[1], 10)));
-    const res = await system.setVolume({ level });
+    const res = await dispatchDeviceAction("set_volume", { level }, context);
     return { action: "set_volume", params: { level }, summary: `Set volume to ${level}%`, result: res };
   }
   if (/^(?:volume up|increase volume|raise volume)(?:\s+by\s+(\d+))?$/i.test(text)) {
-    const res = await system.setVolume({ level: 75 });
+    const res = await dispatchDeviceAction("set_volume", { level: 75 }, context);
     return { action: "set_volume", params: { level: 75 }, summary: "Increased volume to 75%", result: res };
   }
   if (/^(?:volume down|decrease volume|lower volume)(?:\s+by\s+(\d+))?$/i.test(text)) {
-    const res = await system.setVolume({ level: 30 });
+    const res = await dispatchDeviceAction("set_volume", { level: 30 }, context);
     return { action: "set_volume", params: { level: 30 }, summary: "Decreased volume to 30%", result: res };
   }
 
   // 13. Screen & Screenshots
   if (text.includes("take a screenshot") || text === "take screenshot" || text === "capture screen" || text === "screenshot") {
-    const res = await system.takeScreenshot({});
+    const res = await dispatchDeviceAction("take_screenshot", {}, context);
     return { action: "take_screenshot", params: {}, summary: "Captured screenshot", result: res };
   }
 
   // 14. System Info & Diagnostics
   if (text === "system diagnostic" || text === "system info" || text === "system status" || text === "hardware diagnostic") {
-    const res = await system.getSystemInfo({});
-    const memMB = res.freeMemMB;
+    const res = await dispatchDeviceAction("get_system_info", {}, context);
+    const info = actionPayload(res);
+    const memMB = info.freeMemMB;
     return {
       action: "get_system_info",
       params: {},
-      summary: `System Status: ${res.platform} (${res.arch || process.arch}), Free RAM: ${memMB}MB/${res.totalMemMB}MB, CPUs: ${res.cpuCount ?? res.cpus ?? "?"}, Uptime: ${Math.round(res.uptimeSeconds / 60)}m`,
+      summary: `System Status: ${info.platform} (${info.arch || process.arch}), Free RAM: ${memMB}MB/${info.totalMemMB}MB, CPUs: ${info.cpuCount ?? info.cpus ?? "?"}, Uptime: ${Math.round(info.uptimeSeconds / 60)}m`,
       result: res,
     };
   }
 
   // 15. Media Playback Controls
   if (/^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause)$/i.test(text)) {
-    const res = await system.mediaControl({ action: "play_pause" });
+    const res = await dispatchDeviceAction("media_control", { action: "play_pause" }, context);
     return { action: "media_control", params: { action: "play_pause" }, summary: "Toggled media playback", result: res };
   }
   if (/^(?:next track|next song|next music|skip song|skip track)$/i.test(text)) {
-    const res = await system.mediaControl({ action: "next" });
+    const res = await dispatchDeviceAction("media_control", { action: "next" }, context);
     return { action: "media_control", params: { action: "next" }, summary: "Skipped to next track", result: res };
   }
   if (/^(?:previous track|previous song|prev track|prev song)$/i.test(text)) {
-    const res = await system.mediaControl({ action: "previous" });
+    const res = await dispatchDeviceAction("media_control", { action: "previous" }, context);
     return { action: "media_control", params: { action: "previous" }, summary: "Returned to previous track", result: res };
   }
   if (/^(?:stop music|stop playback|stop media)$/i.test(text)) {
-    const res = await system.mediaControl({ action: "stop" });
+    const res = await dispatchDeviceAction("media_control", { action: "stop" }, context);
     return { action: "media_control", params: { action: "stop" }, summary: "Stopped media playback", result: res };
   }
 
   // 16. Window & Desktop Management
   if (/^(?:show desktop|minimize all(?: windows)?|hide all windows|go to desktop)$/i.test(text)) {
-    const res = await system.windowControl({ action: "show_desktop" });
+    const res = await dispatchDeviceAction("window_control", { action: "show_desktop" }, context);
     return { action: "window_control", params: { action: "show_desktop" }, summary: "Showed desktop", result: res };
   }
   if (/^(?:minimize window|minimize this window|minimize active window)$/i.test(text)) {
-    const res = await system.windowControl({ action: "minimize" });
+    const res = await dispatchDeviceAction("window_control", { action: "minimize" }, context);
     return { action: "window_control", params: { action: "minimize" }, summary: "Minimized active window", result: res };
   }
   if (/^(?:maximize window|maximize this window|maximize active window)$/i.test(text)) {
-    const res = await system.windowControl({ action: "maximize" });
+    const res = await dispatchDeviceAction("window_control", { action: "maximize" }, context);
     return { action: "window_control", params: { action: "maximize" }, summary: "Maximized active window", result: res };
   }
   if (/^(?:restore window|restore active window)$/i.test(text)) {
-    const res = await system.windowControl({ action: "restore" });
+    const res = await dispatchDeviceAction("window_control", { action: "restore" }, context);
     return { action: "window_control", params: { action: "restore" }, summary: "Restored window", result: res };
   }
 
   // 17. Workstation Lock
   if (/^(?:lock screen|lock workstation|lock computer|lock pc|lock this pc|lock this machine)$/i.test(text)) {
-    const res = await system.lockWorkstation({});
+    const res = await dispatchDeviceAction("lock_workstation", {}, context);
     return { action: "lock_workstation", params: {}, summary: "Locked computer workstation", result: res };
   }
 
@@ -537,40 +547,42 @@ async function executeSingleIntent(rawInput, context = {}) {
   const brightMatch = text.match(/^(?:set brightness to|adjust brightness to|change brightness to|brightness)\s+(\d+)%?$/i);
   if (brightMatch) {
     const pct = Math.min(100, Math.max(0, parseInt(brightMatch[1], 10)));
-    const res = await system.setBrightness({ percent: pct });
+    const res = await dispatchDeviceAction("set_brightness", { percent: pct }, context);
     return { action: "set_brightness", params: { percent: pct }, summary: `Adjusted brightness to ${pct}%`, result: res };
   }
   if (/^(?:dim screen|dim display)$/i.test(text)) {
-    const res = await system.setBrightness({ percent: 30 });
+    const res = await dispatchDeviceAction("set_brightness", { percent: 30 }, context);
     return { action: "set_brightness", params: { percent: 30 }, summary: "Dimmed screen to 30%", result: res };
   }
   if (/^(?:brighten screen|max brightness)$/i.test(text)) {
-    const res = await system.setBrightness({ percent: 100 });
+    const res = await dispatchDeviceAction("set_brightness", { percent: 100 }, context);
     return { action: "set_brightness", params: { percent: 100 }, summary: "Set brightness to 100%", result: res };
   }
 
   // 19. Clipboard Controls
   if (/^(?:read clipboard|get clipboard|what is in my clipboard|check clipboard|view clipboard)$/i.test(text)) {
-    const res = await system.clipboardControl({ action: "read" });
-    const preview = res.text ? `"${res.text.slice(0, 100)}"` : "empty";
+    const res = await dispatchDeviceAction("clipboard_control", { action: "read" }, context);
+    const payload = actionPayload(res);
+    const preview = payload.text ? `"${payload.text.slice(0, 100)}"` : "empty";
     return { action: "clipboard_control", params: { action: "read" }, summary: `Read clipboard content: ${preview}`, result: res };
   }
   const copyMatch = raw.match(/^(?:copy|save)\s+(.+?)\s+to clipboard$/i);
   if (copyMatch) {
     const toCopy = copyMatch[1].trim();
-    const res = await system.clipboardControl({ action: "copy", text: toCopy });
+    const res = await dispatchDeviceAction("clipboard_control", { action: "copy", text: toCopy }, context);
     return { action: "clipboard_control", params: { action: "copy", text: toCopy }, summary: `Copied to clipboard: "${toCopy.slice(0, 60)}"`, result: res };
   }
   if (/^(?:clear clipboard|empty clipboard)$/i.test(text)) {
-    const res = await system.clipboardControl({ action: "clear" });
+    const res = await dispatchDeviceAction("clipboard_control", { action: "clear" }, context);
     return { action: "clipboard_control", params: { action: "clear" }, summary: "Cleared clipboard", result: res };
   }
 
   // 20. List Running Applications & Windows
   if (/^(?:list running apps|list open windows|list running applications|show running apps|show open windows|what apps are open)$/i.test(text)) {
-    const res = await system.listRunningApps({});
-    const count = res.windows ? res.windows.length : 0;
-    const names = res.windows ? res.windows.slice(0, 5).map((w) => w.name).join(", ") : "";
+    const res = await dispatchDeviceAction("list_running_apps", {}, context);
+    const payload = actionPayload(res);
+    const count = payload.windows ? payload.windows.length : 0;
+    const names = payload.windows ? payload.windows.slice(0, 5).map((w) => w.name).join(", ") : "";
     return { action: "list_running_apps", params: {}, summary: `Detected ${count} running application windows (${names}${count > 5 ? "..." : ""})`, result: res };
   }
 
@@ -601,16 +613,20 @@ async function tryFastDispatch(rawText, context = {}) {
     desktopBridge.isConnected(context.sessionId);
 
   if (hostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
-    if (desktopBridge.isConnected(context.sessionId)) return { matched: false };
-    const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
-    return {
-      matched: true,
-      ok: false,
-      answer: error,
-      result: { ok: false, error },
-      steps: [{ action: "device_control", params: { instruction: text }, result: { ok: false, error } }],
-      category: "device_control",
-    };
+    if (desktopBridge.isConnected(context.sessionId)) {
+      // Continue into the deterministic parser; its device actions route via
+      // executeAction and therefore run on this session's paired PC.
+    } else {
+      const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
+      return {
+        matched: true,
+        ok: false,
+        answer: error,
+        result: { ok: false, error },
+        steps: [{ action: "device_control", params: { instruction: text }, result: { ok: false, error } }],
+        category: "device_control",
+      };
+    }
   }
 
   // 1. Try single intent on full text first

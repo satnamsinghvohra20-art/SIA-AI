@@ -122,6 +122,29 @@ test("hosted fast dispatch refuses local computer actions instead of targeting t
   }
 });
 
+test("hosted fast dispatch routes deterministic PC commands to the paired companion", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const desktopBridge = require("../server/deviceControl/desktopBridge");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (sessionId) => sessionId === "paired-fast-session";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { screenshot: "captured" }; };
+  try {
+    const result = await tryFastDispatch("take screenshot", { sessionId: "paired-fast-session" });
+    assert.equal(result.matched, true);
+    assert.equal(result.ok, true);
+    assert.deepEqual(sent, [["paired-fast-session", "take_screenshot", {}]]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
+
 test("hosted native app launches use the connected desktop companion", async () => {
   const system = require("../server/deviceControl/handlers/system");
   const desktopBridge = require("../server/deviceControl/desktopBridge");
