@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Sia — multi-model AI orchestrator that routes each task to the best AI model for the job",
   "main": "server/index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
@@ -15,8 +18,12 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^8.6.2",
+    "pdfjs-dist": "^6.3.289",
     "uuid": "^14.0.1",
     "ws": "^8.18.0"
+  },
+  "overrides": {
+    "qs": "^6.16.2"
   },
   "optionalDependencies": {
     "@picovoice/porcupine-node": "^3.0.0",

@@ -4,6 +4,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { makePdfDataUrl } = require("./fixtures/pdfFixture");
 
 test("health probe is public while private APIs remain authenticated", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-health-test-"));
@@ -67,6 +68,14 @@ test("health probe is public while private APIs remain authenticated", async (t)
     body: JSON.stringify({ name: "bad.png", type: "image/png" }),
   });
   assert.equal(invalidImage.status, 400);
+  const processedPdf = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "notes.pdf", type: "application/pdf", dataUrl: makePdfDataUrl("SIA API PDF processing works") }),
+  });
+  assert.equal(processedPdf.status, 200);
+  const pdfResult = await processedPdf.json();
+  assert.match(pdfResult.file.rawText, /SIA API PDF processing works/);
   const forgedImageInChat = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },

@@ -654,14 +654,14 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
 });
 
 // --- Multimodal File Processing Endpoint ---
-app.post("/api/files/process", (req, res) => {
+app.post("/api/files/process", async (req, res) => {
   const { name, type, dataUrl, textContent } = req.body || {};
   if (!name) {
     return res.status(400).json({ error: "File name is required" });
   }
 
   try {
-    const processed = processUploadedFile({ name, type, dataUrl, textContent });
+    const processed = await processUploadedFile({ name, type, dataUrl, textContent });
     if (processed.kind === "unsupported") {
       return res.status(415).json({ error: `Unsupported file type: ${name}` });
     }

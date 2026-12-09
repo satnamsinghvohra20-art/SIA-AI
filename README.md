@@ -42,6 +42,8 @@ one key instead of juggling a dozen provider accounts. Swap any model in
 
 ## Setup
 
+**Requirements:** Node.js 22.13.0 or newer.
+
 ```bash
 # 1. Install dependencies
 npm install
@@ -56,6 +58,13 @@ npm start
 ```
 
 Open **http://localhost:3000**.
+
+## File attachments
+
+Sia accepts PNG, JPEG, WebP, and GIF images up to 10 MB, plus text-based PDFs
+up to 10 MB and 150 pages. PDF text is extracted and capped at 100,000
+characters before it is sent to a model. Scanned PDFs without selectable text
+are reported clearly; OCR is not included yet.
 
 ## Project structure
 

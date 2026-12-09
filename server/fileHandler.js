@@ -7,7 +7,9 @@ const path = require("path");
  */
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const MAX_DOC_CHARS = 100000;
+const MAX_PDF_PAGES = 150;
 const MAX_FILES_PER_MESSAGE = 10;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -44,6 +46,65 @@ function validateImageDataUrl(dataUrl) {
   }
 
   return headerMatch[1].toLowerCase();
+}
+
+function decodePdfDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") throw inputError("PDF data is missing. Reattach the PDF and try again.");
+  const commaIndex = dataUrl.indexOf(",");
+  const header = commaIndex > 0 ? dataUrl.slice(0, commaIndex) : "";
+  const encoded = commaIndex > 0 ? dataUrl.slice(commaIndex + 1) : "";
+  if (
+    !/^data:application\/pdf;base64$/i.test(header) ||
+    !encoded ||
+    encoded.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ) {
+    throw inputError("This PDF upload is malformed. Reattach the PDF and try again.");
+  }
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  const sizeBytes = Math.floor((encoded.length * 3) / 4) - padding;
+  if (sizeBytes > MAX_PDF_SIZE_BYTES) throw inputError("PDF is too large. The maximum supported size is 10 MB.");
+
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.length < 5 || bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw inputError("The selected file is not a valid PDF.");
+  }
+  return new Uint8Array(bytes);
+}
+
+async function extractPdfText(dataUrl) {
+  const data = decodePdfDataUrl(dataUrl);
+  let loadingTask;
+  try {
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    loadingTask = getDocument({ data, verbosity: 0, useSystemFonts: true });
+    const document = await loadingTask.promise;
+    if (document.numPages > MAX_PDF_PAGES) {
+      throw inputError(`PDF has ${document.numPages} pages; the limit is ${MAX_PDF_PAGES} pages.`);
+    }
+
+    const textPages = [];
+    let charCount = 0;
+    for (let pageNumber = 1; pageNumber <= document.numPages && charCount < MAX_DOC_CHARS; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const pageText = content.items.map((item) => `${item.str || ""}${item.hasEOL ? "\n" : " "}`).join("").trim();
+      if (pageText) {
+        const boundedPageText = pageText.slice(0, MAX_DOC_CHARS - charCount);
+        textPages.push(`--- Page ${pageNumber} ---\n${boundedPageText}`);
+        charCount += boundedPageText.length;
+      }
+      page.cleanup();
+    }
+    const text = textPages.join("\n\n").slice(0, MAX_DOC_CHARS).trim();
+    if (!text) throw inputError("This PDF has no selectable text. Scanned PDFs need OCR before SIA can read them.");
+    return { text, pages: document.numPages, truncated: charCount >= MAX_DOC_CHARS };
+  } catch (error) {
+    if (Number.isInteger(error.statusCode)) throw error;
+    throw inputError("SIA could not read this PDF. It may be damaged, encrypted, or unsupported.");
+  } finally {
+    if (loadingTask) await loadingTask.destroy().catch(() => {});
+  }
 }
 
 function isImageMime(mimeType = "") {
@@ -89,7 +150,7 @@ function parseCsvToMarkdown(csvText, fileName = "CSV Dataset", maxRows = 10) {
 /**
  * Normalizes uploaded files and builds OpenRouter-compatible multimodal payload.
  */
-function processUploadedFile({ name, type, dataUrl, textContent }) {
+async function processUploadedFile({ name, type, dataUrl, textContent }) {
   if (typeof name !== "string" || !name.trim() || name.length > 255) {
     throw inputError("File name is required.");
   }
@@ -107,6 +168,17 @@ function processUploadedFile({ name, type, dataUrl, textContent }) {
       mime: imageMime,
       dataUrl, // Base64 data URL
       preview: `[Attached Image: ${name}]`,
+    };
+  }
+
+  if (mime.toLowerCase() === "application/pdf" || /\.pdf$/i.test(name)) {
+    const extracted = await extractPdfText(dataUrl);
+    return {
+      kind: "document",
+      name,
+      ext: ".pdf",
+      rawText: extracted.text,
+      preview: `[PDF Attachment: ${name} (${extracted.pages} pages${extracted.truncated ? ", text truncated" : ""})]`,
     };
   }
 
@@ -224,6 +296,9 @@ module.exports = {
   formatMultimodalMessage,
   parseCsvToMarkdown,
   MAX_IMAGE_SIZE_BYTES,
+  MAX_PDF_SIZE_BYTES,
   MAX_DOC_CHARS,
   MAX_FILES_PER_MESSAGE,
+  MAX_PDF_PAGES,
+  extractPdfText,
 };

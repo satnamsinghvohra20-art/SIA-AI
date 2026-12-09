@@ -107,8 +107,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Manual "forget this" — let a user clear chat_summary/recent_messages without wiping current_task
 
 ### File & media handling
-- [ ] Image upload for the vision category (README already flags this)
-- [ ] PDF upload → long_context category
+- [x] Image upload for the vision category (10 MB limit; MIME and data validation)
+- [x] PDF upload → long_context category (text extraction; scanned PDFs still need OCR)
 - [ ] CSV/spreadsheet upload → data category
 - [ ] Voice input (speech-to-text before classification)
 - [ ] Generated file download (if a model produces code/a doc, offer it as a file, not just chat text)
