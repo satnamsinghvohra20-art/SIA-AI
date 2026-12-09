@@ -548,34 +548,41 @@ if ($p) {
   if (desktopTarget) {
     try {
       if (PLATFORM === "darwin") {
-        await launchDetached("open", ["-a", desktopTarget]);
+        if (!await launchDetached("open", ["-a", desktopTarget])) throw new Error("The macOS app launcher could not start.");
       } else if (PLATFORM === "win32") {
-        await launchDetached("powershell.exe", [
+        const escapedTarget = desktopTarget.replace(/'/g, "''");
+        const output = await run("powershell.exe", [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `Start-Process "${desktopTarget}"`,
-        ]);
+          `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath '${escapedTarget}' -PassThru -ErrorAction Stop; if ($null -eq $p) { throw 'Windows did not start the requested application.' }; [Console]::Out.Write($p.Id)`,
+        ], { timeout: 10_000 });
+        if (!/^\d+$/.test(output)) throw new Error("Windows did not confirm that the application launch was accepted.");
+        return { opened: app, mode: "desktop_app", processId: Number(output) };
       } else {
-        await launchDetached(desktopTarget, []);
+        if (!await launchDetached(desktopTarget, [])) throw new Error("The application process could not be started.");
       }
       return { opened: app, mode: "desktop_app" };
     } catch (err) {
       console.warn(`[system.openApp] Native app launch failed for ${app}:`, err.message);
+      throw new Error(`SIA could not start ${app}: ${err.message}`);
     }
   }
 
   // 6. Last attempt: try generic start in Windows or search on Google
   if (PLATFORM === "win32") {
     try {
-      await launchDetached("powershell.exe", [
+      const escapedName = name.replace(/'/g, "''");
+      await run("powershell.exe", [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `Start-Process "${name}"`,
-      ]);
+        `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath '${escapedName}' -PassThru -ErrorAction Stop; if ($null -eq $p) { throw 'Windows did not start the requested application.' }; [Console]::Out.Write($p.Id)`,
+      ], { timeout: 10_000 });
       return { opened: app, mode: "system_start" };
-    } catch (_) { }
+    } catch (err) {
+      throw new Error(`SIA could not start ${app}: ${err.message}`);
+    }
   }
 
   const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(explicitQuery || app)}`;

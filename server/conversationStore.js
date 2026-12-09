@@ -1,0 +1,92 @@
+const fs = require("fs");
+const path = require("path");
+const { randomUUID } = require("crypto");
+
+const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, "..", "..", "data");
+const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const CONVERSATION_ID_PATTERN = /^[a-f0-9-]{36}$/i;
+const LEGACY_CONVERSATION_ID = "default";
+
+function assertSessionId(sessionId) {
+  if (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid SIA session.");
+}
+
+function indexPath(sessionId) {
+  assertSessionId(sessionId);
+  return path.join(SESSIONS_DIR, sessionId, "conversations.json");
+}
+
+function readIndex(sessionId) {
+  const file = indexPath(sessionId);
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(parsed.conversations) ? parsed.conversations : [];
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("Could not read conversation index:", error.message);
+    return [];
+  }
+}
+
+function writeIndex(sessionId, conversations) {
+  const file = indexPath(sessionId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify({ conversations }, null, 2), { mode: 0o600 });
+  fs.renameSync(temp, file);
+}
+
+function list(sessionId) {
+  const conversations = readIndex(sessionId);
+  if (!conversations.some((item) => item.id === LEGACY_CONVERSATION_ID)) {
+    const legacyHistory = path.join(SESSIONS_DIR, sessionId, "chat-history.jsonl");
+    if (fs.existsSync(legacyHistory)) {
+      const lines = fs.readFileSync(legacyHistory, "utf8").split("\n").filter(Boolean);
+      const firstUser = lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }).find((message) => message?.role === "user");
+      conversations.push({
+        id: LEGACY_CONVERSATION_ID,
+        title: String(firstUser?.content || "Previous chat").replace(/\s+/g, " ").slice(0, 64),
+        createdAt: firstUser?.at || new Date(0).toISOString(),
+        updatedAt: fs.statSync(legacyHistory).mtime.toISOString(),
+      });
+      writeIndex(sessionId, conversations);
+    }
+  }
+  return conversations.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+function create(sessionId) {
+  const conversations = readIndex(sessionId);
+  const at = new Date().toISOString();
+  const conversation = { id: randomUUID(), title: "New chat", createdAt: at, updatedAt: at };
+  conversations.push(conversation);
+  writeIndex(sessionId, conversations);
+  return conversation;
+}
+
+function resolveSessionId(sessionId, conversationId = LEGACY_CONVERSATION_ID) {
+  assertSessionId(sessionId);
+  const id = conversationId || LEGACY_CONVERSATION_ID;
+  if (id !== LEGACY_CONVERSATION_ID && !CONVERSATION_ID_PATTERN.test(id)) throw new Error("Invalid conversation id.");
+  if (id !== LEGACY_CONVERSATION_ID && !readIndex(sessionId).some((item) => item.id === id)) throw new Error("Conversation not found.");
+  return id === LEGACY_CONVERSATION_ID ? sessionId : `${sessionId}_${id.replace(/-/g, "")}`;
+}
+
+function touch(sessionId, conversationId, role, content) {
+  const id = conversationId || LEGACY_CONVERSATION_ID;
+  const conversations = readIndex(sessionId);
+  let conversation = conversations.find((item) => item.id === id);
+  if (!conversation) {
+    if (id !== LEGACY_CONVERSATION_ID) return;
+    const at = new Date().toISOString();
+    conversation = { id, title: "New chat", createdAt: at, updatedAt: at };
+    conversations.push(conversation);
+  }
+  if (role === "user" && conversation.title === "New chat") {
+    conversation.title = String(content || "New chat").replace(/\s+/g, " ").trim().slice(0, 64) || "New chat";
+  }
+  conversation.updatedAt = new Date().toISOString();
+  writeIndex(sessionId, conversations);
+}
+
+module.exports = { list, create, resolveSessionId, touch, LEGACY_CONVERSATION_ID };

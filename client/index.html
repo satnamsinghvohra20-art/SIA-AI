@@ -64,6 +64,12 @@
       <p class="tagline">SIA · Adaptive model routing, useful memory, multimodal chat, and device control with approval.</p>
     </header>
 
+    <nav class="chat-session-controls" aria-label="Chat history">
+      <button id="new-chat-btn" type="button">＋ New chat</button>
+      <button id="chat-history-btn" type="button" aria-expanded="false" aria-controls="chat-history-list">Previous chats</button>
+      <div id="chat-history-list" class="chat-history-list" hidden></div>
+    </nav>
+
     <main class="chat-window" id="chat-window">
       <div class="empty-state" id="empty-state">
         <div class="empty-hero-orb hiltron-reactor-orb"></div>

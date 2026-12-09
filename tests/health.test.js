@@ -30,7 +30,39 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: "healthy" });
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
+  assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   const authStatus = await fetch(`${base}/api/auth-status`);
   assert.equal(authStatus.status, 200);
   assert.deepEqual(await authStatus.json(), { authRequired: true });
+
+  const login = await fetch(`${base}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "test-only-password" }),
+  });
+  assert.equal(login.status, 200);
+  const loginCookies = typeof login.headers.getSetCookie === "function"
+    ? login.headers.getSetCookie()
+    : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
+  const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
+  assert.ok(cookie, "login should issue an auth cookie");
+  const initialSessions = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
+  assert.equal(initialSessions.status, 200);
+  assert.deepEqual((await initialSessions.json()).conversations, []);
+
+  const createdResponse = await fetch(`${base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(createdResponse.status, 201);
+  const { conversation } = await createdResponse.json();
+  assert.match(conversation.id, /^[a-f0-9-]{36}$/i);
+  const listed = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
+  assert.equal((await listed.json()).conversations[0].id, conversation.id);
+  const restored = await fetch(`${base}/api/history?conversationId=${encodeURIComponent(conversation.id)}`, { headers: { Cookie: cookie } });
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await restored.json()).messages, []);
+  const unknownConversation = await fetch(`${base}/api/history?conversationId=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`, { headers: { Cookie: cookie } });
+  assert.equal(unknownConversation.status, 404);
 });

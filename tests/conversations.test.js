@@ -1,0 +1,43 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+test("new chats keep transcripts separate and can be restored by id", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-conversations-test-"));
+  const oldDataDir = process.env.SIA_DATA_DIR;
+  process.env.SIA_DATA_DIR = dataDir;
+
+  const storePath = require.resolve("../server/conversationStore");
+  const brainPath = require.resolve("../server/memory/brainStore");
+  const originals = new Map([storePath, brainPath].map((file) => [file, require.cache[file]]));
+  delete require.cache[storePath];
+  delete require.cache[brainPath];
+  const store = require(storePath);
+  const brain = require(brainPath);
+
+  t.after(async () => {
+    for (const [file, original] of originals) {
+      delete require.cache[file];
+      if (original) require.cache[file] = original;
+    }
+    if (oldDataDir === undefined) delete process.env.SIA_DATA_DIR;
+    else process.env.SIA_DATA_DIR = oldDataDir;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  const first = store.create("owner-session-a");
+  const second = store.create("owner-session-a");
+  const firstScope = store.resolveSessionId("owner-session-a", first.id);
+  const secondScope = store.resolveSessionId("owner-session-a", second.id);
+  await brain.appendMessage(firstScope, "user", "Remember the blue orchid project.");
+  store.touch("owner-session-a", first.id, "user", "Remember the blue orchid project.");
+
+  assert.notEqual(firstScope, secondScope);
+  assert.equal(brain.readHistory(firstScope).messages.length, 1);
+  assert.equal(brain.readHistory(secondScope).messages.length, 0);
+  assert.match(store.list("owner-session-a").find((item) => item.id === first.id).title, /^Remember the blue orchid project/);
+  assert.throws(() => store.resolveSessionId("owner-session-b", first.id), /not found/i);
+  assert.throws(() => store.resolveSessionId("owner-session-a", "../../private"), /Invalid conversation id/i);
+});

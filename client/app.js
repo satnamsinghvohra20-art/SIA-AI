@@ -11,6 +11,13 @@ const loginOverlay = document.getElementById("login-overlay");
 const loginForm = document.getElementById("login-form");
 const loginPassword = document.getElementById("login-password");
 const loginError = document.getElementById("login-error");
+const newChatBtn = document.getElementById("new-chat-btn");
+const chatHistoryBtn = document.getElementById("chat-history-btn");
+const chatHistoryList = document.getElementById("chat-history-list");
+const ACTIVE_CONVERSATION_KEY = "sia_active_conversation";
+let activeConversationId = localStorage.getItem(ACTIVE_CONVERSATION_KEY) || "default";
+let conversationItems = [];
+let historyGeneration = 0;
 
 // 300+ Models Catalog Elements
 const modelsCatalogBtn = document.getElementById("models-catalog-btn");
@@ -137,24 +144,28 @@ loginForm.addEventListener("submit", async (e) => {
 // Check whether this deployment requires a password.
 fetch("/api/auth-status")
   .then(() => {
-    loadHistory();
+    initializeConversations();
     loadModels();
   })
   .catch(() => {
-    loadHistory();
+    initializeConversations();
     loadModels();
   });
 
 let historyBefore = null;
 let historyHasMore = false;
 let historyLoading = false;
+let historyLoadToken = 0;
 function loadHistory(before = null) {
   if (historyLoading) return;
   historyLoading = true;
+  const loadToken = ++historyLoadToken;
+  const generation = historyGeneration;
+  const conversationId = activeConversationId;
   const previousHeight = chatWindow.scrollHeight;
   const previousTop = chatWindow.scrollTop;
   const previousFirst = chatWindow.querySelector(".msg");
-  const query = new URLSearchParams({ limit: "50" });
+  const query = new URLSearchParams({ limit: "50", conversationId });
   if (before) query.set("before", before);
   fetch(`/api/history?${query}`, { credentials: "same-origin" })
     .then((r) => {
@@ -165,7 +176,7 @@ function loadHistory(before = null) {
       return r.json();
     })
     .then((data) => {
-      if (!data) return;
+      if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       const { messages } = data;
       historyBefore = data.nextBefore;
       historyHasMore = Boolean(data.hasMore);
@@ -199,7 +210,126 @@ function loadHistory(before = null) {
       }
     })
     .catch(() => { })
-    .finally(() => { historyLoading = false; });
+    .finally(() => { if (loadToken === historyLoadToken) historyLoading = false; });
+}
+
+function renderConversationList() {
+  if (!chatHistoryList) return;
+  chatHistoryList.replaceChildren();
+  if (!conversationItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent = "No previous chats yet.";
+    chatHistoryList.appendChild(empty);
+    return;
+  }
+  for (const item of conversationItems) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `chat-history-item${item.id === activeConversationId ? " active" : ""}`;
+    button.dataset.conversationId = item.id;
+    button.textContent = item.title || "New chat";
+    button.title = item.title || "New chat";
+    chatHistoryList.appendChild(button);
+  }
+}
+
+async function refreshConversationList() {
+  const response = await fetch("/api/conversations", { credentials: "same-origin", cache: "no-store" });
+  if (response.status === 401) { showLogin(); return; }
+  if (!response.ok) throw new Error("Could not load previous chats.");
+  const data = await response.json();
+  conversationItems = Array.isArray(data.conversations) ? data.conversations : [];
+  if (!conversationItems.length) conversationItems = [{ id: "default", title: "New chat" }];
+  if (!conversationItems.some((item) => item.id === activeConversationId)) {
+    activeConversationId = conversationItems[0].id;
+    localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+  }
+  renderConversationList();
+}
+
+async function initializeConversations() {
+  try {
+    await refreshConversationList();
+    historyGeneration += 1;
+    loadHistory();
+  } catch (error) {
+    console.warn("SIA chat history could not be loaded:", error.message);
+    loadHistory();
+  }
+}
+
+function resetConversationView() {
+  historyGeneration += 1;
+  historyLoadToken += 1;
+  historyLoading = false;
+  historyBefore = null;
+  historyHasMore = false;
+  for (const child of [...chatWindow.children]) {
+    if (child !== emptyState) child.remove();
+  }
+  if (emptyState && !emptyState.parentElement) chatWindow.appendChild(emptyState);
+}
+
+async function selectConversation(conversationId) {
+  if (!conversationItems.some((item) => item.id === conversationId) || conversationId === activeConversationId) {
+    if (chatHistoryList) chatHistoryList.hidden = true;
+    if (chatHistoryBtn) chatHistoryBtn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  activeConversationId = conversationId;
+  localStorage.setItem(ACTIVE_CONVERSATION_KEY, conversationId);
+  if (chatHistoryList) chatHistoryList.hidden = true;
+  if (chatHistoryBtn) chatHistoryBtn.setAttribute("aria-expanded", "false");
+  resetConversationView();
+  renderConversationList();
+  loadHistory();
+}
+
+if (newChatBtn) {
+  newChatBtn.addEventListener("click", async () => {
+    newChatBtn.disabled = true;
+    try {
+      const response = await fetch("/api/conversations", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) { showLogin(); return; }
+      if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create a new chat.");
+      activeConversationId = data.conversation.id;
+      localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+      await refreshConversationList();
+      resetConversationView();
+      loadHistory();
+      input.focus();
+    } catch (error) {
+      addErrorMessage(error.message || "Could not create a new chat.");
+    } finally {
+      newChatBtn.disabled = false;
+    }
+  });
+}
+
+if (chatHistoryBtn && chatHistoryList) {
+  chatHistoryBtn.addEventListener("click", async () => {
+    try { await refreshConversationList(); }
+    catch (error) { console.warn("SIA chat history could not be refreshed:", error.message); }
+    chatHistoryList.hidden = !chatHistoryList.hidden;
+    chatHistoryBtn.setAttribute("aria-expanded", String(!chatHistoryList.hidden));
+  });
+  chatHistoryList.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-conversation-id]");
+    if (item) selectConversation(item.dataset.conversationId);
+  });
+  document.addEventListener("click", (event) => {
+    if (!chatHistoryList.hidden && !event.target.closest(".chat-session-controls")) {
+      chatHistoryList.hidden = true;
+      chatHistoryBtn.setAttribute("aria-expanded", "false");
+    }
+  });
 }
 
 const CATEGORY_ICONS = {
@@ -1481,85 +1611,10 @@ function setLiveState(state, message = "") {
   }
 }
 
-// ============================================================
-// Zero-Latency Client-Side Instant Intent Launcher (0ms Delay)
-// ============================================================
-function detectAndLaunchImmediate(text) {
-  if (!text) return null;
-  // On the host PC itself, backend tryFastDispatch executes & reuses windows cleanly without duplicate tabs.
-  if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
-    return null;
-  }
-  const t = text.toLowerCase().trim().replace(/^(sia|hey sia|ok sia|jarvis)[,\s:]*/i, "");
-
-  // 1. YouTube & Spotify Playback
-  const ytMatch = t.match(/^(?:play|listen to)\s+(.+?)(?:\s+on\s+(youtube|spotify))?$/i);
-  if (ytMatch) {
-    const q = encodeURIComponent(ytMatch[1].trim());
-    const isSpot = (ytMatch[2] === "spotify") || ytMatch[1].toLowerCase().includes("song");
-    const url = isSpot ? `https://open.spotify.com/search/${q}` : `https://www.youtube.com/results?search_query=${q}`;
-    try { window.open(url, "_blank"); } catch (_) { }
-    return { url, app: isSpot ? "Spotify" : "YouTube" };
-  }
-
-  // 2. E-Commerce & Shopping
-  const shopMatch = t.match(/^(?:open\s+(?:flipkart|amazon)\s+and\s+)?(?:order|buy|place\s+order\s+for|shop\s+for)\s+(.+?)(?:\s+(?:on|from)\s+(flipkart|amazon))?$/i);
-  if (shopMatch) {
-    const q = encodeURIComponent(shopMatch[1].trim());
-    const isAmz = (shopMatch[2] === "amazon");
-    const url = isAmz ? `https://www.amazon.com/s?k=${q}` : `https://www.flipkart.com/search?q=${q}`;
-    try { window.open(url, "_blank"); } catch (_) { }
-    return { url, app: isAmz ? "Amazon" : "Flipkart" };
-  }
-
-  // 3. Direct App / Web Portals
-  const openMatch = t.match(/^(?:open|launch|go to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
-  if (openMatch) {
-    const app = openMatch[1].trim().toLowerCase();
-    const WEB_MAP = {
-      youtube: "https://www.youtube.com",
-      spotify: "https://open.spotify.com",
-      flipkart: "https://www.flipkart.com",
-      amazon: "https://www.amazon.com",
-      instagram: "https://www.instagram.com",
-      reddit: "https://www.reddit.com",
-      twitter: "https://x.com",
-      x: "https://x.com",
-      github: "https://github.com",
-      netflix: "https://www.netflix.com",
-      gmail: "https://mail.google.com",
-      cricbuzz: "https://www.cricbuzz.com",
-      weather: "https://www.google.com/search?q=weather+today",
-      wikipedia: "https://www.wikipedia.org",
-      claude: "https://claude.ai",
-      chatgpt: "https://chatgpt.com",
-      canva: "https://www.canva.com",
-      figma: "https://www.figma.com",
-      linkedin: "https://www.linkedin.com",
-      maps: "https://maps.google.com",
-      whatsapp: "https://web.whatsapp.com"
-    };
-    if (WEB_MAP[app]) {
-      try { window.open(WEB_MAP[app], "_blank"); } catch (_) { }
-      return { url: WEB_MAP[app], app };
-    } else if (app.includes(".com") || app.includes(".org") || app.includes(".in")) {
-      const u = app.startsWith("http") ? app : `https://${app}`;
-      try { window.open(u, "_blank"); } catch (_) { }
-      return { url: u, app };
-    }
-  }
-
-  // 4. Web Search
-  const searchMatch = t.match(/^(?:search(?:\s+for)?|google|look up)\s+(.+)$/i);
-  if (searchMatch) {
-    const q = encodeURIComponent(searchMatch[1].trim());
-    const url = `https://www.google.com/search?q=${q}`;
-    try { window.open(url, "_blank"); } catch (_) { }
-    return { url, app: "Google" };
-  }
-
-  return null;
-}
+// Device and browser actions must be executed by the server-side dispatcher
+// and the paired companions. Opening a local page from this hosted UI created
+// duplicate tabs on the wrong device before the real action was confirmed.
+function detectAndLaunchImmediate() { return null; }
 
 function handleLiveSpeechResult(text, isFinal = false) {
   if (!text || text.trim().length === 0) return;
@@ -1678,7 +1733,7 @@ async function dispatchLiveConversation(spokenText) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel }),
+      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId: activeConversationId }),
     });
     const data = await res.json();
 
@@ -1692,17 +1747,6 @@ async function dispatchLiveConversation(spokenText) {
       return;
     }
 
-    // Auto-open application/web URLs directly in browser
-    if (Array.isArray(data.steps)) {
-      for (const step of data.steps) {
-        const resObj = step.result?.result || step.result;
-        const targetUrl = resObj?.url || resObj?.openedUrl;
-        if (targetUrl && typeof targetUrl === "string") {
-          try { window.open(targetUrl, "_blank"); } catch (_) { }
-        }
-      }
-    }
-
     // Update model badge with routed agent info
     if (data.routing) {
       liveModelName.textContent = `${data.routing.modelLabel} · ${data.routing.category}`;
@@ -1712,6 +1756,7 @@ async function dispatchLiveConversation(spokenText) {
 
     // Add to chat history in background
     addAssistantMessage(data.answer, data.routing, false, data.steps);
+    refreshConversationList().catch(() => {});
 
     // Show response in live subtitle
     liveAssistantCaption.textContent = data.answer;
@@ -2312,7 +2357,7 @@ composer.addEventListener("submit", async (e) => {
       const res = await fetch("/api/chat/consensus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, conversationId: activeConversationId }),
       });
       const data = await res.json();
       thinkingEl.remove();
@@ -2326,6 +2371,7 @@ composer.addEventListener("submit", async (e) => {
       const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
       const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
       addAssistantMessage(data.answer, data.routing, true);
+      refreshConversationList().catch(() => {});
 
       // Append perspectives below the message
       const lastMsgBubble = chatWindow.lastElementChild?.querySelector(".bubble");
@@ -2403,6 +2449,7 @@ composer.addEventListener("submit", async (e) => {
   let accumulatedContent = "";
   let accumulatedReasoning = "";
   let streamSentenceBuffer = "";
+  let streamFailure = "";
   let currentRouting = { modelLabel: "Sia", category: "general" };
 
   try {
@@ -2415,6 +2462,7 @@ composer.addEventListener("submit", async (e) => {
         files: attachedFiles,
         forceCategory,
         forceModel,
+        conversationId: activeConversationId,
       }),
     });
 
@@ -2562,14 +2610,25 @@ composer.addEventListener("submit", async (e) => {
             }
           }
         } else if (eventName === "error") {
-          addErrorMessage(eventData.error || "Streaming error.");
+          streamFailure = eventData.error || "SIA could not finish this request.";
+          accumulatedContent = "";
+          bubbleText.textContent = streamFailure;
+          streamMsgEl.classList.add("error");
         }
       }
     }
 
-    bubbleText.innerHTML = formatMarkdown(accumulatedContent || "Done, sir.");
+    if (streamFailure) {
+      bubbleText.textContent = streamFailure;
+    } else if (!accumulatedContent.trim()) {
+      streamMsgEl.remove();
+      addErrorMessage("SIA finished without returning a response. Please try again.");
+    } else {
+      bubbleText.innerHTML = formatMarkdown(accumulatedContent);
+    }
     const cur = bubbleText.querySelector(".streaming-cursor");
     if (cur) cur.remove();
+    refreshConversationList().catch(() => {});
   } catch (err) {
     streamMsgEl.remove();
     addErrorMessage("Network connection error: " + err.message);

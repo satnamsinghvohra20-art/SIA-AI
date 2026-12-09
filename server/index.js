@@ -8,6 +8,7 @@ const { route } = require("./router");
 const { classify } = require("./classifier");
 const { MODEL_REGISTRY, getModelForCategory } = require("./modelRegistry");
 const brain = require("./memory/brainStore");
+const conversations = require("./conversationStore");
 const knowledgeGraph = require("./memory/knowledgeGraph");
 const { sessionMiddleware } = require("./session");
 const auth = require("./auth");
@@ -207,6 +208,41 @@ app.use("/api", auth.requireAuth, (req, _res, next) => {
   desktopBridge.registerSessionOwner(req.sessionId, req.ownerId);
   next();
 });
+
+function getConversationScope(req, res, conversationId) {
+  try {
+    return conversations.resolveSessionId(req.sessionId, conversationId);
+  } catch (error) {
+    const status = /not found/i.test(error.message) ? 404 : 400;
+    res.status(status).json({ error: error.message });
+    return null;
+  }
+}
+
+async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
+  await brain.appendMessage(memorySessionId, role, content);
+  conversations.touch(req.sessionId, conversationId, role, content);
+}
+
+app.get("/api/conversations", (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, private");
+    res.json({ conversations: conversations.list(req.sessionId) });
+  } catch (error) {
+    console.error("Could not list conversations:", error.message);
+    res.status(500).json({ error: "Could not load chat history." });
+  }
+});
+
+app.post("/api/conversations", (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, private");
+    res.status(201).json({ conversation: conversations.create(req.sessionId) });
+  } catch (error) {
+    console.error("Could not create conversation:", error.message);
+    res.status(500).json({ error: "Could not create a new chat." });
+  }
+});
 // Transcribe browser-recorded audio for the chat and Device Control microphones.
 // The browser sends raw audio bytes; provider credentials remain on the server.
 app.post("/api/voice/transcribe", chatLimiter, express.raw({
@@ -311,12 +347,14 @@ app.get("/api/desktop-companion/status", (req, res) => {
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, async (req, res) => {
-  const { message, files = [], forceCategory, forceModel } = req.body || {};
+  const { message, files = [], forceCategory, forceModel, conversationId } = req.body || {};
   if (!message && (!files || files.length === 0)) {
     return res.status(400).json({ error: "message or attached file is required" });
   }
 
   const sessionId = req.sessionId;
+  const memorySessionId = getConversationScope(req, res, conversationId);
+  if (!memorySessionId) return;
   const userText = message || "(analyzing attached file)";
 
   res.setHeader("Content-Type", "text/event-stream");
@@ -355,8 +393,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           onStepUpdate: (step) => sendEvent("dag_step", step),
         });
 
-        await brain.appendMessage(sessionId, "user", userText);
-        await brain.appendMessage(sessionId, "assistant", executionReport.summary);
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
 
         sendEvent("token", { content: executionReport.summary });
         sendEvent("dag_complete", executionReport);
@@ -367,8 +405,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       // 1B. Fast-Path Direct Dispatch (<10ms execution)
       const fastResult = await tryFastDispatch(userText, { sessionId });
       if (fastResult.matched) {
-        await brain.appendMessage(sessionId, "user", userText);
-        await brain.appendMessage(sessionId, "assistant", fastResult.answer);
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
 
         sendEvent("routing", {
           category: "device_control",
@@ -384,10 +422,10 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       }
 
       // 1C. Sub-Millisecond Semantic LRU Cache (<1ms execution)
-      const cached = semanticCache.get(userText, { scope: sessionId });
+      const cached = semanticCache.get(userText, { scope: memorySessionId });
       if (cached) {
-        await brain.appendMessage(sessionId, "user", userText);
-        await brain.appendMessage(sessionId, "assistant", cached.answer);
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
 
         sendEvent("routing", cached.routing || {
           category: "cached",
@@ -415,13 +453,13 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         modelLabel: "⚡ Super-Blend Fusion (Multi-Model Synthesis)",
         why: "Running top specialized AI models in parallel and fusing their strongest outputs.",
       });
-      const persistedHistory = brain.getContextForModel(sessionId, userText);
+      const persistedHistory = brain.getContextForModel(memorySessionId, userText);
       const blend = await runSuperBlend({
         message: userText,
         history: persistedHistory,
       });
-      await brain.appendMessage(sessionId, "user", userText);
-      await brain.appendMessage(sessionId, "assistant", blend.masterAnswer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", blend.masterAnswer);
       sendEvent("token", { content: blend.masterAnswer });
       sendEvent("done", {
         ok: true,
@@ -483,8 +521,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           },
         });
 
-        await brain.appendMessage(sessionId, "user", userText);
-        await brain.appendMessage(sessionId, "assistant", snapshot.finalAnswer || "Done.");
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", snapshot.finalAnswer || "Done.");
 
         sendEvent("token", { content: snapshot.finalAnswer || "Done." });
         sendEvent("steps", { steps: snapshot.log, taskId: snapshot.taskId });
@@ -508,7 +546,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       why,
     });
 
-    const persistedHistory = brain.getContextForModel(sessionId, userText);
+    const persistedHistory = brain.getContextForModel(memorySessionId, userText);
     const multimodalUserContent = formatMultimodalMessage(userText, files);
 
     const messages = [
@@ -536,8 +574,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     });
 
     const finalAnswer = streamResult.answer || "";
-    await brain.appendMessage(sessionId, "user", userText);
-    await brain.appendMessage(sessionId, "assistant", finalAnswer);
+    await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
 
     // Populate Semantic LRU Cache for sub-millisecond repeat recall
     if (!forceModel && files.length === 0 && finalAnswer) {
@@ -550,7 +588,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           modelLabel,
           why,
         },
-      }, { scope: sessionId });
+      }, { scope: memorySessionId });
     }
 
     sendEvent("done", {
@@ -570,19 +608,21 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 
 // --- Council of AI Consensus Endpoint ---
 app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
-  const { message } = req.body || {};
+  const { message, conversationId } = req.body || {};
   if (!message || typeof message !== "string") {
     return res.status(400).json({ error: "message (string) is required" });
   }
 
   const sessionId = req.sessionId;
+  const memorySessionId = getConversationScope(req, res, conversationId);
+  if (!memorySessionId) return;
 
   try {
-    const persistedHistory = brain.getContextForModel(sessionId, message);
+    const persistedHistory = brain.getContextForModel(memorySessionId, message);
     const result = await runCouncilConsensus({ message, history: persistedHistory });
 
-    await brain.appendMessage(sessionId, "user", `[Council Consensus Request] ${message}`);
-    await brain.appendMessage(sessionId, "assistant", result.masterAnswer);
+    await appendConversationMessage(req, conversationId, memorySessionId, "user", `[Council Consensus Request] ${message}`);
+    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
 
     const cfg = getCouncilConfig();
     const modelNames = cfg.models.map((m) => m.label).join(", ");
@@ -665,7 +705,7 @@ app.post("/api/mcp/servers", (req, res) => {
 
 // Main chat endpoint (Legacy REST fallback)
 app.post("/api/chat", chatLimiter, async (req, res) => {
-  const { message, forceCategory, forceModel } = req.body || {};
+  const { message, forceCategory, forceModel, conversationId } = req.body || {};
   if (!message || typeof message !== "string") {
     return res.status(400).json({ error: "message (string) is required" });
   }
@@ -674,6 +714,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   }
 
   const sessionId = req.sessionId;
+  const memorySessionId = getConversationScope(req, res, conversationId);
+  if (!memorySessionId) return;
 
   try {
 // ... [rest of the document unchanged until the legacy REST fallback]
@@ -683,8 +725,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       if (goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId });
-        await brain.appendMessage(sessionId, "user", message);
-        await brain.appendMessage(sessionId, "assistant", executionReport.summary);
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
         return res.json({
           answer: executionReport.summary,
           routing: {
@@ -698,17 +740,17 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
         });
       }
 
-      const cached = semanticCache.get(message, { scope: sessionId });
+      const cached = semanticCache.get(message, { scope: memorySessionId });
       if (cached) {
-         await brain.appendMessage(sessionId, "user", message);
-         await brain.appendMessage(sessionId, "assistant", cached.answer);
+         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
          return res.json({ ...cached, cached: true });
       }
 
       const fastResult = await tryFastDispatch(message, { sessionId });
       if (fastResult.matched) {
-        await brain.appendMessage(sessionId, "user", message);
-        await brain.appendMessage(sessionId, "assistant", fastResult.answer);
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
         return res.json({
           answer: fastResult.answer,
           routing: {
@@ -723,7 +765,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       }
     }
 
-    const persistedHistory = brain.getContextForModel(sessionId, message);
+    const persistedHistory = brain.getContextForModel(memorySessionId, message);
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 
@@ -755,24 +797,26 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       result = await route({ message, history: persistedHistory, forceCategory: forceCategory || null, forceModel });
     }
 
-    await brain.appendMessage(sessionId, "user", message);
-    await brain.appendMessage(sessionId, "assistant", result.answer);
+    await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
 
     // Save to Semantic LRU Cache for sub-millisecond future recall
-    semanticCache.set(message, result, { scope: sessionId });
+    semanticCache.set(message, result, { scope: memorySessionId });
 
     res.json(result);
   } catch (err) {
     console.error(err);
-    brain.logBlocker(sessionId, `/api/chat failed: ${err.message}`);
+    brain.logBlocker(memorySessionId, `/api/chat failed: ${err.message}`);
     res.status(500).json({ error: "Something went wrong handling that request." });
   }
 });
 
 // Restores this session's chat on page load
 app.get("/api/history", (req, res) => {
-  const state = brain.readState(req.sessionId);
-  const page = brain.readHistory(req.sessionId, { before: req.query.before, limit: req.query.limit });
+  const memorySessionId = getConversationScope(req, res, req.query.conversationId);
+  if (!memorySessionId) return;
+  const state = brain.readState(memorySessionId);
+  const page = brain.readHistory(memorySessionId, { before: req.query.before, limit: req.query.limit });
   res.json({
     ...page,
     summary: state.chat_summary,
