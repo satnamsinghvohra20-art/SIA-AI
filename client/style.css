@@ -1259,6 +1259,29 @@ body {
 /* ============================================================
    Device Control Panel
    ============================================================ */
+.chat-approval-card {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 194, 92, 0.55);
+  border-radius: 12px;
+  background: rgba(255, 194, 92, 0.08);
+}
+.chat-approval-card p { margin: 0 0 10px; color: var(--text); }
+.chat-approval-actions { display: flex; gap: 8px; }
+.chat-approval-actions button {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 12px;
+  color: var(--text);
+  background: var(--panel-raised);
+  cursor: pointer;
+}
+.chat-approval-actions .chat-approval-approve {
+  border-color: var(--accent);
+  color: var(--bg);
+  background: var(--accent);
+}
+.chat-approval-actions button:disabled { opacity: 0.6; cursor: wait; }
 .device-overlay {
   position: fixed;
   inset: 0;

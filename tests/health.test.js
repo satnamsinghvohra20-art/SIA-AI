@@ -102,4 +102,30 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.deepEqual((await restored.json()).messages, []);
   const unknownConversation = await fetch(`${base}/api/history?conversationId=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`, { headers: { Cookie: cookie } });
   assert.equal(unknownConversation.status, 404);
+
+  const excessiveChatRequests = [];
+  for (let i = 0; i < 61; i += 1) {
+    excessiveChatRequests.push(await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.10" },
+      body: "{}",
+    }));
+  }
+  assert.equal(
+    excessiveChatRequests.slice(0, 60).every((response) => response.status === 400),
+    true,
+    JSON.stringify(excessiveChatRequests.map((response) => response.status)),
+  );
+  assert.equal(excessiveChatRequests[60].status, 429);
+
+  const failedLogins = [];
+  for (let i = 0; i < 11; i += 1) {
+    failedLogins.push(await fetch(`${base}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.11" },
+      body: JSON.stringify({ password: "incorrect-test-password" }),
+    }));
+  }
+  assert.equal(failedLogins.slice(0, 10).every((response) => response.status === 401), true);
+  assert.equal(failedLogins[10].status, 429);
 });

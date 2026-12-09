@@ -183,6 +183,16 @@ const ACTIONS = {
     },
     handler: files.readFile,
   },
+  create_folder: {
+    description: "Create a folder inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
+    risk: "risky",
+    params: {
+      type: "object",
+      properties: { dir: { type: "string", description: "Folder path relative to SIA_DEVICE_ROOT" } },
+      required: ["dir"],
+    },
+    handler: files.createFolder,
+  },
   write_file: {
     description: "Create or overwrite a text file inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
     risk: "risky",

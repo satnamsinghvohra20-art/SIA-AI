@@ -166,31 +166,27 @@ not merge or copy model weights.
 
 ## Device Control
 
-A "Device Control" button in the header opens a panel where you can tell
-Sia to carry out actions on the machine the server runs on: opening/closing
-apps, adjusting volume, taking screenshots, reading/writing files, running a
-pre-approved script, sending a WhatsApp message, sending an Instagram DM, or
-placing a phone call. Under the hood it's a small looping agent
-(`server/deviceControl/agentLoop.js`): it asks the model for one action at a
-time, runs it, feeds the result back, and repeats until the instruction is
-done — up to 8 steps per request.
+A "Device Control" button in the header opens a panel for computer, browser,
+and phone tasks. When SIA runs locally, supported computer actions use that
+machine. On a hosted deployment, computer actions go through the paired SIA
+Desktop Companion; browser tasks use the browser companion, and phone tasks
+require the Android companion. The device agent
+(`server/deviceControl/agentLoop.js`) can run up to 50 tool steps per request.
 
 **Safety model, enforced server-side (not just by prompting):**
-- Every action is either `safe` (runs immediately) or `risky` (deleting
-  files, running a script, sending a message, placing a call, or changing
-  power state) — see `server/deviceControl/actionRegistry.js`. Risky actions
-  always pause and show an Approve/Deny card before they run, no matter how
-  the instruction is phrased.
+- Every action is either `safe` (runs immediately) or `risky` (file access or
+  changes, shell commands, clipboard access, messages, calls, or power state)
+  — see `server/deviceControl/actionRegistry.js`. Risky actions pause for an
+  Approve/Deny choice; direct fast dispatch defers them to the same gate.
 - File actions are sandboxed to `SIA_DEVICE_ROOT` (defaults to
   `data/device/files/`) — a path that resolves outside that folder is
   rejected, not executed.
-- There's no "run this arbitrary command" action. `run_script` can only
-  invoke scripts that already exist in `server/deviceControl/scripts/` —
-  add your own `.sh`/`.py`/`.js` files there to extend what it can do.
-- WhatsApp, Instagram, and calling drive your real paired phone directly
-  (the same Accessibility Service the voice-control layer below uses) —
-  free, no API keys, no per-message cost. See "Voice control" below for
-  how the phone/PC control layer works.
+- Shell commands exist and require explicit approval before execution.
+  `run_script` can also invoke registered scripts from
+  `server/deviceControl/scripts/`.
+- WhatsApp Web reuses the existing tab through the browser companion when
+  available; Android WhatsApp and other phone actions require the paired
+  Android companion. Messaging and calling require approval before sending.
 - Device-control tasks are tied to your signed session cookie the same way
   chat history is — another session can't see or approve your pending
   actions.

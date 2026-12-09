@@ -6,6 +6,7 @@ const uiControl = require("./deviceControl/handlers/uiControl");
 const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
 const desktopBridge = require("./deviceControl/desktopBridge");
+const { executeAction } = require("./deviceControl/executor");
 
 /**
  * FAST-PATH UNIVERSAL TASK DISPATCHER (<50ms Execution)
@@ -63,6 +64,31 @@ function hostedDeviceTaskError(text) {
   return needsPc;
 }
 
+// Keep irreversible/external actions on the device-agent path, where the
+// action registry can pause for explicit approval before a handler runs.
+// Fast dispatch must never sidestep the approval boundary used by model tools.
+const APPROVAL_GATED_FAST_INTENTS = [
+  /^(?:send|text|message|tell)\b.*\bwhatsapp\b/i,
+  /^(?:create|write|make|save|touch)\s+(?:a\s+)?file\b/i,
+  /^(?:write|save)\s+.+\s+(?:to|in|into)\s+(?:file\s+)?[a-zA-Z0-9_.\-\\/:~]+$/i,
+  /^(?:create|make|touch)\s+(?:a\s+)?(?:folder|directory|dir)\b/i,
+  /^(?:read|cat|show|view)\s+(?:the\s+)?file\b/i,
+  /^(?:list|show)\s+(?:all\s+)?(?:files|folders|contents|dir|directory)\b/i,
+  /^(?:move|rename)\s+(?:file\s+)?[^\s]+\s+to\s+[^\s]+$/i,
+  /^(?:delete|remove)\s+(?:the\s+)?(?:file|folder|directory)\b/i,
+  /^(?:run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|powershell|cmd)\s+/i,
+  /^(?:(?:check\s+)?git\s+(?:status|log)|check\s+my\s+ip|my\s+ip|ipconfig|check\s+ip|check\s+disk(?:\s+space)?|disk\s+space|whoami|hostname|ping\s+\S+)/i,
+  /\bclipboard\b/i,
+  /^(?:call|dial)\s+.+$/i,
+  /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
+];
+
+function needsApprovalBeforeFastDispatch(text) {
+  return splitCompoundClauses(text).some((clause) =>
+    APPROVAL_GATED_FAST_INTENTS.some((pattern) => pattern.test(clause))
+  );
+}
+
 async function executeSingleIntent(rawInput, context = {}) {
   const raw = (rawInput || "").trim();
   const text = raw.toLowerCase();
@@ -75,7 +101,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     const toType = openAndTypeMatch[2].trim().replace(/^["']|["']$/g, "");
     const openRes = await system.openApp({ app: appName }, { sessionId: context.sessionId });
     await new Promise((r) => setTimeout(r, 550));
-    const typeRes = await uiControl.typeText({ text: toType });
+    const typeRes = await executeAction("ui_type", { text: toType }, { sessionId: context.sessionId });
     return {
       action: "open_and_type",
       params: { app: appName, text: toType },
@@ -566,7 +592,15 @@ async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
 
-  if (hostedRuntime() && hostedDeviceTaskError(text)) {
+  if (needsApprovalBeforeFastDispatch(text)) {
+    return { matched: false, deferredForApproval: true };
+  }
+
+  const isPairedOpenAndType =
+    /^(?:open|launch|switch to|start)\s+.+?\s+and\s+type\s+.+$/i.test(text) &&
+    desktopBridge.isConnected(context.sessionId);
+
+  if (hostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
     if (desktopBridge.isConnected(context.sessionId)) return { matched: false };
     const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
     return {
@@ -644,4 +678,4 @@ async function tryFastDispatch(rawText, context = {}) {
   };
 }
 
-module.exports = { tryFastDispatch };
+module.exports = { tryFastDispatch, needsApprovalBeforeFastDispatch };

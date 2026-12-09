@@ -4,14 +4,13 @@ const os = require("os");
 const path = require("path");
 const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+const allowed = require("./actionPolicy");
 
 const [argOrigin, argSessionId, pairToken, argOwnerId] = process.argv.slice(2);
 const stateDirectory = process.env.LOCALAPPDATA
   ? path.join(process.env.LOCALAPPDATA, "SIA")
   : path.join(os.homedir(), ".config", "sia");
 const statePath = process.env.SIA_DESKTOP_COMPANION_STATE_PATH || path.join(stateDirectory, "desktop-companion.json");
-const allowed = new Set(["open_app", "open_url", "search_web", "close_app", "set_volume", "take_screenshot", "get_system_info", "media_control", "window_control", "clipboard_control", "set_brightness", "lock_workstation", "list_running_apps", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen", "read_file", "list_dir"]);
-
 function readSavedState() {
   try { return JSON.parse(fs.readFileSync(statePath, "utf8")); } catch { return null; }
 }

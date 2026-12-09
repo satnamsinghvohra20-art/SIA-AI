@@ -99,7 +99,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Category confidence threshold — below X%, ask the user to confirm the category instead of guessing
 
 ### Memory (building on brainStore)
-- [ ] Multiple named conversations (not just one global thread)
+- [x] Multiple titled conversations with separate history and session-private recall
 - [ ] Search past conversations/tasks
 - [ ] Pin/star important decisions in `decisions_log`
 - [ ] Export a task's full history (plan + decisions + summary) as a shareable doc

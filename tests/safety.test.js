@@ -63,19 +63,29 @@ test("risky device actions require approval before running", async () => {
   const { ACTIONS } = require("../server/deviceControl/actionRegistry");
   const { executeAction } = require("../server/deviceControl/executor");
   const original = ACTIONS.write_file.handler;
+  const originalCreateFolder = ACTIONS.create_folder.handler;
   let calls = 0;
   ACTIONS.write_file.handler = async () => { calls++; return { success: true }; };
+  ACTIONS.create_folder.handler = async () => { calls++; return { success: true }; };
   try {
     const blocked = await executeAction("write_file", { file: "note.txt", content: "x" });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.needsConfirmation, true);
     assert.equal(calls, 0);
+    const blockedFolder = await executeAction("create_folder", { dir: "reports" });
+    assert.equal(blockedFolder.ok, false);
+    assert.equal(blockedFolder.needsConfirmation, true);
+    assert.equal(calls, 0);
     const res = await executeAction("write_file", { file: "note.txt", content: "x" }, { confirmed: true });
     assert.equal(res.ok, true);
     assert.equal(calls, 1);
+    const folder = await executeAction("create_folder", { dir: "reports" }, { confirmed: true });
+    assert.equal(folder.ok, true);
+    assert.equal(calls, 2);
     assert.equal(ACTIONS.write_file.risk, "risky");
   } finally {
     ACTIONS.write_file.handler = original;
+    ACTIONS.create_folder.handler = originalCreateFolder;
   }
 });
 
@@ -158,6 +168,11 @@ test("file handlers are limited to the configured device root", async () => {
   const originalRoot = process.env.SIA_DEVICE_ROOT;
   process.env.SIA_DEVICE_ROOT = tempDir;
   try {
+    const folder = await files.createFolder({ dir: path.join("nested", "reports") });
+    assert.equal(folder.success, true);
+    assert.equal((await fs.stat(folder.dir)).isDirectory(), true);
+    assert.match((await files.createFolder({ dir: "../escape" })).error, /outside SIA_DEVICE_ROOT/);
+
     const targetFile = path.join("nested", "owner-note.txt");
     const written = await files.writeFile({ file: targetFile, content: "owner-direct-ok" });
     assert.equal(written.success, true);
@@ -217,38 +232,56 @@ test("knowledge graph rejects invalid session ids and stores verified fixes", ()
   assert.ok(updated.verified_fixes.some((f) => f.issue === "402 cascade" && f.resolution === "Auto-detect free tier"));
 });
 
-test("universal fast dispatcher executes file, shell, and compound tasks directly", async () => {
+test("fast dispatcher defers risky file, shell, clipboard, messaging, and call tasks for approval", async () => {
   const { tryFastDispatch } = require("../server/fastDispatcher");
-  const { classify } = require("../server/classifier");
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-fast-tasks-"));
-  const originalRoot = process.env.SIA_DEVICE_ROOT;
-  process.env.SIA_DEVICE_ROOT = tempDir;
-  const targetFile = "hello.txt";
+  const guardedTasks = [
+    "create file hello.txt with hello",
+    "read file hello.txt",
+    "delete file hello.txt",
+    "move file hello.txt to archive.txt",
+    "create folder reports",
+    "run command node -v",
+    "check git status",
+    "read clipboard",
+    "send a WhatsApp message to Anuj: Hello",
+    "call +15551234567",
+  ];
+  for (const instruction of guardedTasks) {
+    const result = await tryFastDispatch(instruction);
+    assert.equal(result.matched, false, `${instruction} must go through approval-aware task handling`);
+    assert.equal(result.deferredForApproval, true, `${instruction} should be marked as approval-gated`);
+  }
+});
+
+test("hosted open-and-type tasks type on the paired PC, not the hosted server", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const system = require("../server/deviceControl/handlers/system");
+  const desktopBridge = require("../server/deviceControl/desktopBridge");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const originalOpenApp = system.openApp;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (sessionId) => sessionId === "paired-test-session";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { typed: args[2].text }; };
+  system.openApp = async ({ app }, { sessionId }) => {
+    sent.push([sessionId, "open_app", { app }]);
+    return { opened: app };
+  };
   try {
-    assert.equal((await classify(`create file ${targetFile} with hello world`)).category, "device_control");
-    assert.equal((await classify("run command node -v")).category, "device_control");
-    assert.equal((await classify("check git status")).category, "device_control");
-
-    const created = await tryFastDispatch(`create file ${targetFile} with hello world`);
-    assert.equal(created.matched, true);
-    assert.equal(created.ok, true);
-
-    const read = await tryFastDispatch(`read file ${targetFile}`);
-    assert.equal(read.matched, true);
-    assert.equal(read.ok, true);
-    assert.match(read.answer, /hello world/);
-
-    const cmd = await tryFastDispatch("run command node -v");
-    assert.equal(cmd.matched, true);
-    assert.equal(cmd.ok, true);
-    assert.match(cmd.answer, /v\d+/);
-
-    const del = await tryFastDispatch(`delete file ${targetFile}`);
-    assert.equal(del.matched, true);
-    assert.equal(del.ok, true);
+    const result = await tryFastDispatch("open notepad and type hello from SIA", { sessionId: "paired-test-session" });
+    assert.equal(result.matched, true);
+    assert.equal(result.ok, true);
+    assert.deepEqual(sent, [
+      ["paired-test-session", "open_app", { app: "notepad" }],
+      ["paired-test-session", "ui_type", { text: "hello from SIA" }],
+    ]);
   } finally {
-    if (originalRoot === undefined) delete process.env.SIA_DEVICE_ROOT;
-    else process.env.SIA_DEVICE_ROOT = originalRoot;
-    await fs.rm(tempDir, { recursive: true, force: true });
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    system.openApp = originalOpenApp;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
   }
 });

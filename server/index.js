@@ -56,10 +56,10 @@ const ELEVENLABS_VOICES = {
   liam: { id: "TX3LPaxmHKxFdv7VOQHJ", name: "Liam (Young & Energetic)" },
 };
 
-// Rate limits (Unrestricted for seamless local usage)
+// Bound public workloads and protect the shared-password login from brute force.
 const chatLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10000,
+  limit: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many requests — slow down and try again in a few minutes." },
@@ -67,7 +67,7 @@ const chatLimiter = rateLimit({
 
 const deviceLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10000,
+  limit: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many device-control requests — slow down and try again in a few minutes." },
@@ -75,7 +75,7 @@ const deviceLimiter = rateLimit({
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 1000,
+  limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many login attempts — try again later." },
@@ -531,11 +531,25 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         });
 
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", snapshot.finalAnswer || "Done.");
+        const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+        const taskReply = awaitingApproval
+          ? `I need your approval to ${snapshot.pendingConfirmation.action.replace(/_/g, " ")} before I continue.`
+          : snapshot.finalAnswer || "The task ended without a confirmed result.";
+        if (!awaitingApproval) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", taskReply);
+        }
 
-        sendEvent("token", { content: snapshot.finalAnswer || "Done." });
-        sendEvent("steps", { steps: snapshot.log, taskId: snapshot.taskId });
-        sendEvent("done", { ok: true, answer: snapshot.finalAnswer || "Done." });
+        sendEvent("token", { content: taskReply });
+        sendEvent("steps", {
+          steps: snapshot.log,
+          taskId: snapshot.taskId,
+          pendingConfirmation: snapshot.pendingConfirmation,
+        });
+        sendEvent("done", {
+          ok: snapshot.status === "done",
+          answer: taskReply,
+          awaitingConfirmation: Boolean(awaitingApproval),
+        });
         return res.end();
       }
 
@@ -925,12 +939,14 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
 // Approves or denies a risky action the loop is paused on, then resumes it.
 app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
-  const { taskId, confirmationId, approved } = req.body || {};
+  const { taskId, confirmationId, approved, conversationId } = req.body || {};
   if (!taskId || !confirmationId || typeof approved !== "boolean") {
     return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
   }
 
   try {
+    const memorySessionId = conversationId ? getConversationScope(req, res, conversationId) : null;
+    if (conversationId && !memorySessionId) return;
     const result = await deviceAgent.confirmPending({
       sessionId: req.sessionId,
       taskId,
@@ -938,6 +954,9 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
       approved,
     });
     if (result.error) return res.status(400).json(result);
+    if (conversationId && result.status !== "awaiting_confirmation") {
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
+    }
     res.json(result);
   } catch (err) {
     console.error("device/confirm failed:", err);

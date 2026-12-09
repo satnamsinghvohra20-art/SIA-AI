@@ -66,6 +66,33 @@ async function writeFile({ file, content = "" }) {
   } catch (err) { return { error: err.message }; }
 }
 
+async function createFolder({ dir }) {
+  try {
+    const target = resolvePath(dir);
+    await fs.mkdir(getDeviceRoot(), { recursive: true });
+    const root = await fs.realpath(getDeviceRoot());
+    const relative = path.relative(getDeviceRoot(), target);
+    let current = root;
+
+    for (const segment of relative.split(path.sep).filter(Boolean)) {
+      current = path.join(current, segment);
+      try {
+        await fs.mkdir(current);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      const resolved = await fs.realpath(current);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        throw new Error("Resolved path is outside SIA_DEVICE_ROOT.");
+      }
+      if (!(await fs.stat(resolved)).isDirectory()) throw new Error("A folder path component is not a directory.");
+      current = resolved;
+    }
+
+    return { dir: current, success: true };
+  } catch (err) { return { error: err.message }; }
+}
+
 async function moveFile({ from, to }) {
   try {
     const src = await assertInsideRoot(resolvePath(from));
@@ -86,4 +113,4 @@ async function deleteFile({ file }) {
   } catch (err) { return { error: err.message }; }
 }
 
-module.exports = { listDir, readFile, writeFile, moveFile, deleteFile, resolvePath };
+module.exports = { listDir, readFile, writeFile, createFolder, moveFile, deleteFile, resolvePath };

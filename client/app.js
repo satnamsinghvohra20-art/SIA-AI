@@ -286,6 +286,63 @@ async function selectConversation(conversationId) {
   loadHistory();
 }
 
+function renderChatApprovalCard(bubble, taskId, pending) {
+  if (!bubble || !pending?.confirmationId || !taskId) return;
+  bubble.querySelector(".chat-approval-card")?.remove();
+
+  const card = document.createElement("section");
+  card.className = "chat-approval-card";
+  const prompt = document.createElement("p");
+  prompt.textContent = `SIA needs your approval to ${String(pending.action || "continue").replace(/_/g, " ")}.`;
+  const actions = document.createElement("div");
+  actions.className = "chat-approval-actions";
+  card.append(prompt, actions);
+
+  for (const approved of [true, false]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = approved ? "chat-approval-approve" : "chat-approval-deny";
+    button.textContent = approved ? "Approve" : "Deny";
+    button.addEventListener("click", async () => {
+      actions.querySelectorAll("button").forEach((item) => { item.disabled = true; });
+      prompt.textContent = approved ? "Continuing the task…" : "Stopping the requested action…";
+      try {
+        const response = await fetch("/api/device/confirm", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            taskId,
+            confirmationId: pending.confirmationId,
+            approved,
+            conversationId: activeConversationId,
+          }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          showLogin();
+          throw new Error("Sign in to SIA before approving this action.");
+        }
+        if (!response.ok) throw new Error(result.error || "SIA could not continue this task.");
+        if (result.status === "awaiting_confirmation" && result.pendingConfirmation) {
+          renderChatApprovalCard(bubble, taskId, result.pendingConfirmation);
+          return;
+        }
+
+        const message = bubble.querySelector(".bubble-text");
+        if (message) message.innerHTML = formatMarkdown(result.finalAnswer || "The task ended without a confirmed result.");
+        card.remove();
+        refreshConversationList().catch(() => {});
+      } catch (error) {
+        prompt.textContent = error.message || "SIA could not continue this task.";
+        actions.querySelectorAll("button").forEach((item) => { item.disabled = false; });
+      }
+    });
+    actions.appendChild(button);
+  }
+  bubble.appendChild(card);
+}
+
 if (newChatBtn) {
   newChatBtn.addEventListener("click", async () => {
     newChatBtn.disabled = true;
@@ -2541,6 +2598,13 @@ composer.addEventListener("submit", async (e) => {
           }
         } else if (eventName === "steps") {
           const steps = eventData.steps || [];
+          if (eventData.pendingConfirmation) {
+            renderChatApprovalCard(
+              streamMsgEl.querySelector(".bubble"),
+              eventData.taskId,
+              eventData.pendingConfirmation,
+            );
+          }
           for (const step of steps) {
             const res = step.result?.result || step.result;
             const url = res?.url || res?.openedUrl || (typeof res === "string" && res.startsWith("http") ? res : null);
@@ -2926,12 +2990,11 @@ if (deviceDenyBtn) {
 // -------------------------------------------------------------
 const deviceMicBtn = document.getElementById("device-mic-btn");
 if (deviceMicBtn) {
-  deviceMicBtn.title = "Record a device instruction. Review the transcription, then press Run.";
+  deviceMicBtn.title = "Record a device instruction. SIA starts it automatically after you finish speaking.";
   deviceMicBtn.addEventListener("click", () => toggleVoiceCapture(deviceMicBtn, async (transcript) => {
     deviceInstruction.value = transcript;
-    deviceInstruction.focus();
-    deviceInstruction.setSelectionRange(0, deviceInstruction.value.length);
-    deviceLogLine("SIA heard: “" + transcript + "”. Review it, then press Run to execute.", "info");
+    deviceLogLine("SIA heard: “" + transcript + "”. Starting the task now; risky actions will ask for approval.", "info");
+    await executeDeviceInstruction(transcript);
   }));
 }
 

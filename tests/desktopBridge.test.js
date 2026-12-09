@@ -5,6 +5,16 @@ const test = require("node:test");
 const WebSocket = require("ws");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 
+test("desktop companion allowlist contains every action routed by hosted SIA", () => {
+  const { HOSTED_DEVICE_ACTIONS } = require("../server/deviceControl/executor");
+  const allowed = require("../desktop-companion/actionPolicy");
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  for (const action of HOSTED_DEVICE_ACTIONS) {
+    assert.equal(ACTIONS[action] !== undefined, true, `${action} must be a registered device action`);
+    assert.equal(allowed.has(action), true, `${action} must be allowed by the paired desktop companion`);
+  }
+});
+
 function waitForCredential(ws) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Timed out waiting for companion credential")), 3000);
@@ -100,4 +110,30 @@ test("paired desktop companion is reusable from other authenticated sessions", a
   assert.equal(desktopBridge.isConnected(otherSession), true);
   reconnected.ws.close();
   await once(reconnected.ws, "close");
+});
+
+test("hosted risky file actions require approval before reaching the desktop companion", async () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (sessionId) => sessionId === "paired-session";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { success: true }; };
+  try {
+    const waiting = await executeAction("write_file", { file: "notes.txt", content: "hello" }, { sessionId: "paired-session" });
+    assert.equal(waiting.needsConfirmation, true);
+    assert.deepEqual(sent, []);
+
+    const approved = await executeAction("write_file", { file: "notes.txt", content: "hello" }, { confirmed: true, sessionId: "paired-session" });
+    assert.equal(approved.ok, true);
+    assert.deepEqual(sent, [["paired-session", "write_file", { file: "notes.txt", content: "hello" }]]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
 });

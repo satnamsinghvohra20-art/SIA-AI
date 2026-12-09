@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.1" />
+  <link rel="stylesheet" href="style.css?v=2.6.2" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -294,13 +294,13 @@
             </svg>
           </button>
         </div>
-        <p class="device-sub">Tell Sia what to do. Voice commands are transcribed securely; review the recognized words before pressing Run. Website tasks use your connected browser companion. Computer controls require SIA running locally or a desktop companion.</p>
+        <p class="device-sub">Tell Sia what to do. Voice commands start automatically after you finish speaking; risky actions pause for your approval. Website tasks use your connected browser companion. Computer controls require SIA running locally or a desktop companion.</p>
         <button id="desktop-pair-btn" type="button" class="secondary-btn">Pair this PC</button>
         <pre id="desktop-pair-status" class="device-log" hidden></pre>
 
         <form id="device-form" class="device-form">
           <input id="device-instruction" type="text" placeholder="e.g. open youtube, locate the checkout button, or open whatsapp" autocomplete="off" />
-          <button type="button" id="device-mic-btn" class="device-mic-btn" title="Record a device instruction. Review the transcription, then press Run.">
+          <button type="button" id="device-mic-btn" class="device-mic-btn" title="Record a device instruction. SIA starts it automatically after you finish speaking.">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -438,6 +438,6 @@
   </div>
 
   <script src="markdown.js?v=1.0.0"></script>
-  <script src="app.js?v=2.7.5"></script>
+  <script src="app.js?v=2.7.6"></script>
 </body>
 </html>
