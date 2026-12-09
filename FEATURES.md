@@ -60,10 +60,10 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ## Tier 1 — Needed for a real launch (not just a demo)
 
 ### Reliability
-- [ ] Retry with backoff on transient OpenRouter errors (5xx, timeouts)
+- [x] Retry with backoff on transient OpenRouter errors (5xx, timeouts)
 - [ ] Fallback model if the primary pick for a category is down/rate-limited
-- [ ] Request timeout (currently a hung OpenRouter call hangs the request forever)
-- [ ] Health check endpoint (`/api/health`) for uptime monitoring
+- [x] Request timeout for OpenRouter calls
+- [x] Health check endpoint (`/api/health`) for uptime monitoring
 - [ ] Structured logging (request id, category, model, latency, cost) instead of `console.log`
 
 ### Cost control
@@ -74,15 +74,15 @@ trying to launch. What's below is real and prioritized; use it as-is.
 
 ### Core UX
 - [x] Streaming responses
-- [ ] Markdown rendering in the chat bubble (currently plain text — code blocks look bad)
+- [x] Safe Markdown rendering in the chat bubble, including fenced code blocks
 - [ ] Copy-to-clipboard button on responses
 - [ ] Edit-and-resend a previous message
 - [x] Stop/cancel button for an in-flight request
 - [ ] Mobile-responsive layout check
 
 ### Data safety
-- [ ] Input length limit (nothing currently caps message size before sending to a model)
-- [ ] Sanitize/escape before rendering — check `client/app.js` isn't vulnerable to script injection via message content
+- [x] Input length limit across streaming, consensus, and legacy chat routes
+- [x] Escape untrusted model, catalog, and chat content before HTML rendering
 - [ ] Backup/export of `brain-state.json` (single file, single point of loss)
 
 ---

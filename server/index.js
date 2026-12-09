@@ -28,6 +28,7 @@ const { processUploadedFile, formatMultimodalMessage } = require("./fileHandler"
 const mcpClient = require("./plugins/mcpClient");
 const { getModelByIdSync, matchBestModelFrom300, getAllModels } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
+const { validateChatMessage } = require("./chatValidation");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
@@ -348,6 +349,9 @@ app.get("/api/desktop-companion/status", (req, res) => {
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   const { message, files = [], forceCategory, forceModel, conversationId } = req.body || {};
+  const messageError = validateChatMessage(message, { required: false });
+  if (messageError) return res.status(messageError.status).json({ error: messageError.error });
+  if (!Array.isArray(files)) return res.status(400).json({ error: "files must be an array" });
   if (!message && (!files || files.length === 0)) {
     return res.status(400).json({ error: "message or attached file is required" });
   }
@@ -609,9 +613,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 // --- Council of AI Consensus Endpoint ---
 app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
   const { message, conversationId } = req.body || {};
-  if (!message || typeof message !== "string") {
-    return res.status(400).json({ error: "message (string) is required" });
-  }
+  const messageError = validateChatMessage(message);
+  if (messageError) return res.status(messageError.status).json({ error: messageError.error });
 
   const sessionId = req.sessionId;
   const memorySessionId = getConversationScope(req, res, conversationId);
@@ -706,12 +709,8 @@ app.post("/api/mcp/servers", (req, res) => {
 // Main chat endpoint (Legacy REST fallback)
 app.post("/api/chat", chatLimiter, async (req, res) => {
   const { message, forceCategory, forceModel, conversationId } = req.body || {};
-  if (!message || typeof message !== "string") {
-    return res.status(400).json({ error: "message (string) is required" });
-  }
-  if (message.length > 120000) {
-    return res.status(400).json({ error: "message is too long (max 120,000 characters)" });
-  }
+  const messageError = validateChatMessage(message);
+  if (messageError) return res.status(messageError.status).json({ error: messageError.error });
 
   const sessionId = req.sessionId;
   const memorySessionId = getConversationScope(req, res, conversationId);

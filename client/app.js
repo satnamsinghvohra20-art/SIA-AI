@@ -470,7 +470,7 @@ function renderModelCards() {
   if (filtered.length === 0) {
     modelsGrid.innerHTML = `
       <div class="models-empty-search">
-        <p>No AI models found matching "${query}".</p>
+        <p>No AI models found matching "${escapeHtml(query)}".</p>
         <p style="font-size: 12px; color: rgba(255,255,255,0.4); margin-top: 6px;">Try searching for Claude, OpenAI, DeepSeek, Llama, Mistral, Qwen, Gemini, or Grok.</p>
       </div>
     `;
@@ -483,15 +483,15 @@ function renderModelCards() {
     card.innerHTML = `
       <div class="model-card-top">
         <div class="model-card-header">
-          <span class="model-card-icon">${m.icon || "🤖"}</span>
-          <span class="model-card-name" title="${m.name}">${m.name}</span>
+          <span class="model-card-icon">${escapeHtml(m.icon || "🤖")}</span>
+          <span class="model-card-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
         </div>
-        <span class="model-context-badge">${m.context || "128k"}</span>
+        <span class="model-context-badge">${escapeHtml(m.context || "128k")}</span>
       </div>
-      <div class="model-card-id" title="${m.id}">${m.id}</div>
-      <p class="model-card-desc">${m.description || `${m.name} by ${m.provider} for advanced AI intelligence.`}</p>
+      <div class="model-card-id" title="${escapeHtml(m.id)}">${escapeHtml(m.id)}</div>
+      <p class="model-card-desc">${escapeHtml(m.description || `${m.name} by ${m.provider} for advanced AI intelligence.`)}</p>
       <div class="model-card-footer">
-        <span class="model-category-pill">${m.category || "General"}</span>
+        <span class="model-category-pill">${escapeHtml(m.category || "General")}</span>
         <button class="model-select-btn" type="button">
           ${selectedCustomModelId === m.id ? "✓ Active" : "Select"}
         </button>
@@ -1881,55 +1881,6 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ============================================================
-// Markdown Formatter & Code Copy Utilities
-// ============================================================
-function escapeHtml(str) {
-  return (str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
-function formatMarkdown(text) {
-  if (!text) return "";
-  let safe = text;
-
-  // 1. Code blocks ```lang\ncode\n```
-  safe = safe.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    const cleanLang = lang.trim() || "code";
-    const escapedCode = escapeHtml(code.trim());
-    return `<div class="code-block-wrapper">
-      <div class="code-block-header">
-        <span class="code-lang-tag">${cleanLang}</span>
-        <button class="copy-code-btn" type="button" onclick="navigator.clipboard.writeText(this.parentElement.nextElementSibling.textContent); this.textContent='Copied!'; setTimeout(()=>this.textContent='Copy', 1500);">Copy</button>
-      </div>
-      <pre><code>${escapedCode}</code></pre>
-    </div>`;
-  });
-
-  // 2. Inline code `code`
-  safe = safe.replace(/`([^`]+)`/g, (m, c) => `<code>${escapeHtml(c)}</code>`);
-
-  // 3. Bold **text**
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-
-  // 4. Italic *text*
-  safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-
-  // 5. Links [text](url)
-  safe = safe.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>');
-
-  // 6. Convert newlines to breaks (outside pre blocks)
-  const parts = safe.split(/(<div class="code-block-wrapper">[\s\S]*?<\/div>)/g);
-  return parts.map((part) => {
-    if (part.startsWith('<div class="code-block-wrapper">')) return part;
-    return part.replace(/\n/g, "<br/>");
-  }).join("");
-}
-
-// ============================================================
 // Multimodal File Studio & Drag-and-Drop
 // ============================================================
 function renderFileChips() {
@@ -2164,7 +2115,7 @@ function renderKnowledgeData(k) {
         `;
         item.querySelector(".delete-fact-btn").addEventListener("click", async () => {
           try {
-            const res = await fetch(`/api/memory/knowledge/${fact.id}`, { method: "DELETE" });
+            const res = await fetch(`/api/memory/knowledge/${encodeURIComponent(fact.id)}`, { method: "DELETE" });
             const data = await res.json();
             if (data.ok) renderKnowledgeData(data.knowledge);
           } catch (e) {
@@ -2225,11 +2176,12 @@ if (addFactBtn) {
 function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null) {
   const el = document.createElement("div");
   el.className = "msg assistant";
-  const category = (routing && routing.category) || "general";
+  const requestedCategory = String((routing && routing.category) || "general");
+  const category = /^[a-z0-9_-]{1,64}$/i.test(requestedCategory) ? requestedCategory : "general";
   const color = `var(--route-${category}, var(--accent))`;
   const isAuto300 = routing && routing.classifiedBy === "300_model_matcher";
   const isCacheHit = fromCache || routing?.category === "cached";
-  const modelLabel = (routing && routing.modelLabel) || "Sia Assistant";
+  const modelLabel = String((routing && routing.modelLabel) || "Sia Assistant");
   const titleText = routing && routing.why ? `${routing.why} (Evaluated & Ranked among 300+ AI Models)` : `Model: ${modelLabel}`;
 
   // Extract action URLs for client launching and interactive preview cards
@@ -2238,11 +2190,18 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
     for (const step of steps) {
       const res = step.result?.result || step.result;
       const url = res?.url || res?.openedUrl || (typeof res === "string" && res.startsWith("http") ? res : null);
-      if (url) {
+      let safeUrl = null;
+      try {
+        if (typeof url === "string" && url.trim()) {
+          const parsedUrl = new URL(url, window.location.href);
+          if (parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:") safeUrl = parsedUrl.href;
+        }
+      } catch (_) { /* Ignore malformed or unsafe action URLs. */ }
+      if (safeUrl) {
         actionUrls.push({
           action: step.action || "open_url",
-          name: res.opened || res.to || "Web Application",
-          url: url,
+          name: String(res.opened || res.to || "Web Application"),
+          url: safeUrl,
         });
       }
     }
@@ -2250,18 +2209,18 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
 
   el.innerHTML = `
     <div class="msg-meta">
-      <div class="route-chip" style="--route-color:${color}" title="${titleText}">
+      <div class="route-chip" style="--route-color:${escapeHtml(color)}" title="${escapeHtml(titleText)}">
         <span class="dot"></span>
         ${isCacheHit ? `<span class="cache-hit-badge" style="font-size:10px; font-weight:700; color:#5ee0c8; margin-right:4px; letter-spacing:0.4px; background:rgba(94,224,200,0.15); border:1px solid rgba(94,224,200,0.4); padding:2px 6px; border-radius:4px;">⚡ &lt;1MS CACHE</span>` : ""}
         ${isAuto300 ? `<span class="auto-300-badge" style="font-size:10px; font-weight:700; color:#38bdf8; margin-right:4px; letter-spacing:0.4px;">✨ 300+ AUTO</span>` : ""}
-        <span class="model-name">${modelLabel}</span>
-        <span>· ${category.replace(/_/g, " ")}</span>
+        <span class="model-name">${escapeHtml(modelLabel)}</span>
+        <span>· ${escapeHtml(category.replace(/_/g, " "))}</span>
       </div>
       <button class="speak-btn" type="button" title="Read aloud">
         ${getSpeakerIcon(false)}
       </button>
     </div>
-    <div class="bubble" style="--route-color:${color}">
+    <div class="bubble" style="--route-color:${escapeHtml(color)}">
       <div class="bubble-text">${formatMarkdown(answer)}</div>
     </div>
   `;
@@ -2272,14 +2231,15 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   if (dag && Array.isArray(dag.steps)) {
     const dagContainer = document.createElement("div");
     dagContainer.className = "dag-container";
+    const totalSteps = Number.isSafeInteger(dag.totalSteps) && dag.totalSteps >= 0 ? dag.totalSteps : dag.steps.length;
     dagContainer.innerHTML = `
       <div class="dag-header">
         <span class="dag-badge">🌐 AUTONOMOUS GOAL PLANNER</span>
-        <span class="dag-step-count">${dag.totalSteps || dag.steps.length} SUB-TASKS</span>
+        <span class="dag-step-count">${totalSteps} SUB-TASKS</span>
       </div>
       <div class="dag-steps-list">
         ${dag.steps.map(s => `
-          <div class="dag-step-item dag-step-${s.status || 'completed'}">
+          <div class="dag-step-item dag-step-${["running", "completed", "failed", "pending"].includes(s.status) ? s.status : "completed"}">
             <span class="dag-step-icon">${s.status === 'failed' ? '❌' : '✅'}</span>
             <span class="dag-step-title">${escapeHtml(s.title || s.task || "Task")}</span>
           </div>
@@ -2299,7 +2259,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
       link.rel = "noopener noreferrer";
       link.className = "action-chip-link";
       link.style.cssText = "display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-size: 12px; font-weight: 600; text-decoration: none; transition: all 0.2s ease;";
-      link.innerHTML = `<span>🚀</span><span>Open ${item.name}</span><span style="opacity:0.75;">↗</span>`;
+      link.innerHTML = `<span>🚀</span><span>Open ${escapeHtml(item.name)}</span><span style="opacity:0.75;">↗</span>`;
       actionContainer.appendChild(link);
     }
     bubble.appendChild(actionContainer);
@@ -2499,8 +2459,10 @@ composer.addEventListener("submit", async (e) => {
 
         if (eventName === "routing") {
           currentRouting = eventData;
-          modelNameSpan.textContent = `${eventData.modelLabel} · ${eventData.category.replace(/_/g, " ")}`;
-          const col = `var(--route-${eventData.category}, var(--accent))`;
+          const category = String(eventData.category || "general");
+          const safeCategory = /^[a-z0-9_-]{1,64}$/i.test(category) ? category : "general";
+          modelNameSpan.textContent = `${String(eventData.modelLabel || "Sia")} · ${safeCategory.replace(/_/g, " ")}`;
+          const col = `var(--route-${safeCategory}, var(--accent))`;
           routeChip.style.setProperty("--route-color", col);
           streamMsgEl.querySelector(".bubble").style.setProperty("--route-color", col);
 
@@ -2525,29 +2487,31 @@ composer.addEventListener("submit", async (e) => {
           if (!dagContainer) {
             dagContainer = document.createElement("div");
             dagContainer.className = "dag-container";
+            const totalSteps = Number.isSafeInteger(eventData.totalSteps) && eventData.totalSteps >= 0 ? eventData.totalSteps : 0;
             dagContainer.innerHTML = `
               <div class="dag-header">
                 <span class="dag-badge">🌐 AUTONOMOUS GOAL PLANNER</span>
-                <span class="dag-step-count">${eventData.totalSteps} SUB-TASKS</span>
+                <span class="dag-step-count">${totalSteps} SUB-TASKS</span>
               </div>
               <div class="dag-steps-list"></div>
             `;
             streamMsgEl.querySelector(".bubble").prepend(dagContainer);
           }
           const stepsList = dagContainer.querySelector(".dag-steps-list");
-          stepsList.innerHTML = eventData.steps.map(s => `
-            <div class="dag-step-item" id="dag-step-${s.id}">
+          stepsList.innerHTML = (Array.isArray(eventData.steps) ? eventData.steps : []).map(s => `
+            <div class="dag-step-item" id="dag-step-${escapeHtml(s.id)}">
               <span class="dag-step-icon">⏳</span>
               <span class="dag-step-title">${escapeHtml(s.title)}</span>
             </div>
           `).join("");
           scrollToBottom();
         } else if (eventName === "dag_step") {
-          const stepEl = streamMsgEl.querySelector(`#dag-step-${eventData.id}`);
+          const stepEl = document.getElementById(`dag-step-${eventData.id}`);
           if (stepEl) {
             const icon = eventData.status === "completed" ? "✅" : (eventData.status === "failed" ? "❌" : "⚡");
             stepEl.querySelector(".dag-step-icon").textContent = icon;
-            stepEl.className = `dag-step-item dag-step-${eventData.status}`;
+            const status = ["running", "completed", "failed", "pending"].includes(eventData.status) ? eventData.status : "running";
+            stepEl.className = `dag-step-item dag-step-${status}`;
           }
           scrollToBottom();
         } else if (eventName === "token") {
@@ -2570,8 +2534,15 @@ composer.addEventListener("submit", async (e) => {
           for (const step of steps) {
             const res = step.result?.result || step.result;
             const url = res?.url || res?.openedUrl || (typeof res === "string" && res.startsWith("http") ? res : null);
-            if (url) {
-              let existingChip = streamMsgEl.querySelector(`a[href="${url}"]`);
+            let safeUrl = null;
+            try {
+              if (typeof url === "string" && url.trim()) {
+                const parsedUrl = new URL(url, window.location.href);
+                if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") safeUrl = parsedUrl.href;
+              }
+            } catch (_) { /* Ignore malformed or unsafe action URLs. */ }
+            if (safeUrl) {
+              const existingChip = [...streamMsgEl.querySelectorAll("a.action-chip-link")].find((link) => link.href === safeUrl);
               if (!existingChip) {
                 let actionContainer = streamMsgEl.querySelector(".action-chips-container");
                 if (!actionContainer) {
@@ -2581,12 +2552,12 @@ composer.addEventListener("submit", async (e) => {
                   streamMsgEl.querySelector(".bubble").appendChild(actionContainer);
                 }
                 const link = document.createElement("a");
-                link.href = url;
+                link.href = safeUrl;
                 link.target = "_blank";
                 link.rel = "noopener noreferrer";
                 link.className = "action-chip-link";
                 link.style.cssText = "display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-size: 12px; font-weight: 600; text-decoration: none; transition: all 0.2s ease;";
-                link.innerHTML = `<span>🚀</span><span>Open ${res.opened || res.to || "Application"}</span><span style="opacity:0.75;">↗</span>`;
+                link.innerHTML = `<span>🚀</span><span>Open ${escapeHtml(res.opened || res.to || "Application")}</span><span style="opacity:0.75;">↗</span>`;
                 actionContainer.appendChild(link);
               }
             }
@@ -3043,18 +3014,22 @@ async function openSentinelBriefing() {
       if (briefingText) briefingText.textContent = data.briefing.briefing;
       if (briefingStatsGrid && data.briefing.telemetry) {
         const t = data.briefing.telemetry;
+        const metric = (value) => {
+          const number = Number(value);
+          return Number.isFinite(number) ? String(number) : "—";
+        };
         briefingStatsGrid.innerHTML = `
           <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.08); text-align:center;">
             <div style="font-size:11px; color:var(--text-dim);">CPU LOAD</div>
-            <div style="font-size:18px; font-weight:700; color:#38bdf8; margin-top:4px;">${t.cpuLoad}%</div>
+            <div style="font-size:18px; font-weight:700; color:#38bdf8; margin-top:4px;">${metric(t.cpuLoad)}%</div>
           </div>
           <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.08); text-align:center;">
             <div style="font-size:11px; color:var(--text-dim);">HOST RAM</div>
-            <div style="font-size:18px; font-weight:700; color:#5ee0c8; margin-top:4px;">${t.memUsagePct}%</div>
+            <div style="font-size:18px; font-weight:700; color:#5ee0c8; margin-top:4px;">${metric(t.memUsagePct)}%</div>
           </div>
           <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.08); text-align:center;">
             <div style="font-size:11px; color:var(--text-dim);">UPTIME</div>
-            <div style="font-size:18px; font-weight:700; color:#c084fc; margin-top:4px;">${t.uptimeHours}h</div>
+            <div style="font-size:18px; font-weight:700; color:#c084fc; margin-top:4px;">${metric(t.uptimeHours)}h</div>
           </div>
         `;
       }

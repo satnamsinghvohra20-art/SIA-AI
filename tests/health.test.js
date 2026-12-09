@@ -46,6 +46,22 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
+  const tooLongMessage = "x".repeat(120001);
+  for (const route of ["/api/chat", "/api/chat/stream", "/api/chat/consensus"]) {
+    const oversized = await fetch(`${base}${route}`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: tooLongMessage }),
+    });
+    assert.equal(oversized.status, 413, `${route} should reject oversized requests before model work`);
+  }
+  const invalidType = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { text: "not a string" } }),
+  });
+  assert.equal(invalidType.status, 400);
+
   const initialSessions = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
   assert.equal(initialSessions.status, 200);
   assert.deepEqual((await initialSessions.json()).conversations, []);
