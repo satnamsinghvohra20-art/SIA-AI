@@ -292,6 +292,11 @@ app.post("/api/desktop-companion/pair", (req, res) => {
   }
 });
 
+app.get("/api/desktop-companion/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId) });
+});
+
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   const { message, files = [], forceCategory, forceModel } = req.body || {};

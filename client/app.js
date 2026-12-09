@@ -2410,16 +2410,67 @@ const deviceApproveBtn = document.getElementById("device-approve-btn");
 const deviceDenyBtn = document.getElementById("device-deny-btn");
 
 let deviceCurrentTask = null; // { taskId, pendingConfirmation }
+let desktopPairPollTimer = null;
+let desktopPairStartedAt = 0;
+
+async function refreshDesktopPairStatus() {
+  if (!desktopPairStatus || !desktopPairBtn) return false;
+  try {
+    const response = await fetch("/api/desktop-companion/status", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!response.ok) return false;
+    const payload = await response.json();
+    if (payload.connected) {
+      desktopPairStatus.hidden = false;
+      desktopPairStatus.textContent = "This PC is paired to this SIA session. Keep the companion window running to control this PC.";
+      desktopPairStatus.dataset.pairCommandActive = "false";
+      desktopPairBtn.textContent = "PC connected";
+      desktopPairBtn.disabled = true;
+      return true;
+    }
+    desktopPairBtn.textContent = "Pair this PC";
+    desktopPairBtn.disabled = false;
+    if (desktopPairBtn.textContent === "Pair this PC" && desktopPairStatus.dataset.pairCommandActive !== "true") {
+      if (!desktopPairStatus.hidden && desktopPairStatus.textContent.startsWith("This PC is paired")) {
+        desktopPairStatus.textContent = "The PC companion is disconnected. Click Pair this PC to reconnect.";
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function startDesktopPairStatusPolling() {
+  if (desktopPairPollTimer) return;
+  refreshDesktopPairStatus();
+  desktopPairPollTimer = setInterval(async () => {
+    await refreshDesktopPairStatus();
+    if (desktopPairStatus?.dataset.pairCommandActive === "true" && Date.now() - desktopPairStartedAt >= 5 * 60_000) {
+      desktopPairStatus.textContent = "Pairing code expired. Click Pair this PC to generate a fresh code.";
+      desktopPairStatus.dataset.pairCommandActive = "false";
+    }
+  }, 1500);
+}
+
+function stopDesktopPairStatusPolling() {
+  if (desktopPairPollTimer) clearInterval(desktopPairPollTimer);
+  desktopPairPollTimer = null;
+}
 
 function openDevicePanel() {
   if (!deviceOverlay) return;
   deviceOverlay.hidden = false;
+  startDesktopPairStatusPolling();
   deviceInstruction.focus();
 }
 
 function closeDevicePanel() {
   if (!deviceOverlay) return;
   deviceOverlay.hidden = true;
+  stopDesktopPairStatusPolling();
 }
 
 function deviceLogLine(text, kind = "info") {
@@ -2521,10 +2572,15 @@ if (desktopPairBtn) desktopPairBtn.addEventListener("click", async () => {
     if (!response.ok) throw new Error(payload.error || "Pairing could not start.");
     desktopPairStatus.hidden = false;
     desktopPairStatus.textContent = `On this PC, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThis one-time code expires in five minutes. Keep the command private.`;
+    desktopPairStatus.dataset.pairCommandActive = "true";
+    desktopPairStartedAt = Date.now();
+    startDesktopPairStatusPolling();
   } catch (error) {
     desktopPairStatus.hidden = false;
     desktopPairStatus.textContent = error.message;
-  } finally { desktopPairBtn.disabled = false; }
+  } finally {
+    if (desktopPairBtn.textContent !== "PC connected") desktopPairBtn.disabled = false;
+  }
 });
 if (deviceCloseBtn) {
   deviceCloseBtn.addEventListener("click", closeDevicePanel);
