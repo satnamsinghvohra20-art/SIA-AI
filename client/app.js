@@ -1161,6 +1161,12 @@ if (SpeechRecognition) {
     const currentText = (accumulatedTranscript + (interim ? " " + interim : "")).trim();
     lastSpokenText = currentText;
     if (isLiveModeActive) handleLiveSpeechResult(currentText, Boolean(final));
+    // Do not let unrelated speech from earlier turns stay in front of the
+    // wake word forever. Keep buffered recognition only after Sia wakes.
+    if (final && !liveWakeWordHeard && isLiveModeActive && liveState === "LISTENING") {
+      accumulatedTranscript = "";
+      lastSpokenText = "";
+    }
   };
   recognition.onerror = (event) => {
     if (event.error === "no-speech") return;
@@ -1279,7 +1285,10 @@ function startLiveSpeechSegment() {
         const response = await fetch("/api/voice/transcribe", {
           method: "POST",
           credentials: "same-origin",
-          headers: { "Content-Type": audio.type || "audio/webm" },
+          headers: {
+            "Content-Type": audio.type || "audio/webm",
+            "X-SIA-Transcription-Language": (recognition?.lang || navigator.language || "").slice(0, 2).toLowerCase(),
+          },
           body: audio,
         });
         const result = await response.json().catch(() => ({}));
@@ -1558,7 +1567,7 @@ function handleLiveSpeechResult(text, isFinal = false) {
   // Live Voice stays armed, but only starts a command after the user says
   // “Sia”. This prevents room conversation from being sent as an instruction.
   if (!liveWakeWordHeard) {
-    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra)\b[\s,.:;!?—-]*(.*)$/i);
+    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
     if (!wakeMatch) {
       liveUserCaption.textContent = "";
       liveAssistantCaption.textContent = `I heard “${text.trim()}”. Say ‘Sia’ followed by your request.`;
@@ -1616,7 +1625,7 @@ function handleLiveSpeechResult(text, isFinal = false) {
 function cleanWakePrefix(raw) {
   if (!raw) return "";
   return raw
-    .replace(/^(hey\s+sia|hi\s+sia|ok\s+sia|sia|see\s+ya|seeya|shia|sierra|hey\s+jarvis|jarvis)[,\s:]*/i, "")
+    .replace(/^(hey\s+sia|hi\s+sia|ok\s+sia|sia|see\s+ya|seeya|shia|sierra|सिया|hey\s+jarvis|jarvis)[,\s:]*/i, "")
     .trim();
 }
 

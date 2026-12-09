@@ -218,6 +218,10 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
   }
 
   const mimeType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim().toLowerCase();
+  // Match the browser's selected recognition language when available. Keep
+  // this to a validated ISO-639-1 code; both providers otherwise auto-detect.
+  const transcriptionLanguage = String(req.headers["x-sia-transcription-language"] || "").toLowerCase();
+  const languageCode = /^[a-z]{2}$/.test(transcriptionLanguage) ? transcriptionLanguage : "";
   const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("m4a") ? "m4a" : mimeType.includes("wav") ? "wav" : "webm";
   try {
     const elevenLabsKey = process.env.ELEVENLABS_API_KEY;
@@ -225,6 +229,7 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
       const form = new FormData();
       form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
       form.append("model_id", "scribe_v2");
+      if (languageCode) form.append("language_code", languageCode);
       const provider = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
         method: "POST",
         headers: { "xi-api-key": elevenLabsKey },
@@ -251,6 +256,7 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
     const form = new FormData();
     form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
     form.append("model", "openai/whisper-1");
+    if (languageCode) form.append("language", languageCode);
     const provider = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: "Bearer " + openRouterKey },
