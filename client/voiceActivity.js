@@ -24,7 +24,15 @@
     return candidates.find((candidate) => parseWakeCommand(candidate) !== null) || candidates[0] || "";
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand, chooseWakeAlternative });
+  function parseLiveCommand(value, followUpActive = false) {
+    const text = String(value || "").trim();
+    if (!text) return null;
+    const wakeCommand = parseWakeCommand(text);
+    if (wakeCommand !== null) return wakeCommand;
+    return followUpActive ? text : null;
+  }
+
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -79,8 +79,20 @@ const neuralVoiceSelect = document.getElementById("neural-voice-select");
 // Global Speech Settings
 let currentSpeechRate = 1.0;
 const SPEECH_RATES = [1.0, 1.2, 1.5, 0.85];
-let currentVoiceEngine = localStorage.getItem("sia_voice_engine") || "browser";
+const VOICE_PROFILE_VERSION_KEY = "sia_voice_profile_version";
+const VOICE_PROFILE_VERSION = "natural-conversation-v1";
+const savedVoiceProfileVersion = localStorage.getItem(VOICE_PROFILE_VERSION_KEY);
+let currentVoiceEngine = savedVoiceProfileVersion === VOICE_PROFILE_VERSION
+  ? (localStorage.getItem("sia_voice_engine") || "elevenlabs")
+  : "elevenlabs";
 let currentNeuralVoiceId = localStorage.getItem("sia_neural_voice_id") || "Xb7hH8MSUJpSbSDYk0k2";
+
+function setVoiceEngine(engine, persist = true) {
+  currentVoiceEngine = engine === "elevenlabs" ? "elevenlabs" : "browser";
+  if (voiceEngineSelect) voiceEngineSelect.value = currentVoiceEngine;
+  if (neuralVoiceSelect) neuralVoiceSelect.hidden = currentVoiceEngine !== "elevenlabs";
+  if (persist) localStorage.setItem("sia_voice_engine", currentVoiceEngine);
+}
 
 if (voiceEngineSelect) {
   voiceEngineSelect.value = currentVoiceEngine;
@@ -89,11 +101,7 @@ if (voiceEngineSelect) {
     neuralVoiceSelect.value = currentNeuralVoiceId;
   }
   voiceEngineSelect.addEventListener("change", (e) => {
-    currentVoiceEngine = e.target.value;
-    localStorage.setItem("sia_voice_engine", currentVoiceEngine);
-    if (neuralVoiceSelect) {
-      neuralVoiceSelect.hidden = currentVoiceEngine !== "elevenlabs";
-    }
+    setVoiceEngine(e.target.value);
   });
 }
 
@@ -735,7 +743,12 @@ function addThinking() {
 // -------------------------------------------------------------
 // Voice Output Engine (Browser TTS + ElevenLabs Neural AI)
 // -------------------------------------------------------------
-let autoVoiceEnabled = localStorage.getItem("sia_voice_mode") === "true";
+let autoVoiceEnabled = savedVoiceProfileVersion === VOICE_PROFILE_VERSION
+  ? localStorage.getItem("sia_voice_mode") !== "false"
+  : true;
+if (savedVoiceProfileVersion !== VOICE_PROFILE_VERSION) {
+  localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION);
+}
 let activeSpeakerBtn = null;
 let speechQueue = [];
 let isPlayingQueue = false;
@@ -984,11 +997,11 @@ async function speakText(text, btnElement = null, onFinish = null) {
         return;
       } else {
         console.warn("ElevenLabs quota exceeded or unavailable. Instantly switching to natural browser voice.");
-        currentVoiceEngine = "browser";
+        setVoiceEngine("browser");
       }
     } catch (err) {
       console.warn("ElevenLabs request failed, switching to browser voice:", err);
-      currentVoiceEngine = "browser";
+      setVoiceEngine("browser");
     }
   }
 
@@ -1229,9 +1242,11 @@ let accumulatedTranscript = "";
 let silenceTimer = null;
 let lastSpokenText = "";
 let liveWakeWordHeard = false;
+let liveFollowUpUntil = 0;
 let liveSpeechFallbackActive = !SpeechRecognition;
 let wakeCommandTimeout = null;
 const LIVE_WAKE_WORD_TIMEOUT_MS = 12_000;
+const LIVE_FOLLOWUP_WINDOW_MS = 90_000;
 const LIVE_SPEECH_LANGUAGES = new Set(["en-IN", "en-US", "hi-IN"]);
 const LIVE_SPEECH_LANGUAGE_KEY = "siaLiveSpeechLanguage";
 
@@ -1504,7 +1519,9 @@ async function startMicVisualizer() {
     }
     if (liveMicStream) return;
 
-    liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    liveMicStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
     const source = ctx.createMediaStreamSource(liveMicStream);
     liveAnalyser = ctx.createAnalyser();
     liveAnalyser.fftSize = 1024;
@@ -1608,10 +1625,12 @@ function detectAndLaunchImmediate() { return null; }
 function handleLiveSpeechResult(text, isFinal = false) {
   if (!text || text.trim().length === 0) return;
 
-  // Live Voice stays armed, but only starts a command after the user says
-  // “Sia”. This prevents room conversation from being sent as an instruction.
+  // Live Voice starts after the wake word, then allows natural follow-up
+  // turns for a short window after Sia replies. This avoids repeated wake
+  // words without sending idle room conversation as an instruction.
   if (!liveWakeWordHeard) {
-    const wakeCommand = SiaVoiceActivity.parseWakeCommand(text);
+    const followUpActive = Date.now() < liveFollowUpUntil;
+    const wakeCommand = SiaVoiceActivity.parseLiveCommand(text, followUpActive);
     if (wakeCommand === null) {
       liveUserCaption.textContent = "";
       liveAssistantCaption.textContent = `I heard “${text.trim()}”. Say ‘Sia’ followed by your request.`;
@@ -1620,8 +1639,8 @@ function handleLiveSpeechResult(text, isFinal = false) {
     }
 
     liveWakeWordHeard = true;
-    playChime("ready");
     text = wakeCommand;
+    playChime("ready");
     if (!text) {
       accumulatedTranscript = "";
       lastSpokenText = "";
@@ -1677,6 +1696,7 @@ async function dispatchLiveConversation(spokenText) {
   if (!spokenText || spokenText.trim().length === 0) return;
 
   liveWakeWordHeard = false;
+  liveFollowUpUntil = 0;
   if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
 
   if (silenceTimer) {
@@ -1731,7 +1751,10 @@ async function dispatchLiveConversation(spokenText) {
       liveAssistantCaption.textContent = err;
       addErrorMessage(err);
       if (isLiveModeActive && !isLiveMuted) {
-        setTimeout(() => startListening(), 1200);
+        setTimeout(() => {
+          liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
+          startListening();
+        }, 1200);
       }
       return;
     }
@@ -1754,9 +1777,10 @@ async function dispatchLiveConversation(spokenText) {
     // Speak response out loud, then IMMEDIATELY resume listening for next turn without any buttons!
     speakText(data.answer, null, () => {
       if (isLiveModeActive && !isLiveMuted) {
+        liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
         playChime("ready");
         liveUserCaption.textContent = "";
-        liveAssistantCaption.textContent = "Sia online. Ready for your command, sir.";
+        liveAssistantCaption.textContent = "I’m here. Go ahead with your next thought; say Sia again if you pause for a while.";
         startListening();
       }
     });
@@ -1764,7 +1788,10 @@ async function dispatchLiveConversation(spokenText) {
     liveAssistantCaption.textContent = "Network error: " + err.message;
     addErrorMessage("Network error: " + err.message);
     if (isLiveModeActive && !isLiveMuted) {
-      setTimeout(() => startListening(), 1500);
+      setTimeout(() => {
+        liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
+        startListening();
+      }, 1500);
     }
   }
 }
@@ -1775,6 +1802,7 @@ function openLiveMode() {
   isLiveModeActive = true;
   isLiveMuted = false;
   liveWakeWordHeard = false;
+  liveFollowUpUntil = 0;
   liveMuteBtn.classList.remove("muted");
   liveMuteLabel.textContent = "Mute";
   liveVoiceOverlay.hidden = false;
@@ -1789,6 +1817,7 @@ function closeLiveMode() {
   playChime("interrupt");
   isLiveModeActive = false;
   liveWakeWordHeard = false;
+  liveFollowUpUntil = 0;
   if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
   liveVoiceOverlay.hidden = true;
   stopSpeaking(false);

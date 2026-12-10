@@ -23,7 +23,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.2") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.3") < html.indexOf('src="app.js?v='));
 });
 
 test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
@@ -32,6 +32,22 @@ test("live wake-word parser accepts common Sia transcription variants without wa
   assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
   assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Sia, open calculator"]), "Sia, open calculator");
   assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Bring up the calculator"]), "Open calculator");
+});
+
+test("Live Voice accepts natural follow-up turns after the wake word is used", () => {
+  assert.equal(voiceActivity.parseLiveCommand("Sia, open the meeting notes"), "open the meeting notes");
+  assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", true), "Also summarize the action items");
+  assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", false), null);
+});
+
+test("voice replies default to natural TTS and request microphone echo cancellation", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
+  assert.ok(app.includes('const VOICE_PROFILE_VERSION = "natural-conversation-v1"'));
+  assert.ok(app.includes('? (localStorage.getItem("sia_voice_engine") || "elevenlabs")'));
+  assert.ok(app.includes(': true;'));
+  assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
+  assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
+  assert.ok(app.includes("const LIVE_FOLLOWUP_WINDOW_MS = 90_000"));
 });
 
 test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {
