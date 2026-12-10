@@ -107,8 +107,8 @@ function resolveClient(sessionId, ownerId = null) {
 }
 
 function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
-function sendCommand(sessionId, action, params = {}) {
-  const ws = resolveClient(sessionId);
+function sendCommand(sessionId, action, params = {}, ownerId = null) {
+  const ws = resolveClient(sessionId, ownerId);
   if (!ws || ws.readyState !== 1) return Promise.reject(new Error("Your local SIA Desktop Companion is not connected."));
   const id = randomUUID();
   return new Promise((resolve, reject) => {

@@ -64,7 +64,7 @@ async function runOfflineHeuristic(task, {
     if (!instruction) return false;
 
     // 1. Fast Dispatcher (<50ms execution)
-    const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId });
+    const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
     if (fastRes && fastRes.matched) {
       console.log(`[DeviceAgent] Sovereign offline fast-dispatch resolved: "${instruction}"`);
       const allStepsSucceeded = (fastRes.steps || []).every((step) => {
@@ -128,7 +128,7 @@ async function runOfflineHeuristic(task, {
 
     if (actionName) {
       console.log(`[DeviceAgent] Sovereign offline heuristic triggered action: ${actionName}`);
-      const result = await executeActionImpl(actionName, actionParams, { confirmed: false, sessionId: task.sessionId });
+      const result = await executeActionImpl(actionName, actionParams, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
       if (result?.needsConfirmation) {
         const toolCallId = `offline_${randomUUID()}`;
         task.messages.push({
@@ -274,7 +274,7 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
         console.log(`[DeviceAgent] Reusing previous execution result for identical parallel call ${call.name}`);
       } else {
         try {
-          result = await executeAction(call.name, call.args, { confirmed: false, sessionId: task.sessionId });
+          result = await executeAction(call.name, call.args, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
         } catch (err) {
           result = { ok: false, error: err.message };
         }
@@ -353,8 +353,8 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
   return snapshot(task);
 }
 
-async function startTask({ sessionId, instruction, onStep = null }) {
-  const task = taskStore.createTask(sessionId, instruction);
+async function startTask({ sessionId, ownerId = null, instruction, onStep = null }) {
+  const task = taskStore.createTask(sessionId, instruction, ownerId);
   task.messages = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: instruction },
@@ -376,7 +376,7 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
   const batchSucceededBeforeApproval = task.pendingConfirmation.batchSucceededBeforeApproval !== false;
 
   if (approved) {
-    const result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId });
+    const result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(result) });
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;

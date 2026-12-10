@@ -21,11 +21,11 @@ function isHostedRuntime() {
  * Execute only registered device actions. Actions with external or destructive
  * effects always pause for a session-bound approval before their handler runs.
  */
-async function executeAction(name, params, { confirmed = false, sessionId = null } = {}) {
+async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null } = {}) {
   const action = ACTIONS[name];
   if (!action) return { ok: false, error: `Unknown action "${name}"` };
 
-  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name) && !desktopBridge.isConnected(sessionId)) {
+  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name) && !desktopBridge.isConnected(sessionId, ownerId)) {
     return {
       ok: false,
       error: `I can't perform ${name.replace(/_/g, " ")} on your computer from the hosted SIA server. This action needs a local SIA desktop companion or a local SIA server.`,
@@ -48,9 +48,12 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
       if (action.risk === "risky" && !confirmed) {
         return { ok: false, needsConfirmation: true, confirmationId: randomUUID(), action: name, params, note: `"${name}" needs your approval before it runs.` };
       }
-      return { ok: true, result: await desktopBridge.sendCommand(sessionId, name, params || {}) };
+      const result = ownerId
+        ? await desktopBridge.sendCommand(sessionId, name, params || {}, ownerId)
+        : await desktopBridge.sendCommand(sessionId, name, params || {});
+      return { ok: true, result };
     }
-    const result = await action.handler(params || {}, { sessionId });
+    const result = await action.handler(params || {}, { sessionId, ownerId });
     if (result && (result.ok === false || result.success === false || result.error)) {
       return {
         ok: false,

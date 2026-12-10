@@ -16,11 +16,12 @@ const { randomUUID } = require("crypto");
 
 const tasks = new Map();
 
-function createTask(sessionId, instruction) {
+function createTask(sessionId, instruction, ownerId = null) {
   const id = randomUUID();
   const task = {
     id,
     sessionId,
+    ownerId,
     instruction,
     status: "running", // running | awaiting_confirmation | done | error
     log: [],

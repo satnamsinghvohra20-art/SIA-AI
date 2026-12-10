@@ -209,7 +209,8 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   try {
     // 1. Fast-Path Direct Dispatch (<50ms execution)
     if (!forceModel) {
-      const fastResult = await tryFastDispatch(text, { sessionId: sid });
+    const ownerId = auth.getOwnerId();
+    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
       if (fastResult.matched) {
         await brain.appendMessage(sid, "user", text);
         await brain.appendMessage(sid, "assistant", fastResult.answer);
@@ -236,7 +237,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
     const isDeviceCommand = !forceModel && DEVICE_VERBS.some((v) => text.toLowerCase().includes(v));
 
     if (isDeviceCommand) {
-      const snapshot = await deviceAgent.startTask({ sessionId: sid, instruction: text });
+      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text });
       const answer = snapshot.finalAnswer || (snapshot.status === "done"
         ? "The device action completed successfully."
         : "The device task ended without confirmed completion.");
@@ -445,6 +446,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 
         const executionReport = await goalPlanner.executeDAG(dag, {
           sessionId,
+          ownerId: req.ownerId,
           onStepUpdate: (step) => sendEvent("dag_step", step),
         });
 
@@ -458,7 +460,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       }
 
       // 1B. Fast-Path Direct Dispatch (<10ms execution)
-      const fastResult = await tryFastDispatch(userText, { sessionId });
+      const fastResult = await tryFastDispatch(userText, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
@@ -572,6 +574,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 
         const snapshot = await deviceAgent.startTask({
           sessionId,
+          ownerId: req.ownerId,
           instruction: userText,
           onStep: (entry) => {
             sendEvent("agent_step", entry);
@@ -828,7 +831,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       if (goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
-        const executionReport = await goalPlanner.executeDAG(dag, { sessionId });
+        const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
         return res.json({
@@ -851,7 +854,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
          return res.json({ ...cached, cached: true });
       }
 
-      const fastResult = await tryFastDispatch(message, { sessionId });
+      const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
@@ -883,7 +886,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 
     if (classification.category === "device_control" && !forceModel) {
       // Direct device-control task execution
-      const snapshot = await deviceAgent.startTask({ sessionId, instruction: message });
+      const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });
       result = {
         ok: snapshot.status === "done",
@@ -962,7 +965,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
   try {
     // 1. High-Performance Instant Dispatch (<50ms execution)
-    const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId });
+    const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {
       console.log(`[DeviceCommand] Fast dispatch hit for: "${instruction}" (<50ms)`);
       const steps = (fastResult.steps || []).map((s) => {
@@ -993,7 +996,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     if (goalPlanner && goalPlanner.isCompoundGoal(instruction)) {
       console.log(`[DeviceCommand] Compound goal detected: "${instruction}". Executing Auto-DAG...`);
       const plan = goalPlanner.decompose(instruction);
-      const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId });
+      const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId });
       const steps = (planResult.executedNodes || []).map((n) => {
         const rawRes = typeof n.result === "object" && n.result !== null ? n.result : { value: n.result };
         const stepOk = actionResultSucceeded(rawRes);
@@ -1018,7 +1021,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     // 3. Fall back to LLM Tool Loop (with offline sovereign fallback)
-    const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, instruction });
+    const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, ownerId: req.ownerId, instruction });
     res.json(snapshot);
   } catch (err) {
     console.error("device/command failed:", err);

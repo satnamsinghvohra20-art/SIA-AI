@@ -62,7 +62,7 @@ class GoalPlanner {
     return this.decompose(text);
   }
 
-  async executeDAG(dag, { onStepUpdate = null, sessionId = "default" } = {}) {
+  async executeDAG(dag, { onStepUpdate = null, sessionId = "default", ownerId = null } = {}) {
     const deviceAgent = require("./deviceControl/agentLoop");
     const executedSteps = [];
     const executedNodes = [];
@@ -75,7 +75,7 @@ class GoalPlanner {
 
       try {
         // 1. Check Fast Dispatcher for deterministic action (<50ms)
-        const fastResult = await this.tryFastDispatch(step.command, { sessionId });
+        const fastResult = await this.tryFastDispatch(step.command, { sessionId, ownerId });
         if (fastResult.matched) {
           const stepOk = fastResult.ok !== false;
           step.status = stepOk ? "completed" : "failed";
@@ -92,6 +92,7 @@ class GoalPlanner {
         // 2. Execute genuinely via the Device Agent Loop (never fake-complete)
         const snapshot = await deviceAgent.startTask({
           sessionId,
+          ownerId,
           instruction: step.command,
         });
         const agentOk = snapshot.status === "done";

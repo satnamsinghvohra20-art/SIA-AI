@@ -83,7 +83,7 @@ async function executeIntentWithDeviceError(rawInput, context) {
 // All OS actions go through the registry. On a hosted deployment this sends
 // them to the paired PC; locally it invokes the same registered handler.
 function dispatchDeviceAction(action, params, context = {}) {
-  return executeAction(action, params, { sessionId: context.sessionId });
+  return executeAction(action, params, { sessionId: context.sessionId, ownerId: context.ownerId });
 }
 
 function actionPayload(response) {
@@ -146,9 +146,9 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (openAndTypeMatch) {
     const appName = openAndTypeMatch[1].trim();
     const toType = openAndTypeMatch[2].trim().replace(/^["']|["']$/g, "");
-    const openRes = await system.openApp({ app: appName }, { sessionId: context.sessionId });
+    const openRes = await system.openApp({ app: appName }, { sessionId: context.sessionId, ownerId: context.ownerId });
     await new Promise((r) => setTimeout(r, 550));
-    const typeRes = await executeAction("ui_type", { text: toType }, { sessionId: context.sessionId });
+    const typeRes = await executeAction("ui_type", { text: toType }, { sessionId: context.sessionId, ownerId: context.ownerId });
     return {
       action: "open_and_type",
       params: { app: appName, text: toType },
@@ -162,7 +162,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (openAndActionMatch) {
     const platform = openAndActionMatch[1].trim().toLowerCase();
     const item = openAndActionMatch[2].trim();
-    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId });
+    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId, ownerId: context.ownerId });
     const prettyPlatform = platform.charAt(0).toUpperCase() + platform.slice(1);
     return {
       action: "open_app",
@@ -387,7 +387,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (playMatch && !/^(?:play\/pause|play or pause)$/i.test(text)) {
     const query = playMatch[1].trim();
     const targetApp = (playMatch[2] || (query.toLowerCase().includes("song") || query.toLowerCase().includes("track") ? "spotify" : "youtube")).toLowerCase();
-    const res = await system.openApp({ app: targetApp, query }, { sessionId: context.sessionId });
+    const res = await system.openApp({ app: targetApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
     return {
       action: "open_app",
       params: { app: targetApp, query },
@@ -401,7 +401,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (buyMatch) {
     const item = buyMatch[1].trim();
     const platform = (buyMatch[2] || "flipkart").toLowerCase().trim();
-    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId });
+    const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId, ownerId: context.ownerId });
     const prettyPlatform = platform.charAt(0).toUpperCase() + platform.slice(1);
     return {
       action: "open_app",
@@ -422,7 +422,7 @@ async function executeSingleIntent(rawInput, context = {}) {
       res = await system.openUrl({ url: `https://www.google.com/search?q=${encodeURIComponent(query)}` }, { sessionId: context.sessionId });
       actionName = "open_url";
     } else {
-      res = await system.openApp({ app: platform, query }, { sessionId: context.sessionId });
+      res = await system.openApp({ app: platform, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
     }
     return {
       action: actionName,
@@ -451,7 +451,7 @@ async function executeSingleIntent(rawInput, context = {}) {
       return { action: "open_url", params: { url: rawApp }, summary: `Opened ${rawApp}`, result: res };
     }
 
-    const res = await system.openApp({ app: rawApp, query }, { sessionId: context.sessionId });
+    const res = await system.openApp({ app: rawApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
     const prettyApp = rawApp.charAt(0).toUpperCase() + rawApp.slice(1);
     const summary = res?.reused
       ? `Switched to active ${prettyApp}`
@@ -648,10 +648,10 @@ async function tryFastDispatch(rawText, context = {}) {
 
   const isPairedOpenAndType =
     /^(?:open|launch|switch to|start)\s+.+?\s+and\s+type\s+.+$/i.test(text) &&
-    desktopBridge.isConnected(context.sessionId);
+    desktopBridge.isConnected(context.sessionId, context.ownerId);
 
   if (hostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
-    if (desktopBridge.isConnected(context.sessionId)) {
+    if (desktopBridge.isConnected(context.sessionId, context.ownerId)) {
       // Continue into the deterministic parser; its device actions route via
       // executeAction and therefore run on this session's paired PC.
     } else {

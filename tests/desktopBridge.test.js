@@ -95,6 +95,9 @@ test("paired desktop companion is reusable from other authenticated sessions", a
 
   assert.equal(desktopBridge.isConnected(firstSession), true);
   assert.equal(desktopBridge.isConnected(otherSession), true);
+  const unregisteredSession = `owner_unregistered_${Date.now()}`;
+  assert.equal(desktopBridge.isConnected(unregisteredSession, ownerId), true);
+  assert.deepEqual(await desktopBridge.sendCommand(unregisteredSession, "take_screenshot", {}, ownerId), { action: "take_screenshot" });
   const result = await desktopBridge.sendCommand(otherSession, "take_screenshot");
   assert.deepEqual(result, { action: "take_screenshot" });
 
@@ -110,6 +113,27 @@ test("paired desktop companion is reusable from other authenticated sessions", a
   assert.equal(desktopBridge.isConnected(otherSession), true);
   reconnected.ws.close();
   await once(reconnected.ws, "close");
+});
+
+test("native app launch uses the authenticated owner pairing when a chat session has no local mapping", async () => {
+  const system = require("../server/deviceControl/handlers/system");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  desktopBridge.isConnected = (_sessionId, ownerId) => ownerId === "paired-owner";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { opened: "calculator" }; };
+  try {
+    const result = await system.openApp({ app: "calculator" }, { sessionId: "fresh-chat-session", ownerId: "paired-owner" });
+    assert.deepEqual(result, { opened: "calculator" });
+    assert.deepEqual(sent, [["fresh-chat-session", "open_app", { app: "calculator", query: undefined }, "paired-owner"]]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
 });
 
 test("hosted risky file actions require approval before reaching the desktop companion", async () => {

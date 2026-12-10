@@ -472,7 +472,7 @@ Write-Output "NOT_FOUND";
   return false;
 }
 
-async function openApp({ app, query }, { sessionId = null } = {}) {
+async function openApp({ app, query }, { sessionId = null, ownerId = null } = {}) {
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
 
@@ -556,8 +556,11 @@ if ($p) {
   // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)
   const desktopTarget = resolveApp(name);
   if (isHostedRuntime()) {
-    if (desktopTarget && sessionId && desktopBridge.isConnected(sessionId)) {
-      return desktopBridge.sendCommand(sessionId, "open_app", { app: name, query: explicitQuery || undefined });
+    if (desktopTarget && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
+      const params = { app: name, query: explicitQuery || undefined };
+      return ownerId
+        ? desktopBridge.sendCommand(sessionId, "open_app", params, ownerId)
+        : desktopBridge.sendCommand(sessionId, "open_app", params);
     }
     throw new Error(`"${app}" is a native desktop app or an unsupported service. SIA's hosted server cannot launch apps on your computer; connect a local SIA desktop companion or run SIA locally.`);
   }
