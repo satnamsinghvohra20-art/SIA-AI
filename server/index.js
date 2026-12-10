@@ -472,7 +472,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         });
         sendEvent("token", { content: fastResult.answer });
         sendEvent("steps", { steps: fastResult.steps });
-        sendEvent("done", { ok: true, answer: fastResult.answer });
+        sendEvent("done", { ok: fastResult.ok !== false, answer: fastResult.answer });
         return res.end();
       }
 

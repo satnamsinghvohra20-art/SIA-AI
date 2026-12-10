@@ -57,6 +57,19 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     .map((value) => value.split(";")[0]).join("; ");
   assert.ok(cookie.includes("sia_session="));
 
+  const disconnectedResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open calculator" }),
+  });
+  assert.equal(disconnectedResponse.status, 200);
+  const disconnectedEvents = await disconnectedResponse.text();
+  const disconnectedDone = disconnectedEvents.split("\n\n").find((block) => block.startsWith("event: done\n"));
+  assert.ok(disconnectedDone, "unpaired app launch should return a completed dispatch result");
+  assert.equal(JSON.parse(disconnectedDone.split("data: ")[1]).ok, false);
+  assert.match(disconnectedEvents, /Desktop Companion is not connected/);
+  assert.doesNotMatch(disconnectedEvents, /SIA could not get an AI response/);
+
   const pairingResponse = await fetch(`${base}/api/desktop-companion/pair`, {
     method: "POST",
     headers: { Cookie: cookie },
@@ -132,4 +145,27 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const chatResult = await chatResponse.json();
   assert.match(chatResult.answer, /Captured screenshot/);
   assert.equal(chatResult.steps[0].result.ok, true);
+
+  const calculatorCommandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("calculator command did not reach the paired companion")), 3000);
+    ws.once("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "open_app") return;
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: "Calculator" } }));
+      resolve();
+    });
+  });
+  const calculatorResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open calculator" }),
+  });
+  const calculatorEvents = await calculatorResponse.text();
+  await calculatorCommandPromise;
+  const calculatorDone = calculatorEvents.split("\n\n").find((block) => block.startsWith("event: done\n"));
+  assert.ok(calculatorDone, "paired app launch should return a completed chat result");
+  const calculatorResult = JSON.parse(calculatorDone.split("data: ")[1]);
+  assert.equal(calculatorResult.ok, true);
+  assert.match(calculatorResult.answer, /Opened Calculator/);
 });

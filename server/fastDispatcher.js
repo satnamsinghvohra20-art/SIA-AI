@@ -42,6 +42,34 @@ function hostedRuntime() {
   return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
 }
 
+function nativeAppLaunchIntent(value) {
+  const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
+  const app = match?.[1]?.trim();
+  return app && system.resolveApp(app) ? app : null;
+}
+
+function nativeAppDispatchFailure(app, error) {
+  const detail = error?.message || "the desktop companion did not confirm the launch";
+  return {
+    matched: true,
+    ok: false,
+    answer: `SIA could not open ${app} on the paired PC: ${detail}`,
+    result: { ok: false, error: detail },
+    steps: [{ action: "open_app", params: { app }, result: { ok: false, error: detail } }],
+    category: "device_control",
+  };
+}
+
+async function executeIntentWithDeviceError(rawInput, context) {
+  try {
+    return await executeSingleIntent(rawInput, context);
+  } catch (error) {
+    const app = nativeAppLaunchIntent(rawInput);
+    if (hostedRuntime() && app) return nativeAppDispatchFailure(app, error);
+    throw error;
+  }
+}
+
 // All OS actions go through the registry. On a hosted deployment this sends
 // them to the paired PC; locally it invokes the same registered handler.
 function dispatchDeviceAction(action, params, context = {}) {
@@ -66,7 +94,10 @@ function hostedDeviceTaskError(text) {
     /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
     /^(?:run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|powershell|cmd)\s+/i,
   ];
-  const needsPc = splitCompoundClauses(text).some((clause) => patterns.some((pattern) => pattern.test(clause)));
+  const clauses = splitCompoundClauses(text);
+  const needsPc = clauses.some((clause) =>
+    patterns.some((pattern) => pattern.test(clause)) || Boolean(nativeAppLaunchIntent(clause))
+  );
   return needsPc;
 }
 
@@ -614,7 +645,10 @@ async function tryFastDispatch(rawText, context = {}) {
       // Continue into the deterministic parser; its device actions route via
       // executeAction and therefore run on this session's paired PC.
     } else {
-      const error = "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
+      const nativeApp = nativeAppLaunchIntent(text);
+      const error = nativeApp
+        ? "Your local SIA Desktop Companion is not connected to this SIA session. Reconnect or pair the PC, then retry."
+        : "This device action cannot run on SIA's hosted server. Connect a local SIA desktop companion or run SIA locally to control your computer.";
       return {
         matched: true,
         ok: false,
@@ -627,7 +661,7 @@ async function tryFastDispatch(rawText, context = {}) {
   }
 
   // 1. Try single intent on full text first
-  const directMatch = await executeSingleIntent(text, context);
+  const directMatch = await executeIntentWithDeviceError(text, context);
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     const answer = ok
@@ -657,7 +691,7 @@ async function tryFastDispatch(rawText, context = {}) {
   let allOk = true;
 
   for (const clause of clauses) {
-    const res = await executeSingleIntent(clause, context);
+    const res = await executeIntentWithDeviceError(clause, context);
     if (res) {
       if (res.action === "open_app" && res.params?.app) {
         const appKey = res.params.app.toLowerCase();

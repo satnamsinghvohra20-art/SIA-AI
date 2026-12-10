@@ -113,6 +113,10 @@ test("hosted fast dispatch refuses local computer actions instead of targeting t
     assert.equal(result.ok, false);
     assert.match(result.answer, /cannot run on SIA's hosted server/);
     assert.equal(result.steps[0].result.ok, false);
+    const appResult = await tryFastDispatch("open calculator", { sessionId: "unpaired-session" });
+    assert.equal(appResult.matched, true);
+    assert.equal(appResult.ok, false);
+    assert.match(appResult.answer, /Desktop Companion is not connected/);
     const compound = await tryFastDispatch("open youtube and pause music");
     assert.equal(compound.ok, false);
     assert.match(compound.answer, /cannot run on SIA's hosted server/);
@@ -131,12 +135,20 @@ test("hosted fast dispatch routes deterministic PC commands to the paired compan
   const sent = [];
   process.env.RAILWAY_SERVICE_ID = "test-service";
   desktopBridge.isConnected = (sessionId) => sessionId === "paired-fast-session";
-  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { screenshot: "captured" }; };
+  desktopBridge.sendCommand = async (...args) => {
+    sent.push(args);
+    return args[1] === "open_app" ? { opened: "Calculator" } : { screenshot: "captured" };
+  };
   try {
     const result = await tryFastDispatch("take screenshot", { sessionId: "paired-fast-session" });
     assert.equal(result.matched, true);
     assert.equal(result.ok, true);
     assert.deepEqual(sent, [["paired-fast-session", "take_screenshot", {}]]);
+    const calculator = await tryFastDispatch("open calculator", { sessionId: "paired-fast-session" });
+    assert.equal(calculator.matched, true);
+    assert.equal(calculator.ok, true);
+    assert.equal(calculator.steps[0].action, "open_app");
+    assert.deepEqual(sent[1], ["paired-fast-session", "open_app", { app: "calculator", query: undefined }]);
   } finally {
     desktopBridge.isConnected = originalIsConnected;
     desktopBridge.sendCommand = originalSendCommand;

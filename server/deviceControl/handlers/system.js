@@ -475,7 +475,7 @@ async function openApp({ app, query }, { sessionId = null } = {}) {
 
   // 1. Dedicated WhatsApp Handler (Reuses existing window first!)
   if (name === "whatsapp" || name === "whatsapp web") {
-    const alreadyOpen = await focusExistingWindow("whatsapp");
+    const alreadyOpen = !isHostedRuntime() && await focusExistingWindow("whatsapp");
     if (alreadyOpen) {
       if (explicitQuery) {
         // WhatsApp is already open: send/draft in the open window without opening a new tab
@@ -513,7 +513,9 @@ if ($p) {
   }
 
   // 2. Check if the app or web service is already open before spawning a new instance
-  if (!explicitQuery) {
+  // A hosted server cannot inspect the owner's desktop. The browser/desktop
+  // companions handle reuse on the owner's machine instead.
+  if (!explicitQuery && !isHostedRuntime()) {
     const alreadyFocused = await focusExistingWindow(name);
     if (alreadyFocused) {
       return { opened: app, mode: "existing_window_focused", alreadyOpen: true };
@@ -910,6 +912,7 @@ module.exports = {
   setBrightness,
   lockWorkstation,
   listRunningApps,
+  resolveApp,
   WEB_SERVICES,
   KNOWN_APPS: [...Object.keys(APP_MAP[PLATFORM] || {}), ...Object.keys(WEB_SERVICES)],
 };
