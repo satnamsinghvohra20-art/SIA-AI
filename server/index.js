@@ -1,6 +1,7 @@
 const path = require("path");
 const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+const { getPersistenceStatus } = require("./dataDirectory");
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
@@ -110,10 +111,14 @@ app.get("/api/auth-status", (req, res) => {
 // platform can check the process without receiving an SIA login cookie.
 app.get("/api/health", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  const health = { status: "healthy" };
+  const health = { status: "healthy", persistence: getPersistenceStatus() };
   if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
   res.json(health);
 });
+
+if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured") {
+  console.warn("[Storage] Railway persistent volume is not configured for SIA chat and memory data.");
+}
 
 // Expose public model registry, full 300+ model directory, and voice configuration
 app.get("/api/models", async (req, res) => {

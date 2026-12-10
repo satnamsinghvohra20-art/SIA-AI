@@ -1,8 +1,9 @@
 const fs = require("fs");
 const path = require("path");
+const { resolveDataDirectory } = require("./dataDirectory");
 const { randomUUID } = require("crypto");
 
-const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, "..", "..", "data");
+const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const CONVERSATION_ID_PATTERN = /^[a-f0-9-]{36}$/i;

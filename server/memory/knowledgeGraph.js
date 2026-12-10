@@ -2,8 +2,9 @@ const fs = require("fs");
 const path = require("path");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
+const { resolveDataDirectory } = require("../dataDirectory");
 
-const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, "..", "..", "data");
+const DATA_DIR = resolveDataDirectory();
 const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
