@@ -18,13 +18,23 @@ test("long-term memories are shared across a user's chats and old chat memories 
     filename: openrouterPath,
     loaded: true,
     exports: {
-      callOpenRouter: async () => JSON.stringify({
-        user_name: null,
-        new_preferences: { response_style: "concise" },
-        new_contacts: {},
-        new_projects: {},
-        new_facts: ["SIA memory should survive a page refresh."],
-      }),
+      callOpenRouter: async ({ messages }) => {
+        const prompt = messages[0].content;
+        if (prompt.includes('User Message: "Remember project Alpha archive"')) {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          return JSON.stringify({ new_projects: { "Alpha archive": "Concurrent memory regression" } });
+        }
+        if (prompt.includes('User Message: "Remember preference quiet mode"')) {
+          return JSON.stringify({ new_preferences: { response_style: "quiet" } });
+        }
+        return JSON.stringify({
+          user_name: null,
+          new_preferences: { response_style: "concise" },
+          new_contacts: {},
+          new_projects: {},
+          new_facts: ["SIA memory should survive a page refresh."],
+        });
+      },
       isFreeTierAccount: () => true,
     },
   };
@@ -65,4 +75,12 @@ test("long-term memories are shared across a user's chats and old chat memories 
   assert.match(context.map((message) => message.content).join("\n"), /response_style = concise/);
   assert.match(context.map((message) => message.content).join("\n"), /page refresh/);
   assert.doesNotMatch(brain.getContextForModel(secondConversation, "How should replies sound?").map((message) => message.content).join("\n"), /response_style = concise/);
+
+  await Promise.all([
+    graph.extractAndSyncKnowledge(ownerSession, "Remember project Alpha archive", "I'll keep that project in mind."),
+    graph.extractAndSyncKnowledge(ownerSession, "Remember preference quiet mode", "I'll keep replies quiet."),
+  ]);
+  const concurrentKnowledge = graph.readKnowledge(ownerSession);
+  assert.equal(concurrentKnowledge.projects["Alpha archive"], "Concurrent memory regression");
+  assert.equal(concurrentKnowledge.user.preferences.response_style, "quiet");
 });

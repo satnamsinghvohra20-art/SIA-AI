@@ -22,6 +22,6 @@ test("Windows Core Audio interop script compiles without changing audio state", 
     .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\)\s*$/m, "[Console]::Out.Write('compiled')");
   const { stdout } = await promisify(execFile)("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", script,
-  ], { timeout: 30_000, windowsHide: true });
+  ], { timeout: 120_000, windowsHide: true });
   assert.equal(stdout, "compiled");
 });

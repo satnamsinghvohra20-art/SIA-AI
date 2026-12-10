@@ -244,34 +244,50 @@ If no new persistent information was shared, return:
     if (!jsonMatch) return;
 
     const updates = JSON.parse(jsonMatch[0]);
+    // Multiple chats can finish extraction out of order. Re-read after the
+    // provider call so this result merges with intervening memory writes.
+    const latestKnowledge = readKnowledge(sessionId);
     let hasChanges = false;
 
-    if (updates.user_name && updates.user_name !== "Sir" && updates.user_name !== currentKnowledge.user.name) {
-      currentKnowledge.user.name = updates.user_name;
+    if (updates.user_name && updates.user_name !== "Sir" && updates.user_name !== latestKnowledge.user.name) {
+      latestKnowledge.user.name = updates.user_name;
       hasChanges = true;
     }
 
     if (updates.new_preferences && Object.keys(updates.new_preferences).length > 0) {
-      currentKnowledge.user.preferences = { ...currentKnowledge.user.preferences, ...updates.new_preferences };
-      hasChanges = true;
+      for (const [key, value] of Object.entries(updates.new_preferences)) {
+        if (latestKnowledge.user.preferences[key] !== value) {
+          latestKnowledge.user.preferences[key] = value;
+          hasChanges = true;
+        }
+      }
     }
 
     if (updates.new_contacts && Object.keys(updates.new_contacts).length > 0) {
-      currentKnowledge.contacts = { ...currentKnowledge.contacts, ...updates.new_contacts };
-      hasChanges = true;
+      for (const [key, value] of Object.entries(updates.new_contacts)) {
+        if (latestKnowledge.contacts[key] !== value) {
+          latestKnowledge.contacts[key] = value;
+          hasChanges = true;
+        }
+      }
     }
 
     if (updates.new_projects && Object.keys(updates.new_projects).length > 0) {
-      currentKnowledge.projects = { ...currentKnowledge.projects, ...updates.new_projects };
-      hasChanges = true;
+      for (const [key, value] of Object.entries(updates.new_projects)) {
+        if (latestKnowledge.projects[key] !== value) {
+          latestKnowledge.projects[key] = value;
+          hasChanges = true;
+        }
+      }
     }
 
     if (Array.isArray(updates.new_facts) && updates.new_facts.length > 0) {
       for (const factText of updates.new_facts) {
         if (typeof factText === "string" && factText.trim().length > 3) {
-          const isDup = currentKnowledge.facts.some((f) => f.text.toLowerCase() === factText.toLowerCase());
+          const normalizedFact = factText.trim().toLowerCase();
+          const isDup = latestKnowledge.facts.some((fact) => String(fact?.text || "").trim().toLowerCase() === normalizedFact);
           if (!isDup) {
-            currentKnowledge.facts.push({
+            latestKnowledge.facts.push({
               id: `fact_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               category: "extracted",
               text: factText.trim(),
@@ -285,7 +301,7 @@ If no new persistent information was shared, return:
 
     if (hasChanges) {
       console.log(`[KnowledgeGraph] Updated knowledge graph for session ${sessionId}`);
-      writeKnowledge(sessionId, currentKnowledge);
+      writeKnowledge(sessionId, latestKnowledge);
     }
   } catch (err) {
     // Extraction is a silent background enhancement; never throw or interrupt conversation
