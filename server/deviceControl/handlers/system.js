@@ -571,14 +571,27 @@ if ($p) {
         if (!await launchDetached("open", ["-a", desktopTarget])) throw new Error("The macOS app launcher could not start.");
       } else if (PLATFORM === "win32") {
         const escapedTarget = desktopTarget.replace(/'/g, "''");
-        const output = await run("powershell.exe", [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath '${escapedTarget}' -PassThru -ErrorAction Stop; if ($null -eq $p) { throw 'Windows did not start the requested application.' }; [Console]::Out.Write($p.Id)`,
-        ], { timeout: 10_000 });
-        if (!/^\d+$/.test(output)) throw new Error("Windows did not confirm that the application launch was accepted.");
-        return { opened: app, mode: "desktop_app", processId: Number(output) };
+        try {
+          const output = await run("powershell.exe", [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath '${escapedTarget}' -PassThru -ErrorAction Stop; if ($null -eq $p) { throw 'Windows did not start the requested application.' }; [Console]::Out.Write($p.Id)`,
+          ], { timeout: 10_000 });
+          if (/^\d+$/.test(output)) {
+            return { opened: app, mode: "desktop_app", processId: Number(output) };
+          }
+        } catch (launchError) {
+          // Some Windows app aliases (notably Calculator) activate their
+          // packaged app and exit before Start-Process can return a PID.
+          // Fall back to starting the whitelisted executable directly.
+          if (!await launchDetached(desktopTarget, [])) throw launchError;
+          return { opened: app, mode: "desktop_app", launchMethod: "direct" };
+        }
+        if (await launchDetached(desktopTarget, [])) {
+          return { opened: app, mode: "desktop_app", launchMethod: "direct" };
+        }
+        throw new Error("Windows did not confirm that the application launch was accepted.");
       } else {
         if (!await launchDetached(desktopTarget, [])) throw new Error("The application process could not be started.");
       }
