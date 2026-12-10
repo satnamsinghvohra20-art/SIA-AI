@@ -7,7 +7,8 @@
 const { tryFastDispatch } = require("./fastDispatcher");
 
 class GoalPlanner {
-  constructor() {
+  constructor({ tryFastDispatchImpl = tryFastDispatch } = {}) {
+    this.tryFastDispatch = tryFastDispatchImpl;
     this.compoundSplitters = [
       /\s+(?:and\s+then|then\s+also|then|after\s+that|and\s+also|and)\s+/i,
       /\s*;\s*/,
@@ -74,7 +75,7 @@ class GoalPlanner {
 
       try {
         // 1. Check Fast Dispatcher for deterministic action (<50ms)
-        const fastResult = await tryFastDispatch(step.command);
+        const fastResult = await this.tryFastDispatch(step.command, { sessionId });
         if (fastResult.matched) {
           const stepOk = fastResult.ok !== false;
           step.status = stepOk ? "completed" : "failed";

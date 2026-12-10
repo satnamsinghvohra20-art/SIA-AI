@@ -178,4 +178,28 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const calculatorResult = JSON.parse(calculatorDone.split("data: ")[1]);
   assert.equal(calculatorResult.ok, true);
   assert.match(calculatorResult.answer, /Opened Calculator/);
+
+  const forcedDeviceCommandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("explicit Device Control selection did not reach the paired companion")), 3000);
+    ws.on("message", function onMessage(raw) {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "open_app") return;
+      ws.off("message", onMessage);
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: "Calculator" } }));
+      resolve();
+    });
+  });
+  const forcedDeviceResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open calculator", forceCategory: "device_control" }),
+  });
+  const forcedDeviceEvents = await forcedDeviceResponse.text();
+  await forcedDeviceCommandPromise;
+  const forcedDeviceDone = forcedDeviceEvents.split("\n\n").find((block) => block.startsWith("event: done\n"));
+  assert.ok(forcedDeviceDone, "explicit Device Control selection should return a final result");
+  const forcedDeviceResult = JSON.parse(forcedDeviceDone.split("data: ")[1]);
+  assert.equal(forcedDeviceResult.ok, true);
+  assert.match(forcedDeviceResult.answer, /Opened Calculator/);
 });

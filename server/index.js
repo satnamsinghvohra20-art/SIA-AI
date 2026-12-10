@@ -548,7 +548,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       categoryName = "vision";
       classifiedBy = "multimodal_detector";
       why = `Attached image routed to ${visionEntry.label} for multimodal vision analysis.`;
-    } else if (forceCategory && MODEL_REGISTRY[forceCategory]) {
+    } else if (forceCategory && MODEL_REGISTRY[forceCategory] && forceCategory !== "device_control") {
       const entry = getModelForCategory(forceCategory, { freeTier });
       targetModel = entry.model;
       modelLabel = entry.label;
@@ -556,7 +556,9 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       classifiedBy = "category_override";
       why = entry.why;
     } else {
-      const classification = await classify(userText);
+      const classification = forceCategory === "device_control"
+        ? { category: "device_control", method: "user_override" }
+        : await classify(userText);
       if (classification.category === "device_control") {
         const deviceEntry = getModelForCategory("device_control", { freeTier });
         // Device control execution
