@@ -169,8 +169,8 @@ async function runSuperBlend({ message, history = [], onProgress }) {
         },
         isCoding
           ? {
-              id: "nvidia/nemotron-3-ultra-550b-a55b:free",
-              label: "NVIDIA Nemotron 3 Ultra 550B",
+              id: "nvidia/nemotron-3.5-lightning:free",
+              label: "NVIDIA Nemotron 3.5 Lightning",
               specialty: "Code Generation & Bug-Free Implementation",
             }
           : {

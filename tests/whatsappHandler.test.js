@@ -1,0 +1,122 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const browserBridge = require("../server/deviceControl/browserBridge");
+const mobileBridge = require("../server/deviceControl/mobileBridge");
+const mobile = require("../server/deviceControl/handlers/mobile");
+const mobileUi = require("../server/deviceControl/handlers/mobileUiHelpers");
+const screenReader = require("../server/deviceControl/handlers/screenReader");
+const handlerPath = require.resolve("../server/deviceControl/handlers/whatsapp");
+
+const originals = {
+  browserIsConnected: browserBridge.isConnected,
+  browserSendCommand: browserBridge.sendCommand,
+  mobileIsConnected: mobileBridge.isDeviceConnected,
+  mobileSendCommand: mobileBridge.sendCommand,
+  mobileOpenUrl: mobile.openUrl,
+  mobileOpenApp: mobile.openApp,
+  mobileTypeText: mobile.typeText,
+  mobileReadScreen: mobile.readScreen,
+  mobileTapLabel: mobileUi.tapLabel,
+  mobileSleep: mobileUi.sleep,
+  readScreenMessages: screenReader.readScreenMessages,
+};
+
+function loadHandler(stubs = {}) {
+  Object.assign(browserBridge, {
+    isConnected: () => false,
+    sendCommand: async () => ({ sent: true, verified: true }),
+    ...stubs.browserBridge,
+  });
+  Object.assign(mobileBridge, {
+    isDeviceConnected: () => false,
+    sendCommand: async () => ({ ok: true }),
+    ...stubs.mobileBridge,
+  });
+  Object.assign(mobile, {
+    openUrl: async () => ({}), openApp: async () => ({}), typeText: async () => ({}),
+    readScreen: async () => ({ screen: "" }), ...stubs.mobile,
+  });
+  Object.assign(mobileUi, { tapLabel: async () => ({}), sleep: async () => {}, ...stubs.mobileUi });
+  Object.assign(screenReader, { readScreenMessages: async () => ({ messages: "safe mock" }), ...stubs.screenReader });
+  delete require.cache[handlerPath];
+  return require(handlerPath);
+}
+
+function restore() {
+  Object.assign(browserBridge, { isConnected: originals.browserIsConnected, sendCommand: originals.browserSendCommand });
+  Object.assign(mobileBridge, { isDeviceConnected: originals.mobileIsConnected, sendCommand: originals.mobileSendCommand });
+  Object.assign(mobile, {
+    openUrl: originals.mobileOpenUrl, openApp: originals.mobileOpenApp, typeText: originals.mobileTypeText,
+    readScreen: originals.mobileReadScreen,
+  });
+  Object.assign(mobileUi, { tapLabel: originals.mobileTapLabel, sleep: originals.mobileSleep });
+  Object.assign(screenReader, { readScreenMessages: originals.readScreenMessages });
+  delete require.cache[handlerPath];
+}
+
+test("WhatsApp Web sends only through the paired browser and verifies the send", async (t) => {
+  const calls = [];
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    browserBridge: {
+      isConnected: (sessionId) => sessionId === "test-session",
+      sendCommand: async (...args) => { calls.push(args); return { sent: true, verified: true, reusedTab: true }; },
+    },
+  });
+  const result = await sendWhatsappMessage({ to: "Anuj", message: "Hello there" }, { sessionId: "test-session" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ["test-session", "send_whatsapp", { to: "Anuj", message: "Hello there" }]);
+  assert.equal(result.status, "sent");
+  assert.equal(result.verified, true);
+  assert.equal(result.reusedTab, true);
+});
+
+test("WhatsApp reports failure when the browser cannot verify a message", async (t) => {
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    browserBridge: { isConnected: () => true, sendCommand: async () => ({ sent: false, verified: false }) },
+  });
+  await assert.rejects(
+    sendWhatsappMessage({ to: "Anuj", message: "Hello" }, { sessionId: "test-session" }),
+    /could not verify the WhatsApp message as sent/,
+  );
+});
+
+test("WhatsApp Android fallback opens a prefilled recipient link and verifies visible text", async (t) => {
+  const opened = [];
+  const taps = [];
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    mobileBridge: { isDeviceConnected: () => true },
+    mobile: {
+      openUrl: async ({ url }) => { opened.push(url); },
+      readScreen: async () => ({ screen: "Message sent: Hello Anuj" }),
+    },
+    mobileUi: { tapLabel: async (_context, labels) => { taps.push(labels); }, sleep: async () => {} },
+  });
+  const result = await sendWhatsappMessage({ to: "+91 98765 43210", message: "Hello Anuj" }, { sessionId: "android-session" });
+  assert.equal(opened[0], "https://wa.me/919876543210?text=Hello%20Anuj");
+  assert.deepEqual(taps, [["Send"]]);
+  assert.equal(result.method, "Android WhatsApp");
+  assert.equal(result.verified, true);
+});
+
+test("WhatsApp does not claim delivery without a connected companion", async (t) => {
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler();
+  await assert.rejects(
+    sendWhatsappMessage({ to: "Anuj", message: "Hello" }, { sessionId: "no-companion" }),
+    /no companion is connected/,
+  );
+  await assert.rejects(sendWhatsappMessage({ to: "Anuj", message: " " }), /Message text is required/);
+});
+
+test("WhatsApp message reading delegates to the screen reader", async (t) => {
+  t.after(restore);
+  const { readWhatsappMessages } = loadHandler({
+    screenReader: { readScreenMessages: async ({ targetApp, question }) => ({ targetApp, question }) },
+  });
+  const result = await readWhatsappMessages({ question: "What did Anuj say?" });
+  assert.deepEqual(result, { targetApp: "whatsapp", question: "What did Anuj say?" });
+});

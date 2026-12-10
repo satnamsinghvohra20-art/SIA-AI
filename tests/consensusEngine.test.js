@@ -1,0 +1,101 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const openrouter = require("../server/openrouterClient");
+const identity = require("../server/siaIdentity");
+const enginePath = require.resolve("../server/consensusEngine");
+
+const original = {
+  callOpenRouter: openrouter.callOpenRouter,
+  isFreeTierAccount: openrouter.isFreeTierAccount,
+  refreshAccountTier: openrouter.refreshAccountTier,
+  systemPrompt: identity.systemPrompt,
+};
+
+function restore() {
+  openrouter.callOpenRouter = original.callOpenRouter;
+  openrouter.isFreeTierAccount = original.isFreeTierAccount;
+  openrouter.refreshAccountTier = original.refreshAccountTier;
+  identity.systemPrompt = original.systemPrompt;
+  delete require.cache[enginePath];
+}
+
+function setup({ freeTier = true, respond } = {}) {
+  const calls = [];
+  openrouter.isFreeTierAccount = () => freeTier;
+  openrouter.refreshAccountTier = async () => ({ checked: true });
+  openrouter.callOpenRouter = async (options) => {
+    calls.push(options);
+    if (respond) return respond(options, calls.length);
+    return { content: `answer from ${options.model}`, model: options.model, latencyMs: 1 };
+  };
+  identity.systemPrompt = () => "Sia identity for tests";
+  delete require.cache[enginePath];
+  return { engine: require(enginePath), calls };
+}
+
+test("consensus runs specialists concurrently and synthesizes their perspectives", async (t) => {
+  t.after(restore);
+  const progress = [];
+  const { engine, calls } = setup();
+  const result = await engine.runCouncilConsensus({
+    message: "Plan a safe migration",
+    history: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i}` })),
+    onProgress: (update) => progress.push(update.status),
+  });
+  assert.equal(result.consensusCount, 3);
+  assert.match(result.masterAnswer, /answer from nvidia\/nemotron-3-ultra/);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].messages.filter((message) => message.role !== "system").length, 5);
+  assert.equal(calls[0].messages.at(-1).content, "Plan a safe migration");
+  assert.equal(calls[3].messages[0].content, "Sia identity for tests");
+  assert.ok(progress.includes("dispatching"));
+  assert.ok(progress.includes("synthesizing"));
+});
+
+test("consensus uses the one successful specialist without another synthesis request", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup({
+    respond: async (options) => {
+      if (options.model.includes("lightning") || options.model.includes("ernie")) throw new Error("mock unavailable");
+      return { content: "single reliable answer", model: options.model };
+    },
+  });
+  const result = await engine.runCouncilConsensus({ message: "Answer a question" });
+  assert.equal(result.consensusCount, 1);
+  assert.equal(result.masterAnswer, "single reliable answer");
+  assert.equal(calls.length, 3);
+});
+
+test("consensus fails clearly when every specialist is unavailable", async (t) => {
+  t.after(restore);
+  const { engine } = setup({ respond: async () => { throw new Error("mock provider unavailable"); } });
+  await assert.rejects(engine.runCouncilConsensus({ message: "Answer a question" }), /All council models failed/);
+});
+
+test("free Super-Blend coding requests use distinct models", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup({ freeTier: true });
+  const result = await engine.runSuperBlend({ message: "Debug this JavaScript function" });
+  const specialistIds = calls.slice(0, 2).map((call) => call.model);
+  assert.equal(new Set(specialistIds).size, 2);
+  assert.deepEqual(specialistIds, ["nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-lightning:free"]);
+  assert.equal(result.consensusCount, 2);
+});
+
+test("free Super-Blend non-code requests select a separate verifier", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup({ freeTier: true });
+  await engine.runSuperBlend({ message: "Compare these ideas" });
+  assert.notEqual(calls[0].model, calls[1].model);
+  assert.match(calls[1].model, /nano-omni/);
+});
+
+test("paid council configuration selects paid specialists without calling them", (t) => {
+  t.after(restore);
+  const { engine } = setup({ freeTier: false });
+  const config = engine.getCouncilConfig();
+  assert.equal(config.freeTier, false);
+  assert.equal(config.models.length, 3);
+  assert.equal(config.synthesisModel, "openai/gpt-6.1-terra");
+  assert.ok(config.models.every((model) => !model.id.endsWith(":free")));
+});
