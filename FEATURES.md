@@ -114,7 +114,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Image upload for the vision category (10 MB limit; MIME and data validation)
 - [x] PDF upload → long_context category (text extraction; scanned PDFs still need OCR)
 - [ ] CSV/spreadsheet upload → data category
-- [ ] Voice input (speech-to-text before classification)
+- [x] Voice input (browser recordings are transcribed server-side with ElevenLabs and an OpenRouter fallback; provider handoff is covered by mocked tests, but a real browser microphone test is still pending)
 - [ ] Generated file download (if a model produces code/a doc, offer it as a file, not just chat text)
 
 ### Admin & ops

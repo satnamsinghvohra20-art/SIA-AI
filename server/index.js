@@ -35,6 +35,7 @@ const { tryFastDispatch } = require("./fastDispatcher");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest } = require("./routingPolicy");
 const { transcribeAudio } = require("./voice/transcription");
+const { synthesizeSpeech } = require("./voice/speechSynthesis");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -982,46 +983,11 @@ app.post("/api/tts", async (req, res) => {
   if (!text || typeof text !== "string") {
     return res.status(400).json({ error: "text is required" });
   }
-
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) {
-    return res.status(400).json({ error: "ELEVENLABS_API_KEY is not configured in .env" });
-  }
-
   const selectedVoiceId = voiceId || process.env.ELEVENLABS_VOICE_ID || "Xb7hH8MSUJpSbSDYk0k2";
-
-  try {
-    const response = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${selectedVoiceId}?output_format=mp3_44100_128`,
-      {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          text: text.slice(0, 1000),
-          model_id: "eleven_turbo_v2_5",
-          voice_settings: {
-            stability: 0.5,
-            similarity_boost: 0.75,
-          },
-        }),
-      }
-    );
-
-    if (!response.ok) {
-      const errText = await response.text();
-      return res.status(response.status).json({ error: errText || "ElevenLabs TTS request failed" });
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    res.set("Content-Type", "audio/mpeg");
-    res.send(Buffer.from(arrayBuffer));
-  } catch (err) {
-    console.error("ElevenLabs TTS error:", err);
-    res.status(500).json({ error: "TTS generation failed: " + err.message });
-  }
+  const result = await synthesizeSpeech({ text, voiceId: selectedVoiceId });
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.set("Content-Type", "audio/mpeg");
+  res.send(result.audio);
 });
 
 // Ambient Sentinel & Semantic Cache Telemetry Endpoints
