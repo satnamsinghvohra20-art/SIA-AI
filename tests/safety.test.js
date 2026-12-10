@@ -117,6 +117,10 @@ test("hosted fast dispatch refuses local computer actions instead of targeting t
     assert.equal(appResult.matched, true);
     assert.equal(appResult.ok, false);
     assert.match(appResult.answer, /Desktop Companion is not connected/);
+    const misspelledApp = await tryFastDispatch("open calculater", { sessionId: "unpaired-session" });
+    assert.equal(misspelledApp.matched, true);
+    assert.equal(misspelledApp.ok, false);
+    assert.match(misspelledApp.answer, /Desktop Companion is not connected/);
     const compound = await tryFastDispatch("open youtube and pause music");
     assert.equal(compound.ok, false);
     assert.match(compound.answer, /cannot run on SIA's hosted server/);
@@ -171,6 +175,7 @@ test("hosted native app launches use the connected desktop companion", async () 
     const result = await system.openApp({ app: "calculator" }, { sessionId: "voice-session" });
     assert.deepEqual(result, { opened: "calculator" });
     assert.deepEqual(sent, [["voice-session", "open_app", { app: "calculator", query: undefined }]]);
+  assert.equal(system.resolveApp("calculater"), system.resolveApp("calculator"));
   } finally {
     desktopBridge.isConnected = originalIsConnected;
     desktopBridge.sendCommand = originalSendCommand;

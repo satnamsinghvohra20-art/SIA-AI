@@ -90,6 +90,13 @@ const APP_MAP = {
   },
 };
 
+const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator" });
+
+function normalizeAppName(appName) {
+  const key = String(appName || "").trim().toLowerCase();
+  return APP_NAME_ALIASES[key] || key;
+}
+
 const WEB_SERVICES = {
   whatsapp: "https://web.whatsapp.com",
   "whatsapp web": "https://web.whatsapp.com",
@@ -135,7 +142,7 @@ const WEB_SERVICES = {
 
 function resolveApp(appName) {
   const table = APP_MAP[PLATFORM] || {};
-  const key = String(appName || "").trim().toLowerCase();
+  const key = normalizeAppName(appName);
   return table[key] || null;
 }
 
@@ -458,7 +465,7 @@ Write-Output "NOT_FOUND";
 }
 
 async function openApp({ app, query }, { sessionId = null } = {}) {
-  let name = String(app || "").trim().toLowerCase();
+  let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
 
   // Auto-detect embedded queries like "youtube AC/DC", "spotify daft punk", "google weather"
@@ -913,6 +920,7 @@ module.exports = {
   lockWorkstation,
   listRunningApps,
   resolveApp,
+  normalizeAppName,
   WEB_SERVICES,
   KNOWN_APPS: [...Object.keys(APP_MAP[PLATFORM] || {}), ...Object.keys(WEB_SERVICES)],
 };

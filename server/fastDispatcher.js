@@ -44,19 +44,24 @@ function hostedRuntime() {
 
 function nativeAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
-  const app = match?.[1]?.trim();
+  const app = match?.[1] ? system.normalizeAppName(match[1]) : null;
   return app && system.resolveApp(app) ? app : null;
 }
 
-function nativeAppDispatchFailure(app, error) {
-  const detail = error?.message || "the desktop companion did not confirm the launch";
+function browserAppLaunchIntent(value) {
+  const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
+  const app = match?.[1]?.trim().toLowerCase();
+  if (!app || system.resolveApp(app) || /^(?:calculator|calculater|calc|notepad|explorer|file explorer)$/i.test(app)) return null;
+  return system.WEB_SERVICES[app] || /^https?:\/\//i.test(app) || /\.[a-z]{2,}(?:\/|$)/i.test(app) ? app : null;
+}
+
+function appLaunchExecutionFailure(app, kind, error) {
+  const detail = error?.message || "the companion did not confirm the launch";
   return {
-    matched: true,
-    ok: false,
-    answer: `SIA could not open ${app} on the paired PC: ${detail}`,
+    action: kind === "browser" ? "open_url" : "open_app",
+    params: { app },
+    summary: `SIA could not open ${app}`,
     result: { ok: false, error: detail },
-    steps: [{ action: "open_app", params: { app }, result: { ok: false, error: detail } }],
-    category: "device_control",
   };
 }
 
@@ -65,7 +70,9 @@ async function executeIntentWithDeviceError(rawInput, context) {
     return await executeSingleIntent(rawInput, context);
   } catch (error) {
     const app = nativeAppLaunchIntent(rawInput);
-    if (hostedRuntime() && app) return nativeAppDispatchFailure(app, error);
+    if (hostedRuntime() && app) return appLaunchExecutionFailure(app, "desktop", error);
+    const website = browserAppLaunchIntent(rawInput);
+    if (hostedRuntime() && website) return appLaunchExecutionFailure(website, "browser", error);
     throw error;
   }
 }
@@ -433,7 +440,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   // 9. Universal App & Website Launcher
   const openMatch = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
   if (openMatch && !text.startsWith("open file")) {
-    const rawApp = openMatch[1].trim();
+    const rawApp = system.normalizeAppName(openMatch[1].trim());
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
     if (/^https?:\/\//i.test(rawApp)) {

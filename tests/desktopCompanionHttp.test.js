@@ -70,6 +70,15 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(disconnectedEvents, /Desktop Companion is not connected/);
   assert.doesNotMatch(disconnectedEvents, /SIA could not get an AI response/);
 
+  const disconnectedBrowserResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open youtube" }),
+  });
+  const disconnectedBrowserEvents = await disconnectedBrowserResponse.text();
+  assert.match(disconnectedBrowserEvents, /browser companion is not connected to this chat/);
+  assert.doesNotMatch(disconnectedBrowserEvents, /SIA could not get an AI response/);
+
   const pairingResponse = await fetch(`${base}/api/desktop-companion/pair`, {
     method: "POST",
     headers: { Cookie: cookie },
@@ -159,7 +168,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const calculatorResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "open calculator" }),
+    body: JSON.stringify({ message: "open calculater" }),
   });
   const calculatorEvents = await calculatorResponse.text();
   await calculatorCommandPromise;
