@@ -606,10 +606,15 @@ async function closeApp({ app }) {
 async function setVolume({ level, mute }) {
   if (mute === true || mute === false) {
     if (PLATFORM === "win32") {
-      const script = `try { $wsh = New-Object -ComObject WScript.Shell; $wsh.SendKeys([string][char]173) } catch {}`;
-      await launchDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+      const { buildWindowsAudioScript } = require("./windowsAudio");
+      const script = buildWindowsAudioScript({ mute });
+      await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
     } else if (PLATFORM === "darwin") {
       await run("osascript", ["-e", `set volume ${mute ? "with" : "without"} output muted`]);
+    } else if (PLATFORM === "linux") {
+      await run("amixer", ["-D", "pulse", "sset", "Master", mute ? "mute" : "unmute"]);
+    } else {
+      throw new Error(`Volume controls are not supported on ${PLATFORM}.`);
     }
     return { muted: mute };
   }
@@ -622,20 +627,11 @@ async function setVolume({ level, mute }) {
   } else if (PLATFORM === "linux") {
     await run("amixer", ["-D", "pulse", "sset", "Master", `${pct}%`]);
   } else if (PLATFORM === "win32") {
-    // Uses WScript.Shell SendKeys for VK_VOLUME_DOWN (174) and VK_VOLUME_UP (175)
-    // Guaranteed zero-compilation instant volume control on stock Windows
-    const downPresses = 50;
-    const upPresses = Math.round(pct / 2);
-    const script = `
-try {
-  $wsh = New-Object -ComObject WScript.Shell
-  for ($i=0; $i -lt ${downPresses}; $i++) { $wsh.SendKeys([string][char]174) }
-  for ($i=0; $i -lt ${upPresses}; $i++) { $wsh.SendKeys([string][char]175) }
-} catch {}
-`;
-    await launchDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+    const { buildWindowsAudioScript } = require("./windowsAudio");
+    const script = buildWindowsAudioScript({ level: pct });
+    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
   }
-  return { volume: pct, approximate: PLATFORM === "win32" };
+  return { volume: pct, approximate: false };
 }
 
 async function systemPower({ action }) {
