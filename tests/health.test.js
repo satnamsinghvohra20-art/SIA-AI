@@ -29,7 +29,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   }
   assert.ok(health, "SIA health route should become available");
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { status: "healthy", persistence: "configured", revision: "test-commit-revision" });
+  assert.deepEqual(await health.json(), { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision" });
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   assert.equal((await fetch(`${base}/api/device/actions`)).status, 401);

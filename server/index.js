@@ -2,6 +2,8 @@ const path = require("path");
 const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { getPersistenceStatus } = require("./dataDirectory");
+const memoryPersistence = require("./memoryPersistence");
+const memoryInitialization = memoryPersistence.initialize().catch((error) => error);
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
@@ -111,12 +113,51 @@ app.get("/api/auth-status", (req, res) => {
 // platform can check the process without receiving an SIA login cookie.
 app.get("/api/health", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  const health = { status: "healthy", persistence: getPersistenceStatus() };
+  const health = {
+    status: "healthy",
+    persistence: memoryPersistence.getStatus() === "connected" ? "configured" : getPersistenceStatus(),
+    memoryDatabase: memoryPersistence.getStatus(),
+  };
   if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
   res.json(health);
 });
 
-if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured") {
+// A configured remote memory database is the durable source of truth. Do not
+// serve authenticated data routes until its initial restore has completed.
+app.use(async (_req, res, next) => {
+  try {
+    const result = await memoryInitialization;
+    if (result instanceof Error) throw result;
+    next();
+  } catch (error) {
+    console.error(`[MemoryPersistence] Request blocked while database is unavailable: ${error.message}`);
+    res.status(503).json({ error: "SIA memory storage is temporarily unavailable. Please retry shortly." });
+  }
+});
+
+// Chat endpoints include streaming responses. Flush any memory-file writes to
+// Neon before the HTTP response finishes, so a successful response confirms
+// that this turn's chat and memory data reached durable storage.
+app.use((req, res, next) => {
+  const originalEnd = res.end.bind(res);
+  let ending = false;
+  res.end = (...args) => {
+    if (ending) return originalEnd(...args);
+    ending = true;
+    memoryPersistence.flush().then(
+      () => originalEnd(...args),
+      (error) => {
+        console.error(`[MemoryPersistence] Response could not confirm durable memory: ${error.message}`);
+        if (!res.headersSent) res.statusCode = 503;
+        originalEnd(...args);
+      },
+    );
+    return res;
+  };
+  next();
+});
+
+if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured" && !process.env.NEON_DATABASE_URL) {
   console.warn("[Storage] Railway persistent volume is not configured for SIA chat and memory data.");
 }
 
@@ -711,6 +752,7 @@ app.get("/api/memory/export", (req, res) => {
     const backup = {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
+      sessionId: req.sessionId,
       knowledge: knowledgeGraph.readKnowledge(req.sessionId),
       conversations: conversationBackups,
     };

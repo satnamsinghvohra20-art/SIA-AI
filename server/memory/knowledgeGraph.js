@@ -3,6 +3,7 @@ const path = require("path");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
+const { trackFile } = require("../memoryPersistence");
 
 const DATA_DIR = resolveDataDirectory();
 const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
@@ -147,6 +148,7 @@ function readKnowledge(sessionId) {
   if (!loaded.exists) {
     try {
       fs.writeFileSync(targetPath, JSON.stringify(loaded.knowledge, null, 2), { mode: 0o600 });
+      trackFile(targetPath);
     } catch (error) {
       console.error(`[KnowledgeGraph] Failed creating knowledge file:`, error.message);
       throw new Error("SIA could not initialize long-term memory. Check the data directory and available storage.");
@@ -165,6 +167,7 @@ function writeKnowledge(sessionId, data) {
     const tempPath = `${targetPath}.tmp`;
     fs.writeFileSync(tempPath, serialized, { mode: 0o600 });
     fs.renameSync(tempPath, targetPath);
+    trackFile(targetPath);
   } catch (e) {
     console.error(`[KnowledgeGraph] Failed writing knowledge:`, e.message);
     throw new Error("SIA could not save its long-term memory. Check the data directory and available storage.");

@@ -4,6 +4,7 @@ const { randomUUID } = require("crypto");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
+const { trackFile } = require("../memoryPersistence");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
@@ -69,6 +70,7 @@ function loadHistoryCache(sessionId) {
     if (legacy.length) {
       messages = legacy.map((m) => ({ ...m, id: m.id || randomUUID() }));
       fs.writeFileSync(file, messages.map((m) => JSON.stringify(m)).join("\n") + "\n");
+      trackFile(file);
     }
   }
   if (HISTORY_CACHE.size >= HISTORY_CACHE_LIMIT) {
@@ -86,6 +88,7 @@ function appendHistory(sessionId, message) {
   const record = { id: randomUUID(), ...message };
   const cache = loadHistoryCache(sessionId);
   fs.appendFileSync(historyPath(sessionId), JSON.stringify(record) + "\n");
+  trackFile(historyPath(sessionId));
   cache.push(record);
   indexHistoryMessage(sessionId, record);
   return record;
@@ -187,6 +190,7 @@ function atomicWriteJSON(filePath, obj) {
   const tmp = filePath + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
   fs.renameSync(tmp, filePath);
+  trackFile(filePath);
 }
 
 function atomicWriteText(filePath, text) {

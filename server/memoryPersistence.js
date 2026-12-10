@@ -1,0 +1,169 @@
+const fs = require("fs");
+const path = require("path");
+const { neon } = require("@neondatabase/serverless");
+const { resolveDataDirectory } = require("./dataDirectory");
+
+const DATA_DIR = resolveDataDirectory();
+const SESSION_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const CONVERSATION_SESSION_ID = /^[a-zA-Z0-9_-]{1,128}_[a-f0-9]{32}$/i;
+const ALLOWED_ROOT_FILES = new Set(["knowledge.json"]);
+const ALLOWED_SESSION_FILES = new Set([
+  "brain-state.json",
+  "chat-history.jsonl",
+  "conversations.json",
+  "knowledge.json",
+]);
+const syncQueue = new Map();
+let sql = null;
+let readyPromise = null;
+let persistenceState = "disabled";
+
+function memoryKeyForPath(filePath) {
+  const relative = path.relative(DATA_DIR, path.resolve(filePath));
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  const key = relative.split(path.sep).join("/");
+  if (ALLOWED_ROOT_FILES.has(key)) return key;
+  const parts = key.split("/");
+  if (parts.length !== 3 || parts[0] !== "sessions" || !ALLOWED_SESSION_FILES.has(parts[2])) return null;
+  if (!SESSION_ID.test(parts[1]) && !CONVERSATION_SESSION_ID.test(parts[1])) return null;
+  return key;
+}
+
+async function readLocalMemoryFiles() {
+  const files = [];
+  const addIfAllowed = async (filePath) => {
+    const key = memoryKeyForPath(filePath);
+    if (!key) return;
+    try {
+      const content = await fs.promises.readFile(filePath, "utf8");
+      files.push({ key, content });
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  };
+
+  await addIfAllowed(path.join(DATA_DIR, "knowledge.json"));
+  const sessionsRoot = path.join(DATA_DIR, "sessions");
+  let entries;
+  try {
+    entries = await fs.promises.readdir(sessionsRoot, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return files;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    for (const name of ALLOWED_SESSION_FILES) {
+      await addIfAllowed(path.join(sessionsRoot, entry.name, name));
+    }
+  }
+  return files;
+}
+
+async function writeLocalMemoryFile(key, content) {
+  const absolutePath = path.resolve(DATA_DIR, ...key.split("/"));
+  if (memoryKeyForPath(absolutePath) !== key) throw new Error("Invalid memory record key.");
+  await fs.promises.mkdir(path.dirname(absolutePath), { recursive: true });
+  const temporaryPath = `${absolutePath}.${process.pid}.restore.tmp`;
+  await fs.promises.writeFile(temporaryPath, content, { encoding: "utf8", mode: 0o600 });
+  await fs.promises.rename(temporaryPath, absolutePath);
+}
+
+async function retry(operation, attempts = 3) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+async function persistFileKey(key) {
+  const absolutePath = path.resolve(DATA_DIR, ...key.split("/"));
+  const content = await fs.promises.readFile(absolutePath, "utf8");
+  await retry(() => sql.query(
+    "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()",
+    [key, content],
+  ));
+}
+
+function trackFile(filePath) {
+  if (!sql) return;
+  const key = memoryKeyForPath(filePath);
+  if (!key) return;
+  const previous = syncQueue.get(key) || Promise.resolve();
+  const pending = previous.catch(() => {}).then(() => persistFileKey(key));
+  syncQueue.set(key, pending);
+  pending.catch((error) => {
+    persistenceState = "degraded";
+    console.error(`[MemoryPersistence] Could not save memory record ${key}: ${error.message}`);
+  }).finally(() => {
+    if (syncQueue.get(key) === pending) syncQueue.delete(key);
+  });
+}
+
+async function flush() {
+  while (syncQueue.size) {
+    const current = [...syncQueue.entries()];
+    const results = await Promise.allSettled(current.map(([, pending]) => pending));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) {
+      persistenceState = "degraded";
+      throw new Error("SIA could not confirm saving memory to the configured database.");
+    }
+  }
+}
+
+async function initialize() {
+  const connectionString = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
+  if (!connectionString) {
+    persistenceState = "disabled";
+    return;
+  }
+  if (readyPromise) return readyPromise;
+  readyPromise = (async () => {
+    sql = neon(connectionString);
+    persistenceState = "connecting";
+    await sql.query(`CREATE TABLE IF NOT EXISTS sia_memory_files (
+      file_key TEXT PRIMARY KEY,
+      content TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    const remoteRows = await sql`SELECT file_key, content FROM sia_memory_files ORDER BY file_key`;
+    const localFiles = await readLocalMemoryFiles();
+    if (!remoteRows.length) {
+      for (const file of localFiles) {
+        await sql.query(
+          "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO NOTHING",
+          [file.key, file.content],
+        );
+      }
+    } else {
+      for (const row of remoteRows) {
+        if (memoryKeyForPath(path.resolve(DATA_DIR, ...String(row.file_key).split("/"))) !== row.file_key) {
+          console.warn("[MemoryPersistence] Ignored an invalid memory record key from the database.");
+          continue;
+        }
+        await writeLocalMemoryFile(row.file_key, row.content);
+      }
+    }
+    persistenceState = "connected";
+  })().catch((error) => {
+    persistenceState = "degraded";
+    readyPromise = null;
+    sql = null;
+    console.error(`[MemoryPersistence] Startup failed: ${error.message}`);
+    throw error;
+  });
+  return readyPromise;
+}
+
+function getStatus() {
+  return persistenceState;
+}
+
+module.exports = { initialize, flush, trackFile, getStatus, memoryKeyForPath };

@@ -290,6 +290,10 @@ SIA archives each session's complete chat transcript and loads the latest messag
 
 For hosted deployments, set `SIA_DATA_DIR` to a persistent disk mount path, or use a platform-provided `RAILWAY_VOLUME_MOUNT_PATH`. Without a persistent volume, a host may erase chat history and memory when it replaces the app container. Keep `SIA_PASSWORD` enabled on any public deployment because transcripts and memory are private to the authenticated session.
 
+As an alternative to a mounted disk, set `NEON_DATABASE_URL` to a Neon PostgreSQL connection string. SIA stores only the knowledge graph, conversation index, task state, and chat transcripts in the `sia_memory_files` table; device files, uploads, and credentials are excluded. The app restores these files before serving authenticated routes and waits for database writes before completing responses. Neon Free currently has storage and compute limits, so monitor its dashboard if your chat archive grows.
+
+To move an existing account's chat history, download its private backup from **Memory Graph → Download backup**, then run `node scripts/importNeonMemoryBackup.js <backup-file>` with `NEON_DATABASE_URL` set in your local `.env`. The script validates the backup and imports only allowlisted memory records. Treat the backup and database URL as private; neither belongs in Git.
+
 ## Pair this PC with hosted SIA
 
 When SIA runs on Railway or another host, its server cannot directly control your computer. Pair the PC once from an authenticated SIA session by choosing **Pair this PC** and running the short-lived command from the repository folder on the computer you want to control. Keep the one-time token private. The companion connects outbound to SIA and accepts only supported device actions. After this owner-level pairing, other authenticated sessions on the same SIA installation can reuse that connected PC automatically. Close the companion process to disconnect this computer.

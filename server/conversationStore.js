@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { resolveDataDirectory } = require("./dataDirectory");
+const { trackFile } = require("./memoryPersistence");
 const { randomUUID } = require("crypto");
 
 const DATA_DIR = resolveDataDirectory();
@@ -35,6 +36,7 @@ function writeIndex(sessionId, conversations) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify({ conversations }, null, 2), { mode: 0o600 });
   fs.renameSync(temp, file);
+  trackFile(file);
 }
 
 function list(sessionId) {
