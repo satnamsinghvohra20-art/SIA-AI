@@ -292,6 +292,10 @@ function buildCandidateModels({ requestedModel, messages = [], requireTools = fa
     primary = mapPaidToFreeSpecialist(primary);
   }
 
+  // A manual model choice is an explicit user override. Never silently send
+  // that request to a different provider/model when the chosen model fails.
+  if (strictModel) return primary ? [primary] : [];
+
   // Sort backups by live observed health & speed while preserving default order on ties
   const rankedBackups = [...fallbackPool].sort((a, b) => getModelScore(b) - getModelScore(a));
   const pool = primary ? [primary, ...rankedBackups.filter((m) => m !== primary)] : rankedBackups;
@@ -591,7 +595,11 @@ async function streamOpenRouterCompletion({
     }
   }
 
-  // 100% Offline / Zero-Cost Sovereign Fallback
+  if (strictModel) {
+    throw lastError || new Error(`The selected model ${model} could not complete this request.`);
+  }
+
+  // Offline fallback is available only for automatic routing, never a manual model override.
   console.log("[OpenRouter Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
@@ -720,7 +728,11 @@ async function callOpenRouter({
     }
   }
 
-  // 100% Offline / Zero-Cost Sovereign Fallback
+  if (strictModel) {
+    throw lastError || new Error(`The selected model ${model} could not complete this request.`);
+  }
+
+  // Offline fallback is available only for automatic routing, never a manual model override.
   console.log("[OpenRouter Non-Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";

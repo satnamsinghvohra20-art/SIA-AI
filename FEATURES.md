@@ -61,7 +61,10 @@ trying to launch. What's below is real and prioritized; use it as-is.
 
 ### Reliability
 - [x] Retry with backoff on transient OpenRouter errors (5xx, timeouts)
-- [ ] Fallback model if the primary pick for a category is down/rate-limited
+- [x] Automatic model failover when a primary route is down or rate-limited;
+      mocked provider tests verify both streamed and non-streamed requests.
+- [x] Manual model selection stays exact and returns an error instead of
+      silently switching models or answering through the offline fallback.
 - [x] Request timeout for OpenRouter calls
 - [x] Health check endpoint (`/api/health`) for uptime monitoring
 - [ ] Structured logging (request id, category, model, latency, cost) instead of `console.log`
