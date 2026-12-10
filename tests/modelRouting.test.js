@@ -111,3 +111,39 @@ test("manual model override stays exact in streaming mode", async () => {
     provider.restore();
   }
 });
+
+test("automatic chat skips free providers after the daily quota is exhausted", async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const originalOllamaPort = process.env.OLLAMA_PORT;
+  let completionRequests = 0;
+  let resetTier = false;
+  process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
+  process.env.OLLAMA_PORT = "1";
+  global.fetch = async (url) => {
+    if (String(url).endsWith("/auth/key")) {
+      return Response.json({ data: resetTier
+        ? { is_free_tier: false, limit_remaining: 100 }
+        : { is_free_tier: true, limit_remaining: 0, free_model_daily_requests: { remaining: 0 } } });
+    }
+    completionRequests += 1;
+    throw new Error("Chat completion should not be attempted after quota exhaustion");
+  };
+
+  try {
+    await require("../server/openrouterClient").refreshAccountTier(true);
+    await assert.rejects(
+      callOpenRouter({ model: "nvidia/nemotron-3-ultra-550b-a55b:free", messages: [{ role: "user", content: "Summarize a book" }] }),
+      /Cloud AI models are unavailable and no local Ollama model is responding/,
+    );
+    assert.equal(completionRequests, 0);
+  } finally {
+    resetTier = true;
+    await require("../server/openrouterClient").refreshAccountTier(true);
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+    if (originalOllamaPort === undefined) delete process.env.OLLAMA_PORT;
+    else process.env.OLLAMA_PORT = originalOllamaPort;
+  }
+});

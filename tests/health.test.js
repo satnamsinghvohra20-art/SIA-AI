@@ -73,8 +73,19 @@ test("health probe is public while private APIs remain authenticated", async (t)
   });
   const streamFailureBody = await streamFailure.text();
   assert.equal(streamFailure.status, 200);
-  assert.match(streamFailureBody, /SIA could not get an AI response/);
+  assert.match(streamFailureBody, /SIA's AI provider is not configured/);
+  assert.match(streamFailureBody, /AI_PROVIDER_NOT_CONFIGURED/);
   assert.doesNotMatch(streamFailureBody, /OPENROUTER_API_KEY|Missing OPENROUTER|provider quota details/);
+  const unavailableChat = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Tell me a short story about a blue cat" }),
+  });
+  assert.equal(unavailableChat.status, 503);
+  const unavailableChatBody = await unavailableChat.json();
+  assert.equal(unavailableChatBody.code, "AI_PROVIDER_NOT_CONFIGURED");
+  assert.match(unavailableChatBody.error, /provider is not configured/);
+  assert.doesNotMatch(JSON.stringify(unavailableChatBody), /OPENROUTER_API_KEY|test-only-password/);
 
   const tooLongMessage = "x".repeat(120001);
   for (const route of ["/api/chat", "/api/chat/stream", "/api/chat/consensus"]) {

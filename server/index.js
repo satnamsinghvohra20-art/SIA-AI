@@ -32,6 +32,7 @@ const mcpClient = require("./plugins/mcpClient");
 const { getModelByIdSync, matchBestModelFrom300, getAllModels } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
 const { validateChatMessage } = require("./chatValidation");
+const { getChatError } = require("./chatErrors");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
@@ -675,7 +676,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   } catch (err) {
     if (streamController.signal.aborted) return;
     console.error("[SSE Stream Error]:", err);
-    sendEvent("error", { error: "SIA could not get an AI response. Check the provider connection and try again." });
+    const chatError = getChatError(err);
+    sendEvent("error", { error: chatError.message, code: chatError.code });
     res.end();
   }
 });
@@ -920,7 +922,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   } catch (err) {
     console.error(err);
     brain.logBlocker(memorySessionId, `/api/chat failed: ${err.message}`);
-    res.status(500).json({ error: "Something went wrong handling that request." });
+    const chatError = getChatError(err);
+    res.status(chatError.status).json({ error: chatError.message, code: chatError.code });
   }
 });
 

@@ -1,0 +1,30 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { getChatError } = require("../server/chatErrors");
+
+test("chat error responses explain missing provider configuration without exposing secrets", () => {
+  const result = getChatError(new Error("Missing OPENROUTER_API_KEY. Add it to your .env file."));
+  assert.equal(result.status, 503);
+  assert.equal(result.code, "AI_PROVIDER_NOT_CONFIGURED");
+  assert.match(result.message, /provider is not configured/);
+  assert.doesNotMatch(result.message, /OPENROUTER_API_KEY|\.env/);
+});
+
+test("chat error responses explain unavailable quota or local fallback", () => {
+  const result = getChatError(new Error("Cloud AI models are unavailable and no local Ollama model is responding."));
+  assert.equal(result.status, 503);
+  assert.equal(result.code, "AI_PROVIDER_UNAVAILABLE");
+  assert.match(result.message, /unavailable or out of quota/);
+});
+
+test("provider HTTP errors are sanitized and unexpected errors stay internal", () => {
+  const provider = getChatError(new Error("Model provider/model returned 429: secret provider body"));
+  assert.equal(provider.status, 503);
+  assert.equal(provider.code, "AI_PROVIDER_UNAVAILABLE");
+  assert.doesNotMatch(provider.message, /secret provider body|provider\/model/);
+
+  const internal = getChatError(new Error("database path C:\\private\\session.json"));
+  assert.equal(internal.status, 500);
+  assert.equal(internal.code, "INTERNAL_ERROR");
+  assert.doesNotMatch(internal.message, /private|session\.json/);
+});

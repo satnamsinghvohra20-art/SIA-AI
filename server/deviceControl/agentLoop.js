@@ -390,7 +390,6 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
     task.lastToolBatchSucceeded = false;
     console.log(`[DeviceAgent] Tool result returned for: ${toolCallId}`);
   }
-
   task.pendingConfirmation = null;
   task.status = "running";
   return stepLoop(task, { onStep });

@@ -1,0 +1,25 @@
+const AI_UNAVAILABLE = "SIA can't answer this request right now. Its AI provider is unavailable or out of quota, and no local model is responding. Check the provider connection or quota, then retry.";
+const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider key or connect a local model, then retry.";
+const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
+
+function getChatError(error) {
+  const message = String(error?.message || error || "");
+
+  if (/Missing OPENROUTER_API_KEY/i.test(message)) {
+    return { status: 503, code: "AI_PROVIDER_NOT_CONFIGURED", message: AI_NOT_CONFIGURED };
+  }
+
+  if (
+    /Cloud AI models are unavailable and no local Ollama model is responding/i.test(message) ||
+    /All candidate .*models failed/i.test(message) ||
+    /Model .+ returned (?:401|402|403|404|408|429|5\d\d)/i.test(message) ||
+    /returned (?:401|402|403|404|408|429|5\d\d):/i.test(message) ||
+    /provider connection|quota exhausted/i.test(message)
+  ) {
+    return { status: 503, code: "AI_PROVIDER_UNAVAILABLE", message: AI_UNAVAILABLE };
+  }
+
+  return { status: 500, code: "INTERNAL_ERROR", message: INTERNAL_ERROR };
+}
+
+module.exports = { getChatError };
