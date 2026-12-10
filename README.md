@@ -182,6 +182,12 @@ Desktop Companion; browser tasks use the browser companion, and phone tasks
 require the Android companion. The device agent
 (`server/deviceControl/agentLoop.js`) can run up to 50 tool steps per request.
 
+On Windows, pair the Desktop Companion once from SIA, then run
+`powershell -ExecutionPolicy Bypass -File scripts/installDesktopCompanionStartup.ps1`
+to reconnect it automatically after this Windows user signs in. The shortcut
+starts the companion hidden and reuses its locally saved pairing credential;
+it does not put the credential in the startup command.
+
 **Safety model, enforced server-side (not just by prompting):**
 - Every action is either `safe` (runs immediately) or `risky` (file access or
   changes, shell commands, clipboard access, messages, calls, or power state)
