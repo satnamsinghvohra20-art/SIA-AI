@@ -51,7 +51,6 @@ function scheduleReconnect() {
     reconnectTimer = null;
     connect();
   }, delay);
-  reconnectTimer.unref?.();
 }
 
 function connect() {
