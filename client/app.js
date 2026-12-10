@@ -1582,8 +1582,8 @@ function handleLiveSpeechResult(text, isFinal = false) {
   // Live Voice stays armed, but only starts a command after the user says
   // “Sia”. This prevents room conversation from being sent as an instruction.
   if (!liveWakeWordHeard) {
-    const wakeMatch = text.trim().match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
-    if (!wakeMatch) {
+    const wakeCommand = SiaVoiceActivity.parseWakeCommand(text);
+    if (wakeCommand === null) {
       liveUserCaption.textContent = "";
       liveAssistantCaption.textContent = `I heard “${text.trim()}”. Say ‘Sia’ followed by your request.`;
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
@@ -1592,7 +1592,7 @@ function handleLiveSpeechResult(text, isFinal = false) {
 
     liveWakeWordHeard = true;
     playChime("ready");
-    text = wakeMatch[1].trim();
+    text = wakeCommand;
     if (!text) {
       accumulatedTranscript = "";
       lastSpokenText = "";

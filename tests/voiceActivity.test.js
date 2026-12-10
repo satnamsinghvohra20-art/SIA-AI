@@ -23,5 +23,11 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.0") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.1") < html.indexOf('src="app.js?v='));
+});
+
+test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
+  assert.equal(voiceActivity.parseWakeCommand("Hey Sia, open calculator"), "open calculator");
+  assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
+  assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
 });

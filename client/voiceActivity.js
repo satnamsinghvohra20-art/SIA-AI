@@ -11,7 +11,13 @@
     return Number.isFinite(rms) && rms >= getThreshold(noiseFloor, options);
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive });
+  function parseWakeCommand(value) {
+    const text = String(value || "").trim();
+    const match = text.match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया|voice(?:\s+text)?)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
+    return match ? match[1].trim() : null;
+  }
+
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
