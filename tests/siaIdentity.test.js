@@ -8,5 +8,10 @@ test("SIA identity includes creator and requested character preferences with hon
   assert.match(prompt, /favorite movie is Jab We Met/);
   assert.match(prompt, /like earrings/);
   assert.match(prompt, /do not pretend to have a body, personal experiences, or literal human feelings/);
-  assert.match(prompt, /Respond with empathy and friendly warmth/);
+  assert.match(prompt, /Listen closely, notice emotional context/);
+  assert.match(prompt, /girlfriend-style best friend/);
+  assert.match(prompt, /do not claim real romantic feelings, exclusivity, or a human relationship/);
+  assert.match(prompt, /prepare meeting agendas and briefing notes/);
+  assert.match(prompt, /never imply you can see his schedule when you cannot/);
+  assert.match(prompt, /candid, balanced advice/);
 });
