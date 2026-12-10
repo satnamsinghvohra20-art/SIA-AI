@@ -33,6 +33,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
+const { isAutomaticRoutingRequest } = require("./routingPolicy");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -422,7 +423,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 
   try {
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
-    if (!forceModel && files.length === 0 && (!forceCategory || forceCategory === "auto" || forceCategory === "auto_300")) {
+    if (files.length === 0 && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       if (goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
@@ -638,7 +639,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
 
     // Populate Semantic LRU Cache for sub-millisecond repeat recall
-    if (!forceModel && files.length === 0 && finalAnswer) {
+    if (files.length === 0 && finalAnswer && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       semanticCache.set(userText, {
         answer: finalAnswer,
         routing: {
@@ -779,7 +780,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 // ... [rest of the document unchanged until the legacy REST fallback]
 
     // 1. Fast-Path Direct Dispatch & Goal Planner (<50ms execution)
-    if (!forceModel && (!forceCategory || forceCategory === "auto" || forceCategory === "auto_300")) {
+    if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       if (goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId });
@@ -863,7 +864,9 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
 
     // Save to Semantic LRU Cache for sub-millisecond future recall
-    semanticCache.set(message, result, { scope: memorySessionId });
+    if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
+      semanticCache.set(message, result, { scope: memorySessionId });
+    }
 
     res.json(result);
   } catch (err) {
