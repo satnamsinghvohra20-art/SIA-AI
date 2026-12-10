@@ -232,7 +232,7 @@ function getConversationScope(req, res, conversationId) {
 }
 
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
-  await brain.appendMessage(memorySessionId, role, content);
+  await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
@@ -462,7 +462,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         modelLabel: "⚡ Super-Blend Fusion (Multi-Model Synthesis)",
         why: "Running top specialized AI models in parallel and fusing their strongest outputs.",
       });
-      const persistedHistory = brain.getContextForModel(memorySessionId, userText);
+      const persistedHistory = brain.getContextForModel(memorySessionId, userText, { knowledgeSessionId: sessionId });
       const blend = await runSuperBlend({
         message: userText,
         history: persistedHistory,
@@ -569,7 +569,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       why,
     });
 
-    const persistedHistory = brain.getContextForModel(memorySessionId, userText);
+    const persistedHistory = brain.getContextForModel(memorySessionId, userText, { knowledgeSessionId: sessionId });
     const multimodalUserContent = formatMultimodalMessage(userText, files);
 
     const messages = [
@@ -640,7 +640,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
   if (!memorySessionId) return;
 
   try {
-    const persistedHistory = brain.getContextForModel(memorySessionId, message);
+    const persistedHistory = brain.getContextForModel(memorySessionId, message, { knowledgeSessionId: sessionId });
     const result = await runCouncilConsensus({ message, history: persistedHistory });
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", `[Council Consensus Request] ${message}`);
@@ -786,7 +786,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       }
     }
 
-    const persistedHistory = brain.getContextForModel(memorySessionId, message);
+    const persistedHistory = brain.getContextForModel(memorySessionId, message, { knowledgeSessionId: sessionId });
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 

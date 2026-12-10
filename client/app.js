@@ -166,6 +166,25 @@ function loadHistory(before = null) {
   const previousHeight = chatWindow.scrollHeight;
   const previousTop = chatWindow.scrollTop;
   const previousFirst = chatWindow.querySelector(".msg");
+  const showHistoryError = (message) => {
+    if (generation !== historyGeneration || conversationId !== activeConversationId) return;
+    let notice = document.getElementById("history-load-error");
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.id = "history-load-error";
+      notice.className = "history-load-error";
+      notice.setAttribute("role", "alert");
+      chatWindow.prepend(notice);
+    }
+    notice.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = `${message} Your saved chats have not been deleted.`;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", () => loadHistory(before));
+    notice.append(text, retry);
+  };
   const query = new URLSearchParams({ limit: "50", conversationId });
   if (before) query.set("before", before);
   fetch(`/api/history?${query}`, { credentials: "same-origin" })
@@ -174,10 +193,15 @@ function loadHistory(before = null) {
         showLogin();
         return null;
       }
-      return r.json();
+      return r.json().then((data) => {
+        if (!r.ok) throw new Error(data.error || `Could not load saved chat (HTTP ${r.status}).`);
+        return data;
+      });
     })
     .then((data) => {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
+      document.getElementById("history-load-error")?.remove();
+      if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat. Your saved chats have not been deleted.");
       const { messages } = data;
       historyBefore = data.nextBefore;
       historyHasMore = Boolean(data.hasMore);
@@ -210,7 +234,7 @@ function loadHistory(before = null) {
         chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
       }
     })
-    .catch(() => { })
+    .catch((error) => showHistoryError(error.message || "Could not load saved chat."))
     .finally(() => { if (loadToken === historyLoadToken) historyLoading = false; });
 }
 

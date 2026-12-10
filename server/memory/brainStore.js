@@ -340,7 +340,7 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId } = {}) {
   const state = readState(sessionId);
   const record = appendHistory(sessionId, { role, content, at: new Date().toISOString() });
   state.recent_messages.push(record);
@@ -363,7 +363,7 @@ async function appendMessage(sessionId, role, content) {
     const lastUserMsg = [...state.recent_messages].reverse().find(m => m.role === "user");
     if (lastUserMsg) {
       setImmediate(() => {
-        knowledgeGraph.extractAndSyncKnowledge(sessionId, lastUserMsg.content, content);
+        knowledgeGraph.extractAndSyncKnowledge(knowledgeSessionId, lastUserMsg.content, content);
       });
     }
   }
@@ -397,11 +397,11 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
   }
 }
 
-function getContextForModel(sessionId, query = "") {
+function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessionId } = {}) {
   const state = readState(sessionId);
   const contextMessages = [];
 
-  const knowledgeBlock = knowledgeGraph.formatKnowledgeForPrompt(sessionId);
+  const knowledgeBlock = knowledgeGraph.formatKnowledgeForPrompt(knowledgeSessionId);
   if (knowledgeBlock) {
     contextMessages.push({
       role: "system",

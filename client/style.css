@@ -408,6 +408,29 @@ body {
 }
 .load-older-history[hidden] { display: none; }
 
+.history-load-error {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(680px, 100%);
+  padding: 10px 14px;
+  border: 1px solid #b45353;
+  border-radius: 12px;
+  background: var(--surface, #1e293b);
+  color: var(--text, #e2e8f0);
+}
+
+.history-load-error button {
+  flex: 0 0 auto;
+  border: 1px solid var(--accent, #5eead4);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--accent, #5eead4);
+  cursor: pointer;
+}
+
 .empty-state p {
   margin: 4px 0;
 }

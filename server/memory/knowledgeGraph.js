@@ -7,6 +7,7 @@ const DATA_DIR = process.env.SIA_DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PA
 const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const MIGRATED_CONVERSATION_MEMORY = new Set();
 
 function assertValidSessionId(sessionId) {
   if (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId)) {
@@ -42,26 +43,115 @@ function defaultKnowledge() {
   };
 }
 
+function knowledgePath(sessionId) {
+  return sessionId ? sessionKnowledgePath(sessionId) : GLOBAL_KNOWLEDGE_PATH;
+}
+
+function readKnowledgeFile(targetPath) {
+  if (!fs.existsSync(targetPath)) return { knowledge: defaultKnowledge(), exists: false };
+  try {
+    return { knowledge: JSON.parse(fs.readFileSync(targetPath, "utf-8")), exists: true };
+  } catch (error) {
+    console.error(`[KnowledgeGraph] Read error from ${targetPath}:`, error.message);
+    throw new Error("SIA could not read its saved long-term memory. The saved file was left untouched.");
+  }
+}
+
+function mergeKnowledge(target, source) {
+  let changed = false;
+  target.user ||= { name: "Sir", preferences: {}, interests: [] };
+  target.user.preferences ||= {};
+  target.user.interests ||= [];
+  target.contacts ||= {};
+  target.projects ||= {};
+  target.facts = Array.isArray(target.facts) ? target.facts : [];
+  target.verified_fixes = Array.isArray(target.verified_fixes) ? target.verified_fixes : [];
+  if ((!target.user.name || target.user.name === "Sir") && source.user?.name && source.user.name !== "Sir") {
+    target.user.name = source.user.name;
+    changed = true;
+  }
+  for (const [key, value] of Object.entries(source.user?.preferences || {})) {
+    if (target.user.preferences[key] === undefined) {
+      target.user.preferences[key] = value;
+      changed = true;
+    }
+  }
+  const interestsBefore = target.user.interests.length;
+  target.user.interests = [...new Set([...target.user.interests, ...(source.user?.interests || [])])];
+  changed ||= target.user.interests.length !== interestsBefore;
+
+  for (const section of ["contacts", "projects"]) {
+    for (const [key, value] of Object.entries(source[section] || {})) {
+      if (target[section][key] === undefined) {
+        target[section][key] = value;
+        changed = true;
+      }
+    }
+  }
+  const knownFacts = new Set(target.facts.map((fact) => String(fact?.text || "").toLowerCase().trim()));
+  for (const fact of source.facts || []) {
+    const key = String(fact?.text || "").toLowerCase().trim();
+    if (key && !knownFacts.has(key)) {
+      target.facts.push(fact);
+      knownFacts.add(key);
+      changed = true;
+    }
+  }
+  const fixesByIssue = new Map(target.verified_fixes.map((fix) => [String(fix?.issue || "").toLowerCase().trim(), fix]));
+  for (const fix of source.verified_fixes || []) {
+    const key = String(fix?.issue || "").toLowerCase().trim();
+    const existing = fixesByIssue.get(key);
+    const sourceTime = String(fix.updated_at || fix.created_at || "");
+    const existingTime = String(existing?.updated_at || existing?.created_at || "");
+    if (key && (!existing || sourceTime > existingTime)) {
+      fixesByIssue.set(key, fix);
+      changed = true;
+    }
+  }
+  if (changed) target.verified_fixes = [...fixesByIssue.values()];
+  return changed;
+}
+
+function migrateConversationKnowledge(sessionId) {
+  if (!sessionId || MIGRATED_CONVERSATION_MEMORY.has(sessionId)) return;
+  ensureDataDir();
+  const prefix = `${sessionId}_`;
+  const ownerPath = sessionKnowledgePath(sessionId);
+  const ownerFile = readKnowledgeFile(ownerPath);
+  const legacy = [];
+
+  if (fs.existsSync(SESSIONS_DIR)) {
+    for (const entry of fs.readdirSync(SESSIONS_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+      if (!/^[a-f0-9]{32}$/i.test(entry.name.slice(prefix.length))) continue;
+      const parsed = readKnowledgeFile(path.join(SESSIONS_DIR, entry.name, "knowledge.json"));
+      if (parsed.exists) legacy.push(parsed.knowledge);
+    }
+  }
+
+  if (legacy.length) {
+    const target = ownerFile.knowledge;
+    let changed = false;
+    for (const source of legacy) changed = mergeKnowledge(target, source) || changed;
+    if (changed) writeKnowledge(sessionId, target);
+  }
+  MIGRATED_CONVERSATION_MEMORY.add(sessionId);
+}
+
 function readKnowledge(sessionId) {
   ensureDataDir();
-  const sessionPath = sessionId ? sessionKnowledgePath(sessionId) : null;
-  const targetPath = sessionPath || GLOBAL_KNOWLEDGE_PATH;
-
-  if (!fs.existsSync(targetPath)) {
-    const initial = defaultKnowledge();
+  if (sessionId) migrateConversationKnowledge(sessionId);
+  const targetPath = knowledgePath(sessionId);
+  const loaded = readKnowledgeFile(targetPath);
+  if (!loaded.exists) {
     try {
-      fs.writeFileSync(targetPath, JSON.stringify(initial, null, 2));
-    } catch (_) {}
-    return initial;
+      fs.writeFileSync(targetPath, JSON.stringify(loaded.knowledge, null, 2), { mode: 0o600 });
+    } catch (error) {
+      console.error(`[KnowledgeGraph] Failed creating knowledge file:`, error.message);
+      throw new Error("SIA could not initialize long-term memory. Check the data directory and available storage.");
+    }
   }
-
-  try {
-    const raw = fs.readFileSync(targetPath, "utf-8");
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error(`[KnowledgeGraph] Read error from ${targetPath}:`, err.message);
-    return defaultKnowledge();
-  }
+  return loaded.knowledge;
 }
 
 function writeKnowledge(sessionId, data) {
@@ -72,10 +162,11 @@ function writeKnowledge(sessionId, data) {
   const targetPath = sessionId ? sessionKnowledgePath(sessionId) : GLOBAL_KNOWLEDGE_PATH;
   try {
     const tempPath = `${targetPath}.tmp`;
-    fs.writeFileSync(tempPath, serialized);
+    fs.writeFileSync(tempPath, serialized, { mode: 0o600 });
     fs.renameSync(tempPath, targetPath);
   } catch (e) {
     console.error(`[KnowledgeGraph] Failed writing knowledge:`, e.message);
+    throw new Error("SIA could not save its long-term memory. Check the data directory and available storage.");
   }
 
   return data;
@@ -270,6 +361,7 @@ function formatKnowledgeForPrompt(sessionId) {
 module.exports = {
   readKnowledge,
   writeKnowledge,
+  migrateConversationKnowledge,
   addFact,
   deleteFact,
   addVerifiedFix,
