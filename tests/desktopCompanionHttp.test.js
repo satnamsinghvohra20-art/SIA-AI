@@ -18,6 +18,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       SIA_PASSWORD: "desktop-test-password",
       SESSION_SECRET: "desktop-test-session-secret",
       OPENROUTER_API_KEY: "",
+      NEON_DATABASE_URL: "",
+      DATABASE_URL: "",
       SIA_DATA_DIR: dataDir,
       RAILWAY_SERVICE_ID: "desktop-test-service",
       HOST: "127.0.0.1",

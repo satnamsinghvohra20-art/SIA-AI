@@ -27,6 +27,8 @@ async function startServer(t, dataDir) {
       ...process.env,
       NODE_ENV: "production",
       OPENROUTER_API_KEY: "",
+      NEON_DATABASE_URL: "",
+      DATABASE_URL: "",
       SIA_PASSWORD: "memory-restart-test-password",
       SESSION_SECRET: "memory-restart-test-secret",
       SIA_DATA_DIR: dataDir,
