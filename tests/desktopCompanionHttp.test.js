@@ -109,4 +109,25 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(task.status, "done");
   assert.equal(task.log[0].action, "take_screenshot");
   assert.equal(task.log[0].result.ok, true);
+
+  const chatCommandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("chat screenshot command did not reach the companion")), 3000);
+    ws.once("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "take_screenshot") return;
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\chat-capture.png" } }));
+      resolve();
+    });
+  });
+  const chatResponse = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "take screenshot" }),
+  });
+  await chatCommandPromise;
+  assert.equal(chatResponse.status, 200);
+  const chatResult = await chatResponse.json();
+  assert.match(chatResult.answer, /Captured screenshot/);
+  assert.equal(chatResult.steps[0].result.ok, true);
 });
