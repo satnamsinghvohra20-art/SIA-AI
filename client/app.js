@@ -134,7 +134,7 @@ loginForm.addEventListener("submit", async (e) => {
     }
     loginPassword.value = "";
     hideLogin();
-    loadHistory();
+    await initializeConversations();
     loadModels();
   } catch (err) {
     loginError.textContent = "Network error: " + err.message;
