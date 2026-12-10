@@ -381,7 +381,7 @@ app.post("/api/desktop-companion/pair", (req, res) => {
     const pairToken = desktopBridge.createPairing(sessionId, ownerId);
     res.setHeader("Cache-Control", "no-store, private");
     const ownerArg = ownerId ? ` ${ownerId}` : "";
-    return res.json({ ok: true, sessionId, pairToken, command: `node desktop-companion/agent.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}${ownerArg}` });
+    return res.json({ ok: true, sessionId, pairToken, command: `node --use-system-ca desktop-companion/agent.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}${ownerArg}` });
   } catch (err) {
     return res.status(500).json({ error: "Unable to create a local desktop pairing token." });
   }

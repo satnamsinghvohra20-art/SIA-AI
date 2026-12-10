@@ -20,7 +20,10 @@ function cleanCommandRaw(text) {
   return (text || "")
     .trim()
     .replace(/^(sia|hey\s+sia|hi\s+sia|ok\s+sia|jarvis|hey\s+jarvis)[,\s:]*/i, "")
+    .replace(/^(?:can|could|would)\s+you\s+(?:please\s+)?/i, "")
+    .replace(/^please\s+/i, "")
     .replace(/[.?!]+$/g, "")
+    .replace(/\s+(?:for me(?:\s+please)?|please)$/i, "")
     .trim();
 }
 

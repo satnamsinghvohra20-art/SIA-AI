@@ -12,6 +12,7 @@ const CATEGORY_KEYWORDS = {
   device_control: [
     "open app", "close app", "open edge", "open chrome", "open browser",
     "open youtube", "open spotify", "open whatsapp", "open instagram", "open notepad",
+    "open calendar", "open google calendar", "open outlook calendar",
     "open calc", "open calculator", "open website", "open url", "search on edge",
     "search in edge", "search in google", "search web", "browse", "browse to",
     "open amazon", "open flipkart", "open ebay", "open netflix", "open twitch",

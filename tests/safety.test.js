@@ -202,6 +202,37 @@ test("fast-dispatched website tasks carry the browser companion session", async 
   }
 });
 
+test("polite calendar requests reuse the browser companion and fail clearly when it is disconnected", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  const browserBridge = require("../server/deviceControl/browserBridge");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  browserBridge.isConnected = (sessionId) => sessionId === "calendar-session";
+  browserBridge.sendCommand = async (...args) => {
+    sent.push(args);
+    return { openedUrl: args[2].url, reused: true };
+  };
+  try {
+    const calendar = await tryFastDispatch("Sia, can you open calendar for me?", { sessionId: "calendar-session" });
+    assert.equal(calendar.matched, true);
+    assert.equal(calendar.ok, true);
+    assert.deepEqual(sent[0], ["calendar-session", "SIA_OPEN_URL", { url: "https://calendar.google.com", reuseOnly: true }]);
+
+    const outlook = await tryFastDispatch("Could you please open outlook calendar for me?", { sessionId: "unpaired-calendar-session" });
+    assert.equal(outlook.matched, true);
+    assert.equal(outlook.ok, false);
+    assert.match(outlook.answer, /browser companion is not connected/);
+  } finally {
+    browserBridge.isConnected = originalIsConnected;
+    browserBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
+
 test("file handlers are limited to the configured device root", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-"));
   const files = require("../server/deviceControl/handlers/files");

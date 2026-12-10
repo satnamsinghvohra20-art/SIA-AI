@@ -85,6 +85,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
   assert.equal(pairingResponse.status, 200);
   const pairing = await pairingResponse.json();
+  assert.match(pairing.command, /^node --use-system-ca desktop-companion\/agent\.js /);
   const commandParts = pairing.command.split(" ");
   const ownerId = commandParts[commandParts.length - 1];
   assert.ok(ownerId, "pairing should bind the companion to the authenticated owner");

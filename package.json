@@ -4,7 +4,7 @@
   "description": "Sia — multi-model AI orchestrator that routes each task to the best AI model for the job",
   "main": "server/index.js",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "start": "node server/index.js",
