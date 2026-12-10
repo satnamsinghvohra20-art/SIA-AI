@@ -40,6 +40,11 @@ test("health probe is public while private APIs remain authenticated", async (t)
     body: JSON.stringify({ text: "open calculator" }),
   });
   assert.equal(unauthenticatedVoice.status, 401);
+  const unauthenticatedTranscription = await fetch(`${base}/api/voice/transcribe`, {
+    method: "POST",
+    headers: { "Content-Type": "audio/webm" },
+  });
+  assert.equal(unauthenticatedTranscription.status, 401);
   const authStatus = await fetch(`${base}/api/auth-status`);
   assert.equal(authStatus.status, 200);
   assert.deepEqual(await authStatus.json(), { authRequired: true });
@@ -56,6 +61,11 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
   assert.equal((await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } })).status, 200);
+  const emptyTranscription = await fetch(`${base}/api/voice/transcribe`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "audio/webm" },
+  });
+  assert.equal(emptyTranscription.status, 400, "authenticated empty recordings should fail before contacting a speech provider");
   const streamFailure = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
