@@ -39,6 +39,7 @@ const consensusToggleBtn = document.getElementById("consensus-toggle-btn");
 const knowledgeBtn = document.getElementById("knowledge-btn");
 const knowledgeOverlay = document.getElementById("knowledge-overlay");
 const knowledgeCloseBtn = document.getElementById("knowledge-close-btn");
+const knowledgeExportBtn = document.getElementById("knowledge-export-btn");
 const knowledgeCountBadge = document.getElementById("knowledge-count-badge");
 const knowledgeUserCard = document.getElementById("knowledge-user-card");
 const knowledgeProjectsCard = document.getElementById("knowledge-projects-card");
@@ -2118,6 +2119,40 @@ if (knowledgeBtn && knowledgeOverlay) {
 if (knowledgeCloseBtn && knowledgeOverlay) {
   knowledgeCloseBtn.addEventListener("click", () => {
     knowledgeOverlay.hidden = true;
+  });
+}
+
+if (knowledgeExportBtn) {
+  knowledgeExportBtn.addEventListener("click", async () => {
+    const originalText = knowledgeExportBtn.textContent;
+    knowledgeExportBtn.disabled = true;
+    knowledgeExportBtn.textContent = "Preparing…";
+    try {
+      const response = await fetch("/api/memory/export", { credentials: "same-origin", cache: "no-store" });
+      if (response.status === 401) {
+        showLogin();
+        throw new Error("Sign in to download your SIA backup.");
+      }
+      if (!response.ok) throw new Error("SIA could not create the memory backup. Try again.");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `sia-memory-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      knowledgeExportBtn.textContent = "Backup downloaded";
+    } catch (error) {
+      knowledgeExportBtn.title = error.message;
+      knowledgeExportBtn.textContent = "Retry backup";
+    } finally {
+      knowledgeExportBtn.disabled = false;
+      window.setTimeout(() => {
+        knowledgeExportBtn.textContent = originalText;
+      }, 2500);
+    }
   });
 }
 

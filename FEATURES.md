@@ -87,7 +87,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ### Data safety
 - [x] Input length limit across streaming, consensus, and legacy chat routes
 - [x] Escape untrusted model, catalog, and chat content before HTML rendering
-- [ ] Backup/export of `brain-state.json` (single file, single point of loss)
+- [x] Downloadable, session-private backup of long-term knowledge, all chat
+      transcripts, and each conversation's brain state.
 
 ---
 

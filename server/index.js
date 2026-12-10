@@ -686,6 +686,40 @@ app.post("/api/files/process", chatLimiter, async (req, res) => {
 });
 
 // --- Knowledge Graph Memory Endpoints ---
+app.get("/api/memory/export", (req, res) => {
+  try {
+    const conversationBackups = conversations.list(req.sessionId).map((conversation) => {
+      const memorySessionId = conversations.resolveSessionId(req.sessionId, conversation.id);
+      const pages = [];
+      let before = null;
+      do {
+        const page = brain.readHistory(memorySessionId, { before, limit: 100 });
+        pages.unshift(...page.messages);
+        before = page.hasMore ? page.nextBefore : null;
+      } while (before);
+      return {
+        conversation,
+        state: brain.readState(memorySessionId),
+        messages: pages,
+      };
+    });
+    const backup = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      knowledge: knowledgeGraph.readKnowledge(req.sessionId),
+      conversations: conversationBackups,
+    };
+    const date = backup.exportedAt.slice(0, 10);
+    res.set("Cache-Control", "no-store, private");
+    res.set("Content-Type", "application/json; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="sia-memory-backup-${date}.json"`);
+    res.send(JSON.stringify(backup, null, 2));
+  } catch (error) {
+    console.error("Could not export SIA memory:", error.message);
+    res.status(500).json({ error: "Could not create the SIA memory backup." });
+  }
+});
+
 app.get("/api/memory/knowledge", (req, res) => {
   const knowledge = knowledgeGraph.readKnowledge(req.sessionId);
   res.json({ ok: true, knowledge });

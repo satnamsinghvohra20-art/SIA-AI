@@ -95,6 +95,16 @@ test("chat history and knowledge memory survive a server restart on persistent s
   });
   assert.equal(memory.status, 200);
 
+  const backupResponse = await fetch(`${server.base}/api/memory/export`, { headers: { Cookie: cookie } });
+  assert.equal(backupResponse.status, 200);
+  assert.match(backupResponse.headers.get("content-disposition"), /attachment; filename="sia-memory-backup-/);
+  assert.match(backupResponse.headers.get("cache-control"), /no-store/);
+  const backup = await backupResponse.json();
+  assert.equal(backup.schemaVersion, 1);
+  assert.equal(backup.knowledge.projects["Orchid archive"], "Keep this memory after refresh.");
+  assert.equal(backup.conversations.length, 1);
+  assert.deepEqual(backup.conversations[0].messages.map((message) => message.role), ["user", "assistant"]);
+
   const originalSessionId = cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1];
   assert.ok(originalSessionId);
   await stopServer(server.child);
