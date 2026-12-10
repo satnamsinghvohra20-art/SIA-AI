@@ -48,6 +48,9 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
   assert.ok(app.includes("const LIVE_FOLLOWUP_WINDOW_MS = 90_000"));
+  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 450"));
+  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 1_000"));
+  assert.ok(app.includes("const LIVE_SILENCE_END_MS = 850"));
 });
 
 test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {

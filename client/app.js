@@ -1370,7 +1370,9 @@ let liveSegmentVoiceFrames = 0;
 let liveSegmentHadError = false;
 let liveSegmentHadVoice = false;
 let liveNoiseFloor = 0.003;
-const LIVE_SILENCE_END_MS = 700;
+const LIVE_SILENCE_END_MS = 850;
+const LIVE_FINAL_PAUSE_MS = 450;
+const LIVE_INTERIM_PAUSE_MS = 1_000;
 
 function stopLiveSpeechSegment(discard = false) {
   if (discard) liveSegmentDiscard = true;
@@ -1676,8 +1678,9 @@ function handleLiveSpeechResult(text, isFinal = false) {
     silenceTimer = null;
   }
 
-  // Snappy pause detection: 260ms after final sentence or 500ms after interim speech
-  const pauseDuration = isFinal ? 260 : 500;
+  // Wait longer on interim speech so Sia is less likely to submit a partial
+  // sentence while the user is pausing to think.
+  const pauseDuration = isFinal ? LIVE_FINAL_PAUSE_MS : LIVE_INTERIM_PAUSE_MS;
   silenceTimer = setTimeout(() => {
     if (isLiveModeActive && !isLiveMuted && text.trim().length > 0 && liveState === "LISTENING") {
       dispatchLiveConversation(text.trim());

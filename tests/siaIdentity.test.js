@@ -14,4 +14,7 @@ test("SIA identity includes creator and requested character preferences with hon
   assert.match(prompt, /prepare meeting agendas and briefing notes/);
   assert.match(prompt, /never imply you can see his schedule when you cannot/);
   assert.match(prompt, /candid, balanced advice/);
+  assert.match(prompt, /Ask a thoughtful follow-up or one concise clarifying question/);
+  assert.match(prompt, /Check names, dates, quantities, and task details before acting/);
+  assert.match(prompt, /ask about deadlines, budget, or desired outcome/);
 });
