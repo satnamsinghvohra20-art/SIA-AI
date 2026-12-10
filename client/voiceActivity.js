@@ -17,7 +17,14 @@
     return match ? match[1].trim() : null;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand });
+  function chooseWakeAlternative(alternatives) {
+    const candidates = Array.isArray(alternatives)
+      ? alternatives.map((value) => String(value || "").trim()).filter(Boolean)
+      : [];
+    return candidates.find((candidate) => parseWakeCommand(candidate) !== null) || candidates[0] || "";
+  }
+
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand, chooseWakeAlternative });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

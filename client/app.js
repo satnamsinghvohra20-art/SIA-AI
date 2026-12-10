@@ -1246,6 +1246,7 @@ if (SpeechRecognition) {
   recognition = new SpeechRecognition();
   recognition.continuous = true;
   recognition.interimResults = true;
+  recognition.maxAlternatives = 3;
   recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN";
   recognition.onstart = () => {
     isListening = true;
@@ -1255,8 +1256,13 @@ if (SpeechRecognition) {
     let interim = "";
     let final = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (event.results[i].isFinal) final += event.results[i][0].transcript;
-      else interim += event.results[i][0].transcript;
+      const result = event.results[i];
+      const candidates = Array.from({ length: result.length }, (_, index) => result[index]?.transcript || "");
+      const transcript = liveWakeWordHeard
+        ? (candidates[0] || "")
+        : SiaVoiceActivity.chooseWakeAlternative(candidates);
+      if (result.isFinal) final += transcript;
+      else interim += transcript;
     }
     if (final) accumulatedTranscript = (accumulatedTranscript ? accumulatedTranscript + " " : "") + final.trim();
     const currentText = (accumulatedTranscript + (interim ? " " + interim : "")).trim();

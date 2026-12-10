@@ -23,13 +23,15 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.1") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.2") < html.indexOf('src="app.js?v='));
 });
 
 test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
   assert.equal(voiceActivity.parseWakeCommand("Hey Sia, open calculator"), "open calculator");
   assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
   assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
+  assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Sia, open calculator"]), "Sia, open calculator");
+  assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Bring up the calculator"]), "Open calculator");
 });
 
 test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {
@@ -39,5 +41,6 @@ test("Live Voice defaults to English (India) and offers explicit speech language
   assert.ok(html.includes('<option value="en-US">🇺🇸 English (US)</option>'));
   assert.ok(html.includes('<option value="hi-IN">🇮🇳 Hindi (India)</option>'));
   assert.ok(app.includes('recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN"'));
+  assert.ok(app.includes("recognition.maxAlternatives = 3"));
   assert.ok(app.includes('localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language)'));
 });
