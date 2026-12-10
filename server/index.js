@@ -134,7 +134,7 @@ app.get("/api/models", async (req, res) => {
 });
 
 // Live model health, latency telemetry & account tier status
-app.get("/api/models/health", async (req, res) => {
+app.get("/api/models/health", auth.requireAuth, async (req, res) => {
   await refreshAccountTier();
   res.json({ ok: true, ...getModelHealthReport() });
 });
@@ -668,7 +668,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
 });
 
 // --- Multimodal File Processing Endpoint ---
-app.post("/api/files/process", async (req, res) => {
+app.post("/api/files/process", chatLimiter, async (req, res) => {
   const { name, type, dataUrl, textContent } = req.body || {};
   if (!name) {
     return res.status(400).json({ error: "File name is required" });
@@ -978,7 +978,7 @@ app.get("/api/device/task/:taskId", (req, res) => {
 });
 
 // ElevenLabs TTS Proxy
-app.post("/api/tts", async (req, res) => {
+app.post("/api/tts", chatLimiter, async (req, res) => {
   const { text, voiceId } = req.body || {};
   if (!text || typeof text !== "string") {
     return res.status(400).json({ error: "text is required" });

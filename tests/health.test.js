@@ -33,6 +33,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   assert.equal((await fetch(`${base}/api/device/actions`)).status, 401);
+  assert.equal((await fetch(`${base}/api/models/health`)).status, 401, "model account and quota telemetry should be private");
   const unauthenticatedVoice = await fetch(`${base}/api/voice-command`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -54,6 +55,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
+  assert.equal((await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } })).status, 200);
   const streamFailure = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -155,6 +157,19 @@ test("health probe is public while private APIs remain authenticated", async (t)
     JSON.stringify(excessiveChatRequests.map((response) => response.status)),
   );
   assert.equal(excessiveChatRequests[60].status, 429);
+
+  const limitedTts = await fetch(`${base}/api/tts`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.10" },
+    body: JSON.stringify({ text: "This request must be limited before contacting the provider." }),
+  });
+  assert.equal(limitedTts.status, 429);
+  const limitedFileProcessing = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.10" },
+    body: JSON.stringify({ name: "should-not-parse.txt", type: "text/plain", textContent: "rate-limited" }),
+  });
+  assert.equal(limitedFileProcessing.status, 429);
 
   const failedLogins = [];
   for (let i = 0; i < 11; i += 1) {

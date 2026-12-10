@@ -125,7 +125,8 @@ plan checklist, decision log, and any blockers needing your attention.
 Set `SIA_PASSWORD` in `.env` and private `/api/*` routes require a signed
 `sia_auth` cookie — a login overlay appears in the UI automatically. Public
 routes are `/api/login`, `/api/logout`, `/api/auth-status`, `/api/health`,
-`/api/models`, `/api/models/health`, and `/api/tts/config`. The standalone
+`/api/models`, and `/api/tts/config`. Model health and account-quota telemetry
+at `/api/models/health` is private. The standalone
 `/api/voice-command` route uses the same password in an `X-Sia-Password`
 header. By default Sia binds only to `127.0.0.1` for local use. If you configure `HOST` to a
 non-loopback address or run in production, `SIA_PASSWORD` is required before
@@ -133,8 +134,9 @@ the server starts. Never commit `.env`; use `.env.example` as a blank template.
 
 Every browser gets its own signed `sia_session` cookie on first visit, and
 that id is what isolates one person's chat/task history from another's —
-there's no separate "accounts" system, just per-browser state. `/api/chat`
-is rate-limited (60 requests / 15 min by default) and `/api/login` is
+there's no separate "accounts" system, just per-browser state. Chat, file
+processing, voice transcription, and paid voice output are rate-limited
+(60 requests / 15 min by default); `/api/login` is
 limited tighter (10 attempts / 15 min) against brute-forcing the password.
 
 ## Customizing the routing
