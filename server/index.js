@@ -188,9 +188,14 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
 
     if (isDeviceCommand) {
       const snapshot = await deviceAgent.startTask({ sessionId: sid, instruction: text });
+      const answer = snapshot.finalAnswer || (snapshot.status === "done"
+        ? "The device action completed successfully."
+        : "The device task ended without confirmed completion.");
       return res.json({
-        reply: snapshot.finalAnswer || "Done.",
-        answer: snapshot.finalAnswer || "Done.",
+        ok: snapshot.status === "done",
+        awaitingConfirmation: snapshot.status === "awaiting_confirmation",
+        reply: answer,
+        answer,
         steps: snapshot.log,
         taskId: snapshot.taskId,
       });
@@ -656,7 +661,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   } catch (err) {
     if (streamController.signal.aborted) return;
     console.error("[SSE Stream Error]:", err);
-    sendEvent("error", { error: err.message || "Streaming failed." });
+    sendEvent("error", { error: "SIA could not get an AI response. Check the provider connection and try again." });
     res.end();
   }
 });
@@ -695,7 +700,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
     });
   } catch (err) {
     console.error("[Council Consensus Error]:", err);
-    res.status(500).json({ error: err.message || "Consensus deliberation failed." });
+    res.status(502).json({ error: "SIA could not complete the multi-model response. Check the provider connection and try again." });
   }
 });
 
@@ -835,7 +840,11 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       const snapshot = await deviceAgent.startTask({ sessionId, instruction: message });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });
       result = {
-        answer: snapshot.finalAnswer || "Done.",
+        ok: snapshot.status === "done",
+        awaitingConfirmation: snapshot.status === "awaiting_confirmation",
+        answer: snapshot.finalAnswer || (snapshot.status === "done"
+          ? "The device action completed successfully."
+          : "The device task ended without confirmed completion."),
         routing: {
           category: "device_control",
           classifiedBy: classification.method,

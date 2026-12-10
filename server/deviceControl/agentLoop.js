@@ -1,8 +1,10 @@
 const { callOpenRouterWithTools, isFreeTierAccount } = require("../openrouterClient");
+const { randomUUID } = require("crypto");
 const { toToolDefinitions } = require("./actionRegistry");
 const { executeAction } = require("./executor");
 const taskStore = require("./taskStore");
 const { MODEL_REGISTRY, getModelForCategory } = require("../modelRegistry");
+const { actionResultSucceeded } = require("./resultStatus");
 
 const MAX_ITERATIONS = 50;
 
@@ -50,9 +52,13 @@ function snapshot(task) {
   };
 }
 
-async function runOfflineHeuristic(task, { onStep = null } = {}) {
+async function runOfflineHeuristic(task, {
+  onStep = null,
+  tryFastDispatchImpl = null,
+  executeActionImpl = executeAction,
+} = {}) {
   try {
-    const { tryFastDispatch } = require("../fastDispatcher");
+    const tryFastDispatch = tryFastDispatchImpl || require("../fastDispatcher").tryFastDispatch;
     const instruction = task.instruction || (task.messages && task.messages.find(m => m.role === "user")?.content) || "";
     if (!instruction) return false;
 
@@ -121,13 +127,45 @@ async function runOfflineHeuristic(task, { onStep = null } = {}) {
 
     if (actionName) {
       console.log(`[DeviceAgent] Sovereign offline heuristic triggered action: ${actionName}`);
-      const res = await executeAction(actionName, actionParams, { confirmed: false, sessionId: task.sessionId });
-      task.status = "done";
-      task.finalAnswer = `Executed ${actionName.replace(/_/g, " ")} autonomously via local device engine, sir.`;
-      const entry = { type: "action", action: actionName, params: actionParams, result: res };
+      const result = await executeActionImpl(actionName, actionParams, { confirmed: false, sessionId: task.sessionId });
+      if (result?.needsConfirmation) {
+        const toolCallId = `offline_${randomUUID()}`;
+        task.messages.push({
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            id: toolCallId,
+            type: "function",
+            function: { name: actionName, arguments: JSON.stringify(actionParams) },
+          }],
+        });
+        task.status = "awaiting_confirmation";
+        task.pendingConfirmation = {
+          confirmationId: result.confirmationId,
+          toolCallId,
+          action: actionName,
+          params: actionParams,
+        };
+        task.finalAnswer = result.note || `I need your approval to ${actionName.replace(/_/g, " ")} before I continue.`;
+        const entry = { type: "confirmation_needed", action: actionName, params: actionParams, note: task.finalAnswer };
+        task.log.push(entry);
+        if (onStep) onStep(entry);
+        return true;
+      }
+
+      const succeeded = Boolean(result) && actionResultSucceeded(result);
+      task.hasExecutedAction = true;
+      task.lastToolBatchSucceeded = succeeded;
+      task.status = succeeded ? "done" : "error";
+      task.finalAnswer = succeeded
+        ? (result.note || `Executed ${actionName.replace(/_/g, " ")} via the local device engine.`)
+        : (result?.error || `The ${actionName.replace(/_/g, " ")} action did not complete successfully.`);
+      const entry = { type: "action", action: actionName, params: actionParams, result };
       task.log.push(entry);
       if (onStep) onStep(entry);
-      const finalEntry = { type: "final", content: task.finalAnswer };
+      const finalEntry = succeeded
+        ? { type: "final", content: task.finalAnswer }
+        : { type: "error", content: task.finalAnswer };
       task.log.push(finalEntry);
       if (onStep) onStep(finalEntry);
       return true;
@@ -155,12 +193,18 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
         : await callOpenRouterWithTools({ model, messages: task.messages, tools });
     } catch (err) {
       console.warn(`[DeviceAgent] Model invocation failed (${err.message}). Engaging sovereign offline fallback...`);
+      if (task.hasExecutedAction) {
+        task.status = "error";
+        task.finalAnswer = "A device action ran, but the agent could not verify whether the full task completed because its model connection failed.";
+        task.log.push({ type: "error", content: task.finalAnswer });
+        break;
+      }
       const offlineHandled = await runOfflineHeuristic(task, { onStep });
       if (offlineHandled) {
         break;
       }
       task.status = "error";
-      task.finalAnswer = `Device agent hit an error talking to the model: ${err.message}`;
+      task.finalAnswer = "SIA could not reach its AI model, and no device action was completed.";
       task.log.push({ type: "error", content: task.finalAnswer });
       break;
     }
@@ -177,9 +221,14 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
     const calls = buildToolCalls(message);
 
     if (calls.length === 0) {
-      task.status = "done";
-      task.finalAnswer = message.content || "Done.";
-      const entry = { type: "final", content: task.finalAnswer };
+      const succeeded = task.hasExecutedAction === true && task.lastToolBatchSucceeded === true;
+      task.status = succeeded ? "done" : "error";
+      task.finalAnswer = succeeded
+        ? (message.content || "The device action completed successfully.")
+        : "The device agent did not execute or confirm an action. No completion is reported.";
+      const entry = succeeded
+        ? { type: "final", content: task.finalAnswer }
+        : { type: "error", content: task.finalAnswer };
       task.log.push(entry);
       if (onStep) onStep(entry);
       break;
@@ -192,6 +241,7 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
     // block the OTHER calls in the same batch from getting their results.
     const pendingConfirmations = [];
     const executedThisTurn = new Map();
+    let batchSucceeded = calls.length > 0;
 
     for (const call of calls) {
       console.log(`[DeviceAgent] Model requested tool: ${call.name}`);
@@ -199,6 +249,7 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
       console.log(`[DeviceAgent] Arguments: ${call.argsError ? "(unparsable)" : JSON.stringify(call.args)}`);
 
       if (call.argsError) {
+        batchSucceeded = false;
         const result = { ok: false, error: `Malformed tool arguments: ${call.argsError}` };
         task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
         const entry = { type: "action", action: call.name, params: null, result };
@@ -229,6 +280,9 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
         pendingConfirmations.push({ call, result });
         continue;
       }
+
+      task.hasExecutedAction = true;
+      if (!actionResultSucceeded(result)) batchSucceeded = false;
 
       task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       const entry = { type: "action", action: call.name, params: call.args, result };
@@ -263,11 +317,13 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
       }
 
       task.status = "awaiting_confirmation";
+      task.lastToolBatchSucceeded = false;
       task.pendingConfirmation = {
         confirmationId: active.result.confirmationId,
         toolCallId: active.call.id,
         action: active.call.name,
         params: active.call.args,
+        batchSucceededBeforeApproval: batchSucceeded && rest.length === 0,
       };
       const entry = {
         type: "confirmation_needed",
@@ -279,6 +335,8 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
       if (onStep) onStep(entry);
       break;
     }
+
+    task.lastToolBatchSucceeded = batchSucceeded;
   }
 
   if (task.status === "running" && steps >= maxIterations) {
@@ -310,17 +368,21 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
   }
 
   const { toolCallId, action, params } = task.pendingConfirmation;
+  const batchSucceededBeforeApproval = task.pendingConfirmation.batchSucceededBeforeApproval !== false;
 
   if (approved) {
     const result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId });
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(result) });
     task.log.push({ type: "action", action, params, result, confirmed: true });
+    task.hasExecutedAction = true;
+    task.lastToolBatchSucceeded = batchSucceededBeforeApproval && actionResultSucceeded(result);
     if (!result.ok) console.error(`[DeviceAgent] Tool execution failed for ${toolCallId}: ${result.error}`);
     console.log(`[DeviceAgent] Tool result returned for: ${toolCallId}`);
   } else {
     const denial = { ok: false, error: "User denied this action." };
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(denial) });
     task.log.push({ type: "action_denied", action, params });
+    task.lastToolBatchSucceeded = false;
     console.log(`[DeviceAgent] Tool result returned for: ${toolCallId}`);
   }
 
@@ -335,4 +397,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic };

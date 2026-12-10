@@ -11,7 +11,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const port = 31000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, OPENROUTER_API_KEY: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -47,6 +47,16 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
+  const streamFailure = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Tell me a short story about a blue cat" }),
+  });
+  const streamFailureBody = await streamFailure.text();
+  assert.equal(streamFailure.status, 200);
+  assert.match(streamFailureBody, /SIA could not get an AI response/);
+  assert.doesNotMatch(streamFailureBody, /OPENROUTER_API_KEY|Missing OPENROUTER|provider quota details/);
+
   const tooLongMessage = "x".repeat(120001);
   for (const route of ["/api/chat", "/api/chat/stream", "/api/chat/consensus"]) {
     const oversized = await fetch(`${base}${route}`, {
