@@ -34,6 +34,7 @@ const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest } = require("./routingPolicy");
+const { transcribeAudio } = require("./voice/transcription");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -288,10 +289,6 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
   type: (req) => String(req.headers["content-type"] || "").toLowerCase().startsWith("audio/"),
   limit: "20mb",
 }), async (req, res) => {
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-    return res.status(400).json({ error: "Audio recording is empty or has an unsupported content type." });
-  }
-
   const mimeType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim().toLowerCase();
   // Match the browser's selected recognition language when available. Keep
   // this to a validated ISO-639-1 code; both providers otherwise auto-detect.
@@ -299,53 +296,17 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
   const languageCode = /^[a-z]{2}$/.test(transcriptionLanguage) ? transcriptionLanguage : "";
   const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("m4a") ? "m4a" : mimeType.includes("wav") ? "wav" : "webm";
   try {
-    const elevenLabsKey = process.env.ELEVENLABS_API_KEY;
-    if (elevenLabsKey) {
-      const form = new FormData();
-      form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
-      form.append("model_id", "scribe_v2");
-      if (languageCode) form.append("language_code", languageCode);
-      const provider = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
-        method: "POST",
-        headers: { "xi-api-key": elevenLabsKey },
-        body: form,
-      });
-      const result = await provider.json().catch(() => ({}));
-      if (!provider.ok) {
-        const details = result.detail?.message || result.detail || result.message || "";
-        console.error("[VoiceTranscription] ElevenLabs returned", provider.status, details);
-        const message = provider.status === 401 || provider.status === 403
-          ? "SIA's ElevenLabs speech key was rejected. Check that ELEVENLABS_API_KEY is valid and can use Speech to Text."
-          : provider.status === 402 || provider.status === 429
-            ? "SIA's ElevenLabs Speech to Text quota or credits are exhausted."
-            : "ElevenLabs could not transcribe this recording. Check its account and try again.";
-        return res.status(502).json({ error: message });
-      }
-      return res.json({ text: String(result.text || "").trim() });
-    }
-
-    const openRouterKey = process.env.OPENROUTER_API_KEY;
-    if (!openRouterKey) {
-      return res.status(503).json({ error: "Voice transcription is unavailable because SIA has no speech provider key configured." });
-    }
-    const form = new FormData();
-    form.append("file", new Blob([req.body], { type: mimeType }), "sia-voice." + extension);
-    form.append("model", "openai/whisper-1");
-    if (languageCode) form.append("language", languageCode);
-    const provider = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + openRouterKey },
-      body: form,
+    const result = await transcribeAudio({
+      buffer: req.body,
+      mimeType,
+      extension,
+      languageCode,
     });
-    const result = await provider.json().catch(() => ({}));
-    if (!provider.ok) {
-      const details = result.error?.message || "";
-      console.error("[VoiceTranscription] OpenRouter returned", provider.status, details);
-      return res.status(502).json({ error: provider.status === 402
-        ? "SIA's OpenRouter account has no transcription credits. Add an ElevenLabs Speech to Text key or OpenRouter credits."
-        : "SIA could not transcribe this audio. Check the OpenRouter account and try again." });
+    if (!result.ok) {
+      if (result.failures?.length) console.warn("[VoiceTranscription] Providers unavailable:", result.failures.join("; "));
+      return res.status(result.status || 502).json({ error: result.error });
     }
-    return res.json({ text: String(result.text || "").trim() });
+    return res.json({ text: result.text });
   } catch (err) {
     console.error("[VoiceTranscription] Failed:", err.message);
     return res.status(502).json({ error: "SIA could not reach the speech transcription service. Try again." });

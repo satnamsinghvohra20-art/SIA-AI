@@ -1,0 +1,72 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  transcribeAudio,
+  OPENROUTER_TRANSCRIPTION_MODEL,
+  OPENROUTER_TRANSCRIPTION_URL,
+} = require("../server/voice/transcription");
+
+const audioBuffer = Buffer.from("synthetic audio payload");
+
+test("voice transcription falls back from an unavailable ElevenLabs key to OpenRouter", async () => {
+  const requests = [];
+  const result = await transcribeAudio({
+    buffer: audioBuffer,
+    mimeType: "audio/webm",
+    extension: "webm",
+    languageCode: "en",
+    elevenLabsKey: "test-elevenlabs-key",
+    openRouterKey: "test-openrouter-key",
+    fetchImpl: async (url, options) => {
+      requests.push({ url: String(url), options });
+      if (String(url).includes("elevenlabs")) {
+        return Response.json({ detail: { message: "private provider detail" } }, { status: 401 });
+      }
+      return Response.json({ text: "open calculator" });
+    },
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.text, "open calculator");
+  assert.equal(result.provider, "openrouter");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url, OPENROUTER_TRANSCRIPTION_URL);
+  assert.equal(requests[1].options.headers.Authorization, "Bearer test-openrouter-key");
+  assert.equal(requests[1].options.body.get("model"), OPENROUTER_TRANSCRIPTION_MODEL);
+  assert.equal(requests[1].options.body.get("language"), "en");
+  assert.equal(requests[1].options.body.get("file").type, "audio/webm");
+});
+
+test("successful ElevenLabs transcription avoids a second provider request", async () => {
+  let requestCount = 0;
+  const result = await transcribeAudio({
+    buffer: audioBuffer,
+    elevenLabsKey: "test-elevenlabs-key",
+    openRouterKey: "test-openrouter-key",
+    fetchImpl: async () => {
+      requestCount += 1;
+      return Response.json({ text: "recognized words" });
+    },
+  });
+
+  assert.deepEqual({ ok: result.ok, text: result.text, provider: result.provider }, {
+    ok: true,
+    text: "recognized words",
+    provider: "elevenlabs",
+  });
+  assert.equal(requestCount, 1);
+});
+
+test("transcription reports missing providers and hides upstream error details", async () => {
+  const missing = await transcribeAudio({ buffer: audioBuffer, elevenLabsKey: "", openRouterKey: "" });
+  assert.equal(missing.status, 503);
+
+  const failed = await transcribeAudio({
+    buffer: audioBuffer,
+    elevenLabsKey: "test-elevenlabs-key",
+    openRouterKey: "test-openrouter-key",
+    fetchImpl: async () => Response.json({ message: "private billing details" }, { status: 402 }),
+  });
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(failed.error, /private billing details/);
+});
