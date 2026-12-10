@@ -32,6 +32,13 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.deepEqual(await health.json(), { status: "healthy", revision: "test-commit-revision" });
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
+  assert.equal((await fetch(`${base}/api/device/actions`)).status, 401);
+  const unauthenticatedVoice = await fetch(`${base}/api/voice-command`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "open calculator" }),
+  });
+  assert.equal(unauthenticatedVoice.status, 401);
   const authStatus = await fetch(`${base}/api/auth-status`);
   assert.equal(authStatus.status, 200);
   assert.deepEqual(await authStatus.json(), { authRequired: true });

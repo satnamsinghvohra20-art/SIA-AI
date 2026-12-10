@@ -122,9 +122,12 @@ plan checklist, decision log, and any blockers needing your attention.
 
 ## Auth & sessions
 
-Set `SIA_PASSWORD` in `.env` and every `/api/*` route (except `/api/login`)
-requires it — a login overlay appears in the UI automatically. By default
-Sia binds only to `127.0.0.1` for local use. If you configure `HOST` to a
+Set `SIA_PASSWORD` in `.env` and private `/api/*` routes require a signed
+`sia_auth` cookie — a login overlay appears in the UI automatically. Public
+routes are `/api/login`, `/api/logout`, `/api/auth-status`, `/api/health`,
+`/api/models`, `/api/models/health`, and `/api/tts/config`. The standalone
+`/api/voice-command` route uses the same password in an `X-Sia-Password`
+header. By default Sia binds only to `127.0.0.1` for local use. If you configure `HOST` to a
 non-loopback address or run in production, `SIA_PASSWORD` is required before
 the server starts. Never commit `.env`; use `.env.example` as a blank template.
 

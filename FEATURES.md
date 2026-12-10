@@ -20,9 +20,10 @@ trying to launch. What's below is real and prioritized; use it as-is.
       Verified: two separate cookie jars produce completely separate
       histories, and a forged/malformed session cookie is rejected and
       replaced rather than crashing or reaching the filesystem unsafely.
-- [x] **Auth** — set `SIA_PASSWORD` and every `/api/*` route requires a
-      signed `sia_auth` cookie issued after a correct password. Unset =
-      runs open with a boot-time warning (fine for local-only use).
+- [x] **Auth** — private `/api/*` routes require a signed `sia_auth` cookie;
+      documented public health/catalog/config routes are intentionally open,
+      and `/api/voice-command` separately checks `X-Sia-Password`.
+      Production startup requires `SIA_PASSWORD`.
 - [x] **Rate limiting** — `/api/chat` capped at 60 req/15min, `/api/login`
       at 10 attempts/15min (brute-force defense). Verified: the 11th login
       attempt in a window returns 429.
