@@ -6,6 +6,7 @@ const sendBtn = document.getElementById("send-btn");
 const micBtn = document.getElementById("mic-btn");
 const voiceToggleBtn = document.getElementById("voice-toggle-btn");
 const liveVoiceBtn = document.getElementById("live-voice-btn");
+const liveRecognitionLanguageSelect = document.getElementById("live-recognition-language");
 const overrideSelect = document.getElementById("override-select");
 const loginOverlay = document.getElementById("login-overlay");
 const loginForm = document.getElementById("login-form");
@@ -1231,12 +1232,21 @@ let liveWakeWordHeard = false;
 let liveSpeechFallbackActive = !SpeechRecognition;
 let wakeCommandTimeout = null;
 const LIVE_WAKE_WORD_TIMEOUT_MS = 12_000;
+const LIVE_SPEECH_LANGUAGES = new Set(["en-IN", "en-US", "hi-IN"]);
+const LIVE_SPEECH_LANGUAGE_KEY = "siaLiveSpeechLanguage";
+
+if (liveRecognitionLanguageSelect) {
+  try {
+    const savedLanguage = localStorage.getItem(LIVE_SPEECH_LANGUAGE_KEY);
+    if (LIVE_SPEECH_LANGUAGES.has(savedLanguage)) liveRecognitionLanguageSelect.value = savedLanguage;
+  } catch (_) { }
+}
 
 if (SpeechRecognition) {
   recognition = new SpeechRecognition();
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.lang = navigator.language || "en-US";
+  recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN";
   recognition.onstart = () => {
     isListening = true;
     if (isLiveModeActive) setLiveState("LISTENING");
@@ -1276,6 +1286,19 @@ if (SpeechRecognition) {
       window.setTimeout(() => { if (shouldBeListening && !isListening) { try { recognition.start(); } catch (_) {} } }, 150);
     }
   };
+}
+
+if (liveRecognitionLanguageSelect) {
+  liveRecognitionLanguageSelect.addEventListener("change", () => {
+    const language = liveRecognitionLanguageSelect.value;
+    if (!LIVE_SPEECH_LANGUAGES.has(language)) return;
+    try { localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language); } catch (_) { }
+    if (!recognition) return;
+    recognition.lang = language;
+    if (shouldBeListening) {
+      try { recognition.stop(); } catch (_) { }
+    }
+  });
 }
 
 function startListening() {

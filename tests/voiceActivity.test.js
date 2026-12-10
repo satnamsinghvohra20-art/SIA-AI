@@ -31,3 +31,13 @@ test("live wake-word parser accepts common Sia transcription variants without wa
   assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
   assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
 });
+
+test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
+  assert.ok(html.includes('<option value="en-IN" selected>🇮🇳 English (India)</option>'));
+  assert.ok(html.includes('<option value="en-US">🇺🇸 English (US)</option>'));
+  assert.ok(html.includes('<option value="hi-IN">🇮🇳 Hindi (India)</option>'));
+  assert.ok(app.includes('recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN"'));
+  assert.ok(app.includes('localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language)'));
+});
