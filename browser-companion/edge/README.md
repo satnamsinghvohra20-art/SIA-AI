@@ -4,11 +4,11 @@ This browser extension connects the signed-in SIA page to the browser companion.
 
 ## Supported browsers
 
-The Chromium build works in Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. Use the Firefox package variant with Firefox. Safari requires a separately signed Safari Web Extension package and is not included.
+The Chromium package uses a Manifest V3 service worker and is intended for Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. The Firefox folder is a separate Manifest V3 package. Automated checks verify each manifest and all referenced files; an installed live-browser smoke test has not been performed in this checkout. Safari requires a separately signed Safari Web Extension package and is not included.
 
 ## Install in Chrome, Edge, Brave, Opera, Vivaldi, or Arc
 
-1. Extract this folder to a permanent location on your PC.
+1. Keep the `browser-companion/edge` folder from this repository in a permanent location on your PC.
 2. Open the browser's extensions page (`chrome://extensions` in Chrome, `edge://extensions` in Edge, or the equivalent in your browser).
 3. Enable Developer mode, choose Load unpacked, and select this folder.
 4. Open the SIA Railway site in that browser and sign in. Reload SIA after installing.
@@ -16,12 +16,12 @@ The Chromium build works in Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi
 
 ## Install in Firefox
 
-1. Extract `SIA-Firefox-Companion.zip` to a permanent folder.
+1. Keep the `browser-companion/firefox` folder from this repository in a permanent location on your PC.
 2. Open `about:debugging#/runtime/this-firefox`.
-3. Choose **Load Temporary Add-on** and select the extracted folder's `manifest.json`.
+3. Choose **Load Temporary Add-on** and select `browser-companion/firefox/manifest.json`.
 4. Open SIA and WhatsApp Web in the same Firefox profile and sign in to both.
 
-Firefox removes temporary add-ons when it restarts. A signed Firefox Add-ons release is needed for permanent installation.
+The Firefox package contains its own background worker and content scripts. Firefox removes temporary add-ons when it restarts; a signed Firefox Add-ons release is needed for permanent installation. Safari requires a separately signed Safari Web Extension package and is not included.
 
 The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. The extension communicates only with SIA's listed hosted URLs and WhatsApp Web.
 

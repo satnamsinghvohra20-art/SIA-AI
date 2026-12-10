@@ -13,7 +13,7 @@ api.runtime.sendMessage({ type: "SIA_STATUS" }).then((result) => {
       copy.textContent = "Copied";
     };
   } else {
-    status.textContent = "Not connected yet. Open SIA in Edge, sign in, then reload the page.";
+    status.textContent = "Not connected yet. Open SIA in this browser, sign in, then reload the page.";
   }
 });
 
