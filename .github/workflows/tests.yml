@@ -23,4 +23,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run test suite
-        run: npm test
+        shell: bash
+        run: |
+          set +e
+          npm test 2>&1 | tee test-output.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            echo "## Failed test output" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 160 test-output.log >> "$GITHUB_STEP_SUMMARY"
+            failure_details=$(grep -A 12 -B 2 -m 1 '^not ok ' test-output.log || true)
+            if [ -n "$failure_details" ]; then
+              while IFS= read -r line; do
+                echo "::error::$line"
+              done <<< "$failure_details"
+            else
+              echo "::error::The test suite failed; review the failed test output in this job summary."
+            fi
+          fi
+          exit "$result"
