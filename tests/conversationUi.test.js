@@ -23,7 +23,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   const historyEnd = appSource.indexOf("function renderConversationList", historyStart);
   const historyLoader = appSource.slice(historyStart, historyEnd);
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
-  assert.ok(historyLoader.includes("Your saved chats have not been deleted."));
+  assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
-  assert.ok(htmlSource.includes('app.js?v=2.7.11'), "the updated chat recovery code must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.12'), "the updated chat recovery code must bypass the prior cached app script");
 });

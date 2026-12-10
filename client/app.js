@@ -178,7 +178,7 @@ function loadHistory(before = null) {
     }
     notice.replaceChildren();
     const text = document.createElement("span");
-    text.textContent = `${message} Your saved chats have not been deleted.`;
+    text.textContent = `${message} This may be temporary; retry before starting over.`;
     const retry = document.createElement("button");
     retry.type = "button";
     retry.textContent = "Retry";
@@ -201,7 +201,7 @@ function loadHistory(before = null) {
     .then((data) => {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       document.getElementById("history-load-error")?.remove();
-      if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat. Your saved chats have not been deleted.");
+      if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
       const { messages } = data;
       historyBefore = data.nextBefore;
       historyHasMore = Boolean(data.hasMore);
