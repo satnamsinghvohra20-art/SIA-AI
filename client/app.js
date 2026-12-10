@@ -1079,7 +1079,7 @@ async function startVoiceActivityDetection(capture) {
       for (let i = 0; i < samples.length; i += 1) energy += samples[i] * samples[i];
       const rms = Math.sqrt(energy / samples.length);
       const elapsed = Date.now() - capture.startedAt;
-      const threshold = Math.min(0.03, Math.max(0.008, capture.noiseFloor * 2.1));
+      const threshold = SiaVoiceActivity.getThreshold(capture.noiseFloor);
       if (elapsed < 600) {
         capture.noiseFloor = Math.min(0.015, capture.noiseFloor * 0.85 + rms * 0.15);
       }
@@ -1468,8 +1468,7 @@ async function startMicVisualizer() {
         squareSum += sample * sample;
       }
       const rms = Math.sqrt(squareSum / dataArray.length);
-      const speechThreshold = Math.max(0.009, liveNoiseFloor * 2.6);
-      const speakingNow = rms > speechThreshold;
+      const speakingNow = SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor);
       isUserActivelySpeaking = speakingNow;
       if (!speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
 
