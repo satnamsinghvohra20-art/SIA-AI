@@ -41,7 +41,28 @@ test("device agent cannot claim success without a completed action", async () =>
   });
 
   assert.equal(result.status, "error");
-  assert.match(result.finalAnswer, /did not execute or confirm an action/);
+  assert.match(result.finalAnswer, /couldn't verify that action/i);
+});
+
+test("device agent relays a useful clarification when no tool call is needed", async () => {
+  const task = taskStore.createTask("clarification-test", "open my calendar");
+  const result = await stepLoop(task, {
+    invokeModel: async () => ({ content: "Which calendar should I open: Google Calendar or Outlook?", tool_calls: [] }),
+  });
+
+  assert.equal(result.status, "error");
+  assert.equal(result.finalAnswer, "Which calendar should I open: Google Calendar or Outlook?");
+  assert.doesNotMatch(result.finalAnswer, /completed successfully|done, sir/i);
+});
+
+test("device agent suppresses model claims of success without a confirming tool result", async () => {
+  const task = taskStore.createTask("false-success-test", "open calculator");
+  const result = await stepLoop(task, {
+    invokeModel: async () => ({ content: "Done, sir. Calculator is open.", tool_calls: [] }),
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /couldn't verify/i);
 });
 
 test("device agent does not expose provider errors or claim success offline", async () => {

@@ -189,7 +189,7 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(git\s+status|ipconfig|ping\s+[a-z0-9.\-]+)\b/i,
   /\b(create|make|write|save|read|cat|delete|remove|move|rename|list|show)\s+(a\s+)?(file|folder|directory|dir|files|clipboard)\b/i,
   /\b(write|save)\s+.+\s+(to|in|into)\s+(file\s+)?[a-z0-9_.\-\\/:~]+/i,
-  /\b(send|draft|text|message|dm|tell)\s+(a\s+)?(whatsapp|instagram|email|message|text|to)\b/i,
+  /\b(send|text|message|dm|tell)\s+(a\s+)?(whatsapp|instagram|email|message|text|to)\b/i,
   /\b(send|tell)\s+.+\s+on\s+(whatsapp|instagram)\b/i,
   /\b(call|dial|phone|ring)\s+([a-z0-9+\s]+)/i,
   /\b(read|view|check|inspect|show|tell\s+me)\s+(my\s+)?(screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows)\b/i,
