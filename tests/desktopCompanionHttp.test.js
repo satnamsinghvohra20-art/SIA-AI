@@ -1,0 +1,112 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs/promises");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const WebSocket = require("ws");
+
+test("authenticated hosted device commands reach the paired desktop owner", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-desktop-http-"));
+  const port = 31000 + Math.floor(Math.random() * 20000);
+  const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
+    cwd: path.join(__dirname, ".."),
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      SIA_PASSWORD: "desktop-test-password",
+      SESSION_SECRET: "desktop-test-session-secret",
+      OPENROUTER_API_KEY: "",
+      SIA_DATA_DIR: dataDir,
+      RAILWAY_SERVICE_ID: "desktop-test-service",
+      HOST: "127.0.0.1",
+      PORT: String(port),
+    },
+    stdio: "ignore",
+  });
+  t.after(async () => {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  let ready = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
+    try {
+      const response = await fetch(`${base}/api/health`);
+      if (response.ok) { ready = true; break; }
+    } catch (_) { /* Wait for the test server to bind. */ }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(ready, true, "SIA test server should become available");
+
+  const login = await fetch(`${base}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "desktop-test-password" }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = (typeof login.headers.getSetCookie === "function"
+    ? login.headers.getSetCookie()
+    : [login.headers.get("set-cookie")])
+    .map((value) => value.split(";")[0]).join("; ");
+  assert.ok(cookie.includes("sia_session="));
+
+  const pairingResponse = await fetch(`${base}/api/desktop-companion/pair`, {
+    method: "POST",
+    headers: { Cookie: cookie },
+  });
+  assert.equal(pairingResponse.status, 200);
+  const pairing = await pairingResponse.json();
+  const commandParts = pairing.command.split(" ");
+  const ownerId = commandParts[commandParts.length - 1];
+  assert.ok(ownerId, "pairing should bind the companion to the authenticated owner");
+
+  const socketUrl = new URL("/ws/desktop", base.replace(/^http/, "ws"));
+  socketUrl.searchParams.set("sessionId", pairing.sessionId);
+  socketUrl.searchParams.set("pairToken", pairing.pairToken);
+  socketUrl.searchParams.set("ownerId", ownerId);
+  const ws = new WebSocket(socketUrl);
+  t.after(() => { if (ws.readyState === WebSocket.OPEN) ws.close(); });
+  await new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("pair credential was not delivered")), 3000);
+    ws.once("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      clearTimeout(timeout);
+      assert.equal(message.type, "desktop_companion_credential");
+      resolve();
+    });
+  });
+
+  const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
+  assert.deepEqual(await status.json(), { ok: true, connected: true });
+
+  const commandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("screenshot command did not reach the companion")), 3000);
+    ws.once("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "take_screenshot") return;
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\capture.png" } }));
+      resolve();
+    });
+  });
+  const commandResponse = await fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction: "take screenshot" }),
+  });
+  await commandPromise;
+  assert.equal(commandResponse.status, 200);
+  const task = await commandResponse.json();
+  assert.equal(task.status, "done");
+  assert.equal(task.log[0].action, "take_screenshot");
+  assert.equal(task.log[0].result.ok, true);
+});
