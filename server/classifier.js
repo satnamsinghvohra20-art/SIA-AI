@@ -55,7 +55,8 @@ const CATEGORY_KEYWORDS = {
   // Deep Open Chain-of-Thought
   deep_thinking: [
     "deep think", "step by step", "chain of thought", "first principles",
-    "thorough deduction", "deep analysis", "philosophical proof",
+    "thorough deduction", "deep analysis", "philosophical proof", "reason deeply",
+    "analyze assumptions",
   ],
 
   // Advanced Math & STEM Reasoning
@@ -67,12 +68,13 @@ const CATEGORY_KEYWORDS = {
   // Rapid Logic & Quick Math
   fast_reasoning: [
     "riddle", "brain teaser", "quick math", "mental calculation", "logic test",
+    "arithmetic challenge", "mental arithmetic",
   ],
 
   // Real-Time Web Research & Deep Citations
   research: [
     "live search", "verify source", "citation", "fact check", "research study",
-    "peer-reviewed", "find sources", "deep research",
+    "peer-reviewed", "find sources", "deep research", "recent evidence",
   ],
 
   // Instant News & Breaking Facts
@@ -113,7 +115,7 @@ const CATEGORY_KEYWORDS = {
 
   // Multilingual & Translation
   multilingual: [
-    "translate to", "translation", "in spanish", "in french", "in german",
+    "translate", "translate to", "translation", "in spanish", "in french", "in german",
     "in hindi", "in japanese", "in chinese", "in arabic", "multilingual",
   ],
 
@@ -184,7 +186,8 @@ const CATEGORY_KEYWORDS = {
 const DEVICE_CONTROL_PATTERNS = [
   /\b(open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to)\s+([a-z0-9\.\s_-]+)/i,
   /\b(order|buy|purchase|shop\s+for|add\s+to\s+cart|checkout)\b/i,
-  /\b(run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|run\s+script|powershell|cmd)\b/i,
+  /\b(run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|run\s+script)\b/i,
+  /\b(?:run|execute|open)\s+(?:a\s+)?(?:powershell|cmd)(?:\.exe)?\b/i,
   /\b(run|check)\s+(git\s+status|git\s+log|npm\s+test|ipconfig|my\s+ip|disk\s+space|battery|system\s+info|system\s+status|running\s+apps|processes)\b/i,
   /\b(git\s+status|ipconfig|ping\s+[a-z0-9.\-]+)\b/i,
   /\b(create|make|write|save|read|cat|delete|remove|move|rename|list|show)\s+(a\s+)?(file|folder|directory|dir|files|clipboard)\b/i,
@@ -222,7 +225,10 @@ function heuristicClassify(text) {
   let bestScore = 0;
 
   for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    const score = keywords.filter((kw) => lower.includes(kw)).length;
+    const score = keywords.filter((kw) => {
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`\\b${escaped}\\b`, "i").test(lower);
+    }).length;
     if (score > bestScore) {
       bestScore = score;
       bestCategory = category;
