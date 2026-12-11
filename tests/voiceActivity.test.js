@@ -26,6 +26,12 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.ok(html.indexOf("voiceActivity.js?v=1.0.3") < html.indexOf('src="app.js?v='));
 });
 
+test("chat microphone explains automatic submission after speech", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
+  assert.match(html, /id="mic-btn"[^>]*title="[^"]*automatically after you finish speaking/i);
+  assert.doesNotMatch(html, /id="mic-btn"[^>]*title="[^"]*click again to transcribe/i);
+});
+
 test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
   assert.equal(voiceActivity.parseWakeCommand("Hey Sia, open calculator"), "open calculator");
   assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
