@@ -144,6 +144,34 @@ test("health probe is public while private APIs remain authenticated", async (t)
   });
   assert.equal(renamedResponse.status, 200);
   assert.equal((await renamedResponse.json()).conversation.title, "Project planning");
+  const secondConversationResponse = await fetch(`${base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(secondConversationResponse.status, 201);
+  const { conversation: secondConversation } = await secondConversationResponse.json();
+  const pinResponse = await fetch(`${base}/api/conversations/${conversation.id}/pin`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ pinned: true }),
+  });
+  assert.equal(pinResponse.status, 200);
+  assert.equal((await pinResponse.json()).conversation.pinned, true);
+  const pinnedListResponse = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
+  assert.equal((await pinnedListResponse.json()).conversations[0].id, conversation.id);
+  const unpinResponse = await fetch(`${base}/api/conversations/${conversation.id}/pin`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ pinned: false }),
+  });
+  assert.equal(unpinResponse.status, 200);
+  const invalidPin = await fetch(`${base}/api/conversations/${conversation.id}/pin`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ pinned: "true" }),
+  });
+  assert.equal(invalidPin.status, 400);
   const invalidRename = await fetch(`${base}/api/conversations/${conversation.id}`, {
     method: "PATCH",
     headers: { Cookie: cookie, "Content-Type": "application/json" },

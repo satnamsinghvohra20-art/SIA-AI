@@ -105,7 +105,8 @@ Use **Previous chats** to reopen a conversation, or search within that menu
 to find matching messages from older transcripts. Search results stay scoped
 to the signed-in browser session and open the conversation containing the match.
 Use the pencil beside a chat to give it a memorable title; titles are saved with
-the same persistent conversation index.
+the same persistent conversation index. Pin important chats with the star button
+to keep them at the top of the list.
 
 **Autonomous multi-step tasks** use the standalone loop:
 

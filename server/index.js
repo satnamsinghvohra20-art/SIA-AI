@@ -316,6 +316,17 @@ app.patch("/api/conversations/:conversationId", (req, res) => {
   }
 });
 
+app.post("/api/conversations/:conversationId/pin", (req, res) => {
+  try {
+    const conversation = conversations.setPinned(req.sessionId, req.params.conversationId, req.body?.pinned);
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ conversation });
+  } catch (error) {
+    const status = /not found/i.test(error.message) ? 404 : 400;
+    return res.status(status).json({ error: error.message || "Could not update the pinned chat." });
+  }
+});
+
 app.get("/api/conversations/search", chatLimiter, (req, res) => {
   const query = String(req.query.q || "").trim();
   if (query.length > 200) return res.status(400).json({ error: "Search must be 200 characters or fewer." });
@@ -329,6 +340,7 @@ app.get("/api/conversations/search", chatLimiter, (req, res) => {
         results.push({
           conversationId: conversation.id,
           title: conversation.title || "Previous chat",
+          pinned: Boolean(conversation.pinned),
           messageId: message.id,
           role: message.role,
           snippet: message.content,

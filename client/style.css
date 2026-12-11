@@ -328,7 +328,8 @@ body {
 
 .chat-session-controls > button,
 .chat-history-item,
-.chat-history-rename {
+.chat-history-rename,
+.chat-history-pin {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
@@ -393,14 +394,18 @@ body {
   white-space: nowrap;
 }
 
-.chat-history-rename {
+.chat-history-rename,
+.chat-history-pin {
   flex: 0 0 30px;
   padding: 6px;
   color: var(--text-dim);
 }
 
 .chat-history-rename:hover,
-.chat-history-rename:focus-visible {
+.chat-history-rename:focus-visible,
+.chat-history-pin:hover,
+.chat-history-pin:focus-visible,
+.chat-history-pin.pinned {
   color: var(--accent);
   border-color: rgba(94, 224, 200, 0.55);
 }

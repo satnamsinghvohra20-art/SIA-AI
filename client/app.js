@@ -269,6 +269,13 @@ function renderConversationList(items = conversationItems, emptyMessage = "No pr
     button.dataset.conversationId = conversationId;
     button.textContent = item.snippet ? `${title} — ${item.snippet}` : title;
     button.title = item.snippet ? `${title}\n${item.snippet}` : title;
+    const pinButton = document.createElement("button");
+    pinButton.type = "button";
+    pinButton.className = `chat-history-pin${item.pinned ? " pinned" : ""}`;
+    pinButton.textContent = item.pinned ? "★" : "☆";
+    pinButton.title = item.pinned ? `Unpin ${title}` : `Pin ${title}`;
+    pinButton.setAttribute("aria-label", item.pinned ? `Unpin chat: ${title}` : `Pin chat: ${title}`);
+    pinButton.addEventListener("click", () => setConversationPinned(conversationId, !item.pinned));
     const renameButton = document.createElement("button");
     renameButton.type = "button";
     renameButton.className = "chat-history-rename";
@@ -276,8 +283,26 @@ function renderConversationList(items = conversationItems, emptyMessage = "No pr
     renameButton.title = `Rename ${title}`;
     renameButton.setAttribute("aria-label", `Rename chat: ${title}`);
     renameButton.addEventListener("click", () => renameConversation(conversationId, title));
-    row.append(button, renameButton);
+    row.append(button, pinButton, renameButton);
     chatHistoryItems.appendChild(row);
+  }
+}
+
+async function setConversationPinned(conversationId, pinned) {
+  try {
+    const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/pin`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error(data.error || "Could not update the pinned chat.");
+    await refreshConversationList();
+    if (chatHistorySearch?.value.trim()) await searchConversations(chatHistorySearch.value);
+  } catch (error) {
+    addErrorMessage(error.message || "Could not update the pinned chat.");
   }
 }
 

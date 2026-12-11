@@ -55,7 +55,8 @@ function list(sessionId) {
       writeIndex(sessionId, conversations);
     }
   }
-  return conversations.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  return conversations.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    || String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
 function create(sessionId) {
@@ -109,4 +110,17 @@ function rename(sessionId, conversationId, title) {
   return conversation;
 }
 
-module.exports = { list, create, rename, resolveSessionId, touch, LEGACY_CONVERSATION_ID };
+function setPinned(sessionId, conversationId, pinned) {
+  assertSessionId(sessionId);
+  const id = conversationId || LEGACY_CONVERSATION_ID;
+  if (id !== LEGACY_CONVERSATION_ID && !CONVERSATION_ID_PATTERN.test(id)) throw new Error("Invalid conversation id.");
+  if (typeof pinned !== "boolean") throw new Error("Pinned must be true or false.");
+  const conversations = readIndex(sessionId);
+  const conversation = conversations.find((item) => item.id === id);
+  if (!conversation) throw new Error("Conversation not found.");
+  conversation.pinned = pinned;
+  writeIndex(sessionId, conversations);
+  return conversation;
+}
+
+module.exports = { list, create, rename, setPinned, resolveSessionId, touch, LEGACY_CONVERSATION_ID };
