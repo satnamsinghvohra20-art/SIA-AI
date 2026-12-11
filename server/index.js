@@ -304,6 +304,18 @@ app.post("/api/conversations", (req, res) => {
   }
 });
 
+app.patch("/api/conversations/:conversationId", (req, res) => {
+  const title = typeof req.body?.title === "string" ? req.body.title : "";
+  try {
+    const conversation = conversations.rename(req.sessionId, req.params.conversationId, title);
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ conversation });
+  } catch (error) {
+    const status = /not found/i.test(error.message) ? 404 : 400;
+    return res.status(status).json({ error: error.message || "Could not rename this chat." });
+  }
+});
+
 app.get("/api/conversations/search", chatLimiter, (req, res) => {
   const query = String(req.query.q || "").trim();
   if (query.length > 200) return res.status(400).json({ error: "Search must be 200 characters or fewer." });

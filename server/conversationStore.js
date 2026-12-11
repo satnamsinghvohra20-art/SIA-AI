@@ -92,4 +92,21 @@ function touch(sessionId, conversationId, role, content) {
   writeIndex(sessionId, conversations);
 }
 
-module.exports = { list, create, resolveSessionId, touch, LEGACY_CONVERSATION_ID };
+function rename(sessionId, conversationId, title) {
+  assertSessionId(sessionId);
+  const id = conversationId || LEGACY_CONVERSATION_ID;
+  if (id !== LEGACY_CONVERSATION_ID && !CONVERSATION_ID_PATTERN.test(id)) throw new Error("Invalid conversation id.");
+  const normalizedTitle = String(title || "").replace(/\s+/g, " ").trim();
+  if (!normalizedTitle) throw new Error("Chat title cannot be empty.");
+  if (Array.from(normalizedTitle).length > 80) throw new Error("Chat title must be 80 characters or fewer.");
+
+  const conversations = readIndex(sessionId);
+  const conversation = conversations.find((item) => item.id === id);
+  if (!conversation) throw new Error("Conversation not found.");
+  conversation.title = normalizedTitle;
+  conversation.updatedAt = new Date().toISOString();
+  writeIndex(sessionId, conversations);
+  return conversation;
+}
+
+module.exports = { list, create, rename, resolveSessionId, touch, LEGACY_CONVERSATION_ID };

@@ -137,6 +137,25 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(conversation.id, /^[a-f0-9-]{36}$/i);
   const listed = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
   assert.equal((await listed.json()).conversations[0].id, conversation.id);
+  const renamedResponse = await fetch(`${base}/api/conversations/${conversation.id}`, {
+    method: "PATCH",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "  Project   planning  " }),
+  });
+  assert.equal(renamedResponse.status, 200);
+  assert.equal((await renamedResponse.json()).conversation.title, "Project planning");
+  const invalidRename = await fetch(`${base}/api/conversations/${conversation.id}`, {
+    method: "PATCH",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ title: " " }),
+  });
+  assert.equal(invalidRename.status, 400);
+  const overlongRename = await fetch(`${base}/api/conversations/${conversation.id}`, {
+    method: "PATCH",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "x".repeat(81) }),
+  });
+  assert.equal(overlongRename.status, 400);
   const sessionId = cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1];
   assert.ok(sessionId, "login should establish an isolated SIA session");
   const conversationScope = `${sessionId}_${conversation.id.replace(/-/g, "")}`;

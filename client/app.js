@@ -259,14 +259,45 @@ function renderConversationList(items = conversationItems, emptyMessage = "No pr
     return;
   }
   for (const item of items) {
+    const conversationId = item.conversationId || item.id;
+    const title = item.title || "New chat";
+    const row = document.createElement("div");
+    row.className = "chat-history-row";
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `chat-history-item${(item.conversationId || item.id) === activeConversationId ? " active" : ""}`;
-    button.dataset.conversationId = item.conversationId || item.id;
-    const title = item.title || "New chat";
+    button.className = `chat-history-item${conversationId === activeConversationId ? " active" : ""}`;
+    button.dataset.conversationId = conversationId;
     button.textContent = item.snippet ? `${title} — ${item.snippet}` : title;
     button.title = item.snippet ? `${title}\n${item.snippet}` : title;
-    chatHistoryItems.appendChild(button);
+    const renameButton = document.createElement("button");
+    renameButton.type = "button";
+    renameButton.className = "chat-history-rename";
+    renameButton.textContent = "✎";
+    renameButton.title = `Rename ${title}`;
+    renameButton.setAttribute("aria-label", `Rename chat: ${title}`);
+    renameButton.addEventListener("click", () => renameConversation(conversationId, title));
+    row.append(button, renameButton);
+    chatHistoryItems.appendChild(row);
+  }
+}
+
+async function renameConversation(conversationId, currentTitle) {
+  const title = window.prompt("Rename chat (up to 80 characters)", currentTitle);
+  if (title === null) return;
+  try {
+    const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error(data.error || "Could not rename this chat.");
+    await refreshConversationList();
+    if (chatHistorySearch?.value.trim()) await searchConversations(chatHistorySearch.value);
+  } catch (error) {
+    addErrorMessage(error.message || "Could not rename this chat.");
   }
 }
 

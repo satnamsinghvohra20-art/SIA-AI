@@ -327,7 +327,8 @@ body {
 }
 
 .chat-session-controls > button,
-.chat-history-item {
+.chat-history-item,
+.chat-history-rename {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
@@ -338,7 +339,7 @@ body {
 }
 
 .chat-session-controls > button:hover,
-.chat-history-item:hover,
+.chat-history-row:hover .chat-history-item,
 .chat-history-item.active {
   color: var(--accent);
   border-color: rgba(94, 224, 200, 0.55);
@@ -374,14 +375,34 @@ body {
   outline-offset: 1px;
 }
 
+.chat-history-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+
 .chat-history-item {
   display: block;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   overflow: hidden;
-  margin: 2px 0;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-history-rename {
+  flex: 0 0 30px;
+  padding: 6px;
+  color: var(--text-dim);
+}
+
+.chat-history-rename:hover,
+.chat-history-rename:focus-visible {
+  color: var(--accent);
+  border-color: rgba(94, 224, 200, 0.55);
 }
 
 .chat-history-empty {
