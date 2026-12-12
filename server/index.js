@@ -532,7 +532,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     if (mediaIntent) {
       const answer = mediaProvider.configured
         ? "I recognized this as a media task and prepared your prompt in SIA Media Studio. Review it there, then press Generate to use the provider's credits."
-        : `I recognized this as a ${mediaIntent.kind} task and prepared your prompt in SIA Media Studio. Generation is disabled on this server until its owner adds RUNWAYML_API_SECRET to the server environment.`;
+        : `I recognized your ${mediaIntent.kind} request and prepared your prompt in SIA Media Studio. To enable generation, add RUNWAYML_API_SECRET to your SIA service's Variables in Railway, then refresh SIA and try again. Media generation may use provider credits.`;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
       sendEvent("routing", {

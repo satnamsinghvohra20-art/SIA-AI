@@ -238,6 +238,8 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(mediaChatBody, /event: routing[\s\S]*?"category":"media_generation"/);
   assert.match(mediaChatBody, /event: media_intent[\s\S]*?"kind":"image"/);
   assert.match(mediaChatBody, /RUNWAYML_API_SECRET/);
+  assert.match(mediaChatBody, /Variables in Railway/);
+  assert.match(mediaChatBody, /provider credits/);
 
   const excessiveChatRequests = [];
   for (let i = 0; i < 61; i += 1) {
