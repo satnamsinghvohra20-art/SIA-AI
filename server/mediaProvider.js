@@ -1,0 +1,172 @@
+const API_ORIGIN = "https://api.dev.runwayml.com/v1";
+const RUNWAY_VERSION = "2024-11-06";
+const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_DATA_URI_LENGTH = 5 * 1024 * 1024;
+const tasks = new Map();
+
+class MediaProviderError extends Error {
+  constructor(message, status = 502, code = "MEDIA_PROVIDER_ERROR") {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function validateDataUri(dataUri, kind) {
+  if (typeof dataUri !== "string" || dataUri.length > MAX_DATA_URI_LENGTH) {
+    throw new MediaProviderError(`${kind === "image" ? "Image" : "Video"} must be under 3.3 MB.`, 400, "MEDIA_FILE_TOO_LARGE");
+  }
+  const allowed = kind === "image"
+    ? /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i
+    : /^data:video\/(?:mp4|webm|quicktime);base64,[a-z0-9+/]+={0,2}$/i;
+  if (!allowed.test(dataUri)) {
+    throw new MediaProviderError(`Choose a valid ${kind === "image" ? "PNG, JPEG, or WebP image" : "MP4, WebM, or MOV video"}.`, 400, "MEDIA_FILE_INVALID");
+  }
+  return dataUri;
+}
+
+function buildRequest({ kind, action, prompt, ratio, duration, imageDataUrl, videoDataUrl }) {
+  const cleanPrompt = typeof prompt === "string" ? prompt.trim() : "";
+  if (!cleanPrompt || cleanPrompt.length > 1000) {
+    throw new MediaProviderError("Enter a prompt between 1 and 1,000 characters.", 400, "MEDIA_PROMPT_INVALID");
+  }
+  if (!['image', 'video'].includes(kind) || !['generate', 'edit'].includes(action)) {
+    throw new MediaProviderError("Choose image or video generation or editing.", 400, "MEDIA_REQUEST_INVALID");
+  }
+
+  if (kind === "image") {
+    const validRatios = ["1920:1088", "1024:1024", "1088:1920"];
+    if (!validRatios.includes(ratio)) throw new MediaProviderError("Choose a supported image shape.", 400, "MEDIA_RATIO_INVALID");
+    if (action === "generate" && !imageDataUrl) {
+      return { endpoint: "/text_to_image", body: { model: "gpt_image_2_6_sunburst", promptText: cleanPrompt, ratio } };
+    }
+    const uri = validateDataUri(imageDataUrl, "image");
+    return {
+      endpoint: "/text_to_image",
+      body: { model: "gen4_image", promptText: `@Source ${cleanPrompt}`, ratio, referenceImages: [{ uri, tag: "Source" }] },
+    };
+  }
+
+  const validRatios = ["1280:720", "720:1280", "960:960"];
+  if (action === "generate" && !validRatios.includes(ratio)) throw new MediaProviderError("Choose a supported video shape.", 400, "MEDIA_RATIO_INVALID");
+  if (action === "generate" && ![5, 10].includes(Number(duration))) throw new MediaProviderError("Choose a 5 or 10 second clip.", 400, "MEDIA_DURATION_INVALID");
+  if (action === "edit") {
+    const uri = validateDataUri(videoDataUrl, "video");
+    return {
+      endpoint: "/video_to_video",
+      body: { model: "seedance2_5", videoUri: uri, promptText: cleanPrompt, mode: "reference" },
+    };
+  }
+  if (imageDataUrl) {
+    const uri = validateDataUri(imageDataUrl, "image");
+    return {
+      endpoint: "/image_to_video",
+      body: { model: "seedance2_5", promptImage: uri, promptText: cleanPrompt, ratio, duration: Number(duration) },
+    };
+  }
+  return {
+    endpoint: "/text_to_video",
+    body: { model: "seedance2_5", promptText: cleanPrompt, ratio, duration: Number(duration) },
+  };
+}
+
+function createMediaProvider({ apiKey = process.env.RUNWAYML_API_SECRET, fetchImpl = fetch } = {}) {
+  async function request(path, options = {}) {
+    if (!apiKey) throw new MediaProviderError("Image and video generation needs a Runway API key configured by the SIA owner.", 503, "MEDIA_PROVIDER_NOT_CONFIGURED");
+    let response;
+    try {
+      response = await fetchImpl(`${API_ORIGIN}${path}`, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(30000),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "X-Runway-Version": RUNWAY_VERSION,
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...options.headers,
+        },
+      });
+    } catch {
+      throw new MediaProviderError("Could not connect to the media provider. Please try again.");
+    }
+    if (!response.ok) {
+      let providerCode = "";
+      try {
+        const body = await response.json();
+        providerCode = String(body?.error?.code || body?.code || "");
+      } catch { /* Keep provider details and secrets out of user-facing errors. */ }
+      const message = response.status === 401 || response.status === 403
+        ? "The configured media provider key is invalid or does not have access to this model."
+        : response.status === 429
+          ? "The media provider is busy or the account has reached its limit. Try again later."
+          : "The media provider rejected this request. Check the prompt, model access, and account credits.";
+      throw new MediaProviderError(message, 502, providerCode || "MEDIA_PROVIDER_REJECTED");
+    }
+    return response;
+  }
+
+  return {
+    configured: Boolean(apiKey),
+    buildRequest,
+    async submit(input, ownerId) {
+      const { endpoint, body } = buildRequest(input);
+      const response = await request(endpoint, { method: "POST", body: JSON.stringify(body) });
+      const result = await response.json();
+      if (!result?.id || !TASK_ID_PATTERN.test(result.id)) throw new MediaProviderError("The media provider returned an invalid task ID.");
+      tasks.set(result.id, {
+        ownerId,
+        kind: input.kind,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 48 * 60 * 60 * 1000,
+        outputUrl: null,
+      });
+      return { id: result.id, estimatedCost: result.estimatedCost || null };
+    },
+    async status(id, ownerId) {
+      if (!TASK_ID_PATTERN.test(id)) throw new MediaProviderError("Media task not found.", 404, "MEDIA_TASK_NOT_FOUND");
+      const task = tasks.get(id);
+      if (!task || task.ownerId !== ownerId) {
+        throw new MediaProviderError("Media task not found for this SIA session.", 404, "MEDIA_TASK_NOT_FOUND");
+      }
+      if (task.expiresAt <= Date.now()) {
+        tasks.delete(id);
+        throw new MediaProviderError("Media task not found for this SIA session.", 404, "MEDIA_TASK_NOT_FOUND");
+      }
+      const response = await request(`/tasks/${id}`);
+      const result = await response.json();
+      if (result.status === "SUCCEEDED" && Array.isArray(result.output) && typeof result.output[0] === "string") {
+        const output = new URL(result.output[0]);
+        if (output.protocol !== "https:" || !output.hostname.endsWith(".cloudfront.net")) {
+          throw new MediaProviderError("The provider returned an unsupported media download URL.");
+        }
+        task.outputUrl = output.href;
+      }
+      const status = String(result.status || "PENDING").toUpperCase();
+      return {
+        id,
+        status,
+        progress: Number.isFinite(result.progress) ? result.progress : null,
+        ready: status === "SUCCEEDED" && Boolean(task.outputUrl),
+        failed: ["FAILED", "CANCELED"].includes(status),
+        error: ["FAILED", "CANCELED"].includes(status) ? "This media job did not complete. Try a shorter or clearer prompt." : null,
+        kind: task.kind,
+      };
+    },
+    async download(id, ownerId) {
+      const task = tasks.get(id);
+      if (!task || task.ownerId !== ownerId || task.expiresAt <= Date.now() || !task.outputUrl) {
+        throw new MediaProviderError("The media file is not ready to download.", 404, "MEDIA_OUTPUT_NOT_READY");
+      }
+      return requestOutput(task.outputUrl, fetchImpl);
+    },
+  };
+}
+
+async function requestOutput(url, fetchImpl) {
+  let response;
+  try { response = await fetchImpl(url, { signal: AbortSignal.timeout(60000) }); }
+  catch { throw new MediaProviderError("Could not retrieve the generated media file."); }
+  if (!response.ok || !response.body) throw new MediaProviderError("Could not retrieve the generated media file.");
+  return response;
+}
+
+module.exports = { createMediaProvider, buildRequest, validateDataUri, MediaProviderError, MAX_DATA_URI_LENGTH };

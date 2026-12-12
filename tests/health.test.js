@@ -11,7 +11,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const port = 31000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, OPENROUTER_API_KEY: "", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, OPENROUTER_API_KEY: "", RUNWAYML_API_SECRET: "", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -30,9 +30,16 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.ok(health, "SIA health route should become available");
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision" });
+  const page = await fetch(base);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /id="media-studio-btn"/);
+  const mediaScript = await fetch(`${base}/app.js?v=2.7.21`);
+  assert.equal(mediaScript.status, 200);
+  assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   assert.equal((await fetch(`${base}/api/device/actions`)).status, 401);
+  assert.equal((await fetch(`${base}/api/media/config`)).status, 401, "provider configuration must stay private");
   assert.equal((await fetch(`${base}/api/models/health`)).status, 401, "model account and quota telemetry should be private");
   const unauthenticatedVoice = await fetch(`${base}/api/voice-command`, {
     method: "POST",
@@ -61,6 +68,16 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
   assert.equal((await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } })).status, 200);
+  const mediaConfig = await fetch(`${base}/api/media/config`, { headers: { Cookie: cookie } });
+  assert.equal(mediaConfig.status, 200);
+  assert.deepEqual(await mediaConfig.json(), { configured: false, provider: null });
+  const missingMediaProvider = await fetch(`${base}/api/media/generate`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ kind: "image", action: "generate", prompt: "A test image", ratio: "1024:1024" }),
+  });
+  assert.equal(missingMediaProvider.status, 503);
+  assert.equal((await missingMediaProvider.json()).code, "MEDIA_PROVIDER_NOT_CONFIGURED");
   const emptyTranscription = await fetch(`${base}/api/voice/transcribe`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "audio/webm" },

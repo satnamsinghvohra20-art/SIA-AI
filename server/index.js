@@ -1,4 +1,6 @@
 const path = require("path");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { getPersistenceStatus } = require("./dataDirectory");
@@ -40,6 +42,7 @@ const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest } = require("./routingPolicy");
 const { transcribeAudio } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
+const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -79,6 +82,22 @@ const deviceLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many device-control requests — slow down and try again in a few minutes." },
+});
+
+const mediaLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Media generation is limited to 12 requests per hour for this SIA server." },
+});
+
+const mediaStatusLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 150,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "This media task has reached its status-check limit. Wait and retry." },
 });
 
 const loginLimiter = rateLimit({
@@ -267,6 +286,58 @@ app.use("/api", auth.requireAuth, (req, _res, next) => {
   req.ownerId = auth.getOwnerId();
   desktopBridge.registerSessionOwner(req.sessionId, req.ownerId);
   next();
+});
+
+const mediaProvider = createMediaProvider();
+app.get("/api/media/config", (req, res) => {
+  res.set("Cache-Control", "no-store, private");
+  res.json({ configured: mediaProvider.configured, provider: mediaProvider.configured ? "Runway" : null });
+});
+
+app.post("/api/media/generate", mediaLimiter, async (req, res) => {
+  try {
+    const task = await mediaProvider.submit(req.body || {}, req.ownerId);
+    return res.status(202).json({ ok: true, ...task });
+  } catch (error) {
+    if (error instanceof MediaProviderError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
+    console.error("Media generation request failed:", error.message);
+    return res.status(500).json({ error: "Could not start the media generation task." });
+  }
+});
+
+app.get("/api/media/tasks/:taskId", mediaStatusLimiter, async (req, res) => {
+  try {
+    return res.json(await mediaProvider.status(req.params.taskId, req.ownerId));
+  } catch (error) {
+    if (error instanceof MediaProviderError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
+    console.error("Media task lookup failed:", error.message);
+    return res.status(502).json({ error: "Could not check the media task status." });
+  }
+});
+
+app.get("/api/media/tasks/:taskId/download", async (req, res) => {
+  try {
+    const output = await mediaProvider.download(req.params.taskId, req.ownerId);
+    const contentType = output.headers.get("content-type") || "application/octet-stream";
+    const extension = contentType.includes("video") ? "mp4" : contentType.includes("png") ? "png" : "jpg";
+    res.set({
+      "Content-Type": contentType,
+      "Content-Disposition": `attachment; filename="sia-media-${req.params.taskId}.${extension}"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    await pipeline(Readable.fromWeb(output.body), res);
+  } catch (error) {
+    if (error instanceof MediaProviderError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
+    if (!res.headersSent) return res.status(502).json({ error: "Could not download the generated media file." });
+    res.destroy(error);
+  }
 });
 
 function getConversationScope(req, res, conversationId) {

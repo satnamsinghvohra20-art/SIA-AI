@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.5" />
+  <link rel="stylesheet" href="style.css?v=2.6.6" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -43,6 +43,10 @@
             <span class="live-orb-mini model-orb-glow"></span>
             <span id="models-btn-label">🌐 470+ AI Models</span>
           </button>
+          <button id="media-studio-btn" class="live-voice-btn media-studio-btn" type="button" title="Generate or edit images and videos">
+            <span class="live-orb-mini"></span>
+            <span>🎨 Media Studio</span>
+          </button>
           <button id="device-control-btn" class="live-voice-btn" type="button" title="Open Device Control">
             <span class="live-orb-mini"></span>
             <span>Device Control</span>
@@ -63,6 +67,56 @@
       </div>
       <p class="tagline">SIA · Adaptive model routing, useful memory, multimodal chat, and device control with approval.</p>
     </header>
+
+    <div class="models-overlay media-overlay" id="media-overlay" hidden>
+      <section class="media-modal" role="dialog" aria-modal="true" aria-labelledby="media-title">
+        <div class="models-modal-header">
+          <div class="models-modal-title">
+            <h2 id="media-title">🎨 SIA Media Studio</h2>
+            <span class="models-count-badge" id="media-provider-status">Checking provider…</span>
+          </div>
+          <button id="media-close-btn" class="live-icon-btn" type="button" title="Close media studio" aria-label="Close media studio">×</button>
+        </div>
+        <p class="media-disclosure">Create images and short videos, animate a still image, or edit your own image or clip. Generation uses the configured provider and may spend its credits. Uploaded media and prompts are sent to that provider.</p>
+        <div class="media-form-grid">
+          <label>Media type
+            <select id="media-kind">
+              <option value="image">Image</option>
+              <option value="video">Video</option>
+            </select>
+          </label>
+          <label>Action
+            <select id="media-action">
+              <option value="generate">Create new</option>
+              <option value="edit">Edit uploaded media</option>
+            </select>
+          </label>
+          <label id="media-ratio-field">Shape
+            <select id="media-ratio">
+              <option value="1920:1088">Landscape</option>
+              <option value="1024:1024">Square</option>
+              <option value="1088:1920">Portrait</option>
+            </select>
+          </label>
+          <label id="media-duration-field" hidden>Video length
+            <select id="media-duration"><option value="5">5 seconds</option><option value="10">10 seconds</option></select>
+          </label>
+        </div>
+        <label class="media-prompt-label" for="media-prompt">Describe the result
+          <textarea id="media-prompt" rows="4" maxlength="1000" placeholder="Describe the subject, setting, style, lighting, camera movement, and details to preserve…"></textarea>
+        </label>
+        <label class="media-upload-label" id="media-upload-label" for="media-upload">
+          <span id="media-upload-title">Reference image (optional)</span>
+          <input id="media-upload" type="file" accept="image/png,image/jpeg,image/webp" />
+          <small id="media-upload-help">Used to guide an edit or animate this image. Keep files under 3.3 MB.</small>
+        </label>
+        <div class="media-actions-row">
+          <button id="media-generate-btn" class="send-btn" type="button">Generate</button>
+          <span id="media-job-status" role="status" aria-live="polite">Ready when the provider is configured.</span>
+        </div>
+        <div class="media-result" id="media-result" hidden></div>
+      </section>
+    </div>
 
     <nav class="chat-session-controls" aria-label="Chat history">
       <button id="new-chat-btn" type="button">＋ New chat</button>
@@ -448,6 +502,6 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.3"></script>
-  <script src="app.js?v=2.7.20"></script>
+  <script src="app.js?v=2.7.21"></script>
 </body>
 </html>

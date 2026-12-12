@@ -25,7 +25,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
   assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
-  assert.ok(htmlSource.includes('app.js?v=2.7.20'), "the updated chat controls must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.21'), "the updated chat and media controls must bypass the prior cached app script");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
   assert.ok(appSource.includes('renameButton.setAttribute("aria-label"'));
   assert.ok(appSource.includes('/pin`'), "chats should be pinnable from previous chats");

@@ -34,6 +34,21 @@ const modelsFilterTabs = document.getElementById("models-filter-tabs");
 const modelsGrid = document.getElementById("models-grid");
 const modelsCountBadge = document.getElementById("models-count-badge");
 const modelsBtnLabel = document.getElementById("models-btn-label");
+const mediaStudioBtn = document.getElementById("media-studio-btn");
+const mediaOverlay = document.getElementById("media-overlay");
+const mediaCloseBtn = document.getElementById("media-close-btn");
+const mediaProviderStatus = document.getElementById("media-provider-status");
+const mediaKindSelect = document.getElementById("media-kind");
+const mediaActionSelect = document.getElementById("media-action");
+const mediaRatioSelect = document.getElementById("media-ratio");
+const mediaDurationField = document.getElementById("media-duration-field");
+const mediaPrompt = document.getElementById("media-prompt");
+const mediaUpload = document.getElementById("media-upload");
+const mediaUploadTitle = document.getElementById("media-upload-title");
+const mediaUploadHelp = document.getElementById("media-upload-help");
+const mediaGenerateBtn = document.getElementById("media-generate-btn");
+const mediaJobStatus = document.getElementById("media-job-status");
+const mediaResult = document.getElementById("media-result");
 
 // Council of AI & Knowledge Graph Elements
 const consensusToggleBtn = document.getElementById("consensus-toggle-btn");
@@ -730,6 +745,173 @@ function openModelsModal() {
 function closeModelsModal() {
   if (!modelsOverlay) return;
   modelsOverlay.hidden = true;
+}
+
+function updateMediaForm() {
+  if (!mediaKindSelect || !mediaActionSelect) return;
+  const kind = mediaKindSelect.value;
+  const action = mediaActionSelect.value;
+  const isVideo = kind === "video";
+  mediaDurationField.hidden = !isVideo || action === "edit";
+  if (isVideo && action === "edit") {
+    mediaUpload.accept = "video/mp4,video/webm,video/quicktime";
+    mediaUpload.required = true;
+    mediaUploadTitle.textContent = "Video to edit (required)";
+    mediaUploadHelp.textContent = "MP4, WebM, or MOV under 3.3 MB. Keep edits under 30 seconds.";
+  } else {
+    mediaUpload.accept = "image/png,image/jpeg,image/webp";
+    mediaUpload.required = kind === "image" && action === "edit";
+    mediaUploadTitle.textContent = kind === "image"
+      ? action === "edit" ? "Image to edit (required)" : "Reference image (optional)"
+      : "First-frame image (optional)";
+    mediaUploadHelp.textContent = "PNG, JPEG, or WebP under 3.3 MB. Used to guide an edit or animate this image.";
+  }
+  if (mediaRatioSelect) {
+    const ratios = isVideo
+      ? [["1280:720", "Landscape"], ["720:1280", "Portrait"], ["960:960", "Square"]]
+      : [["1920:1088", "Landscape"], ["1024:1024", "Square"], ["1088:1920", "Portrait"]];
+    const prior = mediaRatioSelect.value;
+    mediaRatioSelect.replaceChildren(...ratios.map(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    if (ratios.some(([value]) => value === prior)) mediaRatioSelect.value = prior;
+  }
+}
+
+async function mediaFileDataUrl(file) {
+  if (!file) return null;
+  if (file.size > 3.3 * 1024 * 1024) throw new Error("Choose a media file under 3.3 MB for this upload method.");
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read the selected media file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function refreshMediaProviderStatus() {
+  mediaProviderStatus.textContent = "Checking provider…";
+  try {
+    const response = await fetch("/api/media/config", { credentials: "same-origin", cache: "no-store" });
+    const config = await response.json();
+    if (!response.ok) throw new Error(config.error || "Could not check media setup.");
+    mediaProviderStatus.textContent = config.configured ? "Runway ready" : "Provider key needed";
+    mediaProviderStatus.classList.toggle("media-ready", config.configured);
+    mediaGenerateBtn.disabled = !config.configured;
+    mediaJobStatus.textContent = config.configured
+      ? "Generation uses provider credits only after you press Generate."
+      : "Add RUNWAYML_API_SECRET to the server environment to enable generation.";
+  } catch (error) {
+    mediaProviderStatus.textContent = "Provider unavailable";
+    mediaGenerateBtn.disabled = true;
+    mediaJobStatus.textContent = error.message;
+  }
+}
+
+function showMediaOutput(taskId, kind) {
+  const url = `/api/media/tasks/${encodeURIComponent(taskId)}/download`;
+  mediaResult.replaceChildren();
+  let preview;
+  if (kind === "video") {
+    preview = document.createElement("video");
+    preview.controls = true;
+    preview.preload = "metadata";
+  } else {
+    preview = document.createElement("img");
+    preview.alt = "SIA generated image";
+  }
+  preview.src = url;
+  const download = document.createElement("a");
+  download.href = url;
+  download.textContent = "Download result";
+  download.setAttribute("download", `sia-${kind}-${taskId}`);
+  mediaResult.append(preview, download);
+  mediaResult.hidden = false;
+}
+
+async function pollMediaTask(taskId) {
+  const deadline = Date.now() + 10 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5500));
+    const response = await fetch(`/api/media/tasks/${encodeURIComponent(taskId)}`, {
+      credentials: "same-origin", cache: "no-store",
+    });
+    const task = await response.json();
+    if (!response.ok) throw new Error(task.error || "Could not check media generation status.");
+    mediaJobStatus.textContent = task.progress == null
+      ? `Working… ${task.status.toLowerCase()}`
+      : `Working… ${Math.round(task.progress)}%`;
+    if (task.ready) {
+      showMediaOutput(taskId, task.kind);
+      mediaJobStatus.textContent = "Your result is ready. Download it to keep a copy.";
+      return;
+    }
+    if (task.failed) throw new Error(task.error || "The media generation did not complete.");
+  }
+  throw new Error("This task is still processing. Reopen the studio and check again shortly.");
+}
+
+if (mediaStudioBtn && mediaOverlay) {
+  mediaStudioBtn.addEventListener("click", () => {
+    mediaOverlay.hidden = false;
+    updateMediaForm();
+    refreshMediaProviderStatus();
+    mediaPrompt.focus();
+  });
+  mediaCloseBtn.addEventListener("click", () => { mediaOverlay.hidden = true; });
+  mediaOverlay.addEventListener("click", (event) => {
+    if (event.target === mediaOverlay) mediaOverlay.hidden = true;
+  });
+  mediaKindSelect.addEventListener("change", updateMediaForm);
+  mediaActionSelect.addEventListener("change", updateMediaForm);
+  mediaGenerateBtn.addEventListener("click", async () => {
+    if (mediaGenerateBtn.disabled) return;
+    const kind = mediaKindSelect.value;
+    const action = mediaActionSelect.value;
+    const file = mediaUpload.files?.[0] || null;
+    if (!mediaPrompt.value.trim()) {
+      mediaJobStatus.textContent = "Describe what you want SIA to create or change.";
+      mediaPrompt.focus();
+      return;
+    }
+    if ((action === "edit" || (kind === "video" && file)) && !file) {
+      mediaJobStatus.textContent = "Choose the source media first.";
+      return;
+    }
+    mediaGenerateBtn.disabled = true;
+    mediaResult.hidden = true;
+    mediaJobStatus.textContent = "Preparing your request…";
+    try {
+      const fileData = await mediaFileDataUrl(file);
+      const payload = {
+        kind,
+        action,
+        prompt: mediaPrompt.value,
+        ratio: mediaRatioSelect.value,
+        duration: Number(document.getElementById("media-duration").value),
+      };
+      if (fileData && file.type.startsWith("video/")) payload.videoDataUrl = fileData;
+      else if (fileData) payload.imageDataUrl = fileData;
+      const response = await fetch("/api/media/generate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not start media generation.");
+      mediaJobStatus.textContent = "Request accepted. Waiting for your result…";
+      await pollMediaTask(result.id);
+    } catch (error) {
+      mediaJobStatus.textContent = error.message;
+    } finally {
+      mediaGenerateBtn.disabled = false;
+      refreshMediaProviderStatus();
+    }
+  });
 }
 
 if (modelsCatalogBtn) {
