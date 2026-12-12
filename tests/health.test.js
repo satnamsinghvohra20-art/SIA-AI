@@ -15,8 +15,20 @@ test("health probe is public while private APIs remain authenticated", async (t)
     stdio: "ignore",
   });
   t.after(async () => {
-    child.kill();
-    await new Promise((resolve) => child.once("exit", resolve));
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => {
+        const onExit = () => resolve();
+        child.once("exit", onExit);
+        // Re-check after installing the listener so a just-exited child
+        // cannot leave teardown waiting forever for an event already emitted.
+        if (child.exitCode !== null || child.signalCode !== null) {
+          child.removeListener("exit", onExit);
+          resolve();
+          return;
+        }
+        child.kill();
+      });
+    }
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
