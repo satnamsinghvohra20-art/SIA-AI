@@ -1,0 +1,75 @@
+const ui = require("./uiControl");
+
+const ADD_BUTTON_PATTERN = /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i;
+const SUBMIT_BUTTON_PATTERN = /^(?:place\s+(?:your\s+)?order|submit\s+order|confirm\s+order|complete\s+(?:the\s+)?(?:order|purchase)|pay\s+now|order\s+now)$/i;
+
+function requiredText(params, key, label) {
+  const value = typeof params?.[key] === "string" ? params[key].trim() : "";
+  if (!value) throw new Error(`${label} is required.`);
+  return value;
+}
+
+function validateCoordinates(params) {
+  const x = Number(params?.x);
+  const y = Number(params?.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 10000 || y > 10000) {
+    throw new Error("A valid on-screen button position is required. Read the screen again and retry.");
+  }
+  return { x, y };
+}
+
+async function clickVisibleButton(params, buttonText, outcome) {
+  const { x, y } = validateCoordinates(params);
+  const clickResult = await ui.click({ x, y });
+  return {
+    success: true,
+    clicked: true,
+    buttonText,
+    position: clickResult?.clicked || { x, y },
+    note: outcome,
+  };
+}
+
+async function addToCart(params = {}) {
+  const store = requiredText(params, "store", "Store");
+  const item = requiredText(params, "item", "Product");
+  const buttonText = requiredText(params, "buttonText", "Visible Add to Cart button label");
+  if (!ADD_BUTTON_PATTERN.test(buttonText)) {
+    throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");
+  }
+  const quantity = Number(params.quantity || 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+    throw new Error("Quantity must be a whole number from 1 to 99.");
+  }
+  return clickVisibleButton(
+    params,
+    buttonText,
+    `Clicked the cart button for ${quantity} × ${item} on ${store}. Read the updated screen/cart to verify it was added before reporting success.`,
+  );
+}
+
+async function submitOrder(params = {}) {
+  const store = requiredText(params, "store", "Store");
+  const item = requiredText(params, "item", "Product");
+  const total = requiredText(params, "total", "Visible order total, including delivery and taxes");
+  const deliverySummary = requiredText(params, "deliverySummary", "Delivery address summary");
+  const paymentSummary = requiredText(params, "paymentSummary", "Masked payment method summary");
+  const buttonText = requiredText(params, "buttonText", "Visible final order button label");
+  if (!SUBMIT_BUTTON_PATTERN.test(buttonText)) {
+    throw new Error("The visible control is not a recognized final order submission button.");
+  }
+  if (/(?:\b(?:cvv|cvc|security code)\s*:?\s*\d{3,4}\b)|(?<!\d)(?:\d[ -]?){13,19}(?!\d)/i.test(paymentSummary)) {
+    throw new Error("Use only a masked payment summary, such as 'Visa ending 1234'; never include card or security-code details.");
+  }
+  const quantity = Number(params.quantity || 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+    throw new Error("Quantity must be a whole number from 1 to 99.");
+  }
+  return clickVisibleButton(
+    params,
+    buttonText,
+    `Submitted the reviewed ${quantity} × ${item} order to ${store} for ${total}. Check the store's confirmation page or order history before saying the order is complete.`,
+  );
+}
+
+module.exports = { addToCart, submitOrder, ADD_BUTTON_PATTERN, SUBMIT_BUTTON_PATTERN };

@@ -427,7 +427,9 @@ function renderChatApprovalCard(bubble, taskId, pending) {
   const card = document.createElement("section");
   card.className = "chat-approval-card";
   const prompt = document.createElement("p");
-  prompt.textContent = `SIA needs your approval to ${String(pending.action || "continue").replace(/_/g, " ")}.`;
+  prompt.textContent = pending.action === "submit_order"
+    ? confirmationDescription(pending)
+    : `SIA needs your approval to ${String(pending.action || "continue").replace(/_/g, " ")}.`;
   const actions = document.createElement("div");
   actions.className = "chat-approval-actions";
   card.append(prompt, actions);
@@ -3082,9 +3084,26 @@ function renderNewLogEntries(log) {
   deviceLog.dataset.shown = String(log.length);
 }
 
-function showConfirmCard(pending) {
+function confirmationDescription(pending) {
+  if (pending?.action === "submit_order") {
+    const p = pending.params || {};
+    const quantity = Number.isInteger(Number(p.quantity)) ? Number(p.quantity) : 1;
+    return [
+      `Submit this purchase?`,
+      `Store: ${p.store || "not provided"}`,
+      `Item: ${quantity} × ${p.item || "not provided"}`,
+      `Total: ${p.total || "not provided"}`,
+      `Deliver to: ${p.deliverySummary || "not provided"}`,
+      `Payment: ${p.paymentSummary || "not provided"}`,
+      `Final button: ${p.buttonText || "not provided"}`,
+    ].join("\n");
+  }
   const paramsStr = pending.params && Object.keys(pending.params).length ? ` — ${JSON.stringify(pending.params)}` : "";
-  deviceConfirmText.textContent = `Approve "${pending.action}"${paramsStr}?`;
+  return `Approve "${pending.action}"${paramsStr}?`;
+}
+
+function showConfirmCard(pending) {
+  deviceConfirmText.textContent = confirmationDescription(pending);
   deviceConfirmCard.hidden = false;
 }
 
@@ -3099,8 +3118,9 @@ function applyTaskSnapshot(snapshot) {
   if (snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation) {
     showConfirmCard(snapshot.pendingConfirmation);
     const p = snapshot.pendingConfirmation;
-    const paramsStr = p.params && Object.keys(p.params).length ? ` — ${JSON.stringify(p.params)}` : "";
-    speakDeviceReply(`I need your approval to ${p.action.replace(/_/g, " ")}${paramsStr}.`);
+    speakDeviceReply(p.action === "submit_order"
+      ? confirmationDescription(p)
+      : `I need your approval to ${p.action.replace(/_/g, " ")}.`);
   } else {
     hideConfirmCard();
     if (snapshot.status === "done" && snapshot.finalAnswer) {

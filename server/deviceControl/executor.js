@@ -8,7 +8,7 @@ const desktopBridge = require("./desktopBridge");
 const HOSTED_DEVICE_ACTIONS = new Set([
   "close_app", "set_volume", "take_screenshot", "get_system_info", "system_power",
   "media_control", "window_control", "clipboard_control", "set_brightness",
-  "lock_workstation", "list_running_apps", "run_command", "run_script",
+  "lock_workstation", "list_running_apps", "add_to_cart", "submit_order", "run_command", "run_script",
   "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
   "list_dir", "read_file", "create_folder", "write_file", "move_file", "delete_file",
 ]);

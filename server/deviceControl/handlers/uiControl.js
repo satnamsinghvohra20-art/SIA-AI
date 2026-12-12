@@ -20,9 +20,9 @@ function launchDetached(cmd, args = []) {
   });
 }
 
-function run(cmd, args = []) {
+function run(cmd, args = [], { timeout = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 10_000 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout }, (err, stdout, stderr) => {
       if (err) return reject(new Error(stderr?.toString() || err.message));
       resolve(stdout?.toString().trim() || "");
     });
@@ -121,12 +121,71 @@ async function scroll({ direction = "down", amount = 3 }) {
   return { scrolled: { direction: dir, amount } };
 }
 
-// Returns a fresh screenshot path. The agent loop's model reads it via the
-// vision category on the next turn — this handler doesn't do OCR itself,
-// it just captures state so the model can decide what to click next.
-async function readScreen() {
-  const shot = await system.takeScreenshot();
-  return { screenshot: shot.screenshot, note: "Screenshot captured. Route it through the vision model to decide the next click/type target." };
+function parseVisibleElements(output) {
+  let parsed;
+  try { parsed = output ? JSON.parse(output) : []; }
+  catch { throw new Error("Windows accessibility returned unreadable screen data."); }
+  const rows = parsed == null ? [] : Array.isArray(parsed) ? parsed : [parsed];
+  return rows.filter((item) => item && typeof item.name === "string" && Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)))
+    .slice(0, 160)
+    .map((item) => ({
+      name: item.name.replace(/\s+/g, " ").trim().slice(0, 180),
+      role: String(item.role || "Element").replace(/^ControlType\./, ""),
+      x: Math.round(Number(item.x)),
+      y: Math.round(Number(item.y)),
+    }))
+    .filter((item) => item.name);
 }
 
-module.exports = { click, typeText, pressKey, scroll, readScreen };
+async function readAccessibleElements({ runImpl = run, platform = PLATFORM } = {}) {
+  if (platform !== "win32") return [];
+  const script = `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$null = Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class SiaForegroundWindow { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }'
+$handle = [SiaForegroundWindow]::GetForegroundWindow()
+if ($handle -eq [IntPtr]::Zero) { '[]'; exit }
+$root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$rows = New-Object 'System.Collections.Generic.List[object]'
+for ($i = 0; $i -lt $all.Count -and $rows.Count -lt 160; $i++) {
+  try {
+    $item = $all.Item($i)
+    $current = $item.Current
+    $bounds = $current.BoundingRectangle
+    if (-not $current.IsOffscreen -and $current.Name -and $bounds.Width -gt 0 -and $bounds.Height -gt 0) {
+      $name = ([string]$current.Name -replace '\\s+', ' ').Trim()
+      if ($name.Length -gt 180) { $name = $name.Substring(0, 180) }
+      $rows.Add([pscustomobject]@{
+        name = $name
+        role = $current.ControlType.ProgrammaticName
+        x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
+        y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
+      })
+    }
+  } catch { }
+}
+ConvertTo-Json -InputObject @($rows.ToArray()) -Compress -Depth 3
+`;
+  const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 30_000 });
+  return parseVisibleElements(output);
+}
+
+// Return the screenshot path plus a local accessibility snapshot of the
+// foreground window. The text/coordinate snapshot lets a hosted model ground
+// clicks without trying to open a local screenshot path it cannot access.
+async function readScreen(_params = {}, { screenshotImpl = system.takeScreenshot, visibleElementsImpl = readAccessibleElements } = {}) {
+  const shot = await screenshotImpl();
+  let visibleElements = [];
+  let accessibilityError = null;
+  try { visibleElements = await visibleElementsImpl(); }
+  catch (error) { accessibilityError = error.message || "Could not inspect accessible screen labels."; }
+  const note = visibleElements.length
+    ? "Captured the screen and read visible controls/text from the foreground window. Use the listed on-screen names and coordinates to choose actions."
+    : accessibilityError
+      ? "Captured a screenshot, but accessible screen text could not be read. Do not guess a click target; ask for a clearer screen or user guidance."
+      : "Captured a screenshot; no visible accessible controls or text were found in the foreground window.";
+  return { screenshot: shot.screenshot, visibleElements, ...(accessibilityError ? { accessibilityError } : {}), note };
+}
+
+module.exports = { click, typeText, pressKey, scroll, readScreen, readAccessibleElements, parseVisibleElements };

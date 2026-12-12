@@ -1,0 +1,95 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const ui = require("../server/deviceControl/handlers/uiControl");
+const shopping = require("../server/deviceControl/handlers/shopping");
+
+test("add_to_cart clicks only a recognized visible cart button and does not claim verification", async (t) => {
+  const originalClick = ui.click;
+  const clicks = [];
+  ui.click = async (position) => { clicks.push(position); return { clicked: position }; };
+  t.after(() => { ui.click = originalClick; });
+
+  const result = await shopping.addToCart({
+    store: "Example Store",
+    item: "Headphones, black, 1 unit",
+    quantity: 1,
+    buttonText: "Add to Cart",
+    x: 420,
+    y: 740,
+  });
+  assert.equal(result.success, true);
+  assert.match(result.note, /verify it was added/);
+  assert.deepEqual(clicks, [{ x: 420, y: 740 }]);
+});
+
+test("add_to_cart rejects unrelated button text", async () => {
+  await assert.rejects(
+    shopping.addToCart({ store: "Example Store", item: "Headphones", buttonText: "Buy Now", x: 1, y: 2 }),
+    /not an Add to Cart/,
+  );
+});
+
+test("submit_order is approval-gated and accepts only masked payment summaries", async (t) => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originalClick = ui.click;
+  const originalRiskyHandler = ACTIONS.submit_order.handler;
+  const originalHostEnv = {
+    RAILWAY_SERVICE_ID: process.env.RAILWAY_SERVICE_ID,
+    RAILWAY_PUBLIC_DOMAIN: process.env.RAILWAY_PUBLIC_DOMAIN,
+    RENDER: process.env.RENDER,
+  };
+  delete process.env.RAILWAY_SERVICE_ID;
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  const clicks = [];
+  ui.click = async (position) => { clicks.push(position); return { clicked: position }; };
+  t.after(() => {
+    ui.click = originalClick;
+    ACTIONS.submit_order.handler = originalRiskyHandler;
+    for (const [key, value] of Object.entries(originalHostEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const params = {
+    store: "Example Store",
+    item: "Headphones, black",
+    quantity: 1,
+    total: "INR 2,499 including delivery",
+    deliverySummary: "Home address ending 1234",
+    paymentSummary: "Visa ending 1234",
+    buttonText: "Place order",
+    x: 500,
+    y: 800,
+  };
+  const pending = await executeAction("submit_order", params);
+  assert.equal(pending.needsConfirmation, true);
+  assert.equal(clicks.length, 0, "no purchase click should happen before approval");
+  const submitted = await executeAction("submit_order", params, { confirmed: true });
+  assert.equal(submitted.ok, true);
+  assert.equal(submitted.result.clicked, true);
+  assert.match(submitted.result.note, /Check the store's confirmation page/);
+  assert.deepEqual(clicks, [{ x: 500, y: 800 }]);
+
+  await assert.rejects(
+    shopping.submitOrder({ ...params, paymentSummary: "4111 1111 1111 1111" }),
+    /masked payment summary/,
+  );
+});
+
+test("shopping instructions go to the tool-using agent instead of claiming a search page is an order", async () => {
+  const { tryFastDispatch } = require("../server/fastDispatcher");
+  for (const instruction of [
+    "add headphones to my cart on Amazon",
+    "buy headphones on Flipkart",
+    "place an order for headphones",
+    "open Amazon and order headphones",
+  ]) {
+    const result = await tryFastDispatch(instruction);
+    assert.equal(result.matched, false, instruction);
+    assert.equal(result.deferredForApproval, true, instruction);
+  }
+});

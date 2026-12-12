@@ -112,7 +112,8 @@ function sendCommand(sessionId, action, params = {}, ownerId = null) {
   if (!ws || ws.readyState !== 1) return Promise.reject(new Error("Your local SIA Desktop Companion is not connected."));
   const id = randomUUID();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error("Local desktop companion timed out.")); }, 20_000);
+    const timeout = action === "ui_read_screen" ? 40_000 : 20_000;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error("Local desktop companion timed out.")); }, timeout);
     pending.set(id, { sessionId, socket: ws, resolve, reject, timer });
     ws.send(JSON.stringify({ id, action, params }));
   });

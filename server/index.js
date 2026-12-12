@@ -253,6 +253,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       "whatsapp", "instagram", "screenshot", "volume", "shutdown", "restart",
       "sleep", "scroll", "press", "delete", "move", "read screen", "run",
       "browse", "search", "youtube", "spotify", "edge", "chrome", "website",
+      "order", "buy", "purchase", "cart", "checkout", "shop",
       "web", "url", "play", "pause", "launch", "google", "find", "mute",
     ];
     const isDeviceCommand = !forceModel && DEVICE_VERBS.some((v) => text.toLowerCase().includes(v));

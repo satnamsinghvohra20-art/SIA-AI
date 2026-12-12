@@ -115,6 +115,12 @@ function hostedDeviceTaskError(text) {
 // action registry can pause for explicit approval before a handler runs.
 // Fast dispatch must never sidestep the approval boundary used by model tools.
 const APPROVAL_GATED_FAST_INTENTS = [
+  // Shopping requests need the tool-using agent so it can inspect the actual
+  // listing/cart. They must not be reported as complete after merely opening
+  // a search page; final payment is handled by the approval-gated submit_order tool.
+  /\b(?:place\s+(?:an?\s+)?order|checkout|check\s+out)\b/i,
+  /\b(?:buy|purchase|order|shop\s+for)\s+.+/i,
+  /\badd\s+.+?\s+to\s+(?:(?:my|the)\s+)?(?:cart|basket|bag)\b/i,
   /^(?:send|text|message|tell)\b.*\bwhatsapp\b/i,
   /^(?:create|write|make|save|touch)\s+(?:a\s+)?file\b/i,
   /^(?:write|save)\s+.+\s+(?:to|in|into)\s+(?:file\s+)?[a-zA-Z0-9_.\-\\/:~]+$/i,

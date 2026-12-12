@@ -48,8 +48,26 @@ test("UI screenshot control delegates capture and returns its result", async (t)
   t.after(restore);
   system.takeScreenshot = async () => ({ screenshot: "mock://screenshot.png" });
   const ui = require(uiPath);
-  assert.deepEqual(await ui.readScreen(), {
+  assert.deepEqual(await ui.readScreen({}, { visibleElementsImpl: async () => [{ name: "Add to Cart", role: "Button", x: 420, y: 740 }] }), {
     screenshot: "mock://screenshot.png",
-    note: "Screenshot captured. Route it through the vision model to decide the next click/type target.",
+    visibleElements: [{ name: "Add to Cart", role: "Button", x: 420, y: 740 }],
+    note: "Captured the screen and read visible controls/text from the foreground window. Use the listed on-screen names and coordinates to choose actions.",
   });
+});
+
+test("accessibility snapshot parses one Windows UI Automation element", async () => {
+  const ui = require(uiPath);
+  const elements = await ui.readAccessibleElements({
+    platform: "win32",
+    runImpl: async (_command, _args, options) => {
+      assert.equal(options.timeout, 30_000);
+      return JSON.stringify({ name: "Add to Cart", role: "ControlType.Button", x: 420.4, y: 740.2 });
+    },
+  });
+  assert.deepEqual(elements, [{ name: "Add to Cart", role: "Button", x: 420, y: 740 }]);
+});
+
+test("accessibility snapshot fails clearly on malformed output", async () => {
+  const ui = require(uiPath);
+  await assert.rejects(ui.readAccessibleElements({ platform: "win32", runImpl: async () => "not-json" }), /unreadable screen data/);
 });

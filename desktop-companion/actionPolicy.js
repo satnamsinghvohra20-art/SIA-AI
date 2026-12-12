@@ -15,6 +15,8 @@ module.exports = new Set([
   "set_brightness",
   "lock_workstation",
   "list_running_apps",
+  "add_to_cart",
+  "submit_order",
   "ui_click",
   "ui_type",
   "ui_press_key",

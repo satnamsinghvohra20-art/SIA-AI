@@ -7,13 +7,13 @@ const calls = require("./handlers/calls");
 const ui = require("./handlers/uiControl");
 const mobile = require("./handlers/mobile");
 const screenReader = require("./handlers/screenReader");
+const shopping = require("./handlers/shopping");
 
 /**
  * ACTION REGISTRY (Owner Direct Mode — Zero Protocols / Immediate Execution)
  * --------------------------------------------------------------------------
  * Every action Sia's device-control agent can take, in one place.
- * All actions execute immediately when ordered by the owner with zero blocking
- * confirmation prompts.
+ * Risky actions pause for explicit owner approval before execution.
  *
  * `params` is a JSON-schema-ish description passed straight to the model
  * as an OpenAI-style tool definition (OpenRouter speaks this format for
@@ -163,6 +163,45 @@ const ACTIONS = {
     risk: "safe",
     params: { type: "object", properties: {} },
     handler: system.listRunningApps,
+  },
+  add_to_cart: {
+    description:
+      "Add the exact requested item to the shopping cart on the current product page. First inspect the page, verify the product name and selected options, then pass the visible Add to Cart button label and its screen coordinates. After clicking, inspect the cart/page again to confirm the item was actually added. This does not place an order or charge the user.",
+    risk: "safe",
+    params: {
+      type: "object",
+      properties: {
+        store: { type: "string", description: "Shopping site/store visible in the browser" },
+        item: { type: "string", description: "Exact product name and selected variant" },
+        quantity: { type: "integer", minimum: 1, maximum: 99 },
+        buttonText: { type: "string", description: "Exact visible button label such as 'Add to Cart'" },
+        x: { type: "number", description: "Horizontal screen coordinate of that visible button" },
+        y: { type: "number", description: "Vertical screen coordinate of that visible button" },
+      },
+      required: ["store", "item", "buttonText", "x", "y"],
+    },
+    handler: shopping.addToCart,
+  },
+  submit_order: {
+    description:
+      "Final purchase submission only. Before calling this, inspect the cart/checkout screen and provide the exact item, quantity, store, full visible total including taxes/delivery, a short delivery-address summary, a masked payment method summary (never card number/CVV), the exact visible final button label, and its screen coordinates. This action always asks the owner to approve those details before clicking the final order button. After approval, verify the order confirmation page before claiming completion.",
+    risk: "risky",
+    params: {
+      type: "object",
+      properties: {
+        store: { type: "string" },
+        item: { type: "string" },
+        quantity: { type: "integer", minimum: 1, maximum: 99 },
+        total: { type: "string", description: "Exact total shown, including taxes and delivery" },
+        deliverySummary: { type: "string", description: "Short address/destination summary; avoid repeating a full address" },
+        paymentSummary: { type: "string", description: "Masked method only, e.g. 'Visa ending 1234'; never include card number or security code" },
+        buttonText: { type: "string", description: "Exact final submission label, e.g. 'Place order' or 'Pay now'" },
+        x: { type: "number", description: "Horizontal screen coordinate of the visible final order button" },
+        y: { type: "number", description: "Vertical screen coordinate of the visible final order button" },
+      },
+      required: ["store", "item", "total", "deliverySummary", "paymentSummary", "buttonText", "x", "y"],
+    },
+    handler: shopping.submitOrder,
   },
   list_dir: {
     description: "List files and folders inside SIA_DEVICE_ROOT only (defaults to data/device/files/).",
@@ -323,7 +362,7 @@ const ACTIONS = {
   },
   // --- Desktop UI control: works on ANY app, not just ones with an API ---
   ui_click: {
-    description: "Click (or double-click) at a screen coordinate on this computer, in any app.",
+    description: "Click (or double-click) at a screen coordinate on this computer, in any app. For shopping orders, use submit_order for the final Place Order/Pay Now control so it cannot be clicked without the owner reviewing the order details.",
     risk: "safe",
     params: {
       type: "object",
@@ -370,7 +409,7 @@ const ACTIONS = {
     handler: ui.scroll,
   },
   ui_read_screen: {
-    description: "Take a screenshot of this computer's current screen so the next click/type can be decided.",
+    description: "Capture this computer's screen and return visible accessibility labels/text with screen coordinates when available. Use those labels to ground the next click/type; if no labels are returned, do not guess coordinates.",
     risk: "safe",
     params: { type: "object", properties: {} },
     handler: ui.readScreen,
