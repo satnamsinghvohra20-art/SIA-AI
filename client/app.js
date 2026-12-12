@@ -41,6 +41,7 @@ const mediaProviderStatus = document.getElementById("media-provider-status");
 const mediaKindSelect = document.getElementById("media-kind");
 const mediaActionSelect = document.getElementById("media-action");
 const mediaRatioSelect = document.getElementById("media-ratio");
+const mediaUploadLabel = document.getElementById("media-upload-label");
 const mediaDurationField = document.getElementById("media-duration-field");
 const mediaPrompt = document.getElementById("media-prompt");
 const mediaUpload = document.getElementById("media-upload");
@@ -49,6 +50,7 @@ const mediaUploadHelp = document.getElementById("media-upload-help");
 const mediaGenerateBtn = document.getElementById("media-generate-btn");
 const mediaJobStatus = document.getElementById("media-job-status");
 const mediaResult = document.getElementById("media-result");
+let mediaConfig = null;
 
 // Council of AI & Knowledge Graph Elements
 const consensusToggleBtn = document.getElementById("consensus-toggle-btn");
@@ -779,6 +781,20 @@ function updateMediaForm() {
     }));
     if (ratios.some(([value]) => value === prior)) mediaRatioSelect.value = prior;
   }
+  if (mediaConfig?.freeMode) {
+    const unsupported = kind !== "image" || action !== "generate";
+    mediaGenerateBtn.disabled = unsupported;
+    if (mediaUploadLabel) mediaUploadLabel.hidden = true;
+    if (unsupported) {
+      mediaJobStatus.textContent = kind === "video"
+        ? "Free mode creates images only. AI video generation needs paid provider credits or a local video model."
+        : "Free mode supports new images only. Editing uploaded media needs a paid provider or a local model.";
+    } else {
+      mediaJobStatus.textContent = "Free image mode: 768px maximum, watermarked, and rate-limited. Your prompt is sent to Pollinations.";
+    }
+  } else if (mediaUploadLabel) {
+    mediaUploadLabel.hidden = false;
+  }
 }
 
 async function mediaFileDataUrl(file) {
@@ -798,12 +814,16 @@ async function refreshMediaProviderStatus() {
     const response = await fetch("/api/media/config", { credentials: "same-origin", cache: "no-store" });
     const config = await response.json();
     if (!response.ok) throw new Error(config.error || "Could not check media setup.");
-    mediaProviderStatus.textContent = config.configured ? "Runway ready" : "Provider key needed";
+    mediaConfig = config;
+    mediaProviderStatus.textContent = config.configured
+      ? (config.freeMode ? "Free image mode" : `${config.provider} ready`)
+      : "Provider key needed";
     mediaProviderStatus.classList.toggle("media-ready", config.configured);
     mediaGenerateBtn.disabled = !config.configured;
-    mediaJobStatus.textContent = config.configured
-      ? "Generation uses provider credits only after you press Generate."
-      : "Add RUNWAYML_API_SECRET to the server environment to enable generation.";
+    if (config.freeMode) updateMediaForm();
+    else mediaJobStatus.textContent = config.configured
+      ? "Generation may use provider credits after you press Generate."
+      : "Configure a media provider on the server to enable generation.";
     return config;
   } catch (error) {
     mediaProviderStatus.textContent = "Provider unavailable";
@@ -918,13 +938,18 @@ if (mediaStudioBtn && mediaOverlay) {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not start media generation.");
+      if (result.ready) {
+        showMediaOutput(result.id, kind);
+        mediaJobStatus.textContent = "Image generated with the free, rate-limited service. It may include a provider watermark.";
+        return;
+      }
       mediaJobStatus.textContent = "Request accepted. Waiting for your result…";
       await pollMediaTask(result.id);
     } catch (error) {
       mediaJobStatus.textContent = error.message;
     } finally {
       mediaGenerateBtn.disabled = false;
-      refreshMediaProviderStatus();
+      if (mediaConfig?.freeMode) updateMediaForm();
     }
   });
 }

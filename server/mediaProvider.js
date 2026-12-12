@@ -2,6 +2,8 @@ const API_ORIGIN = "https://api.dev.runwayml.com/v1";
 const RUNWAY_VERSION = "2024-11-06";
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_DATA_URI_LENGTH = 5 * 1024 * 1024;
+const MAX_FREE_IMAGE_BYTES = 8 * 1024 * 1024;
+const POLLINATIONS_ORIGIN = "https://image.pollinations.ai/prompt/";
 const tasks = new Map();
 
 class MediaProviderError extends Error {
@@ -70,7 +72,65 @@ function buildRequest({ kind, action, prompt, ratio, duration, imageDataUrl, vid
   };
 }
 
-function createMediaProvider({ apiKey = process.env.RUNWAYML_API_SECRET, fetchImpl = fetch } = {}) {
+function createMediaProvider({
+  apiKey = process.env.RUNWAYML_API_SECRET,
+  providerMode = process.env.SIA_MEDIA_PROVIDER || "free",
+  fetchImpl = fetch,
+} = {}) {
+  const freeMode = providerMode !== "runway";
+
+  async function submitFreeImage(input, ownerId) {
+    if (input.kind !== "image" || input.action !== "generate" || input.imageDataUrl) {
+      throw new MediaProviderError(
+        "Free mode supports text-to-image generation only. Video generation and media editing need a paid provider or a local model.",
+        501,
+        "FREE_MEDIA_UNSUPPORTED",
+      );
+    }
+    const { body } = buildRequest(input);
+    const width = input.ratio === "1024:1024" ? 768 : input.ratio === "1088:1920" ? 436 : 768;
+    const height = input.ratio === "1024:1024" ? 768 : input.ratio === "1088:1920" ? 768 : 436;
+    const url = new URL(encodeURIComponent(body.promptText), POLLINATIONS_ORIGIN);
+    url.searchParams.set("width", String(width));
+    url.searchParams.set("height", String(height));
+    url.searchParams.set("seed", String(Math.floor(Math.random() * 2_147_483_647)));
+    url.searchParams.set("safe", "true");
+
+    let response;
+    try {
+      response = await fetchImpl(url, { signal: AbortSignal.timeout(90_000), headers: { Accept: "image/jpeg" } });
+    } catch {
+      throw new MediaProviderError("The free image service could not be reached. Try again later.", 502, "FREE_IMAGE_UNAVAILABLE");
+    }
+    if (!response.ok) {
+      const retryAfter = response.headers.get("retry-after");
+      const message = response.status === 402 || response.status === 429
+        ? `The free image service is rate-limited. Wait${retryAfter ? ` ${retryAfter} seconds` : " a while"} and try again.`
+        : "The free image service rejected this prompt. Try a different prompt or try again later.";
+      throw new MediaProviderError(message, 503, "FREE_IMAGE_RATE_LIMITED");
+    }
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      throw new MediaProviderError("The free image service returned an unexpected response. Try again later.", 502, "FREE_IMAGE_INVALID_RESPONSE");
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length || buffer.length > MAX_FREE_IMAGE_BYTES) {
+      throw new MediaProviderError("The free image service returned an image with an unsupported size.", 502, "FREE_IMAGE_SIZE_INVALID");
+    }
+    const id = require("crypto").randomUUID();
+    tasks.set(id, {
+      ownerId,
+      kind: "image",
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 48 * 60 * 60 * 1000,
+      outputUrl: null,
+      outputBuffer: buffer,
+      outputContentType: contentType,
+      free: true,
+    });
+    return { id, estimatedCost: { credits: 0 }, ready: true, free: true };
+  }
+
   async function request(path, options = {}) {
     if (!apiKey) throw new MediaProviderError("Image and video generation needs a Runway API key configured by the SIA owner.", 503, "MEDIA_PROVIDER_NOT_CONFIGURED");
     let response;
@@ -105,9 +165,12 @@ function createMediaProvider({ apiKey = process.env.RUNWAYML_API_SECRET, fetchIm
   }
 
   return {
-    configured: Boolean(apiKey),
+    configured: freeMode || Boolean(apiKey),
+    providerName: freeMode ? "Pollinations free" : "Runway",
+    freeMode,
     buildRequest,
     async submit(input, ownerId) {
+      if (freeMode) return submitFreeImage(input, ownerId);
       const { endpoint, body } = buildRequest(input);
       const response = await request(endpoint, { method: "POST", body: JSON.stringify(body) });
       const result = await response.json();
@@ -130,6 +193,9 @@ function createMediaProvider({ apiKey = process.env.RUNWAYML_API_SECRET, fetchIm
       if (task.expiresAt <= Date.now()) {
         tasks.delete(id);
         throw new MediaProviderError("Media task not found for this SIA session.", 404, "MEDIA_TASK_NOT_FOUND");
+      }
+      if (task.free) {
+        return { id, status: "SUCCEEDED", progress: 100, ready: true, failed: false, error: null, kind: task.kind };
       }
       const response = await request(`/tasks/${id}`);
       const result = await response.json();
@@ -154,8 +220,11 @@ function createMediaProvider({ apiKey = process.env.RUNWAYML_API_SECRET, fetchIm
     async download(id, ownerId) {
       const task = tasks.get(id);
       if (!task || task.ownerId !== ownerId || task.expiresAt <= Date.now() || !task.outputUrl) {
-        throw new MediaProviderError("The media file is not ready to download.", 404, "MEDIA_OUTPUT_NOT_READY");
+        if (!task || task.ownerId !== ownerId || task.expiresAt <= Date.now() || !task.free || !task.outputBuffer) {
+          throw new MediaProviderError("The media file is not ready to download.", 404, "MEDIA_OUTPUT_NOT_READY");
+        }
       }
+      if (task.free) return new Response(task.outputBuffer, { headers: { "Content-Type": task.outputContentType } });
       return requestOutput(task.outputUrl, fetchImpl);
     },
   };

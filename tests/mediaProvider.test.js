@@ -39,8 +39,53 @@ test("media requests validate prompts, file MIME types, and size bounds", () => 
   assert.throws(() => buildRequest({ kind: "video", action: "edit", prompt: "edit", videoDataUrl: `data:video/mp4;base64,${"a".repeat(5 * 1024 * 1024)}` }), /under 3.3 MB/);
 });
 
-test("missing Runway credentials disable paid media jobs without network access", async () => {
-  const provider = createMediaProvider({ apiKey: "", fetchImpl: async () => assert.fail("provider must not be called") });
+test("free mode supports no-key image generation and returns a ready downloadable image", async () => {
+  let requestedUrl;
+  const provider = createMediaProvider({ fetchImpl: async (url) => {
+    requestedUrl = new URL(url);
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/jpeg" } });
+  } });
+  assert.equal(provider.configured, true);
+  assert.equal(provider.providerName, "Pollinations free");
+  assert.equal(provider.freeMode, true);
+  const submitted = await provider.submit({ kind: "image", action: "generate", prompt: "a calm landscape", ratio: "1920:1088" }, "owner-a");
+  assert.equal(requestedUrl.hostname, "image.pollinations.ai");
+  assert.equal(decodeURIComponent(requestedUrl.pathname.split("/").at(-1)), "a calm landscape");
+  assert.equal(requestedUrl.searchParams.get("safe"), "true");
+  assert.deepEqual(submitted.estimatedCost, { credits: 0 });
+  assert.equal(submitted.ready, true);
+  assert.equal((await provider.status(submitted.id, "owner-a")).ready, true);
+  const output = await provider.download(submitted.id, "owner-a");
+  assert.equal(output.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual([...new Uint8Array(await output.arrayBuffer())], [1, 2, 3]);
+  await assert.rejects(provider.download(submitted.id, "owner-b"), (error) => error.code === "MEDIA_OUTPUT_NOT_READY");
+});
+
+test("free mode rejects paid video and edit features without calling a paid provider", async () => {
+  const provider = createMediaProvider({ fetchImpl: async () => assert.fail("unsupported work must not call a provider") });
+  await assert.rejects(
+    provider.submit({ kind: "video", action: "generate", prompt: "a landscape", ratio: "1280:720", duration: 5 }, "owner-a"),
+    (error) => error.code === "FREE_MEDIA_UNSUPPORTED" && /paid provider/.test(error.message),
+  );
+  await assert.rejects(
+    provider.submit({ kind: "image", action: "edit", prompt: "edit image", ratio: "1024:1024", imageDataUrl }, "owner-a"),
+    (error) => error.code === "FREE_MEDIA_UNSUPPORTED",
+  );
+});
+
+test("free image rate limits return a clear wait message", async () => {
+  const provider = createMediaProvider({ fetchImpl: async () => new Response("limited", {
+    status: 402,
+    headers: { "Retry-After": "45", "Content-Type": "text/plain" },
+  }) });
+  await assert.rejects(
+    provider.submit({ kind: "image", action: "generate", prompt: "a landscape", ratio: "1024:1024" }, "owner-a"),
+    (error) => error.code === "FREE_IMAGE_RATE_LIMITED" && /45 seconds/.test(error.message),
+  );
+});
+
+test("missing Runway credentials disable explicitly selected paid media without network access", async () => {
+  const provider = createMediaProvider({ apiKey: "", providerMode: "runway", fetchImpl: async () => assert.fail("provider must not be called") });
   assert.equal(provider.configured, false);
   await assert.rejects(
     provider.submit({ kind: "image", action: "generate", prompt: "landscape", ratio: "1920:1088" }, "owner-a"),
@@ -65,7 +110,7 @@ test("provider jobs are polled and bound to the session that created them", asyn
     }
     throw new Error(`Unexpected provider URL ${url}`);
   };
-  const provider = createMediaProvider({ apiKey: "test-key", fetchImpl });
+  const provider = createMediaProvider({ apiKey: "test-key", providerMode: "runway", fetchImpl });
   const submitted = await provider.submit({ kind: "image", action: "generate", prompt: "landscape", ratio: "1920:1088" }, "owner-a");
   assert.deepEqual(submitted, { id: taskId, estimatedCost: { credits: 1 } });
   assert.equal(calls[0].options.headers.Authorization, "Bearer test-key");

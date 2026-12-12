@@ -292,7 +292,14 @@ app.use("/api", auth.requireAuth, (req, _res, next) => {
 const mediaProvider = createMediaProvider();
 app.get("/api/media/config", (req, res) => {
   res.set("Cache-Control", "no-store, private");
-  res.json({ configured: mediaProvider.configured, provider: mediaProvider.configured ? "Runway" : null });
+  res.json({
+    configured: mediaProvider.configured,
+    provider: mediaProvider.configured ? mediaProvider.providerName : null,
+    freeMode: mediaProvider.freeMode,
+    capabilities: mediaProvider.freeMode
+      ? { imageGenerate: true, videoGenerate: false, edit: false }
+      : { imageGenerate: true, videoGenerate: true, edit: true },
+  });
 });
 
 app.post("/api/media/generate", mediaLimiter, async (req, res) => {
