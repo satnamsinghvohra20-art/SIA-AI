@@ -43,6 +43,7 @@ const { isAutomaticRoutingRequest } = require("./routingPolicy");
 const { transcribeAudio } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
+const { detectMediaIntent } = require("./mediaIntent");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -527,6 +528,26 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   });
 
   try {
+    const mediaIntent = detectMediaIntent(userText);
+    if (mediaIntent) {
+      const answer = mediaProvider.configured
+        ? "I recognized this as a media task and prepared your prompt in SIA Media Studio. Review it there, then press Generate to use the provider's credits."
+        : `I recognized this as a ${mediaIntent.kind} task and prepared your prompt in SIA Media Studio. Generation is disabled on this server until its owner adds RUNWAYML_API_SECRET to the server environment.`;
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      sendEvent("routing", {
+        category: "media_generation",
+        classifiedBy: "sia_media_intent",
+        model: "sia-media-studio",
+        modelLabel: "🎨 SIA Media Studio",
+        why: `Recognized a ${mediaIntent.action} ${mediaIntent.kind} request and routed it to the media controls.`,
+      });
+      sendEvent("media_intent", mediaIntent);
+      sendEvent("token", { content: answer });
+      sendEvent("done", { ok: true, answer, mediaIntent });
+      return res.end();
+    }
+
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
     if (files.length === 0 && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       if (goalPlanner.isCompoundGoal(userText)) {

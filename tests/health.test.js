@@ -33,7 +33,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /id="media-studio-btn"/);
-  const mediaScript = await fetch(`${base}/app.js?v=2.7.21`);
+  const mediaScript = await fetch(`${base}/app.js?v=2.7.22`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
@@ -227,6 +227,17 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(restoredHistory.messages[0].content, /cobalt orchid/);
   const unknownConversation = await fetch(`${base}/api/history?conversationId=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`, { headers: { Cookie: cookie } });
   assert.equal(unknownConversation.status, 404);
+
+  const mediaChat = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Create a cinematic lion image", conversationId: conversation.id }),
+  });
+  assert.equal(mediaChat.status, 200);
+  const mediaChatBody = await mediaChat.text();
+  assert.match(mediaChatBody, /event: routing[\s\S]*?"category":"media_generation"/);
+  assert.match(mediaChatBody, /event: media_intent[\s\S]*?"kind":"image"/);
+  assert.match(mediaChatBody, /RUNWAYML_API_SECRET/);
 
   const excessiveChatRequests = [];
   for (let i = 0; i < 61; i += 1) {

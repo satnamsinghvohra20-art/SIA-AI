@@ -804,11 +804,26 @@ async function refreshMediaProviderStatus() {
     mediaJobStatus.textContent = config.configured
       ? "Generation uses provider credits only after you press Generate."
       : "Add RUNWAYML_API_SECRET to the server environment to enable generation.";
+    return config;
   } catch (error) {
     mediaProviderStatus.textContent = "Provider unavailable";
     mediaGenerateBtn.disabled = true;
     mediaJobStatus.textContent = error.message;
+    return null;
   }
+}
+
+function openMediaStudioFromIntent(intent) {
+  if (!intent || !["image", "video"].includes(intent.kind) || !["generate", "edit"].includes(intent.action)) return;
+  mediaKindSelect.value = intent.kind;
+  mediaActionSelect.value = intent.action;
+  mediaUpload.value = "";
+  updateMediaForm();
+  mediaPrompt.value = String(intent.prompt || "").slice(0, 1000);
+  mediaResult.hidden = true;
+  mediaOverlay.hidden = false;
+  refreshMediaProviderStatus();
+  setTimeout(() => mediaPrompt.focus(), 30);
 }
 
 function showMediaOutput(taskId, kind) {
@@ -2780,6 +2795,8 @@ composer.addEventListener("submit", async (e) => {
               routeChip.insertBefore(cacheBadge, modelNameSpan);
             }
           }
+        } else if (eventName === "media_intent") {
+          openMediaStudioFromIntent(eventData);
         } else if (eventName === "reasoning") {
           accumulatedReasoning += eventData.text || "";
           reasoningAcc.hidden = false;
