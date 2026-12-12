@@ -904,19 +904,31 @@ async function lockWorkstation() {
   }
 }
 
-async function listRunningApps() {
+async function listRunningApps(_params = {}, { runImpl = run } = {}) {
   if (PLATFORM === "win32") {
     const script = `
 $procs = Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -Property Id, ProcessName, MainWindowTitle | Select-Object -First 30;
 $procs | ConvertTo-Json -Compress;
 `;
-    const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")]).catch(() => "[]");
-    let apps = [];
+    let out;
     try {
-      const parsed = JSON.parse(out);
-      apps = Array.isArray(parsed) ? parsed : [parsed];
-    } catch (_) {
-      apps = [];
+      // PowerShell startup can be slow on some Windows machines. Keep this
+      // below the desktop bridge's command timeout, but don't turn a timeout
+      // into a successful empty list.
+      out = await runImpl(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")],
+        { timeout: 18_000 },
+      );
+    } catch {
+      throw new Error("Could not read open application windows; the Windows process query timed out or failed.");
+    }
+    let apps;
+    try {
+      const parsed = out ? JSON.parse(out) : [];
+      apps = parsed == null ? [] : Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      throw new Error("The Windows process query returned unreadable data.");
     }
     return {
       success: true,
