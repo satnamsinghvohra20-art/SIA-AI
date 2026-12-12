@@ -103,11 +103,21 @@ function createMediaProvider({
       throw new MediaProviderError("The free image service could not be reached. Try again later.", 502, "FREE_IMAGE_UNAVAILABLE");
     }
     if (!response.ok) {
-      const retryAfter = response.headers.get("retry-after");
-      const message = response.status === 402 || response.status === 429
-        ? `The free image service is rate-limited. Wait${retryAfter ? ` ${retryAfter} seconds` : " a while"} and try again.`
-        : "The free image service rejected this prompt. Try a different prompt or try again later.";
-      throw new MediaProviderError(message, 503, "FREE_IMAGE_RATE_LIMITED");
+      let retryAfter = response.headers.get("retry-after");
+      if (response.status === 503) {
+        try {
+          const body = await response.json();
+          const match = String(body?.error?.message || "").match(/retry after\s+(\d+)\s*s(?:ec(?:ond)?s?)?/i);
+          if (match) retryAfter = match[1];
+        } catch { /* Keep the provider response private and use a generic retry hint. */ }
+      }
+      if ([402, 429, 503].includes(response.status)) {
+        const message = response.status === 503 && !retryAfter
+          ? "The free image service is temporarily unavailable. Try again later."
+          : `The free image service is at its request limit. Wait${retryAfter ? ` ${retryAfter} seconds` : " a while"} and try again.`;
+        throw new MediaProviderError(message, 503, "FREE_IMAGE_RATE_LIMITED");
+      }
+      throw new MediaProviderError("The free image service rejected this prompt. Try a different prompt or try again later.", 502, "FREE_IMAGE_REJECTED");
     }
     const contentType = response.headers.get("content-type") || "";
     if (!contentType.toLowerCase().startsWith("image/")) {

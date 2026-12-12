@@ -84,6 +84,16 @@ test("free image rate limits return a clear wait message", async () => {
   );
 });
 
+test("free image service outages report the provider retry hint instead of blaming the prompt", async () => {
+  const provider = createMediaProvider({ fetchImpl: async () => Response.json({
+    error: { code: "SERVICE_UNAVAILABLE", message: "The Classic API is at its limit right now. Retry after 10s." },
+  }, { status: 503 }) });
+  await assert.rejects(
+    provider.submit({ kind: "image", action: "generate", prompt: "a landscape", ratio: "1024:1024" }, "owner-a"),
+    (error) => error.code === "FREE_IMAGE_RATE_LIMITED" && /10 seconds/.test(error.message),
+  );
+});
+
 test("missing Runway credentials disable explicitly selected paid media without network access", async () => {
   const provider = createMediaProvider({ apiKey: "", providerMode: "runway", fetchImpl: async () => assert.fail("provider must not be called") });
   assert.equal(provider.configured, false);
