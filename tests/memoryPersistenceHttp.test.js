@@ -20,7 +20,6 @@ async function stopServer(child) {
 }
 
 async function startServer(t, dataDir) {
-  const port = 32000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [serverPath], {
     cwd: path.join(__dirname, ".."),
     env: {
@@ -34,23 +33,29 @@ async function startServer(t, dataDir) {
       SIA_DATA_DIR: dataDir,
       RAILWAY_SERVICE_ID: "memory-restart-test",
       HOST: "127.0.0.1",
-      PORT: String(port),
+      PORT: "0",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  let startupOutput = "";
+  child.stdout.on("data", (chunk) => { startupOutput = `${startupOutput}${chunk}`.slice(-4000); });
+  child.stderr.on("data", (chunk) => { startupOutput = `${startupOutput}${chunk}`.slice(-4000); });
   t.after(async () => {
     await stopServer(child);
   });
 
-  const base = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
-    if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
-    try {
-      if ((await fetch(`${base}/api/health`)).ok) return { child, base };
-    } catch (_) { /* Wait for the listener to start. */ }
+    if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode}): ${startupOutput}`);
+    const portMatch = startupOutput.match(/Sia orchestrator running at http:\/\/127\.0\.0\.1:(\d+)/);
+    if (portMatch) {
+      const base = `http://127.0.0.1:${portMatch[1]}`;
+      try {
+        if ((await fetch(`${base}/api/health`)).ok) return { child, base };
+      } catch (_) { /* The socket may not be accepting yet; retry the health probe. */ }
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert.fail("SIA test server did not become available");
+  assert.fail(`SIA test server did not become available: ${startupOutput}`);
 }
 
 function cookieFrom(login) {

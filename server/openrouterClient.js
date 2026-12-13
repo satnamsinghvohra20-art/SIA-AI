@@ -87,6 +87,7 @@ const globalMetrics = {
 const usageMetrics = {
   providerResponses: 0,
   reportedResponses: 0,
+  costReportedResponses: 0,
   promptTokens: 0,
   completionTokens: 0,
   totalTokens: 0,
@@ -94,23 +95,32 @@ const usageMetrics = {
   updatedAt: null,
 };
 
+function reportedNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function recordUsage(usage) {
   usageMetrics.providerResponses += 1;
   if (!usage || typeof usage !== "object") return;
-  const promptTokens = Number(usage.prompt_tokens);
-  const completionTokens = Number(usage.completion_tokens);
-  const reportedTotal = Number(usage.total_tokens);
-  const reportedCost = Number(usage.cost);
-  if ([promptTokens, completionTokens, reportedTotal, reportedCost].some((value) => Number.isFinite(value) && value < 0)) return;
+  const promptTokens = reportedNumber(usage.prompt_tokens);
+  const completionTokens = reportedNumber(usage.completion_tokens);
+  const reportedTotal = reportedNumber(usage.total_tokens);
+  const reportedCost = reportedNumber(usage.cost);
+  if ([promptTokens, completionTokens, reportedTotal, reportedCost].some((value) => value !== null && value < 0)) return;
 
   usageMetrics.reportedResponses += 1;
-  if (Number.isFinite(promptTokens)) usageMetrics.promptTokens += promptTokens;
-  if (Number.isFinite(completionTokens)) usageMetrics.completionTokens += completionTokens;
-  if (Number.isFinite(reportedTotal)) usageMetrics.totalTokens += reportedTotal;
-  else if (Number.isFinite(promptTokens) || Number.isFinite(completionTokens)) {
-    usageMetrics.totalTokens += (Number.isFinite(promptTokens) ? promptTokens : 0) + (Number.isFinite(completionTokens) ? completionTokens : 0);
+  if (promptTokens !== null) usageMetrics.promptTokens += promptTokens;
+  if (completionTokens !== null) usageMetrics.completionTokens += completionTokens;
+  if (reportedTotal !== null) usageMetrics.totalTokens += reportedTotal;
+  else if (promptTokens !== null || completionTokens !== null) {
+    usageMetrics.totalTokens += (promptTokens ?? 0) + (completionTokens ?? 0);
   }
-  if (Number.isFinite(reportedCost)) usageMetrics.reportedCost = Number((usageMetrics.reportedCost + reportedCost).toFixed(12));
+  if (reportedCost !== null) {
+    usageMetrics.costReportedResponses += 1;
+    usageMetrics.reportedCost = Number((usageMetrics.reportedCost + reportedCost).toFixed(12));
+  }
   usageMetrics.updatedAt = new Date().toISOString();
 }
 

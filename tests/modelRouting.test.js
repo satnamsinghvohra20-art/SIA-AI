@@ -5,7 +5,7 @@ const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, get
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
-function mockProvider({ failPrimary }) {
+function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
   const attempted = [];
   const bodies = [];
   const originalFetch = global.fetch;
@@ -24,10 +24,10 @@ function mockProvider({ failPrimary }) {
       return new Response(JSON.stringify({ error: { message: "temporary provider failure" } }), { status: 503 });
     }
     if (body.stream) {
-      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } })}\n\ndata: [DONE]\n\n`;
+      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage })}\n\ndata: [DONE]\n\n`;
       return new Response(chunk, { headers: { "Content-Type": "text/event-stream" } });
     }
-    return Response.json({ choices: [{ message: { content: "Provider response" } }], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } });
+    return Response.json({ choices: [{ message: { content: "Provider response" } }], usage });
   };
 
   return {
@@ -87,9 +87,31 @@ test("OpenRouter usage is requested and aggregated for chat, tool, and streaming
     assert.equal(stream.usage.cost, 0.00012);
     assert.equal(after.providerResponses - before.providerResponses, 3);
     assert.equal(after.reportedResponses - before.reportedResponses, 3);
+    assert.equal(after.costReportedResponses - before.costReportedResponses, 3);
     assert.equal(after.totalTokens - before.totalTokens, 21);
     assert.ok(Math.abs((after.reportedCost - before.reportedCost) - 0.00036) < 1e-12);
     assert.ok(provider.bodies.every((body) => body.usage?.include === true));
+  } finally {
+    provider.restore();
+  }
+});
+
+test("missing provider cost is not counted as zero credits", async () => {
+  const provider = mockProvider({
+    failPrimary: false,
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: null },
+  });
+  const before = getModelHealthReport().usage;
+  try {
+    await callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      strictModel: true,
+    });
+    const after = getModelHealthReport().usage;
+    assert.equal(after.reportedResponses - before.reportedResponses, 1);
+    assert.equal(after.costReportedResponses, before.costReportedResponses);
+    assert.equal(after.reportedCost, before.reportedCost);
   } finally {
     provider.restore();
   }

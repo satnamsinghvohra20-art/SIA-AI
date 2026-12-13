@@ -85,6 +85,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const modelHealth = await modelHealthResponse.json();
   assert.equal(modelHealth.usage.period, "since_server_start");
   assert.equal(modelHealth.usage.reportedResponses, 0);
+  assert.equal(modelHealth.usage.costReportedResponses, 0);
   assert.equal(modelHealth.usage.totalTokens, 0);
   assert.equal(modelHealth.usage.reportedCost, 0);
   const mediaConfig = await fetch(`${base}/api/media/config`, { headers: { Cookie: cookie } });

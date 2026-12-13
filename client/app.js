@@ -762,7 +762,9 @@ async function refreshModelUsageSummary() {
     if (!response.ok || !data.ok) throw new Error(data.error || "Could not load AI usage totals.");
     const usage = data.usage || {};
     const cost = Number(usage.reportedCost);
-    const costText = Number.isFinite(cost) ? `${cost.toFixed(cost < 0.01 ? 8 : 4)} credits` : "not reported";
+    const costText = Number(usage.costReportedResponses) > 0 && Number.isFinite(cost)
+      ? `${cost.toFixed(cost < 0.01 ? 8 : 4)} credits`
+      : "not reported";
     const tokens = Number.isFinite(Number(usage.totalTokens)) ? Number(usage.totalTokens).toLocaleString() : "0";
     const responses = Number.isFinite(Number(usage.reportedResponses)) ? Number(usage.reportedResponses).toLocaleString() : "0";
     modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. Some providers may not return usage data.`;

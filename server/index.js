@@ -1242,7 +1242,8 @@ app.get("/api/agent/metrics", (req, res) => {
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 const httpServer = app.listen(PORT, HOST, () => {
-  console.log(`Sia orchestrator running at http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
+  const actualPort = httpServer.address()?.port || PORT;
+  console.log(`Sia orchestrator running at http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${actualPort}`);
   ambientSentinel.start();
   // Warm up account tier & live OpenRouter catalog in background so first request has 0ms cold-start
   refreshAccountTier().then(() => getAllModels()).catch(() => {});
