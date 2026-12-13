@@ -76,7 +76,7 @@ test("device agent does not expose provider errors or claim success offline", as
   assert.match(result.finalAnswer, /no device action was completed/i);
 });
 
-test("lowest-price cart requests stream the verified offer before the next device action", async () => {
+test("lowest-price cart requests do not stream an unverified offer", async () => {
   const instruction = "find the less price for headphones and add it to the cart";
   assert.equal(isLowestPriceCartRequest(instruction), true);
   const task = taskStore.createTask("shopping-progress-test", instruction);
@@ -97,8 +97,8 @@ test("lowest-price cart requests stream the verified offer before the next devic
   });
 
   assert.equal(result.status, "error");
-  assert.deepEqual(events.slice(0, 2), ["progress", "action"]);
-  assert.match(task.log[0].content, /INR 2,499 at Example Store/);
+  assert.deepEqual(events.slice(0, 2), ["action", "error"]);
+  assert.equal(task.log.some((entry) => entry.type === "progress"), false);
   assert.equal(isLowestPriceCartRequest("add headphones to my cart"), false);
 });
 
@@ -162,4 +162,60 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
   assert.ok(progressIndex >= 0 && progressIndex < addIndex, "price/store update is visible before the add action");
   assert.ok(cartReadIndex > addIndex, "the agent reads the cart after adding");
   assert.equal(steps[progressIndex].content.includes("INR 29,999 at Shop Example"), true);
+});
+
+test("lowest-price shopping refuses to add before comparison, product inspection, and price update", async () => {
+  const instruction = "Find the lowest price for headphones and add them to my cart";
+  const task = taskStore.createTask("shopping-gate-test", instruction);
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("premature-add", "add_to_cart", { store: "Example Store", item: "Headphones", buttonText: "Add to Cart", x: 20, y: 30 })] },
+    { content: "I couldn't add it because I haven't verified a price yet.", tool_calls: [] },
+  ];
+  let addCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name) => {
+      if (name === "add_to_cart") addCalls += 1;
+      return { ok: true, result: {} };
+    },
+  });
+
+  assert.equal(addCalls, 0, "a lowest-price request cannot click Add to Cart before evidence is collected");
+  assert.equal(result.status, "error");
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /compare at least two visible prices/i);
+});
+
+test("lowest-price shopping does not add until the lowest verified price and store are reported", async () => {
+  const instruction = "Find the lowest price for headphones and add them to my cart";
+  const task = taskStore.createTask("shopping-report-gate-test", instruction);
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "headphones price compare" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/headphones" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    { content: "I found an Add to Cart button and will add it now.", tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Headphones", buttonText: "Add to Cart", x: 20, y: 30 })] },
+    { content: "I did not add it because I haven't reported the verified price.", tool_calls: [] },
+  ];
+  let addCalls = 0;
+  let screenRead = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "add_to_cart") addCalls += 1;
+      if (name === "ui_read_screen") {
+        screenRead += 1;
+        const label = screenRead === 1
+          ? "Shop A INR 2,499; Shop B INR 2,999"
+          : "Headphones, Add to Cart";
+        return { ok: true, result: { visibleElements: [{ name: label, x: 20, y: 30 }] } };
+      }
+      return { ok: true, result: { openedUrl: params?.url } };
+    },
+  });
+
+  assert.equal(addCalls, 0, "the user must see the lowest verified price before the cart click");
+  assert.equal(result.status, "error");
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /tell you the lowest verified price/i);
 });
