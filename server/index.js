@@ -9,6 +9,7 @@ const memoryInitialization = memoryPersistence.initialize().catch((error) => err
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
+const { createNeonRateLimitStore } = require("./neonRateLimitStore");
 const { route } = require("./router");
 const { classify } = require("./classifier");
 const { MODEL_REGISTRY, getModelForCategory } = require("./modelRegistry");
@@ -106,11 +107,17 @@ const mediaStatusLimiter = rateLimit({
   message: { error: "This media task has reached its status-check limit. Wait and retry." },
 });
 
+const loginRateLimitStore = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL
+  ? createNeonRateLimitStore()
+  : undefined;
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  passOnStoreError: false,
+  ...(loginRateLimitStore ? { store: loginRateLimitStore } : {}),
   message: { error: "Too many login attempts — try again later." },
 });
 

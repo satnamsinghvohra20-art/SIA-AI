@@ -25,8 +25,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
       and `/api/voice-command` separately checks `X-Sia-Password`.
       Production startup requires `SIA_PASSWORD`.
 - [x] **Rate limiting** — `/api/chat` capped at 60 req/15min, `/api/login`
-      at 10 attempts/15min (brute-force defense). Verified: the 11th login
-      attempt in a window returns 429.
+      at 10 failed attempts/15min. The login limiter uses a Neon-backed,
+      shared counter when a database URL is configured (with a keyed hash of
+      the client key); without Neon, it uses the process-local store.
 - [x] **API key never reaches the client** — confirmed, still true.
 - [x] **`/api/brain` scoped to the caller's own session** — no longer a
       global "see everyone's history" endpoint; still worth removing or
@@ -54,9 +55,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] **HTTPS in production** — cookies are marked `secure` only when
       `NODE_ENV=production`; make sure your actual deployment terminates
       TLS (most PaaS hosts do this for you, but verify).
-- [ ] **Rate limit store is in-memory** — resets on server restart and
-      doesn't share state across multiple server instances; fine for a
-      single-process deployment, not for horizontal scaling.
+- [ ] **Most rate limits remain in-memory** — chat, device, and media limits
+      still reset on restart and do not share state across server instances.
+      Login attempts use the shared Neon store when configured.
 
 ## Tier 1 — Needed for a real launch (not just a demo)
 
