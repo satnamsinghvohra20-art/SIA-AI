@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.9" />
+  <link rel="stylesheet" href="style.css?v=2.6.10" />
 </head>
 <body>
   <div class="app" id="app-root">
     <!-- SIA status bar -->
     <div class="hiltron-hud-bar" id="hiltron-hud-bar">
-      <div class="hud-item"><span class="hud-pulse"></span> <span class="hud-label">SIA OMNI-CORE:</span> <strong class="hud-val">ONLINE</strong></div>
-      <div class="hud-item"><span class="hud-icon">🧠</span> <span class="hud-label">RAM LOAD:</span> <span class="hud-val" id="hud-memory">12 MB</span></div>
-      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">CPU:</span> <span class="hud-val" id="hud-cpu">--%</span></div>
-      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">LATENCY:</span> <span class="hud-val" id="hud-latency">&lt; 15ms</span></div>
-      <div class="hud-item"><span class="hud-icon">🌐</span> <span class="hud-label">QUANTUM ARSENAL:</span> <span class="hud-val" id="hud-models">512 AGENTS</span></div>
+      <div class="hud-item"><span class="hud-pulse"></span> <span class="hud-label">SIA SERVER:</span> <strong class="hud-val" id="hud-server-status">CHECKING</strong></div>
+      <div class="hud-item"><span class="hud-icon">🧠</span> <span class="hud-label">SERVER RSS:</span> <span class="hud-val" id="hud-memory">—</span></div>
+      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">HOST CPU:</span> <span class="hud-val" id="hud-cpu">—</span></div>
+      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">API PING:</span> <span class="hud-val" id="hud-latency">—</span></div>
+      <div class="hud-item"><span class="hud-icon">🌐</span> <span class="hud-label">MODEL CATALOG:</span> <span class="hud-val" id="hud-models">Loading</span></div>
       <div class="hud-item" id="hud-battery-item" hidden><span class="hud-icon">🔋</span> <span class="hud-label">BATTERY:</span> <span class="hud-val" id="hud-battery">--%</span></div>
       <div class="hud-item" id="hud-alert-item" hidden style="background:rgba(239, 68, 68, 0.2); border:1px solid #ef4444; border-radius:4px; padding:2px 6px; color:#fca5a5;"><span class="hud-icon">⚠️</span> <span id="hud-alert-text"></span></div>
     </div>
@@ -507,6 +507,6 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.4"></script>
-  <script src="app.js?v=2.7.27"></script>
+  <script src="app.js?v=2.7.28"></script>
 </body>
 </html>

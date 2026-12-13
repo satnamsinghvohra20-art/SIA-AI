@@ -42,7 +42,10 @@ test("health probe is public while private APIs remain authenticated", async (t)
   }
   assert.ok(health, "SIA health route should become available");
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision" });
+  const healthData = await health.json();
+  assert.deepEqual({ ...healthData, processMemoryMB: undefined }, { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision", processMemoryMB: undefined });
+  assert.equal(typeof healthData.processMemoryMB, "number");
+  assert.ok(healthData.processMemoryMB > 0);
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /id="media-studio-btn"/);

@@ -582,15 +582,22 @@ let selectedCustomModelId = null;
 
 function loadModels() {
   fetch("/api/models", { credentials: "same-origin" })
-    .then((r) => (r.status === 401 ? null : r.json()))
+    .then((r) => {
+      if (r.status === 401) return null;
+      if (!r.ok) throw new Error("Model catalog request failed.");
+      return r.json();
+    })
     .then((data) => {
       if (!data) return;
       allCategoriesMap = data.categories || data;
       allModelsList = data.models || [];
 
-      const totalCount = data.total || allModelsList.length || Object.keys(allCategoriesMap).length;
+      const catalogAvailable = data.catalogAvailable !== false;
+      const totalCount = Number.isFinite(data.total) ? data.total : allModelsList.length;
+      const hudModels = document.getElementById("hud-models");
+      if (hudModels) hudModels.textContent = catalogAvailable ? `${totalCount} MODELS` : "Unavailable";
       if (modelsCountBadge) {
-        modelsCountBadge.textContent = `${totalCount} Models Online`;
+        modelsCountBadge.textContent = catalogAvailable ? `${totalCount} Models Listed` : "Catalog Unavailable";
       }
 
       // Populate overrideSelect with categories + all 300+ models
@@ -654,7 +661,11 @@ function loadModels() {
 
       renderModelCards();
     })
-    .catch(() => { });
+    .catch(() => {
+      const hudModels = document.getElementById("hud-models");
+      if (hudModels) hudModels.textContent = "Unavailable";
+      if (modelsCountBadge) modelsCountBadge.textContent = "Catalog Unavailable";
+    });
 }
 
 function renderModelCards() {
@@ -3521,10 +3532,10 @@ if (briefingCloseBtn && briefingOverlay) briefingCloseBtn.addEventListener("clic
 // Hiltron Real-Time Telemetry Polling (Health + Ambient Sentinel)
 // ============================================================
 async function updateHiltronTelemetry() {
+  const hudServerStatus = document.getElementById("hud-server-status");
   const hudMemory = document.getElementById("hud-memory");
   const hudCpu = document.getElementById("hud-cpu");
   const hudLatency = document.getElementById("hud-latency");
-  const hudModels = document.getElementById("hud-models");
   const hudBatteryItem = document.getElementById("hud-battery-item");
   const hudBattery = document.getElementById("hud-battery");
   const hudAlertItem = document.getElementById("hud-alert-item");
@@ -3538,14 +3549,15 @@ async function updateHiltronTelemetry() {
       fetch("/api/sentinel/status").catch(() => null),
     ]);
     const latency = Math.round(performance.now() - t0);
-    if (hudLatency) hudLatency.textContent = `${latency}ms`;
+    if (hudLatency) hudLatency.textContent = healthRes?.ok ? `${latency}ms` : "Offline";
 
     if (healthRes && healthRes.ok) {
       const data = await healthRes.json();
-      hudMemory.textContent = `${data.memoryUsageMB || 12} MB`;
-      if (hudModels && data.modelsCatalogTotal) {
-        hudModels.textContent = `${data.modelsCatalogTotal}+ AGENTS`;
-      }
+      if (hudServerStatus) hudServerStatus.textContent = data.status === "healthy" ? "ONLINE" : "DEGRADED";
+      hudMemory.textContent = Number.isFinite(data.processMemoryMB) ? `${data.processMemoryMB} MB` : "Unavailable";
+    } else {
+      if (hudServerStatus) hudServerStatus.textContent = "OFFLINE";
+      hudMemory.textContent = "Unavailable";
     }
 
     if (sentinelRes && sentinelRes.ok) {
@@ -3574,6 +3586,8 @@ async function updateHiltronTelemetry() {
       }
     }
   } catch (_) {
+    if (hudServerStatus) hudServerStatus.textContent = "OFFLINE";
+    hudMemory.textContent = "Unavailable";
     if (hudLatency) hudLatency.textContent = "Offline";
   }
 }

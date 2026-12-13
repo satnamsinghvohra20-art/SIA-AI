@@ -141,6 +141,7 @@ app.get("/api/health", (_req, res) => {
     status: "healthy",
     persistence: memoryPersistence.getStatus() === "connected" ? "configured" : getPersistenceStatus(),
     memoryDatabase: memoryPersistence.getStatus(),
+    processMemoryMB: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
   };
   if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
   res.json(health);
@@ -193,12 +194,15 @@ app.get("/api/models", async (req, res) => {
       categories: MODEL_REGISTRY,
       models: all,
       total: all.length,
+      catalogAvailable: true,
     });
   } catch (err) {
+    console.warn("[ModelCatalog] Live catalog unavailable; returning category-only routing options.");
     res.json({
       categories: MODEL_REGISTRY,
       models: [],
-      total: Object.keys(MODEL_REGISTRY).length,
+      total: 0,
+      catalogAvailable: false,
     });
   }
 });

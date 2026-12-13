@@ -5,6 +5,8 @@ const path = require("node:path");
 
 const css = fs.readFileSync(path.join(__dirname, "../client/style.css"), "utf8");
 const html = fs.readFileSync(path.join(__dirname, "../client/index.html"), "utf8");
+const appSource = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+const serverSource = fs.readFileSync(path.join(__dirname, "../server/index.js"), "utf8");
 
 test("catalog and knowledge dialogs have fixed overlay and scrollable modal styles", () => {
   assert.match(css, /\.models-overlay\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;/s);
@@ -18,5 +20,17 @@ test("small screens keep navigation scrollable and composer controls within the 
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.header-actions\s*\{[^}]*overflow-x:\s*auto;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?#message-input\s*\{[^}]*min-height:\s*42px;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.knowledge-content-grid\s*\{[^}]*grid-template-columns:\s*1fr;/);
-  assert.match(html, /style\.css\?v=2\.6\.9/);
+  assert.match(html, /style\.css\?v=2\.6\.10/);
+});
+
+test("server dashboard starts without invented telemetry and names its scope", () => {
+  assert.doesNotMatch(html, /12 MB|512 AGENTS|&lt; 15ms|SIA OMNI-CORE:/);
+  assert.match(html, /SIA SERVER:/);
+  assert.match(html, /SERVER RSS:/);
+  assert.match(html, /HOST CPU:/);
+  assert.match(html, /API PING:/);
+  assert.match(serverSource, /process\.memoryUsage\(\)\.rss/);
+  assert.match(appSource, /Number\.isFinite\(data\.processMemoryMB\)/);
+  assert.match(appSource, /data\.catalogAvailable !== false/);
+  assert.match(html, /app\.js\?v=2\.7\.28/);
 });
