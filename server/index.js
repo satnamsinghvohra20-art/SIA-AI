@@ -509,6 +509,9 @@ app.get("/api/desktop-companion/status", (req, res) => {
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, async (req, res) => {
+  const requestStartedAt = Date.now();
+  let targetModel = null;
+  let categoryName = "general";
   const { message, files = [], forceCategory, forceModel, conversationId } = req.body || {};
   const messageError = validateChatMessage(message, { required: false });
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
@@ -662,9 +665,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     }
 
     // 2. Resolve Model and Category
-    let targetModel = null;
     let modelLabel = null;
-    let categoryName = "general";
     let classifiedBy = "460_model_matcher";
     let why = "Auto-selected #1 working AI model";
 
@@ -781,6 +782,19 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       },
     });
 
+    console.log(JSON.stringify({
+      event: "model_completion",
+      requestId: req.requestId,
+      category: categoryName,
+      model: streamResult.model || targetModel,
+      durationMs: Math.max(0, Date.now() - requestStartedAt),
+      costUsd: streamResult.usage?.cost !== null && streamResult.usage?.cost !== undefined && Number.isFinite(Number(streamResult.usage.cost))
+        ? Number(streamResult.usage.cost)
+        : null,
+      promptTokens: streamResult.usage?.prompt_tokens ?? null,
+      completionTokens: streamResult.usage?.completion_tokens ?? null,
+    }));
+
     const finalAnswer = streamResult.answer || "";
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
@@ -808,8 +822,15 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     res.end();
   } catch (err) {
     if (streamController.signal.aborted) return;
-    console.error("[SSE Stream Error]:", err);
     const chatError = getChatError(err);
+    console.error(JSON.stringify({
+      event: "model_completion_failed",
+      requestId: req.requestId,
+      category: categoryName,
+      model: targetModel,
+      durationMs: Math.max(0, Date.now() - requestStartedAt),
+      code: chatError.code,
+    }));
     sendEvent("error", { error: chatError.message, code: chatError.code });
     res.end();
   }
