@@ -86,6 +86,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Streaming responses
 - [x] Safe Markdown rendering in the chat bubble, including fenced code blocks
 - [x] Copy-to-clipboard button on restored and streamed responses; reports copy success or failure.
+- [x] Currency-aware lowest-price cart flow — compares exact visible variants,
+      includes explicitly shown delivery charges, preserves supported currency
+      codes, and refuses to rank mixed currencies without verified conversion.
 - [x] Edit-and-resend a recent user message — replaces the selected prompt in
       the saved transcript and removes its stale replies before rerunning;
       older archived messages stay read-only.

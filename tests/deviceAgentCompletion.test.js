@@ -354,6 +354,77 @@ test("lowest-price comparison chooses the cheapest visible delivered total", asy
   assert.doesNotMatch(progress.content, /INR 2,499 at Shop Example/);
 });
 
+test("shopping preserves USD prices and delivery instead of labeling them INR", async () => {
+  const task = taskStore.createTask("shopping-usd-price-test", "Find the lowest price for Sony WH1000 headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Sony WH1000 headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/sony" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    {
+      content: "Lowest verified offer: USD 92 at Retail Example including free delivery. I compared two listings for the same model.",
+      tool_calls: [call("add", "add_to_cart", { store: "Retail Example", item: "Sony WH1000 headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen")] },
+    { content: "Sony WH1000 headphones are in the cart." },
+  ];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web" || name === "open_url") return { ok: true, result: { openedUrl: params?.url } };
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true } };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop Example: Sony WH1000 headphones USD $89.99 shipping USD $5.00" },
+              { name: "Retail Example: Sony WH1000 headphones USD $92.00 free delivery" },
+            ]
+          : screenReads === 2
+            ? [{ name: "Sony WH1000 headphones USD $92.00 Add to Cart" }]
+            : [{ name: "Cart: Sony WH1000 headphones quantity 1" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  const progress = task.log.find((entry) => entry.type === "progress");
+  assert.match(progress.content, /USD 92 at Retail Example including free delivery/);
+  assert.doesNotMatch(progress.content, /INR/);
+});
+
+test("shopping does not rank mixed currencies without a verified conversion", async () => {
+  const task = taskStore.createTask("shopping-mixed-currency-test", "Find the lowest price for Sony headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Sony headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Sony headphones", buttonText: "Add to Cart", x: 20, y: 30 })] },
+    { content: "These stores use different currencies, so I cannot compare their prices without a verified conversion." },
+  ];
+  let addCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name) => {
+      if (name === "search_web") return { ok: true, result: {} };
+      if (name === "ui_read_screen") return { ok: true, result: { visibleElements: [
+        { name: "Shop Example: Sony headphones INR 5,000" },
+        { name: "Retail Example: Sony headphones USD $45" },
+      ] } };
+      if (name === "add_to_cart") { addCalls += 1; return { ok: true, result: { clicked: true } }; }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(addCalls, 0);
+  assert.equal(result.status, "error");
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /different currencies/i);
+});
+
 test("device agent does not claim a cart add when the cart screen omits the item", async () => {
   const task = taskStore.createTask("shopping-cart-verification-test", "add headphones to my cart");
   const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
