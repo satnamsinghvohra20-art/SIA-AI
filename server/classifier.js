@@ -1,5 +1,6 @@
 const { callOpenRouter, isFreeTierAccount } = require("./openrouterClient");
 const { getModelForCategory } = require("./modelRegistry");
+const { logStructuredEvent } = require("./structuredLogger");
 
 /**
  * CLASSIFIER (Instant 0ms Heuristic + Ultra-Fast LLM Fallback)
@@ -265,7 +266,7 @@ async function llmClassify(text) {
     const guess = result.trim().toLowerCase().replace(/[^a-z_]/g, "");
     return categories.includes(guess) ? guess : "default";
   } catch (err) {
-    console.error("Classifier LLM fallback failed:", err.message);
+    logStructuredEvent("classifier.fallback", { action: "classify", status: "failed", code: err?.code || "CLASSIFIER_FAILED" });
     return "default";
   }
 }

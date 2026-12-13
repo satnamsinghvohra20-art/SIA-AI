@@ -1,6 +1,7 @@
 const { callOpenRouter, isFreeTierAccount, refreshAccountTier } = require("./openrouterClient");
 const siaIdentity = require("./siaIdentity");
 const { logModelCompletion } = require("./modelTelemetry");
+const { logStructuredEvent } = require("./structuredLogger");
 
 const FREE_COUNCIL_MODELS = [
   {
@@ -96,8 +97,8 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
       };
     } catch (err) {
       logModelCompletion({ requestId, category, model: id, durationMs: Date.now() - t0, outcome: "error" });
-      console.warn(`[CouncilOfAI] Model ${id} failed:`, err.message);
-      return { id, label, specialty, error: err.message, latencyMs: Date.now() - t0, success: false };
+      logStructuredEvent("council.specialist", { model: id, action: "complete", status: "failed", code: err?.code || "SPECIALIST_FAILED" });
+      return { id, label, specialty, error: "This specialist is temporarily unavailable.", latencyMs: Date.now() - t0, success: false };
     }
   });
 

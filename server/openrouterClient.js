@@ -1,6 +1,7 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
 const { createSpendBudget, parseDailyLimit } = require("./spendBudget");
+const { logStructuredEvent } = require("./structuredLogger");
 let spendBudget = createSpendBudget();
 
 // Free-tier model routes, with unavailable models quarantined and failover enabled.
@@ -181,7 +182,7 @@ async function refreshAccountTier(force = false) {
     }
   } catch (err) {
     accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000); // Retry after 60s instead of every call
-    console.warn(`[OpenRouter Tier] Key check skipped: ${err.message}`);
+    logStructuredEvent("openrouter.account_tier", { action: "refresh", status: "failed", code: err?.code || "ACCOUNT_TIER_CHECK_FAILED" });
   }
   return accountTierState;
 }
@@ -206,8 +207,10 @@ function quarantineModel(model, reason, status = 0) {
   } else if (status === 429) {
     ttlMs = 90 * 1000; // 90s for upstream rate-limits so they recover fast
   }
-  console.warn(`[OpenRouter Health] Quarantining "${model}" for ${Math.round(ttlMs / 1000)}s (${status || "err"}): ${reason}`);
-  deadModelCache.set(model, { expiresAt: Date.now() + ttlMs, reason, status });
+  logStructuredEvent("openrouter.model_health", { model, action: "quarantine", status: String(status || "error"), code: "MODEL_QUARANTINED" });
+  // Provider response bodies can echo request context; only retain a status
+  // summary for the signed-in model health view.
+  deadModelCache.set(model, { expiresAt: Date.now() + ttlMs, reason: status ? `Upstream HTTP ${status}` : "Model temporarily unavailable", status });
 }
 
 function recordModelOutcome(model, { ok, latencyMs, status = 200, error = null }) {
@@ -586,7 +589,7 @@ async function streamOpenRouterCompletion({
             ok: false,
             latencyMs: Date.now() - tStart,
             status: response.status,
-            error: (finalErr || errText).slice(0, 120),
+            error: `Upstream HTTP ${response.status}`,
           });
           throw new Error(`Model ${currentModel} stream returned ${response.status}: ${(finalErr || errText).slice(0, 200)}`);
         }
@@ -721,7 +724,7 @@ async function streamOpenRouterCompletion({
       };
     } catch (err) {
       if (signal?.aborted || emittedOutput) throw err;
-      console.warn(`[OpenRouter Stream] ${currentModel} failed (${err.message}).`);
+      logStructuredEvent("openrouter.completion", { model: currentModel, action: "stream", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
       lastError = err;
     }
   }
@@ -732,7 +735,7 @@ async function streamOpenRouterCompletion({
   if (lastError?.paidBudgetBlocked || paidRequestWasAttempted) throw lastError;
 
   // Offline fallback is available only for automatic routing, never a manual model override.
-  console.log("[OpenRouter Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
+  logStructuredEvent("openrouter.fallback", { action: "stream", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   const localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
@@ -835,7 +838,7 @@ async function callOpenRouter({
             ok: false,
             latencyMs: Date.now() - tStart,
             status: response.status,
-            error: (finalErr || errText).slice(0, 120),
+          error: `Upstream HTTP ${response.status}`,
           });
           throw new Error(`Model ${currentModel} returned ${response.status}: ${(finalErr || errText).slice(0, 200)}`);
         }
@@ -868,7 +871,7 @@ async function callOpenRouter({
       }
       return clean;
     } catch (err) {
-      console.warn(`[OpenRouter] ${currentModel} failed (${err.message}).`);
+      logStructuredEvent("openrouter.completion", { model: currentModel, action: "complete", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
       lastError = err;
     }
   }
@@ -879,7 +882,7 @@ async function callOpenRouter({
   if (lastError?.paidBudgetBlocked || paidRequestWasAttempted) throw lastError;
 
   // Offline fallback is available only for automatic routing, never a manual model override.
-  console.log("[OpenRouter Non-Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
+  logStructuredEvent("openrouter.fallback", { action: "complete", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   const localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
@@ -953,7 +956,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
           ok: false,
           latencyMs: Date.now() - tStart,
           status: response.status,
-          error: errText.slice(0, 120),
+          error: `Upstream HTTP ${response.status}`,
         });
         throw new Error(`Tool Model ${currentModel} returned ${response.status}: ${errText.slice(0, 200)}`);
       }
@@ -975,7 +978,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       recordModelOutcome(currentModel, { ok: true, latencyMs, status: 200 });
       return { ...message, model: currentModel, latencyMs, usage: data?.usage || null };
     } catch (err) {
-      console.warn(`[OpenRouter ToolAgent] ${currentModel} failed (${err.message}). Failing over...`);
+      logStructuredEvent("openrouter.completion", { model: currentModel, action: "tools", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
       if (err.paidBudgetBlocked) throw err;
       lastError = err;
     }

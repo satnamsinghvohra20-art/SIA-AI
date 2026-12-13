@@ -5,7 +5,7 @@ const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, get
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
-function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
+function mockProvider({ failPrimary, providerError = "temporary provider failure", usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
   const attempted = [];
   const bodies = [];
   const originalFetch = global.fetch;
@@ -30,7 +30,7 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
     bodies.push(body);
     attempted.push(body.model);
     if ((body.model === primaryModel || body.model === streamingPrimaryModel) && failPrimary) {
-      return new Response(JSON.stringify({ error: { message: "temporary provider failure" } }), { status: 503 });
+      return new Response(JSON.stringify({ error: { message: providerError } }), { status: 503 });
     }
     if (body.stream) {
       const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage })}\n\ndata: [DONE]\n\n`;
@@ -55,7 +55,7 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
 }
 
 test("paid automatic routing makes no duplicate provider attempt after a request fails", async () => {
-  const provider = mockProvider({ failPrimary: true });
+  const provider = mockProvider({ failPrimary: true, providerError: "private prompt text and token abc123" });
   try {
     await assert.rejects(callOpenRouter({
       model: primaryModel,
@@ -63,6 +63,9 @@ test("paid automatic routing makes no duplicate provider attempt after a request
       returnMetadata: true,
     }), /returned 503/);
     assert.deepEqual(provider.attempted, [primaryModel]);
+    const health = getModelHealthReport();
+    assert.doesNotMatch(JSON.stringify(health), /private prompt text|abc123/);
+    assert.equal(health.models[primaryModel].lastError, "Upstream HTTP 503");
   } finally {
     provider.restore();
   }

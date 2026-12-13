@@ -54,9 +54,10 @@ test("consensus runs specialists concurrently and synthesizes their perspectives
 
 test("consensus uses the one successful specialist without another synthesis request", async (t) => {
   t.after(restore);
+  const privateProviderError = "upstream response included private prompt text";
   const { engine, calls } = setup({
     respond: async (options) => {
-      if (options.model.includes("lightning") || options.model.includes("ernie")) throw new Error("mock unavailable");
+      if (options.model.includes("lightning") || options.model.includes("ernie")) throw new Error(privateProviderError);
       return { content: "single reliable answer", model: options.model };
     },
   });
@@ -64,6 +65,10 @@ test("consensus uses the one successful specialist without another synthesis req
   assert.equal(result.consensusCount, 1);
   assert.equal(result.masterAnswer, "single reliable answer");
   assert.equal(calls.length, 3);
+  const failedSpecialists = result.perspectives.filter((perspective) => !perspective.success);
+  assert.ok(failedSpecialists.length > 0);
+  assert.ok(failedSpecialists.every((perspective) => perspective.error === "This specialist is temporarily unavailable."));
+  assert.doesNotMatch(JSON.stringify(failedSpecialists), /private prompt text/);
 });
 
 test("consensus fails clearly when every specialist is unavailable", async (t) => {

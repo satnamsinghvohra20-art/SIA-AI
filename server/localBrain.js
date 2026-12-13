@@ -3,6 +3,7 @@
  */
 
 const http = require("http");
+const { logStructuredEvent } = require("./structuredLogger");
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "127.0.0.1";
 const OLLAMA_PORT = Number(process.env.OLLAMA_PORT) || 11434;
@@ -139,7 +140,7 @@ async function generateLocalFallback({ message, history = [] }) {
         };
       }
     } catch (err) {
-      console.warn("[LocalBrain] Ollama query failed; checking deterministic offline support:", err.message);
+      logStructuredEvent("local_brain.provider", { action: "ollama", status: "failed", code: err?.code || "LOCAL_MODEL_FAILED" });
     }
   }
 
