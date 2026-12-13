@@ -177,6 +177,33 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(processedPdf.status, 200);
   const pdfResult = await processedPdf.json();
   assert.match(pdfResult.file.rawText, /SIA API PDF processing works/);
+  const processedTsv = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "metrics.tsv", type: "text/tab-separated-values", textContent: "Metric\tValue\nlatency\t42ms" }),
+  });
+  assert.equal(processedTsv.status, 200);
+  const tsvResult = await processedTsv.json();
+  assert.equal(tsvResult.file.kind, "tabular");
+  assert.match(tsvResult.file.summary, /latency \| 42ms/);
+  const tabularChat = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: "Analyze this dataset",
+      files: [tsvResult.file],
+    }),
+  });
+  assert.equal(tabularChat.status, 200);
+  const tabularChatBody = await tabularChat.text();
+  assert.match(tabularChatBody, /event: routing\ndata: .*"category":"data".*"classifiedBy":"tabular_attachment"/);
+  const overriddenTabularChat = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Analyze this dataset", forceCategory: "coding", files: [tsvResult.file] }),
+  });
+  assert.equal(overriddenTabularChat.status, 200);
+  assert.match(await overriddenTabularChat.text(), /event: routing\ndata: .*"category":"coding".*"classifiedBy":"category_override"/);
   const forgedImageInChat = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },

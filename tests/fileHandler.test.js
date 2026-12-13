@@ -5,11 +5,39 @@ const {
   processUploadedFile,
   validateProcessedFiles,
   formatMultimodalMessage,
+  parseCsvToMarkdown,
   MAX_IMAGE_SIZE_BYTES,
   MAX_PDF_SIZE_BYTES,
   MAX_DOC_CHARS,
   MAX_FILES_PER_MESSAGE,
 } = require("../server/fileHandler");
+
+test("CSV previews preserve quoted commas, escaped quotes, multiline cells, and Markdown pipes", async () => {
+  const csv = 'Name,Notes,Amount\r\n"Smith, Ana","line one\nline | two",3\r\n"Sam ""Ace""",ok,4\r\n';
+  const file = await processUploadedFile({ name: "people.csv", type: "text/csv", textContent: csv });
+  assert.equal(file.kind, "tabular");
+  assert.match(file.summary, /Smith, Ana/);
+  assert.match(file.summary, /line one<br>line \\\| two/);
+  assert.match(file.summary, /Sam "Ace"/);
+  assert.match(file.summary, /2 total rows/);
+  assert.equal(validateProcessedFiles([file]), true);
+});
+
+test("TSV uploads are recognized and empty tables remain valid attachments", async () => {
+  const tsv = await processUploadedFile({ name: "metrics.tsv", type: "text/tab-separated-values", textContent: "Metric\tValue\nlatency\t42ms\n" });
+  assert.equal(tsv.kind, "tabular");
+  assert.match(tsv.summary, /latency \| 42ms/);
+  assert.match(parseCsvToMarkdown("", "empty.tsv"), /Empty CSV\/TSV file/);
+  const empty = await processUploadedFile({ name: "empty.csv", type: "text/csv", textContent: "" });
+  assert.equal(empty.kind, "tabular");
+});
+
+test("malformed quoted CSV fields are rejected instead of silently corrupting data", async () => {
+  await assert.rejects(
+    processUploadedFile({ name: "broken.csv", type: "text/csv", textContent: 'name,notes\nAda,"unfinished' }),
+    /unclosed quoted field/,
+  );
+});
 
 test("image attachments accept supported base64 data URLs", async () => {
   const file = await processUploadedFile({ name: "sample.png", type: "image/png", dataUrl: "data:image/png;base64,YQ==" });

@@ -126,24 +126,72 @@ function isDocumentOrCode(fileName = "") {
   return /\.(txt|md|json|js|ts|py|html|css|cpp|c|java|go|rs|sh|ps1|sql|yaml|yml|xml)$/i.test(fileName);
 }
 
-/**
- * Parses CSV raw text into a neat summary and Markdown preview table.
- */
+function detectTableDelimiter(text) {
+  let commas = 0;
+  let tabs = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') i += 1;
+      else quoted = !quoted;
+    } else if (!quoted && (char === "\n" || char === "\r")) {
+      break;
+    } else if (!quoted && char === ",") commas += 1;
+    else if (!quoted && char === "\t") tabs += 1;
+  }
+  return tabs > commas ? "\t" : ",";
+}
+
+function parseDelimitedRows(text, delimiter) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"' && cell.length === 0) {
+      quoted = true;
+    } else if (char === delimiter) {
+      row.push(cell);
+      cell = "";
+    } else if (char === "\n" || char === "\r") {
+      row.push(cell);
+      if (row.some((value) => value.length > 0)) rows.push(row);
+      row = [];
+      cell = "";
+      if (char === "\r" && text[i + 1] === "\n") i += 1;
+    } else {
+      cell += char;
+    }
+  }
+  if (quoted) throw inputError("This CSV/TSV file has an unclosed quoted field. Fix the file and attach it again.");
+  row.push(cell);
+  if (row.some((value) => value.length > 0)) rows.push(row);
+  return rows;
+}
+
+function escapeMarkdownCell(value) {
+  return String(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+/** Parses CSV/TSV with quoted delimiters and embedded newlines into a preview. */
 function parseCsvToMarkdown(csvText, fileName = "CSV Dataset", maxRows = 10) {
-  const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return `(Empty CSV file: ${fileName})`;
-
-  const headers = lines[0].split(",").map((h) => h.trim().replace(/^["']|["']$/g, ""));
-  const headerRow = `| ${headers.join(" | ")} |`;
+  const rows = parseDelimitedRows(csvText, detectTableDelimiter(csvText));
+  if (rows.length === 0) return `(Empty CSV/TSV file: ${fileName})`;
+  const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").trim());
+  const formatRow = (cells) => `| ${Array.from({ length: headers.length }, (_, index) => escapeMarkdownCell(cells[index] ?? "")).join(" | ")} |`;
+  const headerRow = formatRow(headers);
   const separatorRow = `| ${headers.map(() => "---").join(" | ")} |`;
-
-  const dataRows = lines.slice(1, maxRows + 1).map((line) => {
-    const cells = line.split(",").map((c) => c.trim().replace(/^["']|["']$/g, ""));
-    return `| ${cells.join(" | ")} |`;
-  });
-
+  const dataRows = rows.slice(1, maxRows + 1).map(formatRow);
   const preview = [headerRow, separatorRow, ...dataRows].join("\n");
-  const totalRows = lines.length - 1;
+  const totalRows = rows.length - 1;
   return `### ${fileName} (${totalRows} total rows, showing first ${Math.min(totalRows, maxRows)}):\n${preview}`;
 }
 
@@ -186,7 +234,7 @@ async function processUploadedFile({ name, type, dataUrl, textContent }) {
     throw inputError("Text file content is invalid.");
   }
 
-  if (isTabular(mime, name) && textContent) {
+  if (isTabular(mime, name) && textContent !== undefined) {
     const boundedText = textContent.slice(0, MAX_DOC_CHARS);
     return {
       kind: "tabular",
@@ -237,7 +285,7 @@ function validateProcessedFiles(files) {
         throw inputError("An attachment contains invalid or oversized text. Reattach the file and try again.");
       }
       if (file.kind === "tabular" && typeof file.summary !== "string") {
-        throw inputError("A spreadsheet attachment is incomplete. Reattach the file and try again.");
+        throw inputError("A CSV/TSV attachment is incomplete. Reattach the file and try again.");
       }
       continue;
     }

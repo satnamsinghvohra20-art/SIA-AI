@@ -684,6 +684,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     let why = "Auto-selected #1 working AI model";
 
     const hasImages = files.some((f) => f.kind === "image");
+    const hasTabularFiles = files.some((f) => f.kind === "tabular");
 
     if (forceModel) {
       targetModel = forceModel;
@@ -706,6 +707,13 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       categoryName = forceCategory;
       classifiedBy = "category_override";
       why = entry.why;
+    } else if (hasTabularFiles) {
+      const dataEntry = getModelForCategory("data", { freeTier });
+      targetModel = dataEntry.model;
+      modelLabel = dataEntry.label;
+      categoryName = "data";
+      classifiedBy = "tabular_attachment";
+      why = `Attached CSV/TSV routed to ${dataEntry.label} for structured-data analysis.`;
     } else {
       const classification = forceCategory === "device_control"
         ? { category: "device_control", method: "user_override" }

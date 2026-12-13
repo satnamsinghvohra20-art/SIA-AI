@@ -64,7 +64,9 @@ Open **http://localhost:3000**.
 Sia accepts PNG, JPEG, WebP, and GIF images up to 10 MB, plus text-based PDFs
 up to 10 MB and 150 pages. PDF text is extracted and capped at 100,000
 characters before it is sent to a model. Scanned PDFs without selectable text
-are reported clearly; OCR is not included yet.
+are reported clearly; OCR is not included yet. CSV and TSV files are parsed
+with quoted commas, escaped quotes, and quoted line breaks preserved. Excel
+workbooks (`.xlsx`/`.xls`) are not supported yet.
 
 ## Project structure
 
