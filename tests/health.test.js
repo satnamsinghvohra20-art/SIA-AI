@@ -46,7 +46,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /id="media-studio-btn"/);
-  const mediaScript = await fetch(`${base}/app.js?v=2.7.22`);
+  const mediaScript = await fetch(`${base}/app.js?v=2.7.23`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
@@ -80,7 +80,13 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
-  assert.equal((await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } })).status, 200);
+  const modelHealthResponse = await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } });
+  assert.equal(modelHealthResponse.status, 200);
+  const modelHealth = await modelHealthResponse.json();
+  assert.equal(modelHealth.usage.period, "since_server_start");
+  assert.equal(modelHealth.usage.reportedResponses, 0);
+  assert.equal(modelHealth.usage.totalTokens, 0);
+  assert.equal(modelHealth.usage.reportedCost, 0);
   const mediaConfig = await fetch(`${base}/api/media/config`, { headers: { Cookie: cookie } });
   assert.equal(mediaConfig.status, 200);
   assert.deepEqual(await mediaConfig.json(), {

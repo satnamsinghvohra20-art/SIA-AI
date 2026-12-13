@@ -71,7 +71,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Structured logging (request id, category, model, latency, cost) instead of `console.log`
 
 ### Cost control
-- [ ] Token usage tracking per request (OpenRouter returns this — currently discarded)
+- [x] Token and reported-cost totals for streamed, standard, and tool calls; shown in the signed-in model view and scoped to the current server process lifetime.
 - [ ] Per-user or global daily/monthly spend cap with a hard stop
 - [ ] Cost estimate shown before sending a request that'll route to an expensive model
 - [ ] Usage dashboard (spend by category, by model, by day)

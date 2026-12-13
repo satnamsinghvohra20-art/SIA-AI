@@ -84,6 +84,35 @@ const globalMetrics = {
   totalFailures: 0,
   retryCount: 0,
 };
+const usageMetrics = {
+  providerResponses: 0,
+  reportedResponses: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+  reportedCost: 0,
+  updatedAt: null,
+};
+
+function recordUsage(usage) {
+  usageMetrics.providerResponses += 1;
+  if (!usage || typeof usage !== "object") return;
+  const promptTokens = Number(usage.prompt_tokens);
+  const completionTokens = Number(usage.completion_tokens);
+  const reportedTotal = Number(usage.total_tokens);
+  const reportedCost = Number(usage.cost);
+  if ([promptTokens, completionTokens, reportedTotal, reportedCost].some((value) => Number.isFinite(value) && value < 0)) return;
+
+  usageMetrics.reportedResponses += 1;
+  if (Number.isFinite(promptTokens)) usageMetrics.promptTokens += promptTokens;
+  if (Number.isFinite(completionTokens)) usageMetrics.completionTokens += completionTokens;
+  if (Number.isFinite(reportedTotal)) usageMetrics.totalTokens += reportedTotal;
+  else if (Number.isFinite(promptTokens) || Number.isFinite(completionTokens)) {
+    usageMetrics.totalTokens += (Number.isFinite(promptTokens) ? promptTokens : 0) + (Number.isFinite(completionTokens) ? completionTokens : 0);
+  }
+  if (Number.isFinite(reportedCost)) usageMetrics.reportedCost = Number((usageMetrics.reportedCost + reportedCost).toFixed(12));
+  usageMetrics.updatedAt = new Date().toISOString();
+}
 
 function isModelFree(modelId = "") {
   return modelId.endsWith(":free") || modelId === "openrouter/free";
@@ -222,6 +251,7 @@ function getModelHealthReport() {
   return {
     tier: isFreeTierAccount() ? "free" : "paid",
     account: accountTierState,
+    usage: { ...usageMetrics, period: "since_server_start" },
     summary: {
       ...globalMetrics,
       completionRatePct: completionRate,
@@ -440,6 +470,7 @@ async function streamOpenRouterCompletion({
               max_tokens: tokensLimit,
               temperature,
               stream: true,
+              usage: { include: true },
               ...(deepReasoning ? {} : { reasoning: { effort: "low" } }),
             }),
           },
@@ -480,6 +511,7 @@ async function streamOpenRouterCompletion({
       let fullReasoning = "";
       let inThinkTag = false;
       let pendingTagBuf = "";
+      let responseUsage = null;
 
       const emitContent = (chunk) => {
         if (!chunk) return;
@@ -544,6 +576,10 @@ async function streamOpenRouterCompletion({
 
           try {
             const parsed = JSON.parse(jsonStr);
+            if (parsed?.usage && typeof parsed.usage === "object") {
+              responseUsage = parsed.usage;
+              recordUsage(responseUsage);
+            }
             const delta = parsed.choices?.[0]?.delta;
             if (!delta) continue;
 
@@ -587,6 +623,7 @@ async function streamOpenRouterCompletion({
         answer: trimmedAnswer,
         reasoning: fullReasoning.trim(),
         model: currentModel,
+        usage: responseUsage,
       };
     } catch (err) {
       if (signal?.aborted || emittedOutput) throw err;
@@ -671,6 +708,7 @@ async function callOpenRouter({
               messages,
               max_tokens: tokensLimit,
               temperature,
+              usage: { include: true },
               ...(deepReasoning ? {} : { reasoning: { effort: "low" } }),
             }),
           },
@@ -700,6 +738,7 @@ async function callOpenRouter({
       }
 
       const data = await response.json();
+      recordUsage(data?.usage);
       const rawContent = data?.choices?.[0]?.message?.content;
       const rawReasoning = data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || "";
 
@@ -719,6 +758,7 @@ async function callOpenRouter({
           reasoning: (rawReasoning + "\n" + reasoning).trim(),
           model: currentModel,
           latencyMs,
+          usage: data?.usage || null,
         };
       }
       return clean;
@@ -788,6 +828,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
             max_tokens,
             temperature,
             reasoning: { effort: "low" },
+            usage: { include: true },
           }),
         },
         12000
@@ -813,6 +854,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       if (!message) {
         throw new Error(`Tool Model ${currentModel} returned empty message`);
       }
+      recordUsage(data?.usage);
 
       // Clean any inline <think> tags from final plain-text replies
       if (message.content) {
@@ -820,7 +862,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       }
 
       recordModelOutcome(currentModel, { ok: true, latencyMs: Date.now() - tStart, status: 200 });
-      return message;
+      return { ...message, usage: data?.usage || null };
     } catch (err) {
       console.warn(`[OpenRouter ToolAgent] ${currentModel} failed (${err.message}). Failing over...`);
       lastError = err;

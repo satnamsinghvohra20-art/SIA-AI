@@ -1,12 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { callOpenRouter, streamOpenRouterCompletion } = require("../server/openrouterClient");
+const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, getModelHealthReport } = require("../server/openrouterClient");
 
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
 function mockProvider({ failPrimary }) {
   const attempted = [];
+  const bodies = [];
   const originalFetch = global.fetch;
   const originalKey = process.env.OPENROUTER_API_KEY;
   process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
@@ -17,19 +18,21 @@ function mockProvider({ failPrimary }) {
     }
 
     const body = JSON.parse(options.body);
+    bodies.push(body);
     attempted.push(body.model);
     if ((body.model === primaryModel || body.model === streamingPrimaryModel) && failPrimary) {
       return new Response(JSON.stringify({ error: { message: "temporary provider failure" } }), { status: 503 });
     }
     if (body.stream) {
-      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: [DONE]\n\n`;
+      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } })}\n\ndata: [DONE]\n\n`;
       return new Response(chunk, { headers: { "Content-Type": "text/event-stream" } });
     }
-    return Response.json({ choices: [{ message: { content: "Provider response" } }] });
+    return Response.json({ choices: [{ message: { content: "Provider response" } }], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } });
   };
 
   return {
     attempted,
+    bodies,
     restore() {
       global.fetch = originalFetch;
       if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
@@ -51,6 +54,42 @@ test("automatic routing tries another model when the primary provider fails", as
     assert.equal(provider.attempted[0], primaryModel);
     assert.ok(provider.attempted.some((model) => model !== primaryModel));
     assert.notEqual(result.model, primaryModel);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("OpenRouter usage is requested and aggregated for chat, tool, and streaming completions", async () => {
+  const provider = mockProvider({ failPrimary: false });
+  const before = getModelHealthReport().usage;
+  try {
+    const chat = await callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      strictModel: true,
+      returnMetadata: true,
+    });
+    const tool = await callOpenRouterWithTools({
+      model: primaryModel,
+      messages: [{ role: "user", content: "use a tool" }],
+      tools: [],
+    });
+    const stream = await streamOpenRouterCompletion({
+      model: streamingPrimaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      strictModel: true,
+      onChunk: () => {},
+    });
+    const after = getModelHealthReport().usage;
+
+    assert.equal(chat.usage.cost, 0.00012);
+    assert.equal(tool.usage.total_tokens, 7);
+    assert.equal(stream.usage.cost, 0.00012);
+    assert.equal(after.providerResponses - before.providerResponses, 3);
+    assert.equal(after.reportedResponses - before.reportedResponses, 3);
+    assert.equal(after.totalTokens - before.totalTokens, 21);
+    assert.ok(Math.abs((after.reportedCost - before.reportedCost) - 0.00036) < 1e-12);
+    assert.ok(provider.bodies.every((body) => body.usage?.include === true));
   } finally {
     provider.restore();
   }

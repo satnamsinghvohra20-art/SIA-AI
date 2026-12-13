@@ -33,6 +33,7 @@ const modelsClearBtn = document.getElementById("models-clear-btn");
 const modelsFilterTabs = document.getElementById("models-filter-tabs");
 const modelsGrid = document.getElementById("models-grid");
 const modelsCountBadge = document.getElementById("models-count-badge");
+const modelUsageSummary = document.getElementById("model-usage-summary");
 const modelsBtnLabel = document.getElementById("models-btn-label");
 const mediaStudioBtn = document.getElementById("media-studio-btn");
 const mediaOverlay = document.getElementById("media-overlay");
@@ -739,12 +740,35 @@ function selectModel(model) {
 function openModelsModal() {
   if (!modelsOverlay) return;
   modelsOverlay.hidden = false;
+  refreshModelUsageSummary();
   if (modelsSearchInput) {
     modelsSearchInput.value = "";
     if (modelsClearBtn) modelsClearBtn.hidden = true;
     setTimeout(() => modelsSearchInput.focus(), 80);
   }
   renderModelCards();
+}
+
+async function refreshModelUsageSummary() {
+  if (!modelUsageSummary) return;
+  modelUsageSummary.textContent = "Loading AI usage totals…";
+  try {
+    const response = await fetch("/api/models/health", { credentials: "same-origin", cache: "no-store" });
+    if (response.status === 401) {
+      modelUsageSummary.textContent = "Sign in to view AI usage totals.";
+      return;
+    }
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "Could not load AI usage totals.");
+    const usage = data.usage || {};
+    const cost = Number(usage.reportedCost);
+    const costText = Number.isFinite(cost) ? `${cost.toFixed(cost < 0.01 ? 8 : 4)} credits` : "not reported";
+    const tokens = Number.isFinite(Number(usage.totalTokens)) ? Number(usage.totalTokens).toLocaleString() : "0";
+    const responses = Number.isFinite(Number(usage.reportedResponses)) ? Number(usage.reportedResponses).toLocaleString() : "0";
+    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. Some providers may not return usage data.`;
+  } catch (error) {
+    modelUsageSummary.textContent = error.message || "AI usage totals are unavailable.";
+  }
 }
 
 function closeModelsModal() {

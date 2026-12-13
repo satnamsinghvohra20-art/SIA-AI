@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.6" />
+  <link rel="stylesheet" href="style.css?v=2.6.7" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -250,6 +250,10 @@
           <button class="filter-tab" data-category="research">🔍 Search & Citations</button>
           <button class="filter-tab" data-category="creative">🎨 Creative</button>
           <button class="filter-tab" data-category="enterprise">🏢 Enterprise</button>
+        </div>
+
+        <div class="model-usage-summary" id="model-usage-summary" role="status" aria-live="polite">
+          AI usage totals load after sign-in.
         </div>
 
         <div class="models-grid" id="models-grid"></div>
@@ -503,6 +507,6 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.3"></script>
-  <script src="app.js?v=2.7.22"></script>
+  <script src="app.js?v=2.7.23"></script>
 </body>
 </html>
