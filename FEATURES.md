@@ -55,9 +55,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] **HTTPS in production** — cookies are marked `secure` only when
       `NODE_ENV=production`; make sure your actual deployment terminates
       TLS (most PaaS hosts do this for you, but verify).
-- [ ] **Most rate limits remain in-memory** — chat, device, and media limits
-      still reset on restart and do not share state across server instances.
-      Login attempts use the shared Neon store when configured.
+- [x] **Shared rate limits** — login, chat, device, and media request counters
+      use HMAC-keyed Neon storage across instances when Neon and a server secret
+      are configured; local development falls back to process memory.
 
 ## Tier 1 — Needed for a real launch (not just a demo)
 

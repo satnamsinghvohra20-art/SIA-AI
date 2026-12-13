@@ -70,3 +70,45 @@ test("Neon login rate-limit store requires a configured connection and secret", 
   });
   await assert.rejects(missingSecret.increment("client"), /secret is required/i);
 });
+
+test("Neon rate-limit namespaces share storage without sharing client counters", async () => {
+  const records = new Map();
+  const statements = [];
+  const database = {
+    async query(query, params = []) {
+      const normalized = query.replace(/\s+/g, " ").trim();
+      statements.push({ query: normalized, params });
+      if (normalized.startsWith("INSERT INTO sia_request_rate_limits")) {
+        const [keyHash] = params;
+        const previous = records.get(keyHash);
+        const resetTime = previous?.resetTime > new Date() ? previous.resetTime : new Date(Date.now() + 60000);
+        const hitCount = previous?.resetTime > new Date() ? previous.hitCount + 1 : 1;
+        records.set(keyHash, { hitCount, resetTime });
+        return [{ hit_count: hitCount, reset_at: resetTime.toISOString() }];
+      }
+      if (normalized.startsWith("SELECT hit_count")) {
+        const record = records.get(params[0]);
+        return record ? [{ hit_count: record.hitCount, reset_at: record.resetTime.toISOString() }] : [];
+      }
+      return [];
+    },
+  };
+  const createClient = () => database;
+  const chat = createNeonRateLimitStore({ connectionString: "postgres://test", secret: "shared-secret", createClient, tableName: "sia_request_rate_limits", namespace: "chat" });
+  const media = createNeonRateLimitStore({ connectionString: "postgres://test", secret: "shared-secret", createClient, tableName: "sia_request_rate_limits", namespace: "media" });
+  chat.init({ windowMs: 60000 });
+  media.init({ windowMs: 60000 });
+
+  assert.equal((await chat.increment("198.51.100.20")).totalHits, 1);
+  assert.equal((await chat.increment("198.51.100.20")).totalHits, 2);
+  assert.equal((await media.increment("198.51.100.20")).totalHits, 1);
+  const insertHashes = statements.filter(({ query }) => query.startsWith("INSERT INTO sia_request_rate_limits")).map(({ params }) => params[0]);
+  assert.equal(insertHashes[0], insertHashes[1]);
+  assert.notEqual(insertHashes[0], insertHashes[2]);
+  assert.equal(JSON.stringify(statements).includes("198.51.100.20"), false);
+  assert.equal(statements.some(({ query }) => query.startsWith("CREATE TABLE IF NOT EXISTS sia_request_rate_limits")), true);
+});
+
+test("Neon rate-limit table names are restricted to safe SQL identifiers", () => {
+  assert.throws(() => createNeonRateLimitStore({ tableName: "limits; DROP TABLE users" }), /invalid.*table name/i);
+});

@@ -75,11 +75,27 @@ const ELEVENLABS_VOICES = {
 };
 
 // Bound public workloads and protect the shared-password login from brute force.
+const sharedRateLimitStorageReady = Boolean(
+  (process.env.NEON_DATABASE_URL || process.env.DATABASE_URL) &&
+  (process.env.SESSION_SECRET || process.env.SIA_PASSWORD),
+);
+function sharedRateLimitStore(namespace) {
+  return sharedRateLimitStorageReady
+    ? createNeonRateLimitStore({ tableName: "sia_request_rate_limits", namespace })
+    : undefined;
+}
+const chatRateLimitStore = sharedRateLimitStore("chat");
+const deviceRateLimitStore = sharedRateLimitStore("device");
+const mediaRateLimitStore = sharedRateLimitStore("media");
+const mediaStatusRateLimitStore = sharedRateLimitStore("media-status");
+
 const chatLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: false,
+  ...(chatRateLimitStore ? { store: chatRateLimitStore } : {}),
   message: { error: "Too many requests — slow down and try again in a few minutes." },
 });
 
@@ -88,6 +104,8 @@ const deviceLimiter = rateLimit({
   limit: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: false,
+  ...(deviceRateLimitStore ? { store: deviceRateLimitStore } : {}),
   message: { error: "Too many device-control requests — slow down and try again in a few minutes." },
 });
 
@@ -96,6 +114,8 @@ const mediaLimiter = rateLimit({
   limit: 12,
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: false,
+  ...(mediaRateLimitStore ? { store: mediaRateLimitStore } : {}),
   message: { error: "Media generation is limited to 12 requests per hour for this SIA server." },
 });
 
@@ -104,12 +124,12 @@ const mediaStatusLimiter = rateLimit({
   limit: 150,
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: false,
+  ...(mediaStatusRateLimitStore ? { store: mediaStatusRateLimitStore } : {}),
   message: { error: "This media task has reached its status-check limit. Wait and retry." },
 });
 
-const loginRateLimitStore = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL
-  ? createNeonRateLimitStore()
-  : undefined;
+const loginRateLimitStore = sharedRateLimitStorageReady ? createNeonRateLimitStore() : undefined;
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
