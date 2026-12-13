@@ -78,6 +78,7 @@ function createMediaProvider({
   fetchImpl = fetch,
 } = {}) {
   const freeMode = providerMode !== "runway";
+  let freeImageNextAllowedAt = 0;
 
   async function submitFreeImage(input, ownerId) {
     if (input.kind !== "image" || input.action !== "generate" || input.imageDataUrl) {
@@ -88,6 +89,11 @@ function createMediaProvider({
       );
     }
     const { body } = buildRequest(input);
+    const waitMs = freeImageNextAllowedAt - Date.now();
+    if (waitMs > 0) {
+      const waitSeconds = Math.ceil(waitMs / 1000);
+      throw new MediaProviderError(`The free image service is rate-limiting requests. Wait ${waitSeconds} seconds and try again.`, 503, "FREE_IMAGE_RATE_LIMITED");
+    }
     const width = input.ratio === "1024:1024" ? 768 : input.ratio === "1088:1920" ? 436 : 768;
     const height = input.ratio === "1024:1024" ? 768 : input.ratio === "1088:1920" ? 768 : 436;
     const url = new URL(encodeURIComponent(body.promptText), POLLINATIONS_ORIGIN);
@@ -104,14 +110,19 @@ function createMediaProvider({
     }
     if (!response.ok) {
       let retryAfter = response.headers.get("retry-after");
-      if (response.status === 503) {
+      if ([402, 429, 503].includes(response.status)) {
         try {
           const body = await response.json();
-          const match = String(body?.error?.message || "").match(/retry after\s+(\d+)\s*s(?:ec(?:ond)?s?)?/i);
+          const match = String(body?.error?.message || body?.message || "").match(/retry after\s+(\d+)\s*s(?:ec(?:ond)?s?)?/i);
           if (match) retryAfter = match[1];
         } catch { /* Keep the provider response private and use a generic retry hint. */ }
       }
       if ([402, 429, 503].includes(response.status)) {
+        const seconds = Number.parseInt(retryAfter, 10);
+        if (Number.isFinite(seconds) && seconds > 0) {
+          freeImageNextAllowedAt = Math.max(freeImageNextAllowedAt, Date.now() + Math.min(seconds, 3600) * 1000);
+          retryAfter = String(Math.min(seconds, 3600));
+        }
         const message = response.status === 503 && !retryAfter
           ? "The free image service is temporarily unavailable. Try again later."
           : `The free image service is at its request limit. Wait${retryAfter ? ` ${retryAfter} seconds` : " a while"} and try again.`;

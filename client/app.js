@@ -841,7 +841,7 @@ function updateMediaForm() {
         ? "Free mode creates images only. AI video generation needs paid provider credits or a local video model."
         : "Free mode supports new images only. Editing uploaded media needs a paid provider or a local model.";
     } else {
-      mediaJobStatus.textContent = "Free image mode: 768px maximum, watermarked, and rate-limited. Your prompt is sent to Pollinations.";
+      mediaJobStatus.textContent = "Free image mode: up to 768px and rate-limited. Your prompt is sent to Pollinations.";
     }
   } else if (mediaUploadLabel) {
     mediaUploadLabel.hidden = false;
@@ -991,7 +991,7 @@ if (mediaStudioBtn && mediaOverlay) {
       if (!response.ok) throw new Error(result.error || "Could not start media generation.");
       if (result.ready) {
         showMediaOutput(result.id, kind);
-        mediaJobStatus.textContent = "Image generated with the free, rate-limited service. It may include a provider watermark.";
+        mediaJobStatus.textContent = "Image generated with the free, rate-limited service.";
         return;
       }
       mediaJobStatus.textContent = "Request accepted. Waiting for your result…";

@@ -84,6 +84,28 @@ test("free image rate limits return a clear wait message", async () => {
   );
 });
 
+test("free image rate limits read retry delays from the provider's 402 JSON body", async () => {
+  let providerCalls = 0;
+  const provider = createMediaProvider({ fetchImpl: async () => {
+    providerCalls += 1;
+    return Response.json({
+      status: 402,
+      success: false,
+      error: { code: "FREE_LIMIT", message: "Free limit reached. Retry after 18s." },
+    }, { status: 402 });
+  } });
+  const input = { kind: "image", action: "generate", prompt: "a landscape", ratio: "1024:1024" };
+  await assert.rejects(
+    provider.submit(input, "owner-a"),
+    (error) => error.code === "FREE_IMAGE_RATE_LIMITED" && /Wait 18 seconds/.test(error.message),
+  );
+  await assert.rejects(
+    provider.submit(input, "owner-b"),
+    (error) => error.code === "FREE_IMAGE_RATE_LIMITED" && /Wait 18 seconds/.test(error.message),
+  );
+  assert.equal(providerCalls, 1, "the provider cooldown should avoid sending repeat requests during the limit window");
+});
+
 test("free image service outages report the provider retry hint instead of blaming the prompt", async () => {
   const provider = createMediaProvider({ fetchImpl: async () => Response.json({
     error: { code: "SERVICE_UNAVAILABLE", message: "The Classic API is at its limit right now. Retry after 10s." },
