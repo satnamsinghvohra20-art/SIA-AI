@@ -79,7 +79,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ### Core UX
 - [x] Streaming responses
 - [x] Safe Markdown rendering in the chat bubble, including fenced code blocks
-- [ ] Copy-to-clipboard button on responses
+- [x] Copy-to-clipboard button on restored and streamed responses; reports copy success or failure.
 - [ ] Edit-and-resend a previous message
 - [x] Stop/cancel button for an in-flight request
 - [ ] Mobile-responsive layout check
