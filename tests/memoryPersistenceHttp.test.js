@@ -97,6 +97,22 @@ test("chat history and knowledge memory survive a server restart on persistent s
   });
   assert.equal(memory.status, 200);
 
+  const forgottenContext = await fetch(`${server.base}/api/memory/context?conversationId=${encodeURIComponent(conversation.id)}`, {
+    method: "DELETE",
+    headers: { Cookie: cookie },
+  });
+  assert.equal(forgottenContext.status, 200);
+  assert.equal((await forgottenContext.json()).ok, true);
+  const historyAfterForget = await fetch(`${server.base}/api/history?conversationId=${encodeURIComponent(conversation.id)}`, {
+    headers: { Cookie: cookie },
+  });
+  const historyAfterForgetBody = await historyAfterForget.json();
+  assert.equal(historyAfterForgetBody.messages.length, 2, "forgetting context keeps the transcript available");
+  assert.equal(historyAfterForgetBody.summary, "");
+
+  const unauthenticatedForget = await fetch(`${server.base}/api/memory/context?conversationId=${encodeURIComponent(conversation.id)}`, { method: "DELETE" });
+  assert.equal(unauthenticatedForget.status, 401);
+
   const backupResponse = await fetch(`${server.base}/api/memory/export`, { headers: { Cookie: cookie } });
   assert.equal(backupResponse.status, 200);
   assert.match(backupResponse.headers.get("content-disposition"), /attachment; filename="sia-memory-backup-/);

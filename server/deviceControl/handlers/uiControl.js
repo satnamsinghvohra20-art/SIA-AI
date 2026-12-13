@@ -29,24 +29,26 @@ function run(cmd, args = [], { timeout = 10_000 } = {}) {
   });
 }
 
-async function click({ x, y, button = "left", double = false }) {
+async function click({ x, y, button = "left", double = false }, { runImpl = run, platform = PLATFORM } = {}) {
   if (typeof x !== "number" || typeof y !== "number") {
     throw new Error("x and y (numbers) are required");
   }
 
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     const clicks = double ? 2 : 1;
     const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${x},${y}); Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Click { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint data, int extra); }'; for ($i=0; $i -lt ${clicks}; $i++) { [Click]::mouse_event(0x0002,0,0,0,0); [Click]::mouse_event(0x0004,0,0,0,0); }`;
-    await launchDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
-  } else if (PLATFORM === "darwin") {
+    // Wait for Windows to finish the click script. Detached UI clicks could
+    // report success before the click ran, or hide a PowerShell failure.
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+  } else if (platform === "darwin") {
     const clickCount = double ? 2 : 1;
     const script = `tell application "System Events" to ${clickCount === 2 ? "double " : ""}click at {${x}, ${y}}`;
-    await run("osascript", ["-e", script]);
+    await runImpl("osascript", ["-e", script]);
   } else {
     const args = ["mousemove", String(x), String(y)];
-    await run("xdotool", args);
-    await run("xdotool", ["click", "--clearmodifiers", double ? "--repeat" : "", "1"].filter(Boolean));
-    if (double) await run("xdotool", ["click", "1"]);
+    await runImpl("xdotool", args);
+    await runImpl("xdotool", ["click", "--clearmodifiers", double ? "--repeat" : "", "1"].filter(Boolean));
+    if (double) await runImpl("xdotool", ["click", "1"]);
   }
   return { clicked: { x, y, button, double } };
 }

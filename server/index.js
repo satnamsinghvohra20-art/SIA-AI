@@ -1064,6 +1064,20 @@ app.get("/api/history", (req, res) => {
   });
 });
 
+app.delete("/api/memory/context", async (req, res) => {
+  const memorySessionId = getConversationScope(req, res, req.query.conversationId);
+  if (!memorySessionId) return;
+  try {
+    const state = await brain.forgetConversationContext(memorySessionId);
+    await memoryPersistence.flush();
+    res.set("Cache-Control", "no-store, private");
+    res.json({ ok: true, forgottenBefore: state.memory_forget_before });
+  } catch (error) {
+    console.error("Could not forget conversation context:", error.message);
+    res.status(500).json({ error: "Could not clear this conversation's recalled context." });
+  }
+});
+
 // Brain state
 app.get("/api/brain", (req, res) => {
   res.json(brain.readState(req.sessionId));

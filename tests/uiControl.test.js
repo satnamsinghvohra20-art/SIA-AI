@@ -34,14 +34,29 @@ test("UI controls validate inputs and dispatch desktop actions through mocked pr
   await assert.rejects(ui.typeText({ text: "" }), /text is required/);
   await assert.rejects(ui.pressKey({ key: "" }), /key is required/);
 
-  assert.deepEqual(await ui.click({ x: 15, y: 25, double: true }), { clicked: { x: 15, y: 25, button: "left", double: true } });
+  assert.deepEqual(await ui.click({ x: 15, y: 25, double: true }, {
+    platform: "win32",
+    runImpl: async (command, args) => { executed.push({ command, args }); return ""; },
+  }), { clicked: { x: 15, y: 25, button: "left", double: true } });
   assert.deepEqual(await ui.typeText({ text: "safe test text" }), { typed: "safe test text" });
   assert.deepEqual(await ui.pressKey({ key: "enter" }), { pressed: "enter" });
   assert.deepEqual(await ui.scroll({ direction: "up", amount: 2 }), { scrolled: { direction: "up", amount: 2 } });
-  assert.equal(spawned.length, 3);
+  assert.equal(spawned.length, 2);
   assert.ok(spawned.every((item) => item.command === "powershell.exe"));
-  assert.equal(executed.length, 1);
+  assert.equal(executed.length, 2);
   assert.equal(executed[0].command, "powershell.exe");
+  assert.equal(executed[0].args[0], "-NoProfile");
+});
+
+test("Windows UI click reports PowerShell failures instead of claiming a click", async () => {
+  const ui = require(uiPath);
+  await assert.rejects(
+    ui.click({ x: 15, y: 25 }, {
+      platform: "win32",
+      runImpl: async () => { throw new Error("PowerShell click failed"); },
+    }),
+    /PowerShell click failed/,
+  );
 });
 
 test("UI screenshot control delegates capture and returns its result", async (t) => {

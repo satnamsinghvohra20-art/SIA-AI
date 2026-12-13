@@ -16,6 +16,7 @@ const HISTORY_CACHE = new Map();
 const HISTORY_CACHE_LIMIT = 24;
 const HISTORY_TERM_INDEX = new Map();
 const SUMMARY_QUEUES = new Map();
+const SUMMARY_GENERATIONS = new Map();
 const MEMORY_STOP_WORDS = new Set(["the", "and", "for", "that", "this", "with", "from", "you", "your", "what", "when", "where", "please", "could", "would", "about", "have", "does"]);
 
 function indexHistoryMessage(sessionId, message) {
@@ -94,12 +95,20 @@ function appendHistory(sessionId, message) {
   return record;
 }
 
-function queueSummary(sessionId, overflow) {
+function summaryGeneration(sessionId) {
+  return SUMMARY_GENERATIONS.get(sessionId) || 0;
+}
+
+function queueSummary(sessionId, overflow, generation = summaryGeneration(sessionId)) {
+  if (generation !== summaryGeneration(sessionId)) return Promise.resolve();
   const previous = SUMMARY_QUEUES.get(sessionId) || Promise.resolve();
   const queued = previous.catch(() => {}).then(async () => {
+    if (generation !== summaryGeneration(sessionId)) return;
     try {
       const freshState = readState(sessionId);
-      freshState.chat_summary = await foldIntoSummary(freshState.chat_summary, overflow);
+      const summary = await foldIntoSummary(freshState.chat_summary, overflow);
+      if (generation !== summaryGeneration(sessionId)) return;
+      freshState.chat_summary = summary;
       writeState(sessionId, freshState);
     } catch (err) {
       console.error("Async brain summarization error:", err.message);
@@ -143,12 +152,15 @@ function relevantHistory(sessionId, query, limit = 4) {
   const terms = String(query || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
   const keywords = [...new Set(terms.filter((w) => !MEMORY_STOP_WORDS.has(w)))];
   if (!keywords.length) return [];
-  const recentIds = new Set(readState(sessionId).recent_messages.map((m) => m.id).filter(Boolean));
+  const state = readState(sessionId);
+  const recentIds = new Set(state.recent_messages.map((m) => m.id).filter(Boolean));
+  const forgetBefore = state.memory_forget_before ? Date.parse(state.memory_forget_before) : 0;
   loadHistoryCache(sessionId);
   const index = HISTORY_TERM_INDEX.get(sessionId) || new Map();
   const scores = new Map();
   for (const word of keywords) for (const message of index.get(word) || []) {
     if (recentIds.has(message.id)) continue;
+    if (forgetBefore && (!Number.isFinite(Date.parse(message.at)) || Date.parse(message.at) < forgetBefore)) continue;
     scores.set(message, (scores.get(message) || 0) + 1);
   }
   return [...scores.entries()].map(([m, score]) => {
@@ -169,6 +181,7 @@ function defaultState() {
     plan: [],
     decisions_log: [],
     chat_summary: "",
+    memory_forget_before: null,
     recent_messages: [],
     blockers: [],
     last_updated: new Date().toISOString(),
@@ -360,7 +373,8 @@ async function appendMessage(sessionId, role, content, { knowledgeSessionId = se
 
   // Trigger background summarization asynchronously without blocking the user turn
   if (overflow && overflow.length > 0) {
-    setImmediate(() => queueSummary(sessionId, overflow));
+    const generation = summaryGeneration(sessionId);
+    setImmediate(() => queueSummary(sessionId, overflow, generation));
   }
 
   // Trigger background knowledge graph extraction for assistant answers
@@ -373,6 +387,21 @@ async function appendMessage(sessionId, role, content, { knowledgeSessionId = se
     }
   }
 
+  return state;
+}
+
+async function forgetConversationContext(sessionId) {
+  // Invalidate queued or in-flight summary work before waiting. This prevents
+  // an older summarization response from restoring memory after it was cleared.
+  SUMMARY_GENERATIONS.set(sessionId, summaryGeneration(sessionId) + 1);
+  const pendingSummary = SUMMARY_QUEUES.get(sessionId);
+  if (pendingSummary) await pendingSummary.catch(() => {});
+
+  const state = readState(sessionId);
+  state.chat_summary = "";
+  state.recent_messages = [];
+  state.memory_forget_before = new Date().toISOString();
+  writeState(sessionId, state);
   return state;
 }
 
@@ -437,6 +466,7 @@ module.exports = {
   logBlocker,
   markStepDone,
   appendMessage,
+  forgetConversationContext,
   readHistory,
   searchHistory,
   getContextForModel,

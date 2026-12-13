@@ -109,7 +109,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Pin/star important decisions in `decisions_log`
 - [ ] Export a task's full history (plan + decisions + summary) as a shareable doc
 - [ ] Configurable `RECENT_MESSAGE_LIMIT` per conversation (long research threads may want more raw context)
-- [ ] Manual "forget this" — let a user clear chat_summary/recent_messages without wiping current_task
+- [x] Manual "forget chat context" — clears the selected conversation's summary, recent context, and older transcript recall while retaining its visible transcript, long-term facts, and current task.
 
 ### File & media handling
 - [x] Image upload for the vision category (10 MB limit; MIME and data validation)

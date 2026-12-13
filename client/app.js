@@ -58,6 +58,7 @@ const knowledgeBtn = document.getElementById("knowledge-btn");
 const knowledgeOverlay = document.getElementById("knowledge-overlay");
 const knowledgeCloseBtn = document.getElementById("knowledge-close-btn");
 const knowledgeExportBtn = document.getElementById("knowledge-export-btn");
+const forgetContextBtn = document.getElementById("forget-context-btn");
 const knowledgeCountBadge = document.getElementById("knowledge-count-badge");
 const knowledgeUserCard = document.getElementById("knowledge-user-card");
 const knowledgeProjectsCard = document.getElementById("knowledge-projects-card");
@@ -2497,6 +2498,36 @@ if (knowledgeExportBtn) {
   });
 }
 
+if (forgetContextBtn) {
+  forgetContextBtn.addEventListener("click", async () => {
+    if (!activeConversationId) return;
+    const confirmed = window.confirm("Forget recalled context for this chat? Its transcript, saved long-term facts, and active task will remain.");
+    if (!confirmed) return;
+    const originalText = forgetContextBtn.textContent;
+    forgetContextBtn.disabled = true;
+    forgetContextBtn.textContent = "Forgetting…";
+    try {
+      const query = new URLSearchParams({ conversationId: activeConversationId });
+      const response = await fetch(`/api/memory/context?${query}`, { method: "DELETE", credentials: "same-origin", cache: "no-store" });
+      if (response.status === 401) {
+        showLogin();
+        throw new Error("Sign in to manage SIA memory.");
+      }
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not forget chat context.");
+      forgetContextBtn.textContent = "Context forgotten";
+      const badge = document.getElementById("knowledge-count-badge");
+      if (badge) badge.textContent = "Earlier chat context cleared";
+      setTimeout(() => { forgetContextBtn.textContent = originalText; }, 2000);
+    } catch (error) {
+      forgetContextBtn.textContent = error.message || "Could not forget context";
+      setTimeout(() => { forgetContextBtn.textContent = originalText; }, 3000);
+    } finally {
+      forgetContextBtn.disabled = false;
+    }
+  });
+}
+
 if (addFactBtn) {
   addFactBtn.addEventListener("click", async () => {
     const factText = prompt("Enter a persistent fact or preference for Sia to remember:");
@@ -2861,6 +2892,13 @@ composer.addEventListener("submit", async (e) => {
             stepEl.className = `dag-step-item dag-step-${status}`;
           }
           scrollToBottom();
+        } else if (eventName === "agent_step" && eventData.type === "progress" && typeof eventData.content === "string") {
+          const progressText = eventData.content.trim();
+          if (progressText) {
+            accumulatedContent += `${progressText}\n\n`;
+            bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
+            scrollToBottom();
+          }
         } else if (eventName === "token") {
           accumulatedContent += eventData.content || "";
           bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { runOfflineHeuristic, stepLoop } = require("../server/deviceControl/agentLoop");
+const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 
 test("offline device fallback reports action failures instead of marking them done", async () => {
@@ -74,4 +74,30 @@ test("device agent does not expose provider errors or claim success offline", as
   assert.equal(result.status, "error");
   assert.doesNotMatch(result.finalAnswer, /provider quota details/);
   assert.match(result.finalAnswer, /no device action was completed/i);
+});
+
+test("lowest-price cart requests stream the verified offer before the next device action", async () => {
+  const instruction = "find the less price for headphones and add it to the cart";
+  assert.equal(isLowestPriceCartRequest(instruction), true);
+  const task = taskStore.createTask("shopping-progress-test", instruction);
+  const events = [];
+  let calls = 0;
+  const result = await stepLoop(task, {
+    onStep: (entry) => events.push(entry.type),
+    invokeModel: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "Lowest verified offer: INR 2,499 at Example Store. I am adding that listing to your cart now.",
+          tool_calls: [{ id: "unavailable-test-action", type: "function", function: { name: "test_only_missing_action", arguments: "{}" } }],
+        };
+      }
+      return { content: "I could not complete the device action.", tool_calls: [] };
+    },
+  });
+
+  assert.equal(result.status, "error");
+  assert.deepEqual(events.slice(0, 2), ["progress", "action"]);
+  assert.match(task.log[0].content, /INR 2,499 at Example Store/);
+  assert.equal(isLowestPriceCartRequest("add headphones to my cart"), false);
 });
