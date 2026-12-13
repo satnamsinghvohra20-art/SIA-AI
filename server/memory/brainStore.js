@@ -127,6 +127,40 @@ function readHistory(sessionId, { before, limit = 50 } = {}) {
   return { messages: all.slice(start, end), hasMore: start > 0, nextBefore: start > 0 ? all[start].id : null, total: all.length };
 }
 
+function replaceRecentUserMessage(sessionId, messageId, content) {
+  assertValidSessionId(sessionId);
+  const state = readState(sessionId);
+  const recentIndex = state.recent_messages.findIndex((message) => message.id === messageId && message.role === "user");
+  if (recentIndex < 0) {
+    const error = new Error("Only a recent user message can be edited and resent.");
+    error.code = "RECENT_MESSAGE_NOT_EDITABLE";
+    throw error;
+  }
+
+  const history = loadHistoryCache(sessionId);
+  const historyIndex = history.findIndex((message) => message.id === messageId && message.role === "user");
+  if (historyIndex < 0) {
+    const error = new Error("This message is no longer available to edit.");
+    error.code = "MESSAGE_NOT_FOUND";
+    throw error;
+  }
+
+  const replacement = { ...history[historyIndex], content: String(content), at: new Date().toISOString() };
+  const retainedHistory = [...history.slice(0, historyIndex), replacement];
+  const file = historyPath(sessionId);
+  const temporaryFile = `${file}.${process.pid}.edit.tmp`;
+  fs.writeFileSync(temporaryFile, retainedHistory.map((message) => JSON.stringify(message)).join("\n") + "\n", { mode: 0o600 });
+  fs.renameSync(temporaryFile, file);
+  trackFile(file);
+
+  HISTORY_CACHE.set(sessionId, retainedHistory);
+  HISTORY_TERM_INDEX.delete(sessionId);
+  for (const message of retainedHistory) indexHistoryMessage(sessionId, message);
+  state.recent_messages = [...state.recent_messages.slice(0, recentIndex), replacement];
+  writeState(sessionId, state);
+  return replacement;
+}
+
 function searchHistory(sessionId, query, limit = 10) {
   const terms = [...new Set(String(query || "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])]
     .filter((word) => !MEMORY_STOP_WORDS.has(word));
@@ -467,6 +501,7 @@ module.exports = {
   logBlocker,
   markStepDone,
   appendMessage,
+  replaceRecentUserMessage,
   forgetConversationContext,
   readHistory,
   searchHistory,

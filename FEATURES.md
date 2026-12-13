@@ -86,7 +86,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Streaming responses
 - [x] Safe Markdown rendering in the chat bubble, including fenced code blocks
 - [x] Copy-to-clipboard button on restored and streamed responses; reports copy success or failure.
-- [ ] Edit-and-resend a previous message
+- [x] Edit-and-resend a recent user message — replaces the selected prompt in
+      the saved transcript and removes its stale replies before rerunning;
+      older archived messages stay read-only.
 - [x] Stop/cancel button for an in-flight request
 - [x] Mobile-responsive layout check — catalog and memory dialogs have a shared overlay, small-screen layouts, a horizontally scrollable feature bar, and a compact composer; automated checks cover the critical selectors, but device-by-device visual QA remains useful.
 

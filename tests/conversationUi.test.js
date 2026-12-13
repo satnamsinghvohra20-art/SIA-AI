@@ -25,8 +25,12 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
   assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
-  assert.ok(htmlSource.includes('app.js?v=2.7.29'), "the updated chat, media, and voice controls must bypass the prior cached app script");
-  assert.ok(htmlSource.includes('style.css?v=2.6.11'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(historyLoader.includes("editable: m.editable"), "recent saved user messages should expose their edit action");
+  assert.ok(appSource.includes('className = "edit-message-btn"'));
+  assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
+  assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
+  assert.ok(htmlSource.includes('app.js?v=2.7.30'), "the updated chat, media, voice, and edit controls must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('style.css?v=2.6.12'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");

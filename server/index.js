@@ -1125,11 +1125,35 @@ app.get("/api/history", (req, res) => {
   if (!memorySessionId) return;
   const state = brain.readState(memorySessionId);
   const page = brain.readHistory(memorySessionId, { before: req.query.before, limit: req.query.limit });
+  const editableMessageIds = new Set(state.recent_messages.filter((message) => message.role === "user").map((message) => message.id));
   res.json({
     ...page,
+    messages: page.messages.map((message) => ({ ...message, editable: editableMessageIds.has(message.id) })),
     summary: state.chat_summary,
     current_task: state.current_task,
   });
+});
+
+app.post("/api/conversations/:conversationId/edit", async (req, res) => {
+  const memorySessionId = getConversationScope(req, res, req.params.conversationId);
+  if (!memorySessionId) return;
+  const messageId = typeof req.body?.messageId === "string" ? req.body.messageId : "";
+  const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+  if (!/^[a-f0-9-]{36}$/i.test(messageId)) return res.status(400).json({ error: "A valid message id is required." });
+  if (!content || content.length > 120000) return res.status(400).json({ error: "The edited message must contain 1 to 120000 characters." });
+
+  try {
+    const message = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
+    conversations.touch(req.sessionId, req.params.conversationId, "user", content);
+    await memoryPersistence.flush();
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ ok: true, message });
+  } catch (error) {
+    if (error.code === "RECENT_MESSAGE_NOT_EDITABLE") return res.status(409).json({ error: error.message });
+    if (error.code === "MESSAGE_NOT_FOUND") return res.status(404).json({ error: error.message });
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_edit", status: "failed", code: error?.code || "CONVERSATION_EDIT_FAILED" });
+    return res.status(500).json({ error: "Could not edit this chat message." });
+  }
 });
 
 app.delete("/api/memory/context", async (req, res) => {

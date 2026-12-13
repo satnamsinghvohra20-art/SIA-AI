@@ -810,6 +810,22 @@ body {
   border-bottom-right-radius: 3px;
 }
 
+.edit-message-btn {
+  align-self: flex-end;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.edit-message-btn:hover,
+.msg.user.editing .edit-message-btn {
+  color: var(--accent);
+}
+
 .msg.assistant .bubble {
   background: var(--panel);
   border: 1px solid var(--border);

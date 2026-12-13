@@ -151,3 +151,53 @@ test("chat history and knowledge memory survive a server restart on persistent s
   assert.equal(knowledgeResult.knowledge.projects["Orchid archive"], "Keep this memory after refresh.");
   assert.equal(cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1], originalSessionId);
 });
+
+test("editing a recent user message replaces it and removes its stale replies from persisted history", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-message-edit-"));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const server = await startServer(t, dataDir);
+  const login = await fetch(`${server.base}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "memory-restart-test-password" }),
+  });
+  const cookie = cookieFrom(login);
+  const created = await fetch(`${server.base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const { conversation } = await created.json();
+
+  for (const message of ["take screenshot", "take screenshot again"]) {
+    const response = await fetch(`${server.base}/api/chat`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ message, conversationId: conversation.id }),
+    });
+    assert.equal(response.status, 200);
+  }
+
+  const before = await fetch(`${server.base}/api/history?conversationId=${encodeURIComponent(conversation.id)}`, { headers: { Cookie: cookie } });
+  const beforeBody = await before.json();
+  assert.deepEqual(beforeBody.messages.map((message) => message.role), ["user", "assistant", "user", "assistant"]);
+  assert.equal(beforeBody.messages[0].editable, true);
+  const messageId = beforeBody.messages[0].id;
+  const edited = await fetch(`${server.base}/api/conversations/${encodeURIComponent(conversation.id)}/edit`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ messageId, content: "open calculator" }),
+  });
+  assert.equal(edited.status, 200);
+  assert.equal((await edited.json()).ok, true);
+
+  const after = await fetch(`${server.base}/api/history?conversationId=${encodeURIComponent(conversation.id)}`, { headers: { Cookie: cookie } });
+  const afterBody = await after.json();
+  assert.deepEqual(afterBody.messages.map((message) => message.role), ["user"]);
+  assert.equal(afterBody.messages[0].id, messageId);
+  assert.equal(afterBody.messages[0].content, "open calculator");
+
+  const staleSearch = await fetch(`${server.base}/api/conversations/search?q=screenshot`, { headers: { Cookie: cookie } });
+  assert.equal(staleSearch.status, 200);
+  assert.deepEqual((await staleSearch.json()).results, [], "deleted replies should not remain in transcript search");
+});

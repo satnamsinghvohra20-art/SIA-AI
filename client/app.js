@@ -186,6 +186,9 @@ let historyBefore = null;
 let historyHasMore = false;
 let historyLoading = false;
 let historyLoadToken = 0;
+let editingMessageId = null;
+let editingConversationId = null;
+let editingMessageElement = null;
 function loadHistory(before = null) {
   if (historyLoading) return;
   historyLoading = true;
@@ -250,9 +253,9 @@ function loadHistory(before = null) {
       const existingCount = chatWindow.querySelectorAll(".msg").length;
       for (const m of messages) {
         if (m.role === "user") {
-          addUserMessage(m.content);
+          addUserMessage(m.content, { id: m.id, editable: m.editable });
         } else {
-          addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false);
+          addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null, m.id);
         }
       }
       if (before) {
@@ -396,6 +399,7 @@ async function initializeConversations() {
 }
 
 function resetConversationView() {
+  cancelMessageEdit();
   historyGeneration += 1;
   historyLoadToken += 1;
   historyLoading = false;
@@ -1044,14 +1048,54 @@ function scrollToBottom() {
   chatWindow.scrollTop = chatWindow.scrollHeight;
 }
 
-function addUserMessage(text) {
+function cancelMessageEdit(clearInput = true) {
+  if (editingMessageElement) {
+    editingMessageElement.classList.remove("editing");
+    const button = editingMessageElement.querySelector(".edit-message-btn");
+    if (button) button.textContent = "Edit & resend";
+  }
+  editingMessageId = null;
+  editingConversationId = null;
+  editingMessageElement = null;
+  if (clearInput) input.value = "";
+}
+
+function beginMessageEdit(element, messageId) {
+  if (editingMessageId === messageId) {
+    cancelMessageEdit();
+    return;
+  }
+  cancelMessageEdit(false);
+  const text = element.querySelector(".bubble")?.textContent || "";
+  editingMessageId = messageId;
+  editingConversationId = activeConversationId;
+  editingMessageElement = element;
+  element.classList.add("editing");
+  const button = element.querySelector(".edit-message-btn");
+  if (button) button.textContent = "Cancel edit";
+  input.value = text;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function addUserMessage(text, { id = null, editable = false } = {}) {
   if (emptyState && emptyState.parentElement) {
     emptyState.remove();
   }
   const el = document.createElement("div");
   el.className = "msg user";
+  if (id) el.dataset.messageId = id;
   el.innerHTML = `<div class="bubble"></div>`;
   el.querySelector(".bubble").textContent = text;
+  if (id && editable) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "edit-message-btn";
+    button.textContent = "Edit & resend";
+    button.setAttribute("aria-label", "Edit and resend this message");
+    button.addEventListener("click", () => beginMessageEdit(el, id));
+    el.appendChild(button);
+  }
   chatWindow.appendChild(el);
   scrollToBottom();
 }
@@ -2621,9 +2665,10 @@ if (addFactBtn) {
   });
 }
 
-function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null) {
+function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, messageId = null) {
   const el = document.createElement("div");
   el.className = "msg assistant";
+  if (messageId) el.dataset.messageId = messageId;
   const requestedCategory = String((routing && routing.category) || "general");
   const category = /^[a-z0-9_-]{1,64}$/i.test(requestedCategory) ? requestedCategory : "general";
   const color = `var(--route-${category}, var(--accent))`;
@@ -2747,6 +2792,7 @@ function addErrorMessage(text) {
 // ============================================================
 composer.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (sendBtn.disabled) return;
   stopListening();
   stopSpeaking(false);
 
@@ -2754,8 +2800,43 @@ composer.addEventListener("submit", async (e) => {
   const attachedFiles = [...pendingAttachedFiles];
   if (!message && attachedFiles.length === 0) return;
 
+  let editedElement = null;
+  if (editingMessageId) {
+    if (editingConversationId !== activeConversationId || !editingMessageElement?.isConnected) {
+      addErrorMessage("This message is no longer in the active chat. Select it again to edit.");
+      cancelMessageEdit(false);
+      return;
+    }
+    sendBtn.disabled = true;
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(activeConversationId)}/edit`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: editingMessageId, content: message }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        showLogin();
+        throw new Error("Sign in again before editing this message.");
+      }
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not edit this message.");
+      editedElement = editingMessageElement;
+      const renderedMessages = [...chatWindow.querySelectorAll(".msg")];
+      const editIndex = renderedMessages.indexOf(editedElement);
+      if (editIndex < 0) throw new Error("The message disappeared before the edit could be shown.");
+      renderedMessages.slice(editIndex + 1).forEach((element) => element.remove());
+      editedElement.querySelector(".bubble").textContent = message;
+      cancelMessageEdit(false);
+    } catch (error) {
+      addErrorMessage(error.message || "Could not edit this message.");
+      sendBtn.disabled = false;
+      return;
+    }
+  }
+
   // Clear input and files
-  addUserMessage(message || `[Attached ${attachedFiles.length} file(s)]`);
+  if (!editedElement) addUserMessage(message || `[Attached ${attachedFiles.length} file(s)]`);
   detectAndLaunchImmediate(message);
   input.value = "";
   pendingAttachedFiles = [];
