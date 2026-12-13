@@ -101,3 +101,65 @@ test("lowest-price cart requests stream the verified offer before the next devic
   assert.match(task.log[0].content, /INR 2,499 at Example Store/);
   assert.equal(isLowestPriceCartRequest("add headphones to my cart"), false);
 });
+
+test("shopping agent compares listings, announces the lowest offer, adds it, and checks the cart", async () => {
+  const instruction = "Find the lowest price for the exact Nova X phone and add it to my cart";
+  const task = taskStore.createTask("shopping-flow-test", instruction);
+  const call = (id, name, args) => ({
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova X 256GB price compare retailer India" })] },
+    { tool_calls: [call("results", "ui_read_screen", {})] },
+    { tool_calls: [call("open-lowest", "open_url", { url: "https://shop.example/nova-x-256" })] },
+    { tool_calls: [call("product", "ui_read_screen", {})] },
+    {
+      content: "Lowest verified offer: INR 29,999 at Shop Example. I checked Shop Example and Retail Example for the same 256GB model. Adding the lower offer now.",
+      tool_calls: [call("add", "add_to_cart", {
+        store: "Shop Example",
+        item: "Nova X 256GB, black",
+        quantity: 1,
+        buttonText: "Add to Cart",
+        x: 720,
+        y: 640,
+      })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen", {})] },
+    { content: "Added one Nova X 256GB to the cart. The cart shows INR 29,999." },
+  ];
+  const actions = [];
+  const steps = [];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    onStep: (entry) => steps.push(entry),
+    executeActionImpl: async (name, params) => {
+      actions.push(name);
+      if (name === "search_web") {
+        return { ok: true, result: { visibleResults: "Shop Example INR 29,999; Retail Example INR 31,499" } };
+      }
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 3
+          ? [{ name: "Cart: Nova X 256GB, quantity 1, INR 29,999", role: "Text", x: 500, y: 300 }]
+          : [{ name: screenReads === 1 ? "Search results: Shop Example INR 29,999; Retail Example INR 31,499" : "Nova X 256GB, black, INR 29,999, Add to Cart", role: "Text", x: 600, y: 500 }];
+        return { ok: true, result: { visibleElements } };
+      }
+      if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true, item: params.item } };
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /Added one Nova X 256GB/);
+  assert.deepEqual(actions, ["search_web", "ui_read_screen", "open_url", "ui_read_screen", "add_to_cart", "ui_read_screen"]);
+  const progressIndex = steps.findIndex((entry) => entry.type === "progress");
+  const addIndex = steps.findIndex((entry) => entry.type === "action" && entry.action === "add_to_cart");
+  const cartReadIndex = steps.findIndex((entry, index) => index > addIndex && entry.type === "action" && entry.action === "ui_read_screen");
+  assert.ok(progressIndex >= 0 && progressIndex < addIndex, "price/store update is visible before the add action");
+  assert.ok(cartReadIndex > addIndex, "the agent reads the cart after adding");
+  assert.equal(steps[progressIndex].content.includes("INR 29,999 at Shop Example"), true);
+});

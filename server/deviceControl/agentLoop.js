@@ -187,7 +187,12 @@ async function runOfflineHeuristic(task, {
   }
 }
 
-async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, invokeModel = null } = {}) {
+async function stepLoop(task, {
+  onStep = null,
+  maxIterations = MAX_ITERATIONS,
+  invokeModel = null,
+  executeActionImpl = executeAction,
+} = {}) {
   const model = getModelForCategory("device_control", { freeTier: isFreeTierAccount() }).model;
   const tools = toToolDefinitions();
   let steps = 0;
@@ -293,7 +298,7 @@ async function stepLoop(task, { onStep = null, maxIterations = MAX_ITERATIONS, i
         console.log(`[DeviceAgent] Reusing previous execution result for identical parallel call ${call.name}`);
       } else {
         try {
-          result = await executeAction(call.name, call.args, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
+          result = await executeActionImpl(call.name, call.args, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
         } catch (err) {
           result = { ok: false, error: err.message };
         }
