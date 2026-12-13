@@ -693,6 +693,29 @@ body {
   transition: all 0.2s ease;
 }
 
+.copy-response-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--panel-raised);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.copy-response-btn:hover,
+.copy-response-btn.copied {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(94, 224, 200, 0.1);
+}
+
 .speak-btn:hover {
   color: var(--text);
   border-color: #3f4556;

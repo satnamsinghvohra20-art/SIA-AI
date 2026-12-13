@@ -1153,6 +1153,33 @@ function getSpeakerIcon(isSpeaking) {
   `;
 }
 
+function attachResponseCopyButton(button, readText) {
+  if (!button) return;
+  button.addEventListener("click", async () => {
+    const text = String(typeof readText === "function" ? readText() : "");
+    if (!text) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser.");
+      await navigator.clipboard.writeText(text);
+      button.textContent = "✓ Copied";
+      button.title = "Response copied to clipboard";
+      button.setAttribute("aria-label", "Response copied to clipboard");
+      button.classList.add("copied");
+    } catch (error) {
+      button.textContent = "Copy failed";
+      button.title = error.message || "Could not copy response";
+      button.setAttribute("aria-label", "Could not copy response");
+      button.classList.remove("copied");
+    }
+    window.setTimeout(() => {
+      button.textContent = "⧉ Copy";
+      button.title = "Copy response";
+      button.setAttribute("aria-label", "Copy response");
+      button.classList.remove("copied");
+    }, 1800);
+  });
+}
+
 function stopSpeaking(triggerCallback = false) {
   speechQueue = [];
   isPlayingQueue = false;
@@ -2621,6 +2648,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
       <button class="speak-btn" type="button" title="Read aloud">
         ${getSpeakerIcon(false)}
       </button>
+      <button class="copy-response-btn" type="button" title="Copy response" aria-label="Copy response">⧉ Copy</button>
     </div>
     <div class="bubble" style="--route-color:${escapeHtml(color)}">
       <div class="bubble-text">${formatMarkdown(answer)}</div>
@@ -2668,6 +2696,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   }
 
   const speakBtn = el.querySelector(".speak-btn");
+  attachResponseCopyButton(el.querySelector(".copy-response-btn"), () => answer);
   speakBtn.addEventListener("click", () => {
     if (speakBtn.classList.contains("speaking")) {
       stopSpeaking(false);
@@ -2776,6 +2805,7 @@ composer.addEventListener("submit", async (e) => {
       <button class="speak-btn" type="button" title="Read aloud" style="display:none;">
         ${getSpeakerIcon(false)}
       </button>
+      <button class="copy-response-btn" type="button" title="Copy response" aria-label="Copy response" style="display:none;">⧉ Copy</button>
     </div>
     <div class="bubble" style="--route-color:var(--accent)">
       <div class="reasoning-accordion" hidden>
@@ -2799,6 +2829,7 @@ composer.addEventListener("submit", async (e) => {
   const routeChip = streamMsgEl.querySelector(".stream-route-chip");
   const modelNameSpan = streamMsgEl.querySelector(".model-name");
   const speakBtn = streamMsgEl.querySelector(".speak-btn");
+  const copyResponseBtn = streamMsgEl.querySelector(".copy-response-btn");
 
   if (reasoningHeader) {
     reasoningHeader.addEventListener("click", () => {
@@ -2809,6 +2840,7 @@ composer.addEventListener("submit", async (e) => {
   }
 
   let accumulatedContent = "";
+  attachResponseCopyButton(copyResponseBtn, () => accumulatedContent);
   let accumulatedReasoning = "";
   let streamSentenceBuffer = "";
   let streamFailure = "";
@@ -2984,6 +3016,7 @@ composer.addEventListener("submit", async (e) => {
           accumulatedContent = eventData.answer || accumulatedContent;
           bubbleText.innerHTML = formatMarkdown(accumulatedContent);
           speakBtn.style.display = "inline-flex";
+          copyResponseBtn.style.display = "inline-flex";
           speakBtn.addEventListener("click", () => {
             if (speakBtn.classList.contains("speaking")) stopSpeaking(false);
             else speakText(accumulatedContent, speakBtn);
