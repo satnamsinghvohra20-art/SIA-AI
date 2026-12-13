@@ -10,7 +10,9 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
   const bodies = [];
   const originalFetch = global.fetch;
   const originalKey = process.env.OPENROUTER_API_KEY;
+  const originalFreeOnly = process.env.SIA_FREE_ONLY;
   process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
+  process.env.SIA_FREE_ONLY = "false";
 
   global.fetch = async (url, options = {}) => {
     if (String(url).endsWith("/auth/key")) {
@@ -37,6 +39,8 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
       global.fetch = originalFetch;
       if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
       else process.env.OPENROUTER_API_KEY = originalKey;
+      if (originalFreeOnly === undefined) delete process.env.SIA_FREE_ONLY;
+      else process.env.SIA_FREE_ONLY = originalFreeOnly;
     },
   };
 }
@@ -112,6 +116,53 @@ test("missing provider cost is not counted as zero credits", async () => {
     assert.equal(after.reportedResponses - before.reportedResponses, 1);
     assert.equal(after.costReportedResponses, before.costReportedResponses);
     assert.equal(after.reportedCost, before.reportedCost);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("free-only mode maps automatic paid routes to free models", async () => {
+  const provider = mockProvider({ failPrimary: false });
+  process.env.SIA_FREE_ONLY = "true";
+  try {
+    const result = await callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      returnMetadata: true,
+    });
+    await callOpenRouterWithTools({
+      model: primaryModel,
+      messages: [{ role: "user", content: "use a tool" }],
+      tools: [],
+    });
+    await streamOpenRouterCompletion({
+      model: streamingPrimaryModel,
+      messages: [{ role: "user", content: "stream" }],
+      onChunk: () => {},
+    });
+    assert.equal(result.model, "nvidia/nemotron-3-ultra-550b-a55b:free");
+    assert.ok(provider.attempted.every((model) => model.endsWith(":free") || model === "openrouter/free"));
+    assert.equal(provider.attempted.length, 3, "chat, tool, and streaming requests all use the free fallback route");
+    assert.equal(getModelHealthReport().freeOnly, true);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("free-only mode blocks an explicitly selected paid model before a completion request", async () => {
+  const provider = mockProvider({ failPrimary: false });
+  process.env.SIA_FREE_ONLY = "true";
+  try {
+    await require("../server/openrouterClient").refreshAccountTier(true);
+    await assert.rejects(
+      callOpenRouter({
+        model: primaryModel,
+        messages: [{ role: "user", content: "hello" }],
+        strictModel: true,
+      }),
+      /paid model is blocked because SIA is in free-only mode/i,
+    );
+    assert.equal(provider.attempted.length, 0);
   } finally {
     provider.restore();
   }

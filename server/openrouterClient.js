@@ -132,6 +132,20 @@ function isFreeTierAccount() {
   return Boolean(accountTierState.isFreeTier || accountTierState.neverPurchasedCredits);
 }
 
+// Keep paid inference off unless the owner deliberately opts in. This is a
+// routing guard, not a guarantee for other paid providers such as media/TTS.
+function isFreeOnlyMode() {
+  if (process.env.SIA_FREE_ONLY !== "false") return true;
+  const remaining = reportedNumber(accountTierState.creditsRemaining);
+  return isFreeTierAccount() && (remaining === null || remaining <= 0);
+}
+
+function assertModelAllowed(model, strictModel) {
+  if (strictModel && model && isFreeOnlyMode() && !isModelFree(model)) {
+    throw new Error("This paid model is blocked because SIA is in free-only mode. Choose a free model or set SIA_FREE_ONLY=false to allow paid model use.");
+  }
+}
+
 async function refreshAccountTier(force = false) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return accountTierState;
@@ -260,6 +274,7 @@ function getModelHealthReport() {
 
   return {
     tier: isFreeTierAccount() ? "free" : "paid",
+    freeOnly: isFreeOnlyMode(),
     account: accountTierState,
     usage: { ...usageMetrics, period: "since_server_start" },
     summary: {
@@ -310,7 +325,7 @@ function messagesContainImages(messages = []) {
  */
 function buildCandidateModels({ requestedModel, messages = [], requireTools = false, strictModel = false }) {
   const hasImages = messagesContainImages(messages);
-  const freeOnly = isFreeTierAccount();
+  const freeOnly = isFreeOnlyMode();
 
   let fallbackPool;
   if (freeOnly) {
@@ -449,6 +464,8 @@ async function streamOpenRouterCompletion({
   if (accountTierState.checkedAt === 0) {
     await refreshAccountTier();
   }
+
+  assertModelAllowed(model, strictModel);
 
   const modelsToTry = buildCandidateModels({ requestedModel: model, messages, strictModel });
   let lastError = null;
@@ -691,6 +708,8 @@ async function callOpenRouter({
     await refreshAccountTier();
   }
 
+  assertModelAllowed(model, strictModel);
+
   const modelsToTry = buildCandidateModels({ requestedModel: model, messages, strictModel });
   let lastError = null;
 
@@ -892,6 +911,7 @@ module.exports = {
   getModelHealthReport,
   getModelScore,
   mapPaidToFreeSpecialist,
+  isFreeOnlyMode,
   FREE_FALLBACK_MODELS,
   FREE_FALLBACK_TOOL_MODELS,
   FREE_FALLBACK_VISION_MODELS,

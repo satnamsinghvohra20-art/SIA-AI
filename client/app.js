@@ -767,7 +767,8 @@ async function refreshModelUsageSummary() {
       : "not reported";
     const tokens = Number.isFinite(Number(usage.totalTokens)) ? Number(usage.totalTokens).toLocaleString() : "0";
     const responses = Number.isFinite(Number(usage.reportedResponses)) ? Number(usage.reportedResponses).toLocaleString() : "0";
-    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. Some providers may not return usage data.`;
+    const routingMode = data.freeOnly ? "Free-only mode is on; paid model overrides are blocked." : "Paid model routing is enabled and may use credits.";
+    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} Some providers may not return usage data.`;
   } catch (error) {
     modelUsageSummary.textContent = error.message || "AI usage totals are unavailable.";
   }

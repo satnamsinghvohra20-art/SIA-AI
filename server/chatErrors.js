@@ -1,5 +1,6 @@
 const AI_UNAVAILABLE = "SIA can't answer this request right now. Its AI provider is unavailable or out of quota, and no local model is responding. Check the provider connection or quota, then retry.";
 const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider key or connect a local model, then retry.";
+const PAID_MODELS_DISABLED = "Paid OpenRouter models are disabled in SIA's free-only mode. Choose a free model or enable paid model routing in the server configuration.";
 const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
 
 function getChatError(error) {
@@ -7,6 +8,10 @@ function getChatError(error) {
 
   if (/Missing OPENROUTER_API_KEY/i.test(message)) {
     return { status: 503, code: "AI_PROVIDER_NOT_CONFIGURED", message: AI_NOT_CONFIGURED };
+  }
+
+  if (/paid model is blocked because SIA is in free-only mode/i.test(message)) {
+    return { status: 403, code: "AI_PAID_MODELS_DISABLED", message: PAID_MODELS_DISABLED };
   }
 
   if (

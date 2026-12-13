@@ -10,6 +10,13 @@ test("chat error responses explain missing provider configuration without exposi
   assert.doesNotMatch(result.message, /OPENROUTER_API_KEY|\.env/);
 });
 
+test("chat error responses explain when a paid model is blocked by free-only mode", () => {
+  const result = getChatError(new Error("This paid model is blocked because SIA is in free-only mode."));
+  assert.equal(result.status, 403);
+  assert.equal(result.code, "AI_PAID_MODELS_DISABLED");
+  assert.match(result.message, /choose a free model or enable paid model routing/i);
+});
+
 test("chat error responses explain unavailable quota or local fallback", () => {
   const result = getChatError(new Error("Cloud AI models are unavailable and no local Ollama model is responding."));
   assert.equal(result.status, 503);
