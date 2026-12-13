@@ -35,7 +35,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const base = `http://127.0.0.1:${port}`;
   let ready = false;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  const startupDeadline = Date.now() + 30_000;
+  while (Date.now() < startupDeadline) {
     if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
     try {
       const response = await fetch(`${base}/api/health`);

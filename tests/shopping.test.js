@@ -84,6 +84,11 @@ test("shopping instructions go to the tool-using agent instead of claiming a sea
   const { tryFastDispatch } = require("../server/fastDispatcher");
   for (const instruction of [
     "add headphones to my cart on Amazon",
+    "find the lowest price for headphones then add it to my cart",
+    "search everywhere and tell me the less price then add to cart",
+    "find the least price for a phone and add it to the cart",
+    "compare prices for headphones and add the cheapest option to cart",
+    "search for a cheaper phone, then add that to my basket",
     "buy headphones on Flipkart",
     "place an order for headphones",
     "open Amazon and order headphones",

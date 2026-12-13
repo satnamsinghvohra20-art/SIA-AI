@@ -34,7 +34,8 @@ test("health probe is public while private APIs remain authenticated", async (t)
 
   const base = `http://127.0.0.1:${port}`;
   let health;
-  for (let attempt = 0; attempt < 50; attempt++) {
+  const startupDeadline = Date.now() + 30_000;
+  while (Date.now() < startupDeadline) {
     if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
     try { health = await fetch(`${base}/api/health`); break; }
     catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }

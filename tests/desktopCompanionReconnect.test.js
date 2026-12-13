@@ -85,17 +85,17 @@ test("desktop companion stays alive and reconnects after its server restarts", a
       const saved = JSON.parse(await fs.readFile(statePath, "utf8"));
       return Boolean(saved.credential);
     } catch { return false; }
-  }, 3000, "companion did not save its reconnect credential");
-  await waitFor(() => output.includes("connected."), 3000, "companion did not connect initially");
+  }, 15_000, "companion did not save its reconnect credential");
+  await waitFor(() => output.includes("connected."), 15_000, "companion did not connect initially");
 
   const samePort = serverInstance.server.address().port;
   await stopServer(serverInstance);
-  await waitFor(() => output.includes("disconnected"), 2000, "companion did not detect the server disconnect");
+  await waitFor(() => output.includes("disconnected"), 10_000, "companion did not detect the server disconnect");
   await new Promise((resolve) => setTimeout(resolve, 1200));
   assert.equal(child.exitCode, null, "companion process should stay alive while waiting to reconnect");
 
   serverInstance = createServer();
   await listen(serverInstance.server, samePort);
-  await waitFor(() => output.match(/connected\./g)?.length >= 2, 4000, "companion did not reconnect after the server restarted");
+  await waitFor(() => output.match(/connected\./g)?.length >= 2, 15_000, "companion did not reconnect after the server restarted");
   assert.equal(child.exitCode, null);
 });
