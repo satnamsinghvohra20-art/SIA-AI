@@ -136,7 +136,7 @@ test("lowest-price cart requests do not stream an unverified offer", async () =>
 });
 
 test("shopping agent compares listings, announces the lowest offer, adds it, and checks the cart", async () => {
-  const instruction = "Find the lowest price for the exact Nova X phone and add it to my cart";
+  const instruction = "Please find where the lowest price for the exact Nova X 256GB phone is, tell me, and then add it to my cart";
   const task = taskStore.createTask("shopping-flow-test", instruction);
   const call = (id, name, args) => ({
     id,

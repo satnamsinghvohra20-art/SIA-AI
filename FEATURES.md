@@ -115,6 +115,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Export a task's full history (plan + decisions + summary) as a shareable doc
 - [ ] Configurable `RECENT_MESSAGE_LIMIT` per conversation (long research threads may want more raw context)
 - [x] Manual "forget chat context" — clears the selected conversation's summary, recent context, and older transcript recall while retaining its visible transcript, long-term facts, and current task.
+- [x] Bounded memory prompts — long-term knowledge sent to chat and extraction models is capped, and conversation text is encoded as untrusted JSON so memory growth doesn't expand every prompt without limit.
 
 ### File & media handling
 - [x] Image upload for the vision category (10 MB limit; MIME and data validation)

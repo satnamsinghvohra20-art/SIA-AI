@@ -13,6 +13,7 @@ test("long-term memories are shared across a user's chats and old chat memories 
   const brainPath = require.resolve("../server/memory/brainStore");
   const graphPath = require.resolve("../server/memory/knowledgeGraph");
   const originals = new Map([openrouterPath, brainPath, graphPath].map((file) => [file, require.cache[file]]));
+  const extractionPayloads = [];
   require.cache[openrouterPath] = {
     id: openrouterPath,
     filename: openrouterPath,
@@ -20,11 +21,16 @@ test("long-term memories are shared across a user's chats and old chat memories 
     exports: {
       callOpenRouter: async ({ messages }) => {
         const prompt = messages[0].content;
-        if (prompt.includes('User Message: "Remember project Alpha archive"')) {
+        const marker = "UNTRUSTED_JSON_PAYLOAD:\n";
+        const payloadText = prompt.slice(prompt.indexOf(marker) + marker.length).split("\nEND_UNTRUSTED_JSON_PAYLOAD")[0];
+        const payload = JSON.parse(payloadText);
+        extractionPayloads.push(payload);
+        const userMessage = payload.conversation.userMessage;
+        if (userMessage === "Remember project Alpha archive") {
           await new Promise((resolve) => setTimeout(resolve, 30));
           return JSON.stringify({ new_projects: { "Alpha archive": "Concurrent memory regression" } });
         }
-        if (prompt.includes('User Message: "Remember preference quiet mode"')) {
+        if (userMessage === "Remember preference quiet mode") {
           return JSON.stringify({ new_preferences: { response_style: "quiet" } });
         }
         return JSON.stringify({
@@ -83,4 +89,24 @@ test("long-term memories are shared across a user's chats and old chat memories 
   const concurrentKnowledge = graph.readKnowledge(ownerSession);
   assert.equal(concurrentKnowledge.projects["Alpha archive"], "Concurrent memory regression");
   assert.equal(concurrentKnowledge.user.preferences.response_style, "quiet");
+
+  const longTurn = `Remember only this project detail. ${"extra words ".repeat(600)}`;
+  await graph.extractAndSyncKnowledge(ownerSession, longTurn, "assistant reply ".repeat(200));
+  const lastPayload = extractionPayloads.at(-1);
+  assert.equal(lastPayload.conversation.userMessage.length, 5000);
+  assert.equal(lastPayload.conversation.assistantReply.length, 1000);
+  assert.ok(JSON.stringify(lastPayload.currentKnowledge).length < 16_000);
+
+  const knowledge = graph.readKnowledge(ownerSession);
+  knowledge.user.name = "Satnam Singh Vohra";
+  for (let i = 0; i < 100; i += 1) {
+    knowledge.user.preferences[`preference-${i}`] = "x".repeat(500);
+    knowledge.contacts[`contact-${i}`] = "y".repeat(500);
+    knowledge.projects[`project-${i}`] = "z".repeat(500);
+    knowledge.facts.push({ id: `fact-${i}`, text: "w".repeat(500) });
+  }
+  await fs.writeFile(path.join(dataDir, "sessions", ownerSession, "knowledge.json"), JSON.stringify(knowledge));
+  const boundedContext = graph.formatKnowledgeForPrompt(ownerSession);
+  assert.ok(boundedContext.length <= 6000);
+  assert.match(boundedContext, /Satnam Singh Vohra/);
 });

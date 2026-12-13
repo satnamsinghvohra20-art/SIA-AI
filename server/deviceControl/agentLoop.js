@@ -31,7 +31,11 @@ function shoppingScreenText(result) {
   return Array.isArray(rows) ? rows.map((row) => row?.name || "").join("\n") : "";
 }
 
-const SHOPPING_INTENT_WORDS = new Set("find search compare check tell show lowest cheapest least less best price priced deal offer add put place into to my the cart basket bag exact same for at from and with buy purchase order please it item one option product model version new used refurbished phone headphones laptop shoes shirt dress retailer retailers india amazon flipkart".split(" "));
+// Ignore conversational filler as well as the shopping verbs. These words
+// describe how the user wants the task done, not which product listings match.
+// Without this, e.g. "tell me where the lowest price is, then add it" made
+// `where`, `is`, and `me` mandatory parts of every listing title.
+const SHOPPING_INTENT_WORDS = new Set("find search compare check tell show lowest cheapest least less best price priced deal offer add put place into to my the cart basket bag exact same for at from and with buy purchase order please it item one option product model version phone headphones laptop shoes shirt dress retailer retailers india amazon flipkart me you i we they he she this that these those its their our your is are was were be been being do does did can could should would will then now where when how what which who why all every everywhere any on in of a an as if than thanx just also really very lower higher cost costs less more tell them".split(" "));
 const GENERIC_PRODUCT_TERMS = new Set("phone headphones laptop shoes shirt dress".split(" "));
 
 function productIdentityTerms(instruction = "") {
@@ -601,4 +605,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, cartContainsItem };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, productIdentityTerms, cartContainsItem };
