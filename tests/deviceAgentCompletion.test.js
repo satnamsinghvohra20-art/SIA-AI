@@ -169,6 +169,62 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
   assert.equal(steps[progressIndex].content.includes("INR 29,999 at Shop Example"), true);
 });
 
+test("generic one-word product request can compare, announce, and add the lowest offer", async () => {
+  const instruction = "Find the less price for headphones and add it to the cart";
+  const task = taskStore.createTask("generic-shopping-flow-test", instruction);
+  const call = (id, name, args = {}) => ({
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "headphones price compare retailers" })] },
+    { tool_calls: [call("results", "ui_read_screen", {})] },
+    { tool_calls: [call("open-lowest", "open_url", { url: "https://shop.example/headphones" })] },
+    { tool_calls: [call("product", "ui_read_screen", {})] },
+    {
+      content: "Lowest verified offer: INR 2,499 at Shop Example. I checked Shop Example and Retail Example. Adding the lower offer now.",
+      tool_calls: [call("add", "add_to_cart", {
+        store: "Shop Example", item: "Nova headphones", quantity: 1,
+        buttonText: "Add to Cart", x: 720, y: 640,
+      })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen", {})] },
+    { content: "Added one pair of Nova headphones to the cart; the cart shows INR 2,499." },
+  ];
+  const steps = [];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    onStep: (entry) => steps.push(entry),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web") return { ok: true, result: { openedUrl: "https://www.google.com/search?q=headphones" } };
+      if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop Example: Nova headphones INR 2,499", x: 500, y: 300 },
+              { name: "Retail Example: Nova headphones INR 2,999", x: 500, y: 400 },
+            ]
+          : screenReads === 2
+            ? [{ name: "Nova headphones INR 2,499 Add to Cart", x: 700, y: 500 }]
+            : [{ name: "Cart: Nova headphones quantity 1 INR 2,499", x: 500, y: 300 }];
+        return { ok: true, result: { visibleElements } };
+      }
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true, item: params.item } };
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /Added one pair of Nova headphones/);
+  assert.ok(steps.some((entry) => entry.type === "progress" && /INR 2,499 at Shop Example/.test(entry.content)));
+  assert.deepEqual(steps.filter((entry) => entry.type === "action").map((entry) => entry.action), [
+    "search_web", "ui_read_screen", "open_url", "ui_read_screen", "add_to_cart", "ui_read_screen",
+  ]);
+});
+
 test("lowest-price shopping refuses to compare different product variants", async () => {
   const instruction = "Find the lowest price for Nova X 256GB black phone and add it to my cart";
   const task = taskStore.createTask("shopping-variant-gate-test", instruction);

@@ -30,16 +30,26 @@ function shoppingScreenText(result) {
 }
 
 const SHOPPING_INTENT_WORDS = new Set("find search compare check tell show lowest cheapest least less best price priced deal offer add put place into to my the cart basket bag exact same for at from and with buy purchase order please it item one option product model version new used refurbished phone headphones laptop shoes shirt dress retailer retailers india amazon flipkart".split(" "));
+const GENERIC_PRODUCT_TERMS = new Set("phone headphones laptop shoes shirt dress".split(" "));
 
 function productIdentityTerms(instruction = "") {
   const tokens = String(instruction).match(/[A-Za-z0-9]+/g) || [];
-  return [...new Set(tokens
+  const identityTerms = [...new Set(tokens
     .filter((term) => (term.length > 1 || /^[A-Z]$/.test(term)) && !SHOPPING_INTENT_WORDS.has(term.toLowerCase()))
     .map((term) => term.toLowerCase()))];
+  // For broad requests such as "cheapest headphones", the product category
+  // itself is the only identity clue. Keep it as a fallback, but don't require
+  // generic words like "phone" on a model-specific product page.
+  return identityTerms.length ? identityTerms : [...new Set(tokens
+    .map((term) => term.toLowerCase())
+    .filter((term) => GENERIC_PRODUCT_TERMS.has(term)))];
 }
 
 function productLinkedPriceRows(result, identityTerms) {
-  if (identityTerms.length < 2) return [];
+  // Generic product requests often have only one useful identity term
+  // ("headphones", "shoes", etc.). Requiring two terms silently made those
+  // otherwise valid compare-and-add flows impossible to complete.
+  if (identityTerms.length < 1) return [];
   const rows = result?.result?.visibleElements;
   if (!Array.isArray(rows)) return [];
   return rows.flatMap((row) => {
@@ -402,7 +412,7 @@ async function stepLoop(task, {
           if (priceCartState.searchSucceeded && distinctRows.size >= 2 && amounts.length >= 1 && priceCartState.comparisonAmount === null) {
             priceCartState.comparisonAmount = amounts[0];
           }
-          const matchingProduct = priceCartState.identityTerms.length >= 2
+          const matchingProduct = priceCartState.identityTerms.length >= 1
             && priceCartState.identityTerms.every((term) => screenText.toLowerCase().includes(term));
           if (priceCartState.productOpened && matchingProduct && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
             priceCartState.productPageVerified = true;
