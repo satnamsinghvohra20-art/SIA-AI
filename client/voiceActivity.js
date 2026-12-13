@@ -11,6 +11,15 @@
     return Number.isFinite(rms) && rms >= getThreshold(noiseFloor, options);
   }
 
+  function updateNoiseFloor(noiseFloor, rms, elapsedMs) {
+    const floor = Number.isFinite(noiseFloor) ? Math.max(0, noiseFloor) : 0.003;
+    if (!Number.isFinite(rms) || !Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs >= 600) return floor;
+    // Learn only from frames already below the speech threshold. If speech
+    // starts as soon as capture opens, don't turn that speech into "noise".
+    if (rms >= getThreshold(floor)) return floor;
+    return Math.min(0.015, floor * 0.85 + Math.max(0, rms) * 0.15);
+  }
+
   function parseWakeCommand(value) {
     const text = String(value || "").trim();
     const match = text.match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया|voice(?:\s+text)?)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
@@ -32,7 +41,7 @@
     return followUpActive ? text : null;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

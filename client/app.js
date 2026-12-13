@@ -1459,10 +1459,10 @@ async function startVoiceActivityDetection(capture) {
       for (let i = 0; i < samples.length; i += 1) energy += samples[i] * samples[i];
       const rms = Math.sqrt(energy / samples.length);
       const elapsed = Date.now() - capture.startedAt;
-      const threshold = SiaVoiceActivity.getThreshold(capture.noiseFloor);
       if (elapsed < 600) {
-        capture.noiseFloor = Math.min(0.015, capture.noiseFloor * 0.85 + rms * 0.15);
+        capture.noiseFloor = SiaVoiceActivity.updateNoiseFloor(capture.noiseFloor, rms, elapsed);
       }
+      const threshold = SiaVoiceActivity.getThreshold(capture.noiseFloor);
       if (rms >= threshold) {
         capture.voiceFrames += 1;
         if (capture.voiceFrames >= 2) {

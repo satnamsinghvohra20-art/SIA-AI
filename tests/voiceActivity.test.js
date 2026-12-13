@@ -12,6 +12,15 @@ test("voice activity detects quieter speech while retaining an adaptive noise fl
   assert.equal(voiceActivity.isVoiceActive(0.008, 0.006), false);
 });
 
+test("initial speech is not learned as background noise", () => {
+  const afterRoomNoise = voiceActivity.updateNoiseFloor(0.003, 0.001, 100);
+  const afterImmediateSpeech = voiceActivity.updateNoiseFloor(afterRoomNoise, 0.008, 200);
+  assert.ok(afterRoomNoise < 0.003);
+  assert.equal(afterImmediateSpeech, afterRoomNoise);
+  assert.equal(voiceActivity.isVoiceActive(0.008, afterImmediateSpeech), true);
+  assert.equal(voiceActivity.updateNoiseFloor(afterRoomNoise, 0.001, 700), afterRoomNoise, "noise-floor learning ends after startup calibration");
+});
+
 test("voice activity threshold stays bounded and available before the main app script", () => {
   assert.equal(voiceActivity.getThreshold(1), 0.03);
   assert.equal(voiceActivity.getThreshold(Number.NaN), 0.003);
@@ -23,7 +32,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.3") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.4") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
