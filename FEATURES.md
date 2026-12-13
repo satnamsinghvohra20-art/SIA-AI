@@ -71,6 +71,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] Replace remaining `console.log` lines with the structured logger
 - [x] Privacy-safe HTTP request log lines include a generated request ID, route, status, and duration.
 - [x] Model completion events cover standard, streaming, tool, device-agent, and multi-model consensus requests with the same request ID, category, model, outcome, duration, and provider-reported usage when available. Media/voice provider events and conversion of remaining logs are still open.
+- [x] Device-agent action logs use an allowlist and omit task text, tool arguments, and raw error details; other application logs still need conversion.
 
 ### Cost control
 - [x] Token and reported-cost totals for streamed, standard, and tool calls; shown in the signed-in model view and scoped to the current server process lifetime.

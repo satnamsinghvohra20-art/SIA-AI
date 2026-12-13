@@ -76,6 +76,39 @@ test("device agent does not expose provider errors or claim success offline", as
   assert.match(result.finalAnswer, /no device action was completed/i);
 });
 
+test("device-agent logs omit private tool arguments and error details", async () => {
+  const task = taskStore.createTask("private-device-log-test", "open a private link");
+  task.requestId = "private-log-request";
+  const secretText = "private-message-contents-987";
+  const turns = [
+    {
+      tool_calls: [{
+        id: "private-link",
+        type: "function",
+        function: { name: "open_url", arguments: JSON.stringify({ url: `https://example.test/?token=${secretText}` }) },
+      }],
+    },
+    { content: "I could not complete that action." },
+  ];
+  const lines = [];
+  const originalLog = console.log;
+  console.log = (line) => lines.push(String(line));
+  let result;
+  try {
+    result = await stepLoop(task, {
+      invokeModel: async () => turns.shift(),
+      executeActionImpl: async () => ({ ok: false, error: secretText }),
+    });
+  } finally {
+    console.log = originalLog;
+  }
+
+  assert.equal(result.status, "error");
+  assert.match(lines.join("\n"), /device_agent\.tool/);
+  assert.doesNotMatch(lines.join("\n"), new RegExp(secretText));
+  assert.doesNotMatch(lines.join("\n"), /https:\/\/example\.test/);
+});
+
 test("lowest-price cart requests do not stream an unverified offer", async () => {
   const instruction = "find the less price for headphones and add it to the cart";
   assert.equal(isLowestPriceCartRequest(instruction), true);

@@ -7,6 +7,7 @@ const { MODEL_REGISTRY, getModelForCategory } = require("../modelRegistry");
 const { actionResultSucceeded } = require("./resultStatus");
 const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
 const { logModelCompletion } = require("../modelTelemetry");
+const { logStructuredEvent } = require("../structuredLogger");
 
 const MAX_ITERATIONS = 50;
 
@@ -155,7 +156,7 @@ async function runOfflineHeuristic(task, {
     // 1. Fast Dispatcher (<50ms execution)
     const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
     if (fastRes && fastRes.matched) {
-      console.log(`[DeviceAgent] Sovereign offline fast-dispatch resolved: "${instruction}"`);
+      logStructuredEvent("device_agent.fast_dispatch", { requestId: task.requestId, status: "matched" });
       const allStepsSucceeded = (fastRes.steps || []).every((step) => {
         const result = step.result;
         return !result || (result.ok !== false && result.success !== false && !result.error);
@@ -216,7 +217,7 @@ async function runOfflineHeuristic(task, {
     }
 
     if (actionName) {
-      console.log(`[DeviceAgent] Sovereign offline heuristic triggered action: ${actionName}`);
+      logStructuredEvent("device_agent.offline_action", { requestId: task.requestId, action: actionName, status: "started" });
       const result = await executeActionImpl(actionName, actionParams, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
       if (result?.needsConfirmation) {
         const toolCallId = `offline_${randomUUID()}`;
@@ -263,7 +264,7 @@ async function runOfflineHeuristic(task, {
 
     return false;
   } catch (err) {
-    console.error("[DeviceAgent] Sovereign offline fallback failed:", err);
+    logStructuredEvent("device_agent.offline_fallback", { requestId: task.requestId, status: "error", code: err?.code || "FALLBACK_FAILED" });
     return false;
   }
 }
@@ -298,7 +299,7 @@ async function stepLoop(task, {
       });
     } catch (err) {
       logModelCompletion({ requestId: task.requestId, category: "device_control", model, durationMs: Date.now() - modelStartedAt, outcome: "error" });
-      console.warn(`[DeviceAgent] Model invocation failed (${err.message}). Engaging sovereign offline fallback...`);
+      logStructuredEvent("device_agent.model", { requestId: task.requestId, action: "invoke_model", status: "offline_fallback", code: err?.code || "MODEL_UNAVAILABLE" });
       if (task.hasExecutedAction) {
         task.status = "error";
         task.finalAnswer = "A device action ran, but the agent could not verify whether the full task completed because its model connection failed.";
@@ -382,9 +383,7 @@ async function stepLoop(task, {
     let batchSucceeded = calls.length > 0;
 
     for (const call of calls) {
-      console.log(`[DeviceAgent] Model requested tool: ${call.name}`);
-      console.log(`[DeviceAgent] Tool call ID: ${call.id}`);
-      console.log(`[DeviceAgent] Arguments: ${call.argsError ? "(unparsable)" : JSON.stringify(call.args)}`);
+      logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "requested" });
 
       if (call.argsError) {
         batchSucceeded = false;
@@ -392,8 +391,7 @@ async function stepLoop(task, {
         task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
         const entry = { type: "action", action: call.name, params: null, result };
         task.log.push(entry);
-        console.error(`[DeviceAgent] Tool execution failed for ${call.id}: ${result.error}`);
-        console.log(`[DeviceAgent] Tool result returned for: ${call.id}`);
+        logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "invalid_arguments" });
         if (onStep) onStep(entry);
         continue;
       }
@@ -404,7 +402,7 @@ async function stepLoop(task, {
       if (executedThisTurn.has(dedupeKey)) {
         // Reuse identical execution result to prevent double action executions
         result = executedThisTurn.get(dedupeKey);
-        console.log(`[DeviceAgent] Reusing previous execution result for identical parallel call ${call.name}`);
+        logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "reused_result" });
       } else {
         const hasComparedOffer = priceCartState && (
           priceCartState.searchSucceeded
@@ -487,8 +485,7 @@ async function stepLoop(task, {
       task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       const entry = { type: "action", action: call.name, params: call.args, result };
       task.log.push(entry);
-      if (!result.ok) console.error(`[DeviceAgent] Tool execution failed for ${call.id}: ${result.error}`);
-      console.log(`[DeviceAgent] Tool result returned for: ${call.id}`);
+      logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: actionResultSucceeded(result) ? "completed" : "failed" });
       // Fires after every completed step, not just at the end — this is what
       // lets the voice loop narrate progress ("opening WhatsApp... done, now
       // typing the message...") instead of going silent until the whole
@@ -512,7 +509,7 @@ async function stepLoop(task, {
         task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(deferred) });
         const entry = { type: "confirmation_deferred", action: call.name, params: call.args, note: deferred.error };
         task.log.push(entry);
-        console.log(`[DeviceAgent] Tool result returned for: ${call.id}`);
+        logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "awaiting_confirmation" });
         if (onStep) onStep(entry);
       }
 
@@ -578,14 +575,13 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;
     task.lastToolBatchSucceeded = batchSucceededBeforeApproval && actionResultSucceeded(result);
-    if (!result.ok) console.error(`[DeviceAgent] Tool execution failed for ${toolCallId}: ${result.error}`);
-    console.log(`[DeviceAgent] Tool result returned for: ${toolCallId}`);
+    logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: actionResultSucceeded(result) ? "completed" : "failed" });
   } else {
     const denial = { ok: false, error: "User denied this action." };
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(denial) });
     task.log.push({ type: "action_denied", action, params });
     task.lastToolBatchSucceeded = false;
-    console.log(`[DeviceAgent] Tool result returned for: ${toolCallId}`);
+    logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: "denied" });
   }
   task.pendingConfirmation = null;
   task.status = "running";

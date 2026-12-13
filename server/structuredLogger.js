@@ -1,0 +1,18 @@
+const SAFE_FIELDS = new Set(["requestId", "category", "model", "action", "status", "durationMs", "code"]);
+
+function logStructuredEvent(event, fields = {}, { log = (line) => console.log(line) } = {}) {
+  const record = { event: String(event || "application_event").replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) };
+  for (const [key, value] of Object.entries(fields || {})) {
+    if (!SAFE_FIELDS.has(key) || value == null) continue;
+    if (key === "durationMs") {
+      const number = Number(value);
+      if (Number.isFinite(number) && number >= 0) record[key] = number;
+    } else if (typeof value === "string" && value.length <= 160) {
+      record[key] = value;
+    }
+  }
+  log(JSON.stringify(record));
+  return record;
+}
+
+module.exports = { logStructuredEvent };
