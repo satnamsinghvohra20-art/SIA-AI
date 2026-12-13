@@ -784,12 +784,19 @@ async function refreshModelUsageSummary() {
     const responses = Number.isFinite(Number(usage.reportedResponses)) ? Number(usage.reportedResponses).toLocaleString() : "0";
     const routingMode = data.freeOnly ? "Free-only mode is on; paid model overrides are blocked." : "Paid model routing is enabled and may use credits.";
     const budget = data.dailySpendBudget || {};
+    const availability = data.modelAvailability || {};
+    const missingModelIds = [...new Set((availability.missing || []).map((item) => item.model).filter(Boolean))];
+    const availabilityText = availability.status === "current"
+      ? `${availability.checkedModelCount} configured model IDs are listed in OpenRouter's current catalog; listing does not guarantee inference availability.`
+      : availability.status === "outdated"
+        ? `${missingModelIds.length} configured model IDs are absent from OpenRouter's current catalog${missingModelIds.length ? `: ${missingModelIds.slice(0, 3).join(", ")}${missingModelIds.length > 3 ? ", …" : ""}` : ""}. Automatic fallbacks may apply.`
+        : "Live model availability could not be checked; current availability is unknown.";
     const dailyBudgetText = data.freeOnly
       ? "Paid OpenRouter inference is disabled."
       : budget.configured && budget.available !== false && budget.remainingUsd !== null && Number.isFinite(Number(budget.remainingUsd))
         ? `Daily OpenRouter cap: $${Number(budget.limitUsd).toFixed(2)}; $${Number(budget.spentUsd).toFixed(4)} spent, $${Number(budget.reservedUsd).toFixed(4)} reserved, $${Number(budget.remainingUsd).toFixed(4)} remaining.`
         : "Paid requests are blocked until the durable daily budget database is available.";
-    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} ${dailyBudgetText} Some providers may not return usage data.`;
+    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} ${dailyBudgetText} ${availabilityText} Some providers may not return usage data.`;
   } catch (error) {
     modelUsageSummary.textContent = error.message || "AI usage totals are unavailable.";
   }

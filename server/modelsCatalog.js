@@ -87,30 +87,17 @@ const CURATED_MODELS = [
     description: "Ultra-fast 1M context hybrid reasoning and device-control tool agent ($0).",
   },
   {
-    id: "baidu/ernie-5.5-flash-preview:free",
-    name: "Baidu ERNIE 5.5 Flash (Free 1M Multilingual)",
-    provider: "baidu",
-    category: "multilingual",
-    context: "1M",
-    featured: true,
-    isFree: true,
-    supportsTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    description: "1M context multilingual & structured output flash model ($0).",
-  },
-  {
-    id: "dots-studio/dots-3-note-preview:free",
-    name: "Dots 3 Note (Free 512k Creative & Vision)",
-    provider: "other",
+    id: "meta/muse-ember-1.1:free",
+    name: "Meta Muse Ember 1.1 (Free Multimodal)",
+    provider: "meta",
     category: "creative",
-    context: "512k",
+    context: "1M",
     featured: true,
     isFree: true,
     supportsTools: true,
     supportsVision: true,
     supportsReasoning: true,
-    description: "512k context creative writing, note synthesis, and multimodal reasoning ($0).",
+    description: "Free Meta model with text, image, audio, video, and file inputs, plus native tool support.",
   },
   {
     id: "liquid/lfm-2.5-2.6b:free",
@@ -255,6 +242,10 @@ const CURATED_MODELS = [
 let dynamicModelsCache = null;
 let lastFetchTime = 0;
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+let liveModelIdsCache = null;
+let liveModelIdsCheckedAt = 0;
+let liveModelIdsPromise = null;
+const LIVE_MODEL_IDS_TTL_MS = 15 * 60 * 1000;
 
 function inferCategory(id, name) {
   const s = `${id} ${name}`.toLowerCase();
@@ -298,6 +289,11 @@ function formatContextLength(len) {
 async function fetchOpenRouterModels() {
   return new Promise((resolve) => {
     const req = https.get("https://openrouter.ai/api/v1/models", { timeout: 8000 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        resolve(null);
+        return;
+      }
       let data = "";
       res.on("data", (chunk) => (data += chunk));
       res.on("end", () => {
@@ -321,6 +317,27 @@ async function fetchOpenRouterModels() {
   });
 }
 
+function rememberLiveModelIds(liveList) {
+  if (!Array.isArray(liveList) || liveList.length === 0) return;
+  liveModelIdsCache = new Set(liveList.map((item) => item?.id).filter((id) => typeof id === "string" && id));
+  liveModelIdsCheckedAt = Date.now();
+}
+
+async function getLiveModelIds() {
+  if (liveModelIdsCache && Date.now() - liveModelIdsCheckedAt < LIVE_MODEL_IDS_TTL_MS) {
+    return { ids: liveModelIdsCache, checkedAt: new Date(liveModelIdsCheckedAt).toISOString() };
+  }
+  if (!liveModelIdsPromise) {
+    liveModelIdsPromise = fetchOpenRouterModels().then((models) => {
+      if (models) rememberLiveModelIds(models);
+      return models;
+    }).finally(() => { liveModelIdsPromise = null; });
+  }
+  const models = await liveModelIdsPromise;
+  if (!models || !liveModelIdsCache) return null;
+  return { ids: liveModelIdsCache, checkedAt: new Date(liveModelIdsCheckedAt).toISOString() };
+}
+
 async function getAllModels() {
   const now = Date.now();
   if (dynamicModelsCache && now - lastFetchTime < CACHE_TTL_MS) {
@@ -337,6 +354,7 @@ async function getAllModels() {
 
   const liveList = await fetchOpenRouterModels();
   if (liveList && Array.isArray(liveList)) {
+    rememberLiveModelIds(liveList);
     for (const item of liveList) {
       if (!item?.id || EXCLUDED_MODELS.has(item.id)) continue;
       const existing = modelMap.get(item.id);
@@ -457,22 +475,22 @@ function matchBestModelFrom300(query, options = {}) {
     if (hasCreative) {
       if (cat === "creative") score += 45;
       if (id.includes("claude-fable-5.2")) score += 55;
-      if (id.includes("dots-3-note")) score += 50;
+      if (id.includes("muse-ember")) score += 50;
       if (id.includes("grok-4.7")) score += 40;
     }
 
     if (hasStructuredData) {
-      if (id.includes("gpt-6-luna") || id.includes("nemotron-3.5-lightning") || id.includes("ernie-5.5")) score += 40;
+      if (id.includes("gpt-6-luna") || id.includes("nemotron-3.5-lightning") || id.includes("gemma-4-31b")) score += 40;
     }
 
     if (isNonEnglish) {
-      if (cat === "multilingual" || id.includes("ernie-5.5") || id.includes("qwen3.8")) score += 50;
+      if (cat === "multilingual" || id.includes("qwen3.8")) score += 50;
     }
 
     if (isShortGreeting) {
       if (cat === "fast") score += 45;
       if (id.includes("north-mini-code")) score += 55;
-      if (id.includes("ernie-5.5") || id.includes("lfm-2.5")) score += 45;
+      if (id.includes("lfm-2.5")) score += 45;
       if (id.includes("gpt-6-luna") || id.includes("claude-haiku-5.5")) score += 50;
     }
 
@@ -480,7 +498,6 @@ function matchBestModelFrom300(query, options = {}) {
     if (!hasCode && !hasMathSTEM && !hasDeepReasoning && !hasVision && !hasLiveSearch && !hasCreative && !isShortGreeting) {
       if (id.includes("north-mini-code")) score += 45;
       if (id.includes("nemotron-3-ultra-550b")) score += 42;
-      if (id.includes("ernie-5.5")) score += 35;
       if (id.includes("gpt-6-luna") || id.includes("gemini-3.8-flash")) score += 40;
     }
 
@@ -518,6 +535,7 @@ function getModelByIdSync(id) {
 
 module.exports = {
   getAllModels,
+  getLiveModelIds,
   getModelByIdSync,
   matchBestModelFrom300,
   CURATED_MODELS,

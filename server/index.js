@@ -12,7 +12,7 @@ const rateLimit = require("express-rate-limit");
 const { createNeonRateLimitStore } = require("./neonRateLimitStore");
 const { route } = require("./router");
 const { classify } = require("./classifier");
-const { MODEL_REGISTRY, getModelForCategory } = require("./modelRegistry");
+const { MODEL_REGISTRY, getModelForCategory, getModelRegistryAvailability } = require("./modelRegistry");
 const brain = require("./memory/brainStore");
 const conversations = require("./conversationStore");
 const knowledgeGraph = require("./memory/knowledgeGraph");
@@ -33,7 +33,7 @@ const {
 const { runCouncilConsensus, runSuperBlend, getCouncilConfig } = require("./consensusEngine");
 const { processUploadedFile, validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
 const mcpClient = require("./plugins/mcpClient");
-const { getModelByIdSync, matchBestModelFrom300, getAllModels } = require("./modelsCatalog");
+const { getModelByIdSync, matchBestModelFrom300, getAllModels, getLiveModelIds } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
 const { validateChatMessage } = require("./chatValidation");
 const { getChatError } = require("./chatErrors");
@@ -239,13 +239,16 @@ app.get("/api/models", async (req, res) => {
 // Live model health, latency telemetry & account tier status
 app.get("/api/models/health", auth.requireAuth, async (req, res) => {
   await refreshAccountTier();
+  let liveModels = null;
+  try { liveModels = await getLiveModelIds(); } catch (_) { /* Availability is unknown when the public catalog cannot be checked. */ }
+  const modelAvailability = getModelRegistryAvailability(liveModels?.ids, liveModels?.checkedAt || null);
   let dailySpendBudget;
   try {
     dailySpendBudget = await getSpendBudgetStatus();
   } catch (_) {
     dailySpendBudget = { configured: Boolean(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL), available: false };
   }
-  res.json({ ok: true, ...getModelHealthReport(), dailySpendBudget });
+  res.json({ ok: true, ...getModelHealthReport(), dailySpendBudget, modelAvailability });
 });
 
 app.get("/api/tts/config", (req, res) => {

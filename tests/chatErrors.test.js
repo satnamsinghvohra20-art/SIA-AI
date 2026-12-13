@@ -25,7 +25,7 @@ test("chat error responses explain unavailable quota or local fallback", () => {
 });
 
 test("provider HTTP errors are sanitized and unexpected errors stay internal", () => {
-  const provider = getChatError(new Error("Model provider/model returned 429: secret provider body"));
+  const provider = getChatError(new Error("Model provider/model returned 503: secret provider body"));
   assert.equal(provider.status, 503);
   assert.equal(provider.code, "AI_PROVIDER_UNAVAILABLE");
   assert.doesNotMatch(provider.message, /secret provider body|provider\/model/);
@@ -34,4 +34,12 @@ test("provider HTTP errors are sanitized and unexpected errors stay internal", (
   assert.equal(internal.status, 500);
   assert.equal(internal.code, "INTERNAL_ERROR");
   assert.doesNotMatch(internal.message, /private|session\.json/);
+});
+
+test("rate-limit errors tell the user to wait without exposing provider details", () => {
+  const provider = getChatError(new Error("Model provider/model returned 429: secret provider body"));
+  assert.equal(provider.status, 503);
+  assert.equal(provider.code, "AI_PROVIDER_RATE_LIMITED");
+  assert.match(provider.message, /temporarily rate-limiting.*retry/i);
+  assert.doesNotMatch(provider.message, /secret provider body|provider\/model/);
 });

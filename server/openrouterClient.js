@@ -5,21 +5,21 @@ const { logStructuredEvent } = require("./structuredLogger");
 let spendBudget = createSpendBudget();
 
 // Free-tier model routes, with unavailable models quarantined and failover enabled.
-// Ordered by empirical reliability, non-empty output, and measured speed.
+// A listed free model can still rate-limit or reject an inference request.
 const FREE_FALLBACK_MODELS = [
-  "nvidia/nemotron-3-ultra-550b-a55b:free",             // ~3.4s 550B flagship MoE, 100% reliable
-  "baidu/ernie-5.5-flash-preview:free",                 // 1M ctx multilingual & structured output
-  "dots-studio/dots-3-note-preview:free",               // 512k multimodal creative
-  "nvidia/nemotron-3.5-super-vl:free",                  // 1M multimodal VL
-  "liquid/lfm-2.5-2.6b:free",                           // ultra-lightweight edge speed
-  "openrouter/free",                                    // OpenRouter free auto-router
-  "nvidia/nemotron-3.5-lightning:free",                 // 1M ctx (requires low reasoning effort or high max_tokens)
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", // omni-modal reasoning
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "google/gemma-4-31b-it:free",
+  "meta/muse-ember-1.1:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "liquid/lfm-2.5-2.6b:free",
+  "openrouter/free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 ];
 
 const FREE_FALLBACK_TOOL_MODELS = [
   "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "baidu/ernie-5.5-flash-preview:free",
+  "google/gemma-4-31b-it:free",
   "nvidia/nemotron-3.5-lightning:free",
   "openrouter/free",
 ];
@@ -27,7 +27,7 @@ const FREE_FALLBACK_TOOL_MODELS = [
 const FREE_FALLBACK_VISION_MODELS = [
   "nvidia/nemotron-3.5-super-vl:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "dots-studio/dots-3-note-preview:free",
+  "google/gemma-4-31b-it:free",
   "openrouter/free",
 ];
 
@@ -308,10 +308,10 @@ function mapPaidToFreeSpecialist(model = "") {
     return "nvidia/nemotron-3-ultra-550b-a55b:free";
   }
   if (id.includes("qwen") || id.includes("ernie")) {
-    return "baidu/ernie-5.5-flash-preview:free";
+    return "google/gemma-4-31b-it:free";
   }
   if (id.includes("fable") || id.includes("grok") || id.includes("creative")) {
-    return "dots-studio/dots-3-note-preview:free";
+    return "google/gemma-4-31b-it:free";
   }
   return "nvidia/nemotron-3-ultra-550b-a55b:free";
 }
@@ -735,7 +735,13 @@ async function streamOpenRouterCompletion({
   logStructuredEvent("openrouter.fallback", { action: "stream", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-  const localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+  let localResult;
+  try {
+    localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+  } catch (fallbackError) {
+    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    throw fallbackError;
+  }
 
   if (onChunk) {
     onChunk({ type: "token", content: localResult.answer, model: localResult.routing.modelLabel });
@@ -882,7 +888,13 @@ async function callOpenRouter({
   logStructuredEvent("openrouter.fallback", { action: "complete", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-  const localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+  let localResult;
+  try {
+    localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+  } catch (fallbackError) {
+    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    throw fallbackError;
+  }
   if (returnMetadata) {
     return {
       content: localResult.answer,

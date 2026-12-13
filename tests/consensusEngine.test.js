@@ -57,7 +57,7 @@ test("consensus uses the one successful specialist without another synthesis req
   const privateProviderError = "upstream response included private prompt text";
   const { engine, calls } = setup({
     respond: async (options) => {
-      if (options.model.includes("lightning") || options.model.includes("ernie")) throw new Error(privateProviderError);
+      if (options.model.includes("lightning") || options.model.includes("gemma-4")) throw new Error(privateProviderError);
       return { content: "single reliable answer", model: options.model };
     },
   });

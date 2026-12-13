@@ -144,7 +144,10 @@ trying to launch. What's below is real and prioritized; use it as-is.
 
 ### Admin & ops
 - [ ] Admin panel to edit `MODEL_REGISTRY` without redeploying
-- [ ] Live model availability check (ping OpenRouter's model list, warn if a registered model was deprecated)
+- [x] Live model availability check — the signed-in AI usage view checks cached
+      OpenRouter catalog IDs, warns about missing paid/free routes, and reports
+      unknown when the public catalog cannot be reached. This confirms listing,
+      not successful inference; automatic provider fallbacks still apply.
 - [ ] Category keyword editor in the UI (no more hand-editing `classifier.js`)
 - [ ] Audit log of who changed routing config and when
 

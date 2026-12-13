@@ -1,12 +1,13 @@
 /**
- * MODEL REGISTRY (27 Specialized AI Protocols — 2026 Frontier + Verified Free Mirrors)
- * ------------------------------------------------------------------------------------
+ * SIA model routing registry
+ * --------------------------
  * Maps every task category to:
- *   - `model`:     Best-in-class 2026 frontier paid model on OpenRouter
- *   - `freeModel`: Verified live (HTTP 200 OK) $0 free-tier specialist model on OpenRouter
+ *   - `model`:     configured paid route on OpenRouter
+ *   - `freeModel`: configured free route whose ID is checked against OpenRouter's catalog
  *
- * When the active OpenRouter key is free-tier (no purchased credits), Sia automatically
- * routes to `freeModel` in <1ms without wasting seconds failing through 402 paid models.
+ * Free-tier routing selects `freeModel` without first attempting the paid route.
+ * Catalog listing does not guarantee that a provider will accept an inference request;
+ * free providers can still rate-limit or become unavailable.
  *
  * Browse live catalog: https://openrouter.ai/models
  */
@@ -63,16 +64,16 @@ const MODEL_REGISTRY = {
   // 7. Long-form creative writing, storytelling, essays, marketing copy
   creative: {
     model: "anthropic/claude-fable-5.2",
-    freeModel: "dots-studio/dots-3-note-preview:free",
-    label: "Claude Fable 5.2 / Dots 3 Note (Creative & Prose)",
+    freeModel: "google/gemma-4-31b-it:free",
+    label: "Claude Fable 5.2 / Gemma 4 31B (Creative & Prose)",
     why: "Masterful nuanced prose, narrative storytelling, and expressive writing",
   },
 
   // 8. High-speed brainstorming, slogans, creative copy & drafting
   creative_fast: {
     model: "anthropic/claude-haiku-5.5",
-    freeModel: "dots-studio/dots-3-note-preview:free",
-    label: "Claude Haiku 5.5 / Dots 3 Note (Fast Creative)",
+    freeModel: "google/gemma-4-31b-it:free",
+    label: "Claude Haiku 5.5 / Gemma 4 31B (Fast Creative)",
     why: "Ultra-fast creative drafting, brainstorming, and punchy copywriting",
   },
 
@@ -183,8 +184,8 @@ const MODEL_REGISTRY = {
   // 22. Multilingual translation, cross-language reasoning & global dialect
   multilingual: {
     model: "qwen/qwen3.8-max-0902",
-    freeModel: "baidu/ernie-5.5-flash-preview:free",
-    label: "Qwen3.8 Max / ERNIE 5.5 Flash (Multilingual & Global)",
+    freeModel: "google/gemma-4-31b-it:free",
+    label: "Qwen3.8 Max / Gemma 4 31B (Multilingual & Global)",
     why: "Superior multilingual fluency across 100+ languages and translation",
   },
 
@@ -199,8 +200,8 @@ const MODEL_REGISTRY = {
   // 24. Truth-seeking, witty real-time intelligence
   witty_unfiltered: {
     model: "x-ai/grok-4.7",
-    freeModel: "dots-studio/dots-3-note-preview:free",
-    label: "xAI Grok 4.7 / Dots 3 Note (Witty & Direct)",
+    freeModel: "google/gemma-4-31b-it:free",
+    label: "xAI Grok 4.7 / Gemma 4 31B (Witty & Direct)",
     why: "Sharp wit, direct answers, and dynamic conversational agility",
   },
 
@@ -252,4 +253,28 @@ function getModelForCategory(category, { freeTier = false } = {}) {
   };
 }
 
-module.exports = { MODEL_REGISTRY, getModelForCategory };
+function getModelRegistryAvailability(liveModelIds, checkedAt = null) {
+  if (!(liveModelIds instanceof Set)) {
+    return { status: "unknown", checkedAt: null, checkedModelCount: 0, missing: [] };
+  }
+  const required = new Map();
+  for (const [category, entry] of Object.entries(MODEL_REGISTRY)) {
+    for (const tier of ["model", "freeModel"]) {
+      const model = entry[tier];
+      if (!model || model === "openrouter/free") continue;
+      if (!required.has(model)) required.set(model, []);
+      required.get(model).push({ category, tier: tier === "model" ? "paid" : "free" });
+    }
+  }
+  const missing = [...required.entries()]
+    .filter(([model]) => !liveModelIds.has(model))
+    .flatMap(([model, routes]) => routes.map((route) => ({ ...route, model })));
+  return {
+    status: missing.length ? "outdated" : "current",
+    checkedAt,
+    checkedModelCount: required.size,
+    missing,
+  };
+}
+
+module.exports = { MODEL_REGISTRY, getModelForCategory, getModelRegistryAvailability };

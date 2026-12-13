@@ -2,6 +2,7 @@ const AI_UNAVAILABLE = "SIA can't answer this request right now. Its AI provider
 const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider key or connect a local model, then retry.";
 const PAID_MODELS_DISABLED = "Paid OpenRouter models are disabled in SIA's free-only mode. Choose a free model or enable paid model routing in the server configuration.";
 const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
+const AI_RATE_LIMITED = "SIA's AI provider is temporarily rate-limiting requests. Wait a little, then retry.";
 
 function getChatError(error) {
   const message = String(error?.message || error || "");
@@ -12,6 +13,10 @@ function getChatError(error) {
 
   if (/paid model is blocked because SIA is in free-only mode/i.test(message)) {
     return { status: 403, code: "AI_PAID_MODELS_DISABLED", message: PAID_MODELS_DISABLED };
+  }
+
+  if (/\breturned\s+429\b|\bHTTP\s+429\b/i.test(message)) {
+    return { status: 503, code: "AI_PROVIDER_RATE_LIMITED", message: AI_RATE_LIMITED };
   }
 
   if (

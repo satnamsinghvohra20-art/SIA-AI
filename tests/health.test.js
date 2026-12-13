@@ -102,6 +102,8 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(modelHealthResponse.status, 200);
   const modelHealth = await modelHealthResponse.json();
   assert.equal(modelHealth.freeOnly, true);
+  assert.ok(["current", "outdated", "unknown"].includes(modelHealth.modelAvailability?.status));
+  assert.ok(Array.isArray(modelHealth.modelAvailability?.missing));
   assert.equal(modelHealth.usage.period, "since_server_start");
   assert.equal(modelHealth.usage.reportedResponses, 0);
   assert.equal(modelHealth.usage.costReportedResponses, 0);

@@ -15,9 +15,9 @@ const FREE_COUNCIL_MODELS = [
     specialty: "Fast Code Engineering, Logic & Tactical Precision",
   },
   {
-    id: "baidu/ernie-5.5-flash-preview:free",
-    label: "ERNIE 5.5 Flash",
-    specialty: "1M-Context Knowledge & Structured Synthesis",
+    id: "google/gemma-4-31b-it:free",
+    label: "Gemma 4 31B",
+    specialty: "Multimodal Instruction Following & Structured Synthesis",
   },
 ];
 const FREE_SYNTHESIS_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";

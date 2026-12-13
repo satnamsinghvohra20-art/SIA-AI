@@ -5,7 +5,7 @@ const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, get
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
-function mockProvider({ failPrimary, providerError = "temporary provider failure", usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
+function mockProvider({ failPrimary, failAll = false, providerStatus = 503, providerError = "temporary provider failure", usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
   const attempted = [];
   const bodies = [];
   const originalFetch = global.fetch;
@@ -29,8 +29,8 @@ function mockProvider({ failPrimary, providerError = "temporary provider failure
     const body = JSON.parse(options.body);
     bodies.push(body);
     attempted.push(body.model);
-    if ((body.model === primaryModel || body.model === streamingPrimaryModel) && failPrimary) {
-      return new Response(JSON.stringify({ error: { message: providerError } }), { status: 503 });
+    if (failAll || ((body.model === primaryModel || body.model === streamingPrimaryModel) && failPrimary)) {
+      return new Response(JSON.stringify({ error: { message: providerError } }), { status: providerStatus });
     }
     if (body.stream) {
       const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage })}\n\ndata: [DONE]\n\n`;
@@ -189,6 +189,26 @@ test("free-only mode maps automatic paid routes to free models", async () => {
     assert.equal(provider.attempted.length, 3, "chat, tool, and streaming requests all use the free fallback route");
     assert.equal(getModelHealthReport().freeOnly, true);
   } finally {
+    provider.restore();
+  }
+});
+
+test("provider rate limits remain visible if the offline fallback cannot answer", async () => {
+  const provider = mockProvider({ failAll: true, providerStatus: 429, providerError: "rate limited" });
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  process.env.SIA_FREE_ONLY = "true";
+  localBrain.generateLocalFallback = async () => { throw new Error("offline fallback unavailable"); };
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "Do this task" }],
+      returnMetadata: true,
+    }), /returned 429/);
+    assert.ok(provider.attempted.length > 0);
+    assert.ok(provider.attempted.every((model) => model.endsWith(":free") || model === "openrouter/free"));
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
     provider.restore();
   }
 });
