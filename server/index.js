@@ -45,6 +45,7 @@ const { transcribeAudio } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { detectMediaIntent } = require("./mediaIntent");
+const { createRequestLogger } = require("./requestLogger");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -53,6 +54,7 @@ if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
 const app = express();
 // Railway places one trusted reverse proxy in front of the app.
 app.set("trust proxy", 1);
+app.use(createRequestLogger());
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());

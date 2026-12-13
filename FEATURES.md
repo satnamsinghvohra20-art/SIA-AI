@@ -68,7 +68,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
       silently switching models or answering through the offline fallback.
 - [x] Request timeout for OpenRouter calls
 - [x] Health check endpoint (`/api/health`) for uptime monitoring
-- [ ] Structured logging (request id, category, model, latency, cost) instead of `console.log`
+- [ ] Structured logging with request id, category, model, latency, and cost instead of `console.log`
+- [x] Privacy-safe HTTP request log lines include a generated request ID, route, status, and duration; model/category/cost enrichment and conversion of remaining logs are still open.
 
 ### Cost control
 - [x] Token and reported-cost totals for streamed, standard, and tool calls; shown in the signed-in model view and scoped to the current server process lifetime.
