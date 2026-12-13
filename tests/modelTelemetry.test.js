@@ -41,6 +41,18 @@ test("missing cost stays unknown and failures omit raw provider errors", () => {
   assert.doesNotMatch(JSON.stringify(event), /raw|secret|key|prompt_tokens/);
 });
 
+test("model telemetry sanitizes untrusted error codes", () => {
+  const event = buildModelCompletionEvent({
+    requestId: "request-789",
+    category: "general",
+    model: "provider/model",
+    outcome: "error",
+    errorCode: "private provider response with token abc123",
+  });
+  assert.equal(event.errorCode, "ERROR");
+  assert.doesNotMatch(JSON.stringify(event), /private provider response|abc123/);
+});
+
 test("model completion logger skips calls without a request id", () => {
   const lines = [];
   const event = logModelCompletion({ category: "general", model: "model" }, { log: (line) => lines.push(line) });

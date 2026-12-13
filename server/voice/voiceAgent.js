@@ -5,6 +5,7 @@ const { speak } = require("./speak");
 const deviceAgent = require("../deviceControl/agentLoop");
 const { route } = require("../router");
 const brain = require("../memory/brainStore");
+const { logStructuredEvent } = require("../structuredLogger");
 
 /**
  * VOICE AGENT (standalone process)
@@ -54,12 +55,13 @@ function cleanWakePrefix(raw) {
 async function handleCommand(wavFile) {
   const rawText = await transcribe(wavFile);
   if (!rawText) {
-    console.log("[voice] Heard nothing usable, back to listening.");
+    logStructuredEvent("voice.command", { action: "transcription", status: "empty" });
     return;
   }
 
   const cleanedText = cleanWakePrefix(rawText) || rawText;
-  console.log(`[voice] Sia heard: "${rawText}" -> Command: "${cleanedText}"`);
+  // Never write the microphone transcript or user command into server logs.
+  logStructuredEvent("voice.command", { action: "transcription", status: "received" });
 
   if (looksLikeDeviceCommand(cleanedText)) {
     await speak("Right away, sir.");

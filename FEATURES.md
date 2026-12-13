@@ -94,6 +94,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Escape untrusted model, catalog, and chat content before HTML rendering
 - [x] Downloadable, session-private backup of long-term knowledge, all chat
       transcripts, and each conversation's brain state.
+- [x] Privacy-safe logging for voice transcripts and device-command text;
+      API error logs keep request IDs and error codes without raw exception text.
 
 ---
 

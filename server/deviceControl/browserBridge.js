@@ -1,5 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { randomBytes, randomUUID } = require("crypto");
+const { logStructuredEvent } = require("../structuredLogger");
 
 const pairings = new Map();
 const devices = new Map();
@@ -31,7 +32,7 @@ function attach(server) {
       const previous = devices.get(sessionId);
       if (previous && previous !== ws) previous.close(4001, "New SIA browser connection");
       devices.set(sessionId, ws);
-      console.log("[browserBridge] Edge companion connected for SIA session " + sessionId);
+      logStructuredEvent("browser_companion.connection", { action: "connect", status: "connected" });
       const heartbeat = setInterval(() => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "ping" }));
       }, 20_000);
@@ -49,7 +50,7 @@ function attach(server) {
       ws.on("close", () => {
         clearInterval(heartbeat);
         if (devices.get(sessionId) === ws) devices.delete(sessionId);
-        console.log("[browserBridge] Edge companion disconnected for SIA session " + sessionId);
+        logStructuredEvent("browser_companion.connection", { action: "disconnect", status: "disconnected" });
       });
       ws.on("error", (err) => console.warn("[browserBridge] WebSocket error:", err.message));
     });

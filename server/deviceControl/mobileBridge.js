@@ -1,5 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { randomUUID } = require("crypto");
+const { logStructuredEvent } = require("../structuredLogger");
 
 /**
  * MOBILE BRIDGE
@@ -39,7 +40,7 @@ function attach(server) {
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       devicesBySession.set(sessionId, ws);
-      console.log(`[mobileBridge] Android device connected for session ${sessionId}`);
+      logStructuredEvent("mobile_companion.connection", { action: "connect", status: "connected" });
 
       ws.on("message", (raw) => {
         let msg;
@@ -59,7 +60,7 @@ function attach(server) {
 
       ws.on("close", () => {
         if (devicesBySession.get(sessionId) === ws) devicesBySession.delete(sessionId);
-        console.log(`[mobileBridge] Android device disconnected for session ${sessionId}`);
+        logStructuredEvent("mobile_companion.connection", { action: "disconnect", status: "disconnected" });
       });
     });
   });

@@ -11,6 +11,7 @@ test("structured logs keep operational fields and discard user text and unlisted
     durationMs: 25,
     message: "private message text",
     args: { password: "private password" },
+    code: "provider error included private token abc123",
   }, { log: (line) => lines.push(line) });
 
   assert.deepEqual(event, {
@@ -19,7 +20,8 @@ test("structured logs keep operational fields and discard user text and unlisted
     action: "send_whatsapp_message",
     status: "failed",
     durationMs: 25,
+    code: "ERROR",
   });
   assert.equal(lines.length, 1);
-  assert.doesNotMatch(lines[0], /private message text|private password|"args"/);
+  assert.doesNotMatch(lines[0], /private message text|private password|private token|"args"/);
 });

@@ -47,6 +47,7 @@ const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { detectMediaIntent } = require("./mediaIntent");
 const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
+const { logStructuredEvent } = require("./structuredLogger");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -156,7 +157,7 @@ app.use(async (_req, res, next) => {
     if (result instanceof Error) throw result;
     next();
   } catch (error) {
-    console.error(`[MemoryPersistence] Request blocked while database is unavailable: ${error.message}`);
+    logStructuredEvent("memory.persistence", { requestId: _req.requestId, action: "initialize", status: "failed", code: error?.code || "MEMORY_UNAVAILABLE" });
     res.status(503).json({ error: "SIA memory storage is temporarily unavailable. Please retry shortly." });
   }
 });
@@ -173,7 +174,7 @@ app.use((req, res, next) => {
     memoryPersistence.flush().then(
       () => originalEnd(...args),
       (error) => {
-        console.error(`[MemoryPersistence] Response could not confirm durable memory: ${error.message}`);
+        logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "flush", status: "failed", code: error?.code || "MEMORY_FLUSH_FAILED" });
         if (!res.headersSent) res.statusCode = 503;
         originalEnd(...args);
       },
@@ -292,7 +293,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
     await brain.appendMessage(sid, "assistant", result.answer);
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
   } catch (err) {
-    console.error("/api/voice-command failed:", err);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_command", status: "failed", code: err?.code || "VOICE_COMMAND_FAILED" });
     res.status(500).json({ error: "Something went wrong handling that voice command." });
   }
 });
@@ -325,7 +326,7 @@ app.post("/api/media/generate", mediaLimiter, async (req, res) => {
     if (error instanceof MediaProviderError) {
       return res.status(error.status).json({ error: error.message, code: error.code });
     }
-    console.error("Media generation request failed:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "media_generate", status: "failed", code: error?.code || "MEDIA_GENERATION_FAILED" });
     return res.status(500).json({ error: "Could not start the media generation task." });
   }
 });
@@ -337,7 +338,7 @@ app.get("/api/media/tasks/:taskId", mediaStatusLimiter, async (req, res) => {
     if (error instanceof MediaProviderError) {
       return res.status(error.status).json({ error: error.message, code: error.code });
     }
-    console.error("Media task lookup failed:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "media_status", status: "failed", code: error?.code || "MEDIA_STATUS_FAILED" });
     return res.status(502).json({ error: "Could not check the media task status." });
   }
 });
@@ -383,7 +384,7 @@ app.get("/api/conversations", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     res.json({ conversations: conversations.list(req.sessionId) });
   } catch (error) {
-    console.error("Could not list conversations:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_list", status: "failed", code: error?.code || "CONVERSATION_LIST_FAILED" });
     res.status(500).json({ error: "Could not load chat history." });
   }
 });
@@ -393,7 +394,7 @@ app.post("/api/conversations", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     res.status(201).json({ conversation: conversations.create(req.sessionId) });
   } catch (error) {
-    console.error("Could not create conversation:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_create", status: "failed", code: error?.code || "CONVERSATION_CREATE_FAILED" });
     res.status(500).json({ error: "Could not create a new chat." });
   }
 });
@@ -446,7 +447,7 @@ app.get("/api/conversations/search", chatLimiter, (req, res) => {
     results.sort((a, b) => b.score - a.score || String(b.at || "").localeCompare(String(a.at || "")));
     res.json({ results: results.slice(0, 50) });
   } catch (error) {
-    console.error("Could not search conversations:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_search", status: "failed", code: error?.code || "CONVERSATION_SEARCH_FAILED" });
     res.status(500).json({ error: "Could not search previous chats." });
   }
 });
@@ -470,12 +471,12 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
       languageCode,
     });
     if (!result.ok) {
-      if (result.failures?.length) console.warn("[VoiceTranscription] Providers unavailable:", result.failures.join("; "));
+      if (result.failures?.length) logStructuredEvent("voice.transcription", { requestId: req.requestId, action: "provider_fallback", status: "unavailable" });
       return res.status(result.status || 502).json({ error: result.error });
     }
     return res.json({ text: result.text });
   } catch (err) {
-    console.error("[VoiceTranscription] Failed:", err.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_transcription", status: "failed", code: err?.code || "VOICE_TRANSCRIPTION_FAILED" });
     return res.status(502).json({ error: "SIA could not reach the speech transcription service. Try again." });
   }
 });
@@ -489,7 +490,7 @@ app.post("/api/browser-companion/pair", (req, res) => {
     res.setHeader("Pragma", "no-cache");
     return res.json({ ok: true, sessionId, pairToken });
   } catch (err) {
-    console.error("[BrowserCompanion] Pairing failed:", err.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "browser_pair", status: "failed", code: err?.code || "BROWSER_PAIR_FAILED" });
     return res.status(500).json({ error: "Unable to create an Edge companion pairing token." });
   }
 });
@@ -871,7 +872,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
       },
     });
   } catch (err) {
-    console.error("[Council Consensus Error]:", err);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "council_consensus", status: "failed", code: err?.code || "COUNCIL_FAILED" });
     res.status(502).json({ error: "SIA could not complete the multi-model response. Check the provider connection and try again." });
   }
 });
@@ -925,7 +926,7 @@ app.get("/api/memory/export", (req, res) => {
     res.set("Content-Disposition", `attachment; filename="sia-memory-backup-${date}.json"`);
     res.send(JSON.stringify(backup, null, 2));
   } catch (error) {
-    console.error("Could not export SIA memory:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "memory_export", status: "failed", code: error?.code || "MEMORY_EXPORT_FAILED" });
     res.status(500).json({ error: "Could not create the SIA memory backup." });
   }
 });
@@ -1076,8 +1077,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 
     res.json(result);
   } catch (err) {
-    console.error(err);
-    brain.logBlocker(memorySessionId, `/api/chat failed: ${err.message}`);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "chat", status: "failed", code: err?.code || "CHAT_FAILED" });
+    brain.logBlocker(memorySessionId, "Chat request failed; see sanitized server event.");
     const chatError = getChatError(err);
     res.status(chatError.status).json({ error: chatError.message, code: chatError.code });
   }
@@ -1105,7 +1106,7 @@ app.delete("/api/memory/context", async (req, res) => {
     res.set("Cache-Control", "no-store, private");
     res.json({ ok: true, forgottenBefore: state.memory_forget_before });
   } catch (error) {
-    console.error("Could not forget conversation context:", error.message);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "forget_context", status: "failed", code: error?.code || "FORGET_CONTEXT_FAILED" });
     res.status(500).json({ error: "Could not clear this conversation's recalled context." });
   }
 });
@@ -1140,7 +1141,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     // 1. High-Performance Instant Dispatch (<50ms execution)
     const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {
-      console.log(`[DeviceCommand] Fast dispatch hit for: "${instruction}" (<50ms)`);
+      logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "fast_dispatch", status: "matched" });
       const steps = (fastResult.steps || []).map((s) => {
         const rawRes = typeof s.result === "object" && s.result !== null ? s.result : { value: s.result };
         const stepOk = actionResultSucceeded(rawRes);
@@ -1167,7 +1168,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
     // 2. Autonomous Multi-Action Goal Planner (Auto-DAG)
     if (goalPlanner && goalPlanner.isCompoundGoal(instruction)) {
-      console.log(`[DeviceCommand] Compound goal detected: "${instruction}". Executing Auto-DAG...`);
+      logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "compound_goal", status: "matched" });
       const plan = goalPlanner.decompose(instruction);
       const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId });
       const steps = (planResult.executedNodes || []).map((n) => {
@@ -1197,7 +1198,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, ownerId: req.ownerId, instruction, requestId: req.requestId });
     res.json(snapshot);
   } catch (err) {
-    console.error("device/command failed:", err);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "device_command", status: "failed", code: err?.code || "DEVICE_COMMAND_FAILED" });
     res.status(500).json({ error: "Something went wrong starting that device task." });
   }
 });
@@ -1225,7 +1226,7 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    console.error("device/confirm failed:", err);
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "device_confirm", status: "failed", code: err?.code || "DEVICE_CONFIRM_FAILED" });
     res.status(500).json({ error: "Something went wrong resuming that device task." });
   }
 });

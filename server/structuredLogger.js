@@ -7,6 +7,8 @@ function logStructuredEvent(event, fields = {}, { log = (line) => console.log(li
     if (key === "durationMs") {
       const number = Number(value);
       if (Number.isFinite(number) && number >= 0) record[key] = number;
+    } else if (key === "code") {
+      record.code = /^[A-Z0-9_.-]{1,64}$/.test(String(value)) ? String(value) : "ERROR";
     } else if (typeof value === "string" && value.length <= 160) {
       record[key] = value;
     }

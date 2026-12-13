@@ -22,7 +22,7 @@ function buildModelCompletionEvent({
     costUsd: finiteNumber(usage?.cost),
     promptTokens: finiteNumber(usage?.prompt_tokens),
     completionTokens: finiteNumber(usage?.completion_tokens),
-    ...(typeof errorCode === "string" ? { errorCode } : {}),
+    ...(typeof errorCode === "string" ? { errorCode: /^[A-Z0-9_.-]{1,64}$/.test(errorCode) ? errorCode : "ERROR" } : {}),
   };
 }
 
