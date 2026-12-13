@@ -395,6 +395,88 @@ test("lowest-price shopping refuses cart clicks when the open retailer differs f
   assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /open product page and selected store do not match/i);
 });
 
+test("lowest-price shopping uses a labeled sale price instead of the MRP", async () => {
+  const task = taskStore.createTask("shopping-sale-price-test", "Find the lowest price for Nova headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop-a.example/nova" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    {
+      content: "Lowest verified offer: INR 24,999 at Shop A. I compared it with Shop B. Adding the sale listing now.",
+      tool_calls: [call("add", "add_to_cart", { store: "Shop A", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen")] },
+    { content: "Nova headphones are in the cart at INR 24,999." },
+  ];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web") return { ok: true, result: {} };
+      if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true } };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop A: Nova headphones MRP INR 29,999, Now INR 24,999" },
+              { name: "Shop B: Nova headphones INR 26,999" },
+            ]
+          : screenReads === 2
+            ? [{ name: "Nova headphones INR 24,999 Add to Cart" }]
+            : [{ name: "Cart: Nova headphones quantity 1 INR 24,999" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  const progress = task.log.find((entry) => entry.type === "progress");
+  assert.match(progress.content, /INR 24,999 at Shop A/);
+  assert.doesNotMatch(progress.content, /INR 29,999/);
+});
+
+test("lowest-price shopping refuses ambiguous multiple prices on a listing", async () => {
+  const task = taskStore.createTask("shopping-ambiguous-price-test", "Find the lowest price for Nova headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop-a.example/nova" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    { tool_calls: [call("add", "add_to_cart", { store: "Shop A", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })] },
+    { content: "I could not safely compare the prices, so I did not add the item." },
+  ];
+  let screenReads = 0;
+  let addCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web") return { ok: true, result: {} };
+      if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
+      if (name === "add_to_cart") { addCalls += 1; return { ok: true, result: { clicked: true } }; }
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop A: Nova headphones INR 29,999 INR 24,999" },
+              { name: "Shop B: Nova headphones INR 26,999" },
+            ]
+          : [{ name: "Nova headphones INR 26,999 Add to Cart" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(addCalls, 0);
+  assert.equal(result.status, "error");
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /compare at least two visible prices/i);
+});
+
 test("shopping preserves USD prices and delivery instead of labeling them INR", async () => {
   const task = taskStore.createTask("shopping-usd-price-test", "Find the lowest price for Sony WH1000 headphones and add them to my cart");
   const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });

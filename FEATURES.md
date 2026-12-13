@@ -90,7 +90,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
       includes explicitly shown delivery charges, preserves supported currency
       codes, and refuses to rank mixed currencies without verified conversion.
       The opened product URL and selected store must also match the cheapest
-      visible listing before SIA can report it and click Add to Cart.
+      visible listing before SIA can report it and click Add to Cart. Clearly
+      labeled current sale prices take precedence over MRP; ambiguous multiple
+      prices are excluded from the comparison.
 - [x] Edit-and-resend a recent user message — replaces the selected prompt in
       the saved transcript and removes its stale replies before rerunning;
       older archived messages stay read-only.
