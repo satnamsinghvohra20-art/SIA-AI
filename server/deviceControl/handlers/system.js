@@ -4,6 +4,7 @@ const path = require("path");
 const fs = require("fs/promises");
 const browserBridge = require("../browserBridge");
 const desktopBridge = require("../desktopBridge");
+const { logStructuredEvent } = require("../../structuredLogger");
 
 /**
  * SYSTEM HANDLERS
@@ -597,7 +598,7 @@ if ($p) {
       }
       return { opened: app, mode: "desktop_app" };
     } catch (err) {
-      console.warn(`[system.openApp] Native app launch failed for ${app}:`, err.message);
+      logStructuredEvent("device.open_app", { action: "native_launch", status: "failed", code: err?.code || "APP_LAUNCH_FAILED" });
       throw new Error(`SIA could not start ${app}: ${err.message}`);
     }
   }

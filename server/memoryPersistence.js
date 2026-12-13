@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { neon } = require("@neondatabase/serverless");
 const { resolveDataDirectory } = require("./dataDirectory");
+const { logStructuredEvent } = require("./structuredLogger");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSION_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -100,7 +101,7 @@ function trackFile(filePath) {
   syncQueue.set(key, pending);
   pending.catch((error) => {
     persistenceState = "degraded";
-    console.error(`[MemoryPersistence] Could not save memory record ${key}: ${error.message}`);
+    logStructuredEvent("memory.persistence", { action: "save", status: "failed", code: error?.code || "MEMORY_SAVE_FAILED" });
   }).finally(() => {
     if (syncQueue.get(key) === pending) syncQueue.delete(key);
   });
@@ -156,7 +157,7 @@ async function initialize() {
     persistenceState = "degraded";
     readyPromise = null;
     sql = null;
-    console.error(`[MemoryPersistence] Startup failed: ${error.message}`);
+    logStructuredEvent("memory.persistence", { action: "startup", status: "failed", code: error?.code || "MEMORY_STARTUP_FAILED" });
     throw error;
   });
   return readyPromise;

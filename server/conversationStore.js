@@ -3,6 +3,7 @@ const path = require("path");
 const { resolveDataDirectory } = require("./dataDirectory");
 const { trackFile } = require("./memoryPersistence");
 const { randomUUID } = require("crypto");
+const { logStructuredEvent } = require("./structuredLogger");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
@@ -25,7 +26,7 @@ function readIndex(sessionId) {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     return Array.isArray(parsed.conversations) ? parsed.conversations : [];
   } catch (error) {
-    if (error.code !== "ENOENT") console.error("Could not read conversation index:", error.message);
+    if (error.code !== "ENOENT") logStructuredEvent("conversation.storage", { action: "read", status: "failed", code: error?.code || "CONVERSATION_READ_FAILED" });
     return [];
   }
 }

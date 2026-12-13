@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
+const { logStructuredEvent } = require("../structuredLogger");
 
 /**
  * SPEAK
@@ -102,7 +103,7 @@ async function speak(text) {
         return;
       }
     } catch (err) {
-      console.warn("[voice] ElevenLabs TTS unavailable, using system voice:", err.message);
+      logStructuredEvent("voice.output", { action: "elevenlabs", status: "fallback", code: err?.code || "TTS_PROVIDER_FAILED" });
     }
   }
 

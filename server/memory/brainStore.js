@@ -5,6 +5,7 @@ const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
+const { logStructuredEvent } = require("../structuredLogger");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
@@ -111,7 +112,7 @@ function queueSummary(sessionId, overflow, generation = summaryGeneration(sessio
       freshState.chat_summary = summary;
       writeState(sessionId, freshState);
     } catch (err) {
-      console.error("Async brain summarization error:", err.message);
+      logStructuredEvent("memory.summary", { action: "background", status: "failed", code: err?.code || "SUMMARY_FAILED" });
     }
   });
   SUMMARY_QUEUES.set(sessionId, queued);
@@ -226,11 +227,11 @@ function readState(sessionId = DEFAULT_SESSION) {
   } catch (err) {
     // Corrupt/unreadable state should never crash the app — fall back clean
     // and log the failure into the fresh state's blockers so it's visible.
-    console.error(`brainStore[${sessionId}]: failed to read state, starting fresh:`, err.message);
+    logStructuredEvent("memory.state", { action: "read", status: "failed", code: err?.code || "STATE_READ_FAILED" });
     const fresh = defaultState();
     fresh.blockers.push({
       at: new Date().toISOString(),
-      issue: `Previous brain-state.json was unreadable: ${err.message}`,
+      issue: "Previous brain state was unreadable; a fresh state was started.",
     });
     return fresh;
   }
@@ -426,7 +427,7 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
     });
     return newSummary.trim();
   } catch (err) {
-    console.error("brainStore: summarization failed, appending raw overflow:", err.message);
+    logStructuredEvent("memory.summary", { action: "overflow_fallback", status: "failed", code: err?.code || "SUMMARY_FAILED" });
     return `${existingSummary}\n[unsummarized]\n${overflowText}`.trim();
   }
 }

@@ -2,6 +2,7 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
+const { logStructuredEvent } = require("../structuredLogger");
 
 /**
  * WAKE WORD + RECORDING
@@ -107,7 +108,7 @@ function startListening({ onWake, onCommand, onError }) {
       const recorder = new PvRecorder(porcupine.frameLength, -1);
       recorder.start();
 
-      console.log(`[voice] J.A.R.V.I.S. listening for wake word (device: ${recorder.getSelectedDevice()})...`);
+      logStructuredEvent("voice.wake_word", { action: "porcupine", status: "listening" });
 
       (async function loop() {
         while (true) {
@@ -128,12 +129,12 @@ function startListening({ onWake, onCommand, onError }) {
       })().catch(onError);
       return;
     } catch (err) {
-      console.warn(`[voice] Porcupine init error: ${err.message}. Falling back to continuous VAD voice listening.`);
+      logStructuredEvent("voice.wake_word", { action: "porcupine", status: "fallback", code: err?.code || "WAKE_WORD_INIT_FAILED" });
     }
   }
 
   // Fallback: Continuous Voice Activity Detection (VAD) listening
-  console.log(`[voice] J.A.R.V.I.S. continuous hands-free voice loop active (ready for speech)...`);
+  logStructuredEvent("voice.wake_word", { action: "vad", status: "listening" });
 
   (async function continuousLoop() {
     while (true) {

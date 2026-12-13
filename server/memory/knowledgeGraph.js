@@ -4,6 +4,7 @@ const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
+const { logStructuredEvent } = require("../structuredLogger");
 
 const DATA_DIR = resolveDataDirectory();
 const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
@@ -84,7 +85,7 @@ function readKnowledgeFile(targetPath) {
   try {
     return { knowledge: JSON.parse(fs.readFileSync(targetPath, "utf-8")), exists: true };
   } catch (error) {
-    console.error(`[KnowledgeGraph] Read error from ${targetPath}:`, error.message);
+    logStructuredEvent("memory.knowledge", { action: "read", status: "failed", code: error?.code || "KNOWLEDGE_READ_FAILED" });
     throw new Error("SIA could not read its saved long-term memory. The saved file was left untouched.");
   }
 }
@@ -180,7 +181,7 @@ function readKnowledge(sessionId) {
       fs.writeFileSync(targetPath, JSON.stringify(loaded.knowledge, null, 2), { mode: 0o600 });
       trackFile(targetPath);
     } catch (error) {
-      console.error(`[KnowledgeGraph] Failed creating knowledge file:`, error.message);
+      logStructuredEvent("memory.knowledge", { action: "create", status: "failed", code: error?.code || "KNOWLEDGE_CREATE_FAILED" });
       throw new Error("SIA could not initialize long-term memory. Check the data directory and available storage.");
     }
   }
@@ -199,7 +200,7 @@ function writeKnowledge(sessionId, data) {
     fs.renameSync(tempPath, targetPath);
     trackFile(targetPath);
   } catch (e) {
-    console.error(`[KnowledgeGraph] Failed writing knowledge:`, e.message);
+    logStructuredEvent("memory.knowledge", { action: "write", status: "failed", code: e?.code || "KNOWLEDGE_WRITE_FAILED" });
     throw new Error("SIA could not save its long-term memory. Check the data directory and available storage.");
   }
 
@@ -339,12 +340,12 @@ If no new persistent information was shared, return:
     }
 
     if (hasChanges) {
-      console.log(`[KnowledgeGraph] Updated knowledge graph for session ${sessionId}`);
       writeKnowledge(sessionId, latestKnowledge);
+      logStructuredEvent("memory.knowledge", { action: "update", status: "completed" });
     }
   } catch (err) {
     // Extraction is a silent background enhancement; never throw or interrupt conversation
-    console.warn(`[KnowledgeGraph] Background extraction error:`, err.message);
+    logStructuredEvent("memory.knowledge", { action: "extract", status: "failed", code: err?.code || "KNOWLEDGE_EXTRACTION_FAILED" });
   }
 }
 

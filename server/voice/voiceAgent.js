@@ -94,11 +94,11 @@ async function handleCommand(wavFile) {
   }
 }
 
-console.log("[voice] Sia voice agent online. Ready for command, sir.");
+logStructuredEvent("voice.agent", { action: "startup", status: "online" });
 startListening({
   onWake: async () => {
-    console.log("[voice] Sia awake — listening for command, sir...");
+    logStructuredEvent("voice.agent", { action: "wake", status: "listening" });
   },
   onCommand: handleCommand,
-  onError: (err) => console.error("[voice] Error:", err.message),
+  onError: (err) => logStructuredEvent("voice.agent", { action: "listen", status: "failed", code: err?.code || "VOICE_LISTEN_FAILED" }),
 });

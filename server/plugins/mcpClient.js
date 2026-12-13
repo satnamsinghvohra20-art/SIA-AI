@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { logStructuredEvent } = require("../structuredLogger");
 const path = require("path");
 
 const DATA_DIR = path.join(__dirname, "..", "..", "data");
@@ -56,7 +57,7 @@ function getMcpConfig() {
     const raw = fs.readFileSync(MCP_CONFIG_PATH, "utf-8");
     return JSON.parse(raw);
   } catch (err) {
-    console.error("[MCP] Failed to read mcp_servers.json:", err.message);
+    logStructuredEvent("mcp.config", { action: "read", status: "failed", code: err?.code || "MCP_CONFIG_READ_FAILED" });
     return { servers: [] };
   }
 }
@@ -66,7 +67,7 @@ function saveMcpConfig(config) {
   try {
     fs.writeFileSync(MCP_CONFIG_PATH, JSON.stringify(config, null, 2));
   } catch (err) {
-    console.error("[MCP] Failed to write mcp_servers.json:", err.message);
+    logStructuredEvent("mcp.config", { action: "write", status: "failed", code: err?.code || "MCP_CONFIG_WRITE_FAILED" });
   }
 }
 

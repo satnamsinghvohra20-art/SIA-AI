@@ -52,7 +52,7 @@ function attach(server) {
         if (devices.get(sessionId) === ws) devices.delete(sessionId);
         logStructuredEvent("browser_companion.connection", { action: "disconnect", status: "disconnected" });
       });
-      ws.on("error", (err) => console.warn("[browserBridge] WebSocket error:", err.message));
+      ws.on("error", (err) => logStructuredEvent("browser_companion.connection", { action: "websocket", status: "failed", code: err?.code || "BROWSER_SOCKET_FAILED" }));
     });
   });
   return wss;

@@ -2,6 +2,7 @@ const system = require("./handlers/system");
 const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const fs = require("fs/promises");
+const { logStructuredEvent } = require("../structuredLogger");
 
 function getVisionModel() {
   return getModelForCategory("vision_fast", { freeTier: isFreeTierAccount() }).model;
@@ -61,8 +62,8 @@ Return a JSON object ONLY with the following schema:
     const parsed = JSON.parse(match[0]);
     return { ok: true, ...parsed, screenshotFile: shotResult.file };
   } catch (err) {
-    console.error("[VisionGrounding] Error:", err.message);
-    return { ok: false, error: err.message };
+    logStructuredEvent("device.vision_grounding", { action: "analyze", status: "failed", code: err?.code || "VISION_GROUNDING_FAILED" });
+    return { ok: false, error: "SIA could not inspect the current screen. Please retry or provide a screenshot.", code: "VISION_GROUNDING_FAILED" };
   }
 }
 
