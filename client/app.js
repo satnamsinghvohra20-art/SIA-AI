@@ -2302,10 +2302,11 @@ async function handleFiles(fileList) {
     const reader = new FileReader();
     reader.onerror = () => addErrorMessage(`Could not read ${f.name}: the browser could not open this file.`);
     const isPdf = f.type.toLowerCase() === "application/pdf" || /\.pdf$/i.test(f.name);
+    const isXlsx = /\.xlsx$/i.test(f.name);
 
-    if (f.type.startsWith("image/") || isPdf) {
+    if (f.type.startsWith("image/") || isPdf || isXlsx) {
       if (f.size > 10 * 1024 * 1024) {
-        addErrorMessage(`Could not attach ${f.name}: images and PDFs must be 10 MB or smaller.`);
+        addErrorMessage(`Could not attach ${f.name}: images, PDFs, and Excel workbooks must be 10 MB or smaller.`);
         continue;
       }
       reader.onload = async (e) => {
@@ -2315,7 +2316,7 @@ async function handleFiles(fileList) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               name: f.name,
-              type: isPdf ? "application/pdf" : f.type,
+              type: isPdf ? "application/pdf" : isXlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : f.type,
               dataUrl: e.target.result,
             }),
           });

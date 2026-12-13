@@ -8,9 +8,29 @@ const {
   parseCsvToMarkdown,
   MAX_IMAGE_SIZE_BYTES,
   MAX_PDF_SIZE_BYTES,
+  MAX_SPREADSHEET_SIZE_BYTES,
   MAX_DOC_CHARS,
   MAX_FILES_PER_MESSAGE,
 } = require("../server/fileHandler");
+
+async function makeXlsxDataUrl() {
+  const [{ createWorkbook, addWorksheet }, { setCell }, { workbookToBytes }] = await Promise.all([
+    import("@office-kit/xlsx/workbook"),
+    import("@office-kit/xlsx/worksheet"),
+    import("@office-kit/xlsx/io"),
+  ]);
+  const workbook = createWorkbook();
+  const sales = addWorksheet(workbook, "Sales");
+  setCell(sales, 1, 1, "Name");
+  setCell(sales, 1, 2, "Amount");
+  setCell(sales, 2, 1, "Satnam");
+  setCell(sales, 2, 2, 125);
+  const notes = addWorksheet(workbook, "Notes");
+  setCell(notes, 1, 1, "Status");
+  setCell(notes, 2, 1, "Ready");
+  const bytes = await workbookToBytes(workbook, { mtime: new Date("2020-01-01T00:00:00Z") });
+  return `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${Buffer.from(bytes).toString("base64")}`;
+}
 
 test("CSV previews preserve quoted commas, escaped quotes, multiline cells, and Markdown pipes", async () => {
   const csv = 'Name,Notes,Amount\r\n"Smith, Ana","line one\nline | two",3\r\n"Sam ""Ace""",ok,4\r\n';
@@ -37,6 +57,32 @@ test("malformed quoted CSV fields are rejected instead of silently corrupting da
     processUploadedFile({ name: "broken.csv", type: "text/csv", textContent: 'name,notes\nAda,"unfinished' }),
     /unclosed quoted field/,
   );
+});
+
+test("XLSX uploads extract multiple sheets and validate as tabular attachments", async () => {
+  const file = await processUploadedFile({
+    name: "sales.xlsx",
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    dataUrl: await makeXlsxDataUrl(),
+  });
+  assert.equal(file.kind, "tabular");
+  assert.match(file.preview, /2 sheets/);
+  assert.match(file.summary, /Sheet: Sales/);
+  assert.match(file.summary, /Sheet: Notes/);
+  assert.match(file.rawText, /Satnam\t125/);
+  assert.equal(validateProcessedFiles([file]), true);
+  assert.match(formatMultimodalMessage("summarize this", [file]), /Sheet: Sales/);
+});
+
+test("XLSX uploads reject malformed archives, non-XLSX data, and files over 10 MB", async () => {
+  await assert.rejects(processUploadedFile({ name: "bad.xlsx", type: "application/octet-stream", dataUrl: "data:application/octet-stream;base64,QUJDRA==" }), /not a valid \.xlsx workbook/);
+  await assert.rejects(
+    processUploadedFile({ name: "broken.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", dataUrl: "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBA==" }),
+    /could not read this Excel workbook/,
+  );
+  const encodedLength = Math.ceil((MAX_SPREADSHEET_SIZE_BYTES + 1) / 3) * 4;
+  const oversized = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${"A".repeat(encodedLength)}`;
+  await assert.rejects(processUploadedFile({ name: "large.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", dataUrl: oversized }), /maximum supported size is 10 MB/);
 });
 
 test("image attachments accept supported base64 data URLs", async () => {

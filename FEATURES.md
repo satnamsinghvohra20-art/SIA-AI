@@ -126,7 +126,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] PDF upload → long_context category (text extraction; scanned PDFs still need OCR)
 - [x] CSV/TSV upload → data category, including quoted commas, escaped quotes,
       embedded line breaks, and bounded Markdown previews.
-- [ ] Excel workbook (`.xlsx`/`.xls`) upload with sheet selection and analysis
+- [x] Excel workbook (`.xlsx`) upload → data category, with multiple-sheet
+      extraction and bounded rows, columns, text, and archive decompression.
+      Legacy `.xls` files are not supported.
 - [x] Voice input (browser recordings are transcribed server-side with ElevenLabs and an OpenRouter fallback; provider handoff is covered by mocked tests, but a real browser microphone test is still pending)
 - [ ] Generated file download (if a model produces code/a doc, offer it as a file, not just chat text)
 

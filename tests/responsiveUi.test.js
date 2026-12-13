@@ -37,5 +37,5 @@ test("server dashboard starts without invented telemetry and names its scope", (
 
 test("file picker exposes the tabular formats the server can parse", () => {
   assert.match(html, /accept="[^"]*\.csv,[^"]*\.tsv/);
-  assert.match(html, /Attach Image, PDF, CSV\/TSV, or Code File/);
+  assert.match(html, /Attach Image, PDF, CSV\/TSV, Excel, or Code File/);
 });

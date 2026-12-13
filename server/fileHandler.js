@@ -8,8 +8,12 @@ const path = require("path");
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_SPREADSHEET_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const MAX_DOC_CHARS = 100000;
 const MAX_PDF_PAGES = 150;
+const MAX_SPREADSHEET_SHEETS = 10;
+const MAX_SPREADSHEET_ROWS_PER_SHEET = 1000;
+const MAX_SPREADSHEET_COLUMNS = 64;
 const MAX_FILES_PER_MESSAGE = 10;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -70,6 +74,86 @@ function decodePdfDataUrl(dataUrl) {
     throw inputError("The selected file is not a valid PDF.");
   }
   return new Uint8Array(bytes);
+}
+
+function decodeXlsxDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") throw inputError("Excel workbook data is missing. Reattach the .xlsx file and try again.");
+  const commaIndex = dataUrl.indexOf(",");
+  const header = commaIndex > 0 ? dataUrl.slice(0, commaIndex) : "";
+  const encoded = commaIndex > 0 ? dataUrl.slice(commaIndex + 1) : "";
+  if (
+    !/^data:application\/(?:vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|octet-stream);base64$/i.test(header) ||
+    !encoded || encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ) {
+    throw inputError("This Excel upload is malformed. Reattach a valid .xlsx workbook and try again.");
+  }
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  const sizeBytes = Math.floor((encoded.length * 3) / 4) - padding;
+  if (sizeBytes > MAX_SPREADSHEET_SIZE_BYTES) throw inputError("Excel workbook is too large. The maximum supported size is 10 MB.");
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw inputError("The selected file is not a valid .xlsx workbook.");
+  }
+  return bytes;
+}
+
+async function extractXlsxText(dataUrl) {
+  const bytes = decodeXlsxDataUrl(dataUrl);
+  let workbook;
+  try {
+    const [{ loadWorkbookStream }, { fromBuffer }, { cellValueAsString }] = await Promise.all([
+      import("@office-kit/xlsx/streaming"),
+      import("@office-kit/xlsx/node"),
+      import("@office-kit/xlsx/cell"),
+    ]);
+    workbook = await loadWorkbookStream(fromBuffer(bytes), {
+      decompressionLimits: {
+        maxEntryUncompressedBytes: 32 * 1024 * 1024,
+        maxTotalUncompressedBytes: 64 * 1024 * 1024,
+        maxCompressionRatio: 500,
+      },
+      contentLimits: { maxCells: 65065, maxRows: MAX_SPREADSHEET_ROWS_PER_SHEET + 1 },
+    });
+    if (workbook.sheetNames.length > MAX_SPREADSHEET_SHEETS) {
+      throw inputError(`Excel workbook has ${workbook.sheetNames.length} sheets; the limit is ${MAX_SPREADSHEET_SHEETS}.`);
+    }
+    const rawSections = [];
+    const previewSections = [];
+    let charCount = 0;
+    let truncated = false;
+    for (const sheetName of workbook.sheetNames) {
+      if (charCount >= MAX_DOC_CHARS) { truncated = true; break; }
+      const rows = [];
+      let rowsSeen = 0;
+      let sheetTruncated = false;
+      const sheet = workbook.openWorksheet(sheetName);
+      for await (const row of sheet.iterValues({ minRow: 1, maxRow: MAX_SPREADSHEET_ROWS_PER_SHEET + 1, minCol: 1, maxCol: MAX_SPREADSHEET_COLUMNS + 1 })) {
+        rowsSeen += 1;
+        if (rowsSeen > MAX_SPREADSHEET_ROWS_PER_SHEET) { sheetTruncated = true; break; }
+        if (row.length > MAX_SPREADSHEET_COLUMNS) sheetTruncated = true;
+        const values = row.slice(0, MAX_SPREADSHEET_COLUMNS).map((value) => cellValueAsString(value));
+        if (values.some((value) => value !== "")) rows.push(values);
+      }
+      if (rows.length === 0) continue;
+      truncated ||= sheetTruncated;
+      const headerCount = Math.max(...rows.map((row) => row.length));
+      const paddedRows = rows.map((row) => Array.from({ length: headerCount }, (_, i) => escapeMarkdownCell(row[i] ?? "")));
+      const rawSection = `--- Sheet: ${sheetName} ---\n${rows.map((row) => row.join("\t")).join("\n")}`;
+      const remaining = MAX_DOC_CHARS - charCount;
+      rawSections.push(rawSection.slice(0, remaining));
+      charCount += Math.min(rawSection.length, remaining);
+      if (rawSection.length > remaining) truncated = true;
+      previewSections.push(`### Sheet: ${sheetName}\n| ${paddedRows[0].join(" | ")} |\n| ${Array.from({ length: headerCount }, () => "---").join(" | ")} |\n${paddedRows.slice(1, 11).map((row) => `| ${row.join(" | ")} |`).join("\n")}`);
+    }
+    const text = rawSections.join("\n\n").slice(0, MAX_DOC_CHARS).trim();
+    if (!text) throw inputError("This Excel workbook contains no readable cell values.");
+    return { text, summary: previewSections.join("\n\n").slice(0, 12000), sheets: workbook.sheetNames.length, truncated };
+  } catch (error) {
+    if (Number.isInteger(error.statusCode)) throw error;
+    throw inputError("SIA could not read this Excel workbook. It may be damaged, encrypted, or exceed the safe workbook limits.");
+  } finally {
+    if (workbook) await workbook.close().catch(() => {});
+  }
 }
 
 async function extractPdfText(dataUrl) {
@@ -230,6 +314,17 @@ async function processUploadedFile({ name, type, dataUrl, textContent }) {
     };
   }
 
+  if (ext === ".xlsx") {
+    const extracted = await extractXlsxText(dataUrl, name);
+    return {
+      kind: "tabular",
+      name,
+      summary: extracted.summary,
+      rawText: extracted.text,
+      preview: `[Excel Workbook: ${name} (${extracted.sheets} sheets${extracted.truncated ? ", content truncated" : ""})]`,
+    };
+  }
+
   if (textContent !== undefined && typeof textContent !== "string") {
     throw inputError("Text file content is invalid.");
   }
@@ -345,8 +440,10 @@ module.exports = {
   parseCsvToMarkdown,
   MAX_IMAGE_SIZE_BYTES,
   MAX_PDF_SIZE_BYTES,
+  MAX_SPREADSHEET_SIZE_BYTES,
   MAX_DOC_CHARS,
   MAX_FILES_PER_MESSAGE,
   MAX_PDF_PAGES,
   extractPdfText,
+  extractXlsxText,
 };

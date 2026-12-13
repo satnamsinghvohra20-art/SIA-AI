@@ -66,7 +66,10 @@ up to 10 MB and 150 pages. PDF text is extracted and capped at 100,000
 characters before it is sent to a model. Scanned PDFs without selectable text
 are reported clearly; OCR is not included yet. CSV and TSV files are parsed
 with quoted commas, escaped quotes, and quoted line breaks preserved. Excel
-workbooks (`.xlsx`/`.xls`) are not supported yet.
+`.xlsx` workbooks are supported with up to 10 sheets, 1,000 rows and 64 columns
+per sheet, and 100,000 extracted characters. Uploads are limited to 10 MB and
+also pass archive decompression safeguards. Legacy `.xls` files are not
+supported.
 
 ## Project structure
 
