@@ -15,7 +15,8 @@ const PRICE_COMPARISON_PROMPT = "For requests to find and add the lowest-priced 
 
 function currencyAmounts(text) {
   const values = [];
-  const pattern = /(?:₹|INR\s*|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?)/gi;
+  const amount = "(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)";
+  const pattern = new RegExp(`(?:₹|INR\\s*|Rs\\.?\\s*)${amount}|${amount}\\s*(?:INR|Rs\\.?)`, "gi");
   for (const match of String(text || "").matchAll(pattern)) {
     const value = Number(String(match[1] || match[2]).replace(/,/g, ""));
     if (Number.isFinite(value)) values.push(value);

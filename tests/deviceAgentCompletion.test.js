@@ -144,7 +144,12 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
         screenReads += 1;
         const visibleElements = screenReads === 3
           ? [{ name: "Cart: Nova X 256GB, quantity 1, INR 29,999", role: "Text", x: 500, y: 300 }]
-          : [{ name: screenReads === 1 ? "Search results: Shop Example INR 29,999; Retail Example INR 31,499" : "Nova X 256GB, black, INR 29,999, Add to Cart", role: "Text", x: 600, y: 500 }];
+          : screenReads === 1
+            ? [
+                { name: "Shop Example listing: Nova X phone, 256GB, black, INR 29,999", role: "Text", x: 600, y: 400 },
+                { name: "Retail Example listing: Nova X phone, 256GB, black, INR 31,499", role: "Text", x: 600, y: 500 },
+              ]
+            : [{ name: "Nova X 256GB, black, INR 29,999, Add to Cart", role: "Text", x: 600, y: 500 }];
         return { ok: true, result: { visibleElements } };
       }
       if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
