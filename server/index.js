@@ -27,6 +27,7 @@ const {
   isFreeTierAccount,
   refreshAccountTier,
   getModelHealthReport,
+  getSpendBudgetStatus,
 } = require("./openrouterClient");
 const { runCouncilConsensus, runSuperBlend, getCouncilConfig } = require("./consensusEngine");
 const { processUploadedFile, validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
@@ -203,7 +204,13 @@ app.get("/api/models", async (req, res) => {
 // Live model health, latency telemetry & account tier status
 app.get("/api/models/health", auth.requireAuth, async (req, res) => {
   await refreshAccountTier();
-  res.json({ ok: true, ...getModelHealthReport() });
+  let dailySpendBudget;
+  try {
+    dailySpendBudget = await getSpendBudgetStatus();
+  } catch (_) {
+    dailySpendBudget = { configured: Boolean(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL), available: false };
+  }
+  res.json({ ok: true, ...getModelHealthReport(), dailySpendBudget });
 });
 
 app.get("/api/tts/config", (req, res) => {

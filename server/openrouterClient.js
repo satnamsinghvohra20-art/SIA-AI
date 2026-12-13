@@ -1,5 +1,7 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
+const { createSpendBudget, parseDailyLimit } = require("./spendBudget");
+let spendBudget = createSpendBudget();
 
 // Free-tier model routes, with unavailable models quarantined and failover enabled.
 // Ordered by empirical reliability, non-empty output, and measured speed.
@@ -320,6 +322,62 @@ function messagesContainImages(messages = []) {
   );
 }
 
+function isTextOnlyPayload(messages = [], tools = null) {
+  if (!Array.isArray(messages)) return false;
+  for (const message of messages) {
+    if (typeof message?.content === "string") continue;
+    if (!Array.isArray(message?.content) || message.content.some((part) => part?.type !== "text" || typeof part?.text !== "string")) return false;
+  }
+  return tools === null || Array.isArray(tools);
+}
+
+async function preparePaidRequest(model, messages, maxTokens, tools = null) {
+  if (isModelFree(model)) return { reservation: null, provider: null };
+  if (isFreeOnlyMode()) {
+    const error = new Error("A paid OpenRouter model is blocked because SIA is in free-only mode.");
+    error.paidBudgetBlocked = true;
+    throw error;
+  }
+  if (!isTextOnlyPayload(messages, tools)) {
+    const error = new Error("Paid multimodal requests are disabled by the daily spend guard; use a free model or text-only input.");
+    error.paidBudgetBlocked = true;
+    throw error;
+  }
+  let limitUsd;
+  try { limitUsd = parseDailyLimit(); }
+  catch (error) { error.paidBudgetBlocked = true; throw error; }
+  const payloadBytes = Buffer.byteLength(JSON.stringify({ messages, tools }), "utf8");
+  const promptTokensCeiling = Math.max(1, payloadBytes);
+  const completionTokensCeiling = Math.max(1, Math.floor(Number(maxTokens) || 1));
+  let reservation;
+  try {
+    reservation = await spendBudget.reserve(limitUsd);
+  } catch (error) {
+    error.paidBudgetBlocked = true;
+    throw error;
+  }
+  const priceShareUsd = reservation.amountUsd * 0.49;
+  return {
+    reservation,
+    provider: {
+      max_price: {
+        prompt: Number((priceShareUsd * 1_000_000 / promptTokensCeiling).toPrecision(10)),
+        completion: Number((priceShareUsd * 1_000_000 / completionTokensCeiling).toPrecision(10)),
+      },
+    },
+  };
+}
+
+async function settlePaidRequest(reservation, usage) {
+  if (reservation) await spendBudget.settle(reservation, usage?.cost);
+}
+
+function singleCandidateWhenPaid(models) {
+  // A request can only reserve one daily allowance. Do not make hidden retries
+  // or model failovers that could spend that allowance more than once.
+  return !isFreeOnlyMode() && models.length > 1 ? models.slice(0, 1) : models;
+}
+
 /**
  * Builds an ordered, health-aware candidate list for a request.
  */
@@ -467,8 +525,9 @@ async function streamOpenRouterCompletion({
 
   assertModelAllowed(model, strictModel);
 
-  const modelsToTry = buildCandidateModels({ requestedModel: model, messages, strictModel });
+  const modelsToTry = singleCandidateWhenPaid(buildCandidateModels({ requestedModel: model, messages, strictModel }));
   let lastError = null;
+  let paidRequestWasAttempted = false;
 
   for (const currentModel of modelsToTry) {
     if (signal?.aborted) throw new Error("Stream aborted by client.");
@@ -477,9 +536,12 @@ async function streamOpenRouterCompletion({
       break;
     }
     let effectiveMaxTokens = max_tokens;
+    let paidRequest = null;
     const tStart = Date.now();
     let emittedOutput = false;
     try {
+      paidRequest = await preparePaidRequest(currentModel, messages, effectiveMaxTokens);
+      paidRequestWasAttempted = Boolean(paidRequest.reservation);
       const makeRequest = (tokensLimit) =>
         fetchWithTimeout(
           OPENROUTER_URL,
@@ -498,6 +560,7 @@ async function streamOpenRouterCompletion({
               temperature,
               stream: true,
               usage: { include: true },
+              ...(paidRequest.provider ? { provider: paidRequest.provider } : {}),
               ...(deepReasoning ? {} : { reasoning: { effort: "low" } }),
             }),
           },
@@ -505,12 +568,14 @@ async function streamOpenRouterCompletion({
           signal
         );
 
-      let response = await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens));
+      let response = paidRequest.reservation
+        ? await makeRequest(effectiveMaxTokens)
+        : await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens));
 
       if (!response.ok) {
         const errText = await response.text().catch(() => "");
         const affordMatch = errText.match(/can only afford (\d+)/i);
-        if (affordMatch && Number(affordMatch[1]) > 50) {
+        if (!paidRequest.reservation && affordMatch && Number(affordMatch[1]) > 50) {
           effectiveMaxTokens = Math.max(50, Number(affordMatch[1]) - 20);
           response = await makeRequest(effectiveMaxTokens);
         }
@@ -634,6 +699,8 @@ async function streamOpenRouterCompletion({
         throw new Error(`Model ${currentModel} streamed empty content.`);
       }
 
+      await settlePaidRequest(paidRequest.reservation, responseUsage);
+
       recordModelOutcome(currentModel, { ok: true, latencyMs: Date.now() - tStart, status: 200 });
 
       if (onChunk) {
@@ -654,7 +721,7 @@ async function streamOpenRouterCompletion({
       };
     } catch (err) {
       if (signal?.aborted || emittedOutput) throw err;
-      console.warn(`[OpenRouter Stream] ${currentModel} failed (${err.message}). Failing over...`);
+      console.warn(`[OpenRouter Stream] ${currentModel} failed (${err.message}).`);
       lastError = err;
     }
   }
@@ -662,6 +729,7 @@ async function streamOpenRouterCompletion({
   if (strictModel) {
     throw lastError || new Error(`The selected model ${model} could not complete this request.`);
   }
+  if (lastError?.paidBudgetBlocked || paidRequestWasAttempted) throw lastError;
 
   // Offline fallback is available only for automatic routing, never a manual model override.
   console.log("[OpenRouter Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
@@ -710,8 +778,9 @@ async function callOpenRouter({
 
   assertModelAllowed(model, strictModel);
 
-  const modelsToTry = buildCandidateModels({ requestedModel: model, messages, strictModel });
+  const modelsToTry = singleCandidateWhenPaid(buildCandidateModels({ requestedModel: model, messages, strictModel }));
   let lastError = null;
+  let paidRequestWasAttempted = false;
 
   for (const currentModel of modelsToTry) {
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
@@ -719,8 +788,11 @@ async function callOpenRouter({
       break;
     }
     let effectiveMaxTokens = max_tokens;
+    let paidRequest = null;
     const tStart = Date.now();
     try {
+      paidRequest = await preparePaidRequest(currentModel, messages, effectiveMaxTokens);
+      paidRequestWasAttempted = Boolean(paidRequest.reservation);
       const makeRequest = (tokensLimit) =>
         fetchWithTimeout(
           OPENROUTER_URL,
@@ -738,18 +810,21 @@ async function callOpenRouter({
               max_tokens: tokensLimit,
               temperature,
               usage: { include: true },
+              ...(paidRequest.provider ? { provider: paidRequest.provider } : {}),
               ...(deepReasoning ? {} : { reasoning: { effort: "low" } }),
             }),
           },
           15000
         );
 
-      let response = await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens));
+      let response = paidRequest.reservation
+        ? await makeRequest(effectiveMaxTokens)
+        : await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens));
 
       if (!response.ok) {
         const errText = await response.text().catch(() => "");
         const affordMatch = errText.match(/can only afford (\d+)/i);
-        if (affordMatch && Number(affordMatch[1]) > 50) {
+        if (!paidRequest.reservation && affordMatch && Number(affordMatch[1]) > 50) {
           effectiveMaxTokens = Math.max(50, Number(affordMatch[1]) - 20);
           response = await makeRequest(effectiveMaxTokens);
         }
@@ -768,6 +843,7 @@ async function callOpenRouter({
 
       const data = await response.json();
       recordUsage(data?.usage);
+      await settlePaidRequest(paidRequest.reservation, data?.usage);
       const rawContent = data?.choices?.[0]?.message?.content;
       const rawReasoning = data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || "";
 
@@ -792,7 +868,7 @@ async function callOpenRouter({
       }
       return clean;
     } catch (err) {
-      console.warn(`[OpenRouter] ${currentModel} failed (${err.message}). Failing over...`);
+      console.warn(`[OpenRouter] ${currentModel} failed (${err.message}).`);
       lastError = err;
     }
   }
@@ -800,6 +876,7 @@ async function callOpenRouter({
   if (strictModel) {
     throw lastError || new Error(`The selected model ${model} could not complete this request.`);
   }
+  if (lastError?.paidBudgetBlocked || paidRequestWasAttempted) throw lastError;
 
   // Offline fallback is available only for automatic routing, never a manual model override.
   console.log("[OpenRouter Non-Stream] Cloud models exhausted. Engaging Sovereign Local Cognitive Engine...");
@@ -830,7 +907,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
     await refreshAccountTier();
   }
 
-  const modelsToTry = buildCandidateModels({ requestedModel: model, messages, requireTools: true });
+  const modelsToTry = singleCandidateWhenPaid(buildCandidateModels({ requestedModel: model, messages, requireTools: true }));
   let lastError = null;
 
   for (const currentModel of modelsToTry) {
@@ -839,7 +916,9 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       break;
     }
     const tStart = Date.now();
+    let paidRequest = null;
     try {
+      paidRequest = await preparePaidRequest(currentModel, messages, max_tokens, tools);
       const response = await fetchWithTimeout(
         OPENROUTER_URL,
         {
@@ -858,6 +937,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
             temperature,
             reasoning: { effort: "low" },
             usage: { include: true },
+            ...(paidRequest.provider ? { provider: paidRequest.provider } : {}),
           }),
         },
         12000
@@ -879,6 +959,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       }
 
       const data = await response.json();
+      await settlePaidRequest(paidRequest.reservation, data?.usage);
       const message = data?.choices?.[0]?.message;
       if (!message) {
         throw new Error(`Tool Model ${currentModel} returned empty message`);
@@ -894,11 +975,20 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       return { ...message, usage: data?.usage || null };
     } catch (err) {
       console.warn(`[OpenRouter ToolAgent] ${currentModel} failed (${err.message}). Failing over...`);
+      if (err.paidBudgetBlocked) throw err;
       lastError = err;
     }
   }
 
   throw new Error(`All candidate tool models failed. Last error: ${lastError?.message}`);
+}
+
+async function getSpendBudgetStatus() {
+  return spendBudget.getStatus(parseDailyLimit());
+}
+
+function setSpendBudgetForTesting(budget = null) {
+  spendBudget = budget || createSpendBudget();
 }
 
 module.exports = {
@@ -916,4 +1006,6 @@ module.exports = {
   FREE_FALLBACK_TOOL_MODELS,
   FREE_FALLBACK_VISION_MODELS,
   PAID_FALLBACK_MODELS,
+  getSpendBudgetStatus,
+  setSpendBudgetForTesting,
 };

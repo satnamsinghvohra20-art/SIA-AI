@@ -768,7 +768,13 @@ async function refreshModelUsageSummary() {
     const tokens = Number.isFinite(Number(usage.totalTokens)) ? Number(usage.totalTokens).toLocaleString() : "0";
     const responses = Number.isFinite(Number(usage.reportedResponses)) ? Number(usage.reportedResponses).toLocaleString() : "0";
     const routingMode = data.freeOnly ? "Free-only mode is on; paid model overrides are blocked." : "Paid model routing is enabled and may use credits.";
-    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} Some providers may not return usage data.`;
+    const budget = data.dailySpendBudget || {};
+    const dailyBudgetText = data.freeOnly
+      ? "Paid OpenRouter inference is disabled."
+      : budget.configured && budget.available !== false && budget.remainingUsd !== null && Number.isFinite(Number(budget.remainingUsd))
+        ? `Daily OpenRouter cap: $${Number(budget.limitUsd).toFixed(2)}; $${Number(budget.spentUsd).toFixed(4)} spent, $${Number(budget.reservedUsd).toFixed(4)} reserved, $${Number(budget.remainingUsd).toFixed(4)} remaining.`
+        : "Paid requests are blocked until the durable daily budget database is available.";
+    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} ${dailyBudgetText} Some providers may not return usage data.`;
   } catch (error) {
     modelUsageSummary.textContent = error.message || "AI usage totals are unavailable.";
   }

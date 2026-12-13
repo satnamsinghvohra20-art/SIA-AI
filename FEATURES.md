@@ -73,7 +73,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ### Cost control
 - [x] Token and reported-cost totals for streamed, standard, and tool calls; shown in the signed-in model view and scoped to the current server process lifetime.
 - [x] Free-only OpenRouter mode is the default; paid model overrides are blocked unless `SIA_FREE_ONLY=false` is explicitly set. The model view reports the effective mode.
-- [ ] Per-user or global daily/monthly spend cap with a hard stop
+- [x] Global daily OpenRouter spend cap for paid text/tool calls, enforced with a durable Neon reservation and provider rate ceilings; requests with missing cost reporting remain reserved for the day. Paid media/TTS providers are excluded.
+- [ ] Per-user or monthly spend cap
 - [ ] Cost estimate shown before sending a request that'll route to an expensive model
 - [ ] Usage dashboard (spend by category, by model, by day)
 

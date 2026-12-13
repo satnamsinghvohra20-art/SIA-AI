@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, getModelHealthReport } = require("../server/openrouterClient");
+const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, getModelHealthReport, setSpendBudgetForTesting } = require("../server/openrouterClient");
 
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
@@ -11,8 +11,15 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
   const originalFetch = global.fetch;
   const originalKey = process.env.OPENROUTER_API_KEY;
   const originalFreeOnly = process.env.SIA_FREE_ONLY;
+  const settled = [];
+  const heldBudget = {
+    async reserve() { return { day: "2026-12-13", amountUsd: 0.25 }; },
+    async settle(reservation, cost) { settled.push({ reservation, cost }); return { settled: true }; },
+    async getStatus() { return { configured: true, spentUsd: 0, reservedUsd: 0, remainingUsd: 0.25 }; },
+  };
   process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
   process.env.SIA_FREE_ONLY = "false";
+  setSpendBudgetForTesting(heldBudget);
 
   global.fetch = async (url, options = {}) => {
     if (String(url).endsWith("/auth/key")) {
@@ -35,7 +42,9 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
   return {
     attempted,
     bodies,
+    settled,
     restore() {
+      setSpendBudgetForTesting();
       global.fetch = originalFetch;
       if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
       else process.env.OPENROUTER_API_KEY = originalKey;
@@ -45,19 +54,15 @@ function mockProvider({ failPrimary, usage = { prompt_tokens: 3, completion_toke
   };
 }
 
-test("automatic routing tries another model when the primary provider fails", async () => {
+test("paid automatic routing makes no duplicate provider attempt after a request fails", async () => {
   const provider = mockProvider({ failPrimary: true });
   try {
-    const result = await callOpenRouter({
+    await assert.rejects(callOpenRouter({
       model: primaryModel,
       messages: [{ role: "user", content: "hello" }],
       returnMetadata: true,
-    });
-
-    assert.equal(result.content, "Provider response");
-    assert.equal(provider.attempted[0], primaryModel);
-    assert.ok(provider.attempted.some((model) => model !== primaryModel));
-    assert.notEqual(result.model, primaryModel);
+    }), /returned 503/);
+    assert.deepEqual(provider.attempted, [primaryModel]);
   } finally {
     provider.restore();
   }
@@ -95,6 +100,9 @@ test("OpenRouter usage is requested and aggregated for chat, tool, and streaming
     assert.equal(after.totalTokens - before.totalTokens, 21);
     assert.ok(Math.abs((after.reportedCost - before.reportedCost) - 0.00036) < 1e-12);
     assert.ok(provider.bodies.every((body) => body.usage?.include === true));
+    assert.ok(provider.bodies.every((body) => body.provider?.max_price?.prompt > 0 && body.provider?.max_price?.completion > 0));
+    assert.equal(provider.settled.length, 3);
+    assert.ok(provider.settled.every((entry) => entry.cost === 0.00012));
   } finally {
     provider.restore();
   }
@@ -116,6 +124,39 @@ test("missing provider cost is not counted as zero credits", async () => {
     assert.equal(after.reportedResponses - before.reportedResponses, 1);
     assert.equal(after.costReportedResponses, before.costReportedResponses);
     assert.equal(after.reportedCost, before.reportedCost);
+    assert.equal(provider.settled.length, 1);
+    assert.equal(provider.settled[0].cost, null, "unknown cost remains reserved instead of being released");
+  } finally {
+    provider.restore();
+  }
+});
+
+test("paid routing fails closed before a completion when durable budget storage is unavailable", async () => {
+  const provider = mockProvider({ failPrimary: false });
+  setSpendBudgetForTesting({
+    async reserve() { throw new Error("Paid model requests require a configured Neon database for the daily spend cap."); },
+    async settle() {},
+    async getStatus() { return { configured: false }; },
+  });
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+    }), /require a configured Neon database/i);
+    assert.equal(provider.attempted.length, 0);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("paid routing blocks multimodal payloads before contacting OpenRouter", async () => {
+  const provider = mockProvider({ failPrimary: false });
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA==" } }] }],
+    }), /Paid multimodal requests are disabled/i);
+    assert.equal(provider.attempted.length, 0);
   } finally {
     provider.restore();
   }
@@ -187,19 +228,15 @@ test("manual model override does not fail over or return a local-model answer", 
   }
 });
 
-test("streaming automatic routing fails over after a provider error", async () => {
+test("paid streaming routing makes no duplicate provider attempt after a provider error", async () => {
   const provider = mockProvider({ failPrimary: true });
   try {
-    const result = await streamOpenRouterCompletion({
+    await assert.rejects(streamOpenRouterCompletion({
       model: streamingPrimaryModel,
       messages: [{ role: "user", content: "hello" }],
       onChunk: () => {},
-    });
-
-    assert.equal(result.answer, "Provider response");
-    assert.equal(provider.attempted[0], streamingPrimaryModel);
-    assert.ok(provider.attempted.some((model) => model !== streamingPrimaryModel));
-    assert.notEqual(result.model, streamingPrimaryModel);
+    }), /returned 503/);
+    assert.deepEqual(provider.attempted, [streamingPrimaryModel]);
   } finally {
     provider.restore();
   }

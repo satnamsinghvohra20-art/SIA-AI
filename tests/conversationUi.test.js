@@ -25,7 +25,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
   assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
-  assert.ok(htmlSource.includes('app.js?v=2.7.25'), "the updated chat and media controls must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.26'), "the updated chat and media controls must bypass the prior cached app script");
   assert.ok(htmlSource.includes('style.css?v=2.6.8'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
@@ -49,4 +49,6 @@ test("assistant replies expose copy controls in restored and streamed chat messa
 test("AI usage view discloses whether paid model routing is blocked or enabled", () => {
   assert.ok(appSource.includes("data.freeOnly ? \"Free-only mode is on; paid model overrides are blocked.\""));
   assert.ok(appSource.includes("Paid model routing is enabled and may use credits."));
+  assert.ok(appSource.includes("Daily OpenRouter cap:"));
+  assert.ok(appSource.includes("Paid requests are blocked until the durable daily budget database is available."));
 });
