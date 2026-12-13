@@ -47,9 +47,11 @@ async function startServer(t, dataDir) {
 
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode}): ${startupOutput}`);
-    const portMatch = startupOutput.match(/Sia orchestrator running at http:\/\/127\.0\.0\.1:(\d+)/);
-    if (portMatch) {
-      const base = `http://127.0.0.1:${portMatch[1]}`;
+    const startupEvent = startupOutput.split(/\r?\n/).map((line) => {
+      try { return JSON.parse(line); } catch { return null; }
+    }).find((event) => event?.event === "server.lifecycle" && event.action === "startup");
+    if (startupEvent?.port) {
+      const base = `http://127.0.0.1:${startupEvent.port}`;
       try {
         if ((await fetch(`${base}/api/health`)).ok) return { child, base };
       } catch (_) { /* The socket may not be accepting yet; retry the health probe. */ }

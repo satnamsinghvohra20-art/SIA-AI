@@ -68,7 +68,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
       silently switching models or answering through the offline fallback.
 - [x] Request timeout for OpenRouter calls
 - [x] Health check endpoint (`/api/health`) for uptime monitoring
-- [ ] Replace remaining `console.log` lines with the structured logger
+- [x] Server operational and lifecycle events use the allowlisted structured logger; the standalone local task loop keeps its human-readable command output.
 - [x] Privacy-safe HTTP request log lines include a generated request ID, route, status, and duration.
 - [x] Model completion events cover standard, streaming, tool, device-agent, and multi-model consensus requests with the same request ID, category, model, outcome, duration, and provider-reported usage when available. Media/voice provider events and conversion of remaining logs are still open.
 - [x] Device-agent action logs use an allowlist and omit task text, tool arguments, and raw error details; other application logs still need conversion.

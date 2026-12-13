@@ -1,4 +1,5 @@
 const ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
+const { logStructuredEvent } = require("../structuredLogger");
 
 async function synthesizeSpeech({
   text,
@@ -50,7 +51,7 @@ async function synthesizeSpeech({
 
     return { ok: true, audio: Buffer.from(await response.arrayBuffer()) };
   } catch (error) {
-    console.warn("[VoiceOutput] Speech provider request failed:", error.name || "Error");
+    logStructuredEvent("voice.output", { action: "synthesize", status: "failed", code: error?.code || "SPEECH_SYNTHESIS_FAILED" });
     return { ok: false, status: 502, error: "SIA could not reach the speech provider. Try again." };
   }
 }

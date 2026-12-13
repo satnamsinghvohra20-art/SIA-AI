@@ -175,10 +175,7 @@ async function refreshAccountTier(force = false) {
         freeDailyRemaining: d.free_model_daily_requests?.remaining ?? null,
         neverPurchasedCredits: Boolean(d.is_free_tier),
       };
-      console.log(
-        `[OpenRouter Tier] Account mode: ${accountTierState.isFreeTier ? "FREE-FRONTIER ($0)" : "PAID-FRONTIER"}` +
-        (accountTierState.freeDailyRemaining !== null ? ` (free daily remaining: ${accountTierState.freeDailyRemaining})` : "")
-      );
+      logStructuredEvent("openrouter.account_tier", { action: "refresh", status: accountTierState.isFreeTier ? "free" : "paid" });
     }
   } catch (err) {
     accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000); // Retry after 60s instead of every call
@@ -535,7 +532,7 @@ async function streamOpenRouterCompletion({
   for (const currentModel of modelsToTry) {
     if (signal?.aborted) throw new Error("Stream aborted by client.");
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
-      console.warn("[OpenRouter Stream] Daily free quota exhausted (0 remaining). Skipping wasted retries -> local engine.");
+      logStructuredEvent("openrouter.quota", { action: "stream", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
       break;
     }
     let effectiveMaxTokens = max_tokens;
@@ -787,7 +784,7 @@ async function callOpenRouter({
 
   for (const currentModel of modelsToTry) {
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
-      console.warn("[OpenRouter] Daily free quota exhausted (0 remaining). Skipping wasted retries -> local engine.");
+      logStructuredEvent("openrouter.quota", { action: "complete", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
       break;
     }
     let effectiveMaxTokens = max_tokens;
@@ -915,7 +912,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
 
   for (const currentModel of modelsToTry) {
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
-      console.warn("[OpenRouter ToolAgent] Daily free quota exhausted (0 remaining). Skipping wasted retries -> local engine.");
+      logStructuredEvent("openrouter.quota", { action: "tools", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
       break;
     }
     const tStart = Date.now();

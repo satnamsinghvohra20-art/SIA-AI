@@ -146,7 +146,7 @@ async function initialize() {
     } else {
       for (const row of remoteRows) {
         if (memoryKeyForPath(path.resolve(DATA_DIR, ...String(row.file_key).split("/"))) !== row.file_key) {
-          console.warn("[MemoryPersistence] Ignored an invalid memory record key from the database.");
+          logStructuredEvent("memory.persistence", { action: "restore", status: "rejected", code: "INVALID_MEMORY_KEY" });
           continue;
         }
         await writeLocalMemoryFile(row.file_key, row.content);

@@ -43,9 +43,11 @@ test("health probe is public while private APIs remain authenticated", async (t)
     if (child.exitCode !== null || child.signalCode !== null) {
       assert.fail(`SIA exited during startup (${child.exitCode ?? child.signalCode}). Output: ${startupOutput}`);
     }
-    const match = startupOutput.match(/Sia orchestrator running at http:\/\/127\.0\.0\.1:(\d+)/);
-    if (match) {
-      port = Number(match[1]);
+    const startupEvent = startupOutput.split(/\r?\n/).map((line) => {
+      try { return JSON.parse(line); } catch { return null; }
+    }).find((event) => event?.event === "server.lifecycle" && event.action === "startup");
+    if (startupEvent?.port) {
+      port = startupEvent.port;
       base = `http://127.0.0.1:${port}`;
       try { health = await fetch(`${base}/api/health`); break; }
       catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }

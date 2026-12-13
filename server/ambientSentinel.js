@@ -4,6 +4,7 @@
  */
 
 const os = require("os");
+const { logStructuredEvent } = require("./structuredLogger");
 const { exec } = require("child_process");
 
 class AmbientSentinel {
@@ -60,7 +61,7 @@ class AmbientSentinel {
     if (this.interval) return;
     this.tick();
     this.interval = setInterval(() => this.tick(), this.heartbeatMs);
-    console.log("[AmbientSentinel] Autonomous Sentinel Daemon active (60s tick).");
+    logStructuredEvent("ambient_sentinel", { action: "startup", status: "online" });
   }
 
   stop() {

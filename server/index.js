@@ -185,7 +185,7 @@ app.use((req, res, next) => {
 });
 
 if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured" && !process.env.NEON_DATABASE_URL) {
-  console.warn("[Storage] Railway persistent volume is not configured for SIA chat and memory data.");
+  logStructuredEvent("storage.configuration", { action: "railway_volume", status: "missing", code: "PERSISTENT_VOLUME_MISSING" });
 }
 
 // Expose public model registry, full 300+ model directory, and voice configuration
@@ -199,7 +199,7 @@ app.get("/api/models", async (req, res) => {
       catalogAvailable: true,
     });
   } catch (err) {
-    console.warn("[ModelCatalog] Live catalog unavailable; returning category-only routing options.");
+    logStructuredEvent("model_catalog", { action: "refresh", status: "unavailable", code: "MODEL_CATALOG_UNAVAILABLE" });
     res.json({
       categories: MODEL_REGISTRY,
       models: [],
@@ -1276,26 +1276,20 @@ app.get("/api/agent/metrics", (req, res) => {
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 const httpServer = app.listen(PORT, HOST, () => {
-  const actualPort = httpServer.address()?.port || PORT;
-  console.log(`Sia orchestrator running at http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${actualPort}`);
+  const actualPort = httpServer.address()?.port || Number(PORT);
+  logStructuredEvent("server.lifecycle", { action: "startup", status: "online", port: actualPort });
   ambientSentinel.start();
   // Warm up account tier & live OpenRouter catalog in background so first request has 0ms cold-start
   refreshAccountTier().then(() => getAllModels()).catch(() => {});
 
   if (!process.env.OPENROUTER_API_KEY) {
-    console.warn(
-      "\n⚠️  No OPENROUTER_API_KEY found. Copy .env.example to .env and add your key.\n"
-    );
+    logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "OPENROUTER_KEY_MISSING" });
   }
   if (!auth.authEnabled()) {
-    console.warn(
-      "\n⚠️  No SIA_PASSWORD set — Sia is running WITHOUT auth.\n"
-    );
+    logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "SIA_PASSWORD_MISSING" });
   }
   if (!process.env.ANDROID_PAIR_TOKEN) {
-    console.warn(
-      "\n⚠️  No ANDROID_PAIR_TOKEN set — the Android companion app can't pair until you set one.\n"
-    );
+    logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "ANDROID_PAIR_TOKEN_MISSING" });
   }
 });
 
@@ -1307,9 +1301,9 @@ mobileBridge.attach(httpServer);
 
 // Graceful shutdown handling
 function handleShutdown(signal) {
-  console.log(`\n[Sia] Received ${signal}. Shutting down gracefully...`);
+  logStructuredEvent("server.lifecycle", { action: "shutdown", status: "started", code: signal });
   httpServer.close(() => {
-    console.log("[Sia] Server closed cleanly.");
+    logStructuredEvent("server.lifecycle", { action: "shutdown", status: "completed" });
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 3000);
