@@ -31,6 +31,7 @@ async function startServer(t, dataDir) {
       SIA_PASSWORD: "memory-restart-test-password",
       SESSION_SECRET: "memory-restart-test-secret",
       SIA_DATA_DIR: dataDir,
+      RAILWAY_VOLUME_MOUNT_PATH: dataDir,
       RAILWAY_SERVICE_ID: "memory-restart-test",
       HOST: "127.0.0.1",
       PORT: "0",

@@ -86,7 +86,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Copy-to-clipboard button on restored and streamed responses; reports copy success or failure.
 - [ ] Edit-and-resend a previous message
 - [x] Stop/cancel button for an in-flight request
-- [ ] Mobile-responsive layout check
+- [x] Mobile-responsive layout check — catalog and memory dialogs have a shared overlay, small-screen layouts, a horizontally scrollable feature bar, and a compact composer; automated checks cover the critical selectors, but device-by-device visual QA remains useful.
 
 ### Data safety
 - [x] Input length limit across streaming, consensus, and legacy chat routes

@@ -26,7 +26,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
   assert.ok(htmlSource.includes('app.js?v=2.7.27'), "the updated chat, media, and voice controls must bypass the prior cached app script");
-  assert.ok(htmlSource.includes('style.css?v=2.6.8'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(htmlSource.includes('style.css?v=2.6.9'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
   assert.ok(appSource.includes('renameButton.setAttribute("aria-label"'));
