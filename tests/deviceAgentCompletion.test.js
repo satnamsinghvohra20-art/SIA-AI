@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest } = require("../server/deviceControl/agentLoop");
+const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 
 test("offline device fallback reports action failures instead of marking them done", async () => {
@@ -176,7 +176,7 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
       if (name === "ui_read_screen") {
         screenReads += 1;
         const visibleElements = screenReads === 3
-          ? [{ name: "Cart: Nova X 256GB, quantity 1, INR 29,999", role: "Text", x: 500, y: 300 }]
+          ? [{ name: "Cart: Nova X 256GB black, quantity 1, INR 29,999", role: "Text", x: 500, y: 300 }]
           : screenReads === 1
             ? [
                 { name: "Shop Example listing: Nova X phone, 256GB, black, INR 29,999", role: "Text", x: 600, y: 400 },
@@ -281,6 +281,13 @@ test("device agent does not claim a cart add when the cart screen omits the item
   assert.equal(result.status, "error");
   assert.match(result.finalAnswer, /couldn't verify .* in the cart/i);
   assert.doesNotMatch(result.finalAnswer, /Added Nova headphones/i);
+});
+
+test("cart verification matches product labels with spacing and punctuation differences", () => {
+  const visibleCart = { result: { visibleElements: [{ name: "Shopping basket: Samsung Galaxy S24 256GB Graphite, quantity 1" }] } };
+  assert.equal(cartContainsItem(visibleCart, "Samsung Galaxy S24 (256 GB), Graphite"), true);
+  assert.equal(cartContainsItem(visibleCart, "Samsung Galaxy S24 (128 GB), Graphite"), false);
+  assert.equal(cartContainsItem({ result: { visibleElements: [{ name: "Samsung Galaxy S24 256GB" }] } }, "Samsung Galaxy S24 (256 GB)"), false);
 });
 
 test("lowest-price shopping refuses to compare different product variants", async () => {

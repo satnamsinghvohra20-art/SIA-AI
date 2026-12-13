@@ -8,12 +8,15 @@ const { makePdfDataUrl } = require("./fixtures/pdfFixture");
 
 test("health probe is public while private APIs remain authenticated", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-health-test-"));
-  const port = 31000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, OPENROUTER_API_KEY: "", SIA_FREE_ONLY: "true", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
-    stdio: "ignore",
+    env: { ...process.env, OPENROUTER_API_KEY: "", SIA_FREE_ONLY: "true", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: "0" },
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  let startupOutput = "";
+  const recordStartupOutput = (chunk) => { startupOutput = `${startupOutput}${chunk}`.slice(-6000); };
+  child.stdout.on("data", recordStartupOutput);
+  child.stderr.on("data", recordStartupOutput);
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       await new Promise((resolve) => {
@@ -32,15 +35,25 @@ test("health probe is public while private APIs remain authenticated", async (t)
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
-  const base = `http://127.0.0.1:${port}`;
+  let port = null;
+  let base = null;
   let health;
   const startupDeadline = Date.now() + 30_000;
   while (Date.now() < startupDeadline) {
-    if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode})`);
-    try { health = await fetch(`${base}/api/health`); break; }
-    catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      assert.fail(`SIA exited during startup (${child.exitCode ?? child.signalCode}). Output: ${startupOutput}`);
+    }
+    const match = startupOutput.match(/Sia orchestrator running at http:\/\/127\.0\.0\.1:(\d+)/);
+    if (match) {
+      port = Number(match[1]);
+      base = `http://127.0.0.1:${port}`;
+      try { health = await fetch(`${base}/api/health`); break; }
+      catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
-  assert.ok(health, "SIA health route should become available");
+  assert.ok(port && health, `SIA health route should become available. Output: ${startupOutput}`);
   assert.equal(health.status, 200);
   const healthData = await health.json();
   assert.deepEqual({ ...healthData, processMemoryMB: undefined }, { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision", processMemoryMB: undefined });

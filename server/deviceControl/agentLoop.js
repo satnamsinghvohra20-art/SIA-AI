@@ -90,9 +90,16 @@ function announceLowestOffer(priceCartState, store) {
 }
 
 function cartContainsItem(result, item) {
-  const screenText = shoppingScreenText(result).toLowerCase();
-  const productCore = String(item || "").split(",")[0].trim().toLowerCase();
-  return Boolean(productCore && /\b(?:cart|basket|bag)\b/i.test(screenText) && screenText.includes(productCore));
+  const normalize = (text) => String(text || "")
+    .toLowerCase()
+    .replace(/(\d)\s+(gb|tb|mb)\b/g, "$1$2")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const screenText = normalize(shoppingScreenText(result));
+  const productCore = normalize(item).replace(/^(?:(?:the|a|an)\s+)+/, "");
+  const productTerms = productCore.split(/\s+/).filter(Boolean);
+  const screenHasCart = /\b(?:cart|basket|bag)\b/i.test(screenText);
+  return Boolean(productTerms.length && screenHasCart && productTerms.every((term) => screenText.includes(term)));
 }
 
 function isLowestPriceCartRequest(instruction = "") {
@@ -594,4 +601,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, cartContainsItem };
