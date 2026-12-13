@@ -1,4 +1,13 @@
 (() => {
+  const CODE_FILE_EXTENSIONS = Object.freeze({
+    bash: "sh", c: "c", cpp: "cpp", cs: "cs", css: "css", dockerfile: "txt", go: "go",
+    html: "html", ini: "ini", java: "java", javascript: "js", js: "js", json: "json",
+    jsx: "jsx", kotlin: "kt", markdown: "md", md: "md", php: "php", powershell: "ps1",
+    ps1: "ps1", py: "py", python: "py", ruby: "rb", rs: "rs", rust: "rs", sh: "sh",
+    shell: "sh", sql: "sql", swift: "swift", text: "txt", toml: "toml", ts: "ts",
+    typescript: "ts", tsx: "tsx", txt: "txt", xml: "xml", yaml: "yaml", yml: "yml",
+  });
+
   function escapeHtml(value) {
     return String(value ?? "")
       .replace(/&/g, "&amp;")
@@ -31,7 +40,10 @@
       output += `<div class="code-block-wrapper">
         <div class="code-block-header">
           <span class="code-lang-tag">${language}</span>
-          <button class="copy-code-btn" type="button" onclick="navigator.clipboard.writeText(this.parentElement.nextElementSibling.textContent); this.textContent='Copied!'; setTimeout(()=>this.textContent='Copy', 1500);">Copy</button>
+          <div class="code-block-actions">
+            <button class="copy-code-btn" type="button" aria-label="Copy code">Copy</button>
+            <button class="download-code-btn" type="button" data-extension="${Object.prototype.hasOwnProperty.call(CODE_FILE_EXTENSIONS, language.toLowerCase()) ? CODE_FILE_EXTENSIONS[language.toLowerCase()] : "txt"}" aria-label="Download code as a file">Download</button>
+          </div>
         </div>
         <pre><code>${match[2].trim()}</code></pre>
       </div>`;

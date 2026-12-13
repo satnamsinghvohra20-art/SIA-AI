@@ -25,8 +25,9 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
   assert.ok(historyLoader.includes("This may be temporary; retry before starting over."));
   assert.ok(historyLoader.includes('retry.textContent = "Retry"'));
-  assert.ok(htmlSource.includes('app.js?v=2.7.28'), "the updated chat, media, and voice controls must bypass the prior cached app script");
-  assert.ok(htmlSource.includes('style.css?v=2.6.10'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(htmlSource.includes('app.js?v=2.7.29'), "the updated chat, media, and voice controls must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('style.css?v=2.6.11'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
   assert.ok(appSource.includes('renameButton.setAttribute("aria-label"'));
@@ -34,6 +35,8 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('aria-label", item.pinned ? `Unpin chat: ${title}` : `Pin chat: ${title}`'));
   assert.ok(htmlSource.includes('id="knowledge-export-btn"'));
   assert.ok(appSource.includes('fetch("/api/memory/export"'));
+  assert.ok(appSource.includes("download-response-btn"), "assistant answers should be downloadable as Markdown files");
+  assert.ok(appSource.includes("download-code-btn"), "fenced code should be downloadable using a safe extension");
 });
 
 test("assistant replies expose copy controls in restored and streamed chat messages", () => {

@@ -2668,6 +2668,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
         ${getSpeakerIcon(false)}
       </button>
       <button class="copy-response-btn" type="button" title="Copy response" aria-label="Copy response">⧉ Copy</button>
+      <button class="download-response-btn" type="button" title="Download response as Markdown" aria-label="Download response as a Markdown file">⇩ .md</button>
     </div>
     <div class="bubble" style="--route-color:${escapeHtml(color)}">
       <div class="bubble-text">${formatMarkdown(answer)}</div>
@@ -2675,6 +2676,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   `;
 
   const bubble = el.querySelector(".bubble");
+  el.dataset.downloadText = String(answer || "");
 
   // Render Auto-DAG Checklist in REST mode if present
   if (dag && Array.isArray(dag.steps)) {
@@ -2825,6 +2827,7 @@ composer.addEventListener("submit", async (e) => {
         ${getSpeakerIcon(false)}
       </button>
       <button class="copy-response-btn" type="button" title="Copy response" aria-label="Copy response" style="display:none;">⧉ Copy</button>
+      <button class="download-response-btn" type="button" title="Download response as Markdown" aria-label="Download response as a Markdown file" style="display:none;">⇩ .md</button>
     </div>
     <div class="bubble" style="--route-color:var(--accent)">
       <div class="reasoning-accordion" hidden>
@@ -2849,6 +2852,7 @@ composer.addEventListener("submit", async (e) => {
   const modelNameSpan = streamMsgEl.querySelector(".model-name");
   const speakBtn = streamMsgEl.querySelector(".speak-btn");
   const copyResponseBtn = streamMsgEl.querySelector(".copy-response-btn");
+  const downloadResponseBtn = streamMsgEl.querySelector(".download-response-btn");
 
   if (reasoningHeader) {
     reasoningHeader.addEventListener("click", () => {
@@ -3066,6 +3070,8 @@ composer.addEventListener("submit", async (e) => {
       addErrorMessage("SIA finished without returning a response. Please try again.");
     } else {
       bubbleText.innerHTML = formatMarkdown(accumulatedContent);
+      streamMsgEl.dataset.downloadText = accumulatedContent;
+      downloadResponseBtn.style.display = "inline-flex";
     }
     const cur = bubbleText.querySelector(".streaming-cursor");
     if (cur) cur.remove();
@@ -3461,6 +3467,21 @@ window.addEventListener("keydown", (e) => {
 // Code Block Copy Button Delegation
 // ============================================================
 document.addEventListener("click", async (e) => {
+  const downloadCodeBtn = e.target.closest(".download-code-btn");
+  if (downloadCodeBtn) {
+    const code = downloadCodeBtn.closest(".code-block-wrapper")?.querySelector("pre code")?.textContent;
+    if (code !== undefined) {
+      const extension = /^[a-z0-9]{1,12}$/i.test(downloadCodeBtn.dataset.extension || "") ? downloadCodeBtn.dataset.extension : "txt";
+      startSiaDownload(`sia-generated.${extension}`, code, "text/plain;charset=utf-8");
+    }
+    return;
+  }
+  const downloadResponseBtn = e.target.closest(".download-response-btn");
+  if (downloadResponseBtn) {
+    const message = downloadResponseBtn.closest(".msg");
+    if (message?.dataset.downloadText) startSiaDownload("sia-response.md", message.dataset.downloadText, "text/markdown;charset=utf-8");
+    return;
+  }
   const copyBtn = e.target.closest(".copy-code-btn");
   if (!copyBtn) return;
   const codeWrapper = copyBtn.closest(".code-block-wrapper");
@@ -3479,6 +3500,14 @@ document.addEventListener("click", async (e) => {
     console.warn("Clipboard write failed:", err);
   }
 });
+
+function startSiaDownload(fileName, contents, mimeType) {
+  try {
+    downloadTextFile(fileName, contents, mimeType);
+  } catch (_) {
+    addErrorMessage("SIA could not prepare that file download. Try again.");
+  }
+}
 
 // ============================================================
 // Ambient Sentinel Daily Briefing Modal Controls

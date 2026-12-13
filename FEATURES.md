@@ -130,7 +130,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
       extraction and bounded rows, columns, text, and archive decompression.
       Legacy `.xls` files are not supported.
 - [x] Voice input (browser recordings are transcribed server-side with ElevenLabs and an OpenRouter fallback; provider handoff is covered by mocked tests, but a real browser microphone test is still pending)
-- [ ] Generated file download (if a model produces code/a doc, offer it as a file, not just chat text)
+- [x] Generated file download — assistant responses save as Markdown and fenced
+      code saves in a language-appropriate file extension.
 
 ### Admin & ops
 - [ ] Admin panel to edit `MODEL_REGISTRY` without redeploying

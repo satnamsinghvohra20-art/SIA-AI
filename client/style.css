@@ -873,6 +873,28 @@ body {
   transition: all 0.2s ease;
 }
 
+.download-response-btn,
+.download-code-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-raised);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.download-response-btn:hover,
+.download-code-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .copy-response-btn:hover,
 .copy-response-btn.copied {
   color: var(--accent);
@@ -2178,6 +2200,11 @@ body {
   font-size: 11.5px;
   font-family: var(--mono);
   color: var(--text-dim);
+}
+
+.code-block-actions {
+  display: inline-flex;
+  gap: 6px;
 }
 
 .copy-code-btn {

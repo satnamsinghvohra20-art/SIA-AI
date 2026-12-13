@@ -23,7 +23,16 @@ test("markdown renderer preserves safe formatting, links, and escaped code", () 
 test("code blocks remain escaped and do not interpret embedded HTML", () => {
   const rendered = formatMarkdown("```html\n<img src=x onerror=alert(1)>\n```");
   assert.match(rendered, /<pre><code>&lt;img src=x onerror=alert\(1\)&gt;<\/code><\/pre>/);
+  assert.match(rendered, /download-code-btn[^>]*data-extension="html"/);
+  assert.match(rendered, /copy-code-btn[^>]*aria-label="Copy code"/);
+  assert.doesNotMatch(rendered, /onclick=/i);
   assert.doesNotMatch(rendered, /<img/);
+});
+
+test("code fence languages map to safe download extensions", () => {
+  assert.match(formatMarkdown("```python\nprint('hi')\n```"), /data-extension="py"/);
+  assert.match(formatMarkdown("```unknown-custom-language\nplain text\n```"), /data-extension="txt"/);
+  assert.match(formatMarkdown("```constructor\nplain text\n```"), /data-extension="txt"/);
 });
 
 test("markdown links do not accept script schemes", () => {
