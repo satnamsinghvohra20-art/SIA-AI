@@ -143,7 +143,7 @@ function productLinkedPriceRows(result, identityTerms) {
 
 function initPriceCartState(task) {
   if (!isLowestPriceCartRequest(task.instruction)) return null;
-  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, currencyConflict: false, productOpened: false, productPageVerified: false, priceReported: false };
+  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, currencyConflict: false, productOpened: false, productPageUrl: "", productPageVerified: false, priceReported: false };
 }
 
 function hasLowestOfferAnnouncement(content, offer) {
@@ -161,9 +161,23 @@ function hasLowestOfferAnnouncement(content, offer) {
 }
 
 function verifiedStoreMatchesOffer(store, offer) {
-  const requestedStore = String(store || "").trim().toLowerCase();
-  const offerText = String(offer?.name || "").toLowerCase();
-  return Boolean(requestedStore && offerText.includes(requestedStore));
+  const storeTerms = storeIdentityTerms(store);
+  const offerTerms = new Set(normalizeProductText(offer?.name).split(/\s+/).filter(Boolean));
+  return storeTerms.length > 0 && storeTerms.every((term) => offerTerms.has(term));
+}
+
+function storeIdentityTerms(value) {
+  const generic = new Set(["www", "com", "net", "org", "co", "in", "the", "official", "online", "website"]);
+  return [...new Set(normalizeProductText(value).split(/\s+/).filter((term) => term && !generic.has(term)))];
+}
+
+function urlMatchesStore(url, store) {
+  let hostname;
+  try { hostname = new URL(String(url || "")).hostname; }
+  catch { return false; }
+  const hostTerms = new Set(hostname.toLowerCase().split(".").flatMap((part) => part.split("-")).filter(Boolean));
+  const storeTerms = storeIdentityTerms(store);
+  return storeTerms.length > 0 && storeTerms.every((term) => hostTerms.has(term));
 }
 
 function formatPrice(amount, currency) {
@@ -435,6 +449,9 @@ async function stepLoop(task, {
       const progressText = message.content.trim();
       if (priceCartState && priceCartState.comparisonAmount !== null
         && priceCartState.productPageVerified
+        && calls.some((call) => call.name === "add_to_cart"
+          && verifiedStoreMatchesOffer(call.args?.store, priceCartState.lowestOffer)
+          && urlMatchesStore(priceCartState.productPageUrl, call.args?.store))
         && hasLowestOfferAnnouncement(progressText, priceCartState.lowestOffer)) {
         priceCartState.priceReported = true;
         const progress = { type: "progress", content: progressText };
@@ -510,7 +527,10 @@ async function stepLoop(task, {
           && priceCartState.productOpened
           && priceCartState.productPageVerified
         );
-        if (call.name === "add_to_cart" && hasComparedOffer && !priceCartState.priceReported) {
+        const selectedOfferStoreVerified = priceCartState
+          && verifiedStoreMatchesOffer(call.args?.store, priceCartState.lowestOffer)
+          && urlMatchesStore(priceCartState.productPageUrl, call.args?.store);
+        if (call.name === "add_to_cart" && hasComparedOffer && selectedOfferStoreVerified && !priceCartState.priceReported) {
           const progressText = announceLowestOffer(priceCartState, call.args?.store);
           if (progressText) {
             priceCartState.priceReported = true;
@@ -525,6 +545,11 @@ async function stepLoop(task, {
             ok: false,
             error: "I haven't added anything. The comparable listings show different currencies, and I do not have a verified conversion rate to rank them fairly.",
           };
+        } else if (call.name === "add_to_cart" && hasComparedOffer && !selectedOfferStoreVerified) {
+          result = {
+            ok: false,
+            error: "I haven't added anything yet. The open product page and selected store do not match the cheapest visible listing, so I won't add a different offer.",
+          };
         } else if (call.name === "add_to_cart" && !canAddComparedOffer) {
           result = {
             ok: false,
@@ -533,7 +558,7 @@ async function stepLoop(task, {
         } else if (call.name === "add_to_cart" && priceCartState && !priceCartState.priceReported) {
           result = {
             ok: false,
-            error: "I haven't added anything yet. I couldn't verify that the selected store matches the lowest visible listing, so I won't add a different offer. Recheck the listing or ask me to compare again.",
+            error: "I haven't added anything yet. I couldn't verify that the open product page and selected store match the lowest visible listing, so I won't add a different offer. Recheck the listing or ask me to compare again.",
           };
         } else {
           try {
@@ -558,6 +583,7 @@ async function stepLoop(task, {
         if (call.name === "open_url" && priceCartState.searchSucceeded) {
           priceCartState.productOpened = true;
           priceCartState.productPageVerified = false;
+          priceCartState.productPageUrl = result?.result?.openedUrl || result?.result?.url || "";
         }
         if (call.name === "ui_read_screen") {
           const screenText = shoppingScreenText(result);
@@ -577,7 +603,8 @@ async function stepLoop(task, {
             }
           }
           const matchingProduct = containsProductTerms(screenText, priceCartState.identityTerms);
-          if (priceCartState.productOpened && matchingProduct && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
+          if (priceCartState.productOpened && matchingProduct
+            && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
             priceCartState.productPageVerified = true;
           }
         }

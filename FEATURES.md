@@ -89,6 +89,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Currency-aware lowest-price cart flow — compares exact visible variants,
       includes explicitly shown delivery charges, preserves supported currency
       codes, and refuses to rank mixed currencies without verified conversion.
+      The opened product URL and selected store must also match the cheapest
+      visible listing before SIA can report it and click Add to Cart.
 - [x] Edit-and-resend a recent user message — replaces the selected prompt in
       the saved transcript and removes its stale replies before rerunning;
       older archived messages stay read-only.
