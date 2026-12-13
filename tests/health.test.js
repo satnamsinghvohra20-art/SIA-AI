@@ -11,7 +11,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const port = 31000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, OPENROUTER_API_KEY: "", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, OPENROUTER_API_KEY: "", SIA_FREE_ONLY: "true", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: String(port) },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -83,6 +83,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const modelHealthResponse = await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } });
   assert.equal(modelHealthResponse.status, 200);
   const modelHealth = await modelHealthResponse.json();
+  assert.equal(modelHealth.freeOnly, true);
   assert.equal(modelHealth.usage.period, "since_server_start");
   assert.equal(modelHealth.usage.reportedResponses, 0);
   assert.equal(modelHealth.usage.costReportedResponses, 0);
