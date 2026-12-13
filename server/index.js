@@ -46,6 +46,7 @@ const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { detectMediaIntent } = require("./mediaIntent");
 const { createRequestLogger } = require("./requestLogger");
+const { logModelCompletion } = require("./modelTelemetry");
 
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
@@ -272,7 +273,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
     const isDeviceCommand = !forceModel && DEVICE_VERBS.some((v) => text.toLowerCase().includes(v));
 
     if (isDeviceCommand) {
-      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text });
+      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId });
       const answer = snapshot.finalAnswer || (snapshot.status === "done"
         ? "The device action completed successfully."
         : "The device task ended without confirmed completion.");
@@ -286,7 +287,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       });
     }
     const persistedHistory = brain.getContextForModel(sid, text);
-    const result = await route({ message: text, history: persistedHistory, forceModel });
+    const result = await route({ message: text, history: persistedHistory, forceModel, requestId: req.requestId });
     await brain.appendMessage(sid, "user", text);
     await brain.appendMessage(sid, "assistant", result.answer);
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
@@ -655,6 +656,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       const blend = await runSuperBlend({
         message: userText,
         history: persistedHistory,
+        requestId: req.requestId,
       });
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", blend.masterAnswer);
@@ -715,6 +717,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           sessionId,
           ownerId: req.ownerId,
           instruction: userText,
+          requestId: req.requestId,
           onStep: (entry) => {
             sendEvent("agent_step", entry);
           },
@@ -786,18 +789,13 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       },
     });
 
-    console.log(JSON.stringify({
-      event: "model_completion",
+    logModelCompletion({
       requestId: req.requestId,
       category: categoryName,
       model: streamResult.model || targetModel,
       durationMs: Math.max(0, Date.now() - requestStartedAt),
-      costUsd: streamResult.usage?.cost !== null && streamResult.usage?.cost !== undefined && Number.isFinite(Number(streamResult.usage.cost))
-        ? Number(streamResult.usage.cost)
-        : null,
-      promptTokens: streamResult.usage?.prompt_tokens ?? null,
-      completionTokens: streamResult.usage?.completion_tokens ?? null,
-    }));
+      usage: streamResult.usage,
+    });
 
     const finalAnswer = streamResult.answer || "";
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -827,14 +825,14 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
   } catch (err) {
     if (streamController.signal.aborted) return;
     const chatError = getChatError(err);
-    console.error(JSON.stringify({
-      event: "model_completion_failed",
+    logModelCompletion({
       requestId: req.requestId,
       category: categoryName,
       model: targetModel,
       durationMs: Math.max(0, Date.now() - requestStartedAt),
-      code: chatError.code,
-    }));
+      outcome: "error",
+      errorCode: chatError.code,
+    });
     sendEvent("error", { error: chatError.message, code: chatError.code });
     res.end();
   }
@@ -852,7 +850,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
 
   try {
     const persistedHistory = brain.getContextForModel(memorySessionId, message, { knowledgeSessionId: sessionId });
-    const result = await runCouncilConsensus({ message, history: persistedHistory });
+    const result = await runCouncilConsensus({ message, history: persistedHistory, requestId: req.requestId });
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", `[Council Consensus Request] ${message}`);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
@@ -1046,7 +1044,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
 
     if (classification.category === "device_control" && !forceModel) {
       // Direct device-control task execution
-      const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message });
+      const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message, requestId: req.requestId });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });
       result = {
         ok: snapshot.status === "done",
@@ -1065,7 +1063,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
         taskId: snapshot.taskId,
       };
     } else {
-      result = await route({ message, history: persistedHistory, forceCategory: forceCategory || null, forceModel });
+      result = await route({ message, history: persistedHistory, forceCategory: forceCategory || null, forceModel, requestId: req.requestId });
     }
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
@@ -1196,7 +1194,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     // 3. Fall back to LLM Tool Loop (with offline sovereign fallback)
-    const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, ownerId: req.ownerId, instruction });
+    const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, ownerId: req.ownerId, instruction, requestId: req.requestId });
     res.json(snapshot);
   } catch (err) {
     console.error("device/command failed:", err);
@@ -1219,6 +1217,7 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
       taskId,
       confirmationId,
       approved,
+      requestId: req.requestId,
     });
     if (result.error) return res.status(400).json(result);
     if (conversationId && result.status !== "awaiting_confirmation") {

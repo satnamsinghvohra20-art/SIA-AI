@@ -1,5 +1,6 @@
 const { callOpenRouter, isFreeTierAccount, refreshAccountTier } = require("./openrouterClient");
 const siaIdentity = require("./siaIdentity");
+const { logModelCompletion } = require("./modelTelemetry");
 
 const FREE_COUNCIL_MODELS = [
   {
@@ -53,7 +54,7 @@ function getCouncilConfig() {
  * Queries specialized top AI models in parallel, extracts their strongest verified
  * insights, and synthesizes a unified master answer.
  */
-async function runCouncilConsensus({ message, history = [], onProgress, modelsOverride = null }) {
+async function runCouncilConsensus({ message, history = [], onProgress, modelsOverride = null, requestId = null, category = "consensus" }) {
   await refreshAccountTier();
   const cfg = getCouncilConfig();
   const councilModels = modelsOverride || cfg.models;
@@ -82,6 +83,7 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
         temperature: 0.4,
         returnMetadata: true,
       });
+      logModelCompletion({ requestId, category, model: res.model || id, durationMs: res.latencyMs ?? Date.now() - t0, usage: res.usage });
 
       if (onProgress) onProgress({ status: "model_done", model: res.model || id, label });
       return {
@@ -93,6 +95,7 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
         success: true,
       };
     } catch (err) {
+      logModelCompletion({ requestId, category, model: id, durationMs: Date.now() - t0, outcome: "error" });
       console.warn(`[CouncilOfAI] Model ${id} failed:`, err.message);
       return { id, label, specialty, error: err.message, latencyMs: Date.now() - t0, success: false };
     }
@@ -132,16 +135,24 @@ TASK: Combine the strongest, most accurate elements from ALL specialists into ON
 2. Eliminate any weak, redundant, or contradicted claims.
 3. Deliver a crisp, well-structured, high-impact response addressed respectfully to "sir".`;
 
-  const synthesisResult = await callOpenRouter({
-    model: synthesisModel,
-    messages: [
-      { role: "system", content: siaIdentity.systemPrompt() },
-      { role: "user", content: synthesisUserPrompt },
-    ],
-    max_tokens: 750,
-    temperature: 0.35,
-    returnMetadata: true,
-  });
+  const synthesisStartedAt = Date.now();
+  let synthesisResult;
+  try {
+    synthesisResult = await callOpenRouter({
+      model: synthesisModel,
+      messages: [
+        { role: "system", content: siaIdentity.systemPrompt() },
+        { role: "user", content: synthesisUserPrompt },
+      ],
+      max_tokens: 750,
+      temperature: 0.35,
+      returnMetadata: true,
+    });
+  } catch (error) {
+    logModelCompletion({ requestId, category, model: synthesisModel, durationMs: Date.now() - synthesisStartedAt, outcome: "error" });
+    throw error;
+  }
+  logModelCompletion({ requestId, category, model: synthesisResult.model || synthesisModel, durationMs: synthesisResult.latencyMs ?? Date.now() - synthesisStartedAt, usage: synthesisResult.usage });
 
   return {
     masterAnswer: synthesisResult.content,
@@ -156,7 +167,7 @@ TASK: Combine the strongest, most accurate elements from ALL specialists into ON
  * Fast 2-model Super-Blend Fusion: pairs the best Reasoning model + best Speed/Code specialist
  * for maximum intelligence with low latency.
  */
-async function runSuperBlend({ message, history = [], onProgress }) {
+async function runSuperBlend({ message, history = [], onProgress, requestId = null }) {
   const freeTier = isFreeTierAccount();
   const isCoding = /\b(code|bug|debug|function|script|api|python|javascript|typescript|react|sql|algorithm|refactor|html|css)\b/i.test(message);
 
@@ -186,7 +197,7 @@ async function runSuperBlend({ message, history = [], onProgress }) {
         { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", specialty: "Fast STEM & Logic" },
       ];
 
-  return runCouncilConsensus({ message, history, onProgress, modelsOverride: pair });
+  return runCouncilConsensus({ message, history, onProgress, modelsOverride: pair, requestId, category: "super_blend" });
 }
 
 module.exports = {

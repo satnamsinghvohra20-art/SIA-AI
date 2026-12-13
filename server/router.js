@@ -4,6 +4,7 @@ const { callOpenRouter, isFreeTierAccount, refreshAccountTier } = require("./ope
 const { runSuperBlend } = require("./consensusEngine");
 const siaIdentity = require("./siaIdentity");
 const { getModelByIdSync, matchBestModelFrom300 } = require("./modelsCatalog");
+const { logModelCompletion } = require("./modelTelemetry");
 
 /**
  * ROUTER
@@ -14,12 +15,12 @@ const { getModelByIdSync, matchBestModelFrom300 } = require("./modelsCatalog");
  *   3. Classify task & match the #1 working model from 460+ live models
  *   4. Call with Sia's identity system prompt & return answer + routing metadata
  */
-async function route({ message, history = [], forceCategory = null, forceModel = null }) {
+async function route({ message, history = [], forceCategory = null, forceModel = null, requestId = null }) {
   await refreshAccountTier();
   const freeTier = isFreeTierAccount();
 
   if (!forceModel && forceCategory === "super_blend") {
-    const blend = await runSuperBlend({ message, history });
+    const blend = await runSuperBlend({ message, history, requestId });
     return {
       answer: blend.masterAnswer,
       routing: {
@@ -83,6 +84,13 @@ async function route({ message, history = [], forceCategory = null, forceModel =
     messages,
     strictModel: Boolean(forceModel),
     returnMetadata: true,
+  });
+  logModelCompletion({
+    requestId,
+    category: categoryName,
+    model: res.model || targetModel,
+    durationMs: res.latencyMs,
+    usage: res.usage,
   });
 
   return {

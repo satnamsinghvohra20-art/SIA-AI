@@ -971,8 +971,9 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
         message.content = extractThinkBlocks(message.content).clean;
       }
 
-      recordModelOutcome(currentModel, { ok: true, latencyMs: Date.now() - tStart, status: 200 });
-      return { ...message, usage: data?.usage || null };
+      const latencyMs = Date.now() - tStart;
+      recordModelOutcome(currentModel, { ok: true, latencyMs, status: 200 });
+      return { ...message, model: currentModel, latencyMs, usage: data?.usage || null };
     } catch (err) {
       console.warn(`[OpenRouter ToolAgent] ${currentModel} failed (${err.message}). Failing over...`);
       if (err.paidBudgetBlocked) throw err;

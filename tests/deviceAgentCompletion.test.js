@@ -183,7 +183,7 @@ test("generic one-word product request can compare, announce, and add the lowest
     { tool_calls: [call("open-lowest", "open_url", { url: "https://shop.example/headphones" })] },
     { tool_calls: [call("product", "ui_read_screen", {})] },
     {
-      content: "Lowest verified offer: INR 2,499 at Shop Example. I checked Shop Example and Retail Example. Adding the lower offer now.",
+      content: "I found the lower price and will add it now.",
       tool_calls: [call("add", "add_to_cart", {
         store: "Shop Example", item: "Nova headphones", quantity: 1,
         buttonText: "Add to Cart", x: 720, y: 640,
@@ -219,10 +219,35 @@ test("generic one-word product request can compare, announce, and add the lowest
 
   assert.equal(result.status, "done");
   assert.match(result.finalAnswer, /Added one pair of Nova headphones/);
-  assert.ok(steps.some((entry) => entry.type === "progress" && /INR 2,499 at Shop Example/.test(entry.content)));
+  const priceUpdate = steps.find((entry) => entry.type === "progress");
+  assert.match(priceUpdate.content, /INR 2,499 at Shop Example/);
+  assert.match(priceUpdate.content, /lowest of 2 visible comparable listings/);
+  const addStep = steps.find((entry) => entry.type === "action" && entry.action === "add_to_cart");
+  assert.equal(addStep.result.ok, true, "the verified lowest listing reaches the cart action");
+  assert.equal(result.status, "done", "the cart screen confirms the selected product");
   assert.deepEqual(steps.filter((entry) => entry.type === "action").map((entry) => entry.action), [
     "search_web", "ui_read_screen", "open_url", "ui_read_screen", "add_to_cart", "ui_read_screen",
   ]);
+});
+
+test("device agent does not claim a cart add when the cart screen omits the item", async () => {
+  const task = taskStore.createTask("shopping-cart-verification-test", "add headphones to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova headphones", quantity: 1, buttonText: "Add to Cart", x: 30, y: 40 })] },
+    { tool_calls: [call("cart", "ui_read_screen", {})] },
+    { content: "Added Nova headphones to your cart." },
+  ];
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name) => name === "add_to_cart"
+      ? { ok: true, result: { clicked: true } }
+      : { ok: true, result: { visibleElements: [{ name: "Shop Example homepage", x: 10, y: 10 }] } },
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /couldn't verify .* in the cart/i);
+  assert.doesNotMatch(result.finalAnswer, /Added Nova headphones/i);
 });
 
 test("lowest-price shopping refuses to compare different product variants", async () => {

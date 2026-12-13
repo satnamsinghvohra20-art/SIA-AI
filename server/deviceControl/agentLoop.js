@@ -6,6 +6,7 @@ const taskStore = require("./taskStore");
 const { MODEL_REGISTRY, getModelForCategory } = require("../modelRegistry");
 const { actionResultSucceeded } = require("./resultStatus");
 const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
+const { logModelCompletion } = require("../modelTelemetry");
 
 const MAX_ITERATIONS = 50;
 
@@ -62,7 +63,7 @@ function productLinkedPriceRows(result, identityTerms) {
 
 function initPriceCartState(task) {
   if (!isLowestPriceCartRequest(task.instruction)) return null;
-  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, productOpened: false, productPageVerified: false, priceReported: false };
+  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, productOpened: false, productPageVerified: false, priceReported: false };
 }
 
 function hasLowestOfferAnnouncement(content, lowestAmount) {
@@ -71,6 +72,26 @@ function hasLowestOfferAnnouncement(content, lowestAmount) {
   const saysLowest = /\b(lowest|cheapest|best\s+(?:price|offer|deal))\b/i.test(text);
   const namesStore = /\b(?:at|from)\s+[A-Z][\w&.' -]{1,45}/i.test(text);
   return saysLowest && namesStore && reportedAmounts.some((amount) => amount === lowestAmount);
+}
+
+function verifiedStoreMatchesOffer(store, offer) {
+  const requestedStore = String(store || "").trim().toLowerCase();
+  const offerText = String(offer?.name || "").toLowerCase();
+  return Boolean(requestedStore && offerText.includes(requestedStore));
+}
+
+function announceLowestOffer(priceCartState, store) {
+  if (!priceCartState?.lowestOffer || !verifiedStoreMatchesOffer(store, priceCartState.lowestOffer)) return null;
+  const amount = `INR ${priceCartState.lowestOffer.amount.toLocaleString("en-IN")}`;
+  const compared = priceCartState.comparedListingCount;
+  const comparison = compared > 1 ? `, the lowest of ${compared} visible comparable listings` : "";
+  return `Lowest verified visible price: ${amount} at ${store}${comparison}. I checked the product and its Add to Cart option; adding this item now.`;
+}
+
+function cartContainsItem(result, item) {
+  const screenText = shoppingScreenText(result).toLowerCase();
+  const productCore = String(item || "").split(",")[0].trim().toLowerCase();
+  return Boolean(productCore && /\b(?:cart|basket|bag)\b/i.test(screenText) && screenText.includes(productCore));
 }
 
 function isLowestPriceCartRequest(instruction = "") {
@@ -263,11 +284,20 @@ async function stepLoop(task, {
     steps += 1;
 
     let message;
+    const modelStartedAt = Date.now();
     try {
       message = invokeModel
         ? await invokeModel({ model, messages: task.messages, tools })
         : await callOpenRouterWithTools({ model, messages: task.messages, tools });
+      logModelCompletion({
+        requestId: task.requestId,
+        category: "device_control",
+        model: message.model || model,
+        durationMs: message.latencyMs ?? Date.now() - modelStartedAt,
+        usage: message.usage,
+      });
     } catch (err) {
+      logModelCompletion({ requestId: task.requestId, category: "device_control", model, durationMs: Date.now() - modelStartedAt, outcome: "error" });
       console.warn(`[DeviceAgent] Model invocation failed (${err.message}). Engaging sovereign offline fallback...`);
       if (task.hasExecutedAction) {
         task.status = "error";
@@ -321,6 +351,14 @@ async function stepLoop(task, {
       task.status = succeeded ? "done" : "error";
       const modelReply = typeof message.content === "string" ? message.content.trim() : "";
       const unverifiedCompletionClaim = /^\s*(?:done\b|completed\b|successfully\b|sent\b|opened\b|launched\b|deleted\b|saved\b|created\b|finished\b|i\s+(?:have|just)\s+(?:done|completed|sent|opened|launched|deleted|saved|created|finished)\b|your\s+.{0,30}\s+(?:sent|opened|saved|created)\b)/i.test(modelReply);
+      if (task.cartVerificationPendingItem) {
+        task.status = "error";
+        task.finalAnswer = `I clicked Add to Cart, but I couldn't verify ${task.cartVerificationPendingItem} in the cart. Please check the store page before relying on it.`;
+        const entry = { type: "error", content: task.finalAnswer };
+        task.log.push(entry);
+        if (onStep) onStep(entry);
+        break;
+      }
       task.finalAnswer = succeeded
         ? (modelReply || "The device action completed successfully.")
         : (modelReply && !unverifiedCompletionClaim
@@ -368,17 +406,31 @@ async function stepLoop(task, {
         result = executedThisTurn.get(dedupeKey);
         console.log(`[DeviceAgent] Reusing previous execution result for identical parallel call ${call.name}`);
       } else {
-        const canAddComparedOffer = !priceCartState || (
+        const hasComparedOffer = priceCartState && (
           priceCartState.searchSucceeded
           && priceCartState.comparisonAmount !== null
           && priceCartState.productOpened
           && priceCartState.productPageVerified
-          && priceCartState.priceReported
         );
+        if (call.name === "add_to_cart" && hasComparedOffer && !priceCartState.priceReported) {
+          const progressText = announceLowestOffer(priceCartState, call.args?.store);
+          if (progressText) {
+            priceCartState.priceReported = true;
+            const progress = { type: "progress", content: progressText };
+            task.log.push(progress);
+            if (onStep) onStep(progress);
+          }
+        }
+        const canAddComparedOffer = !priceCartState || (hasComparedOffer && priceCartState.priceReported);
         if (call.name === "add_to_cart" && !canAddComparedOffer) {
           result = {
             ok: false,
             error: "I haven't added anything yet. For a lowest-price request, I must first compare at least two visible prices, inspect the exact product page, and tell you the lowest verified price and store.",
+          };
+        } else if (call.name === "add_to_cart" && priceCartState && !priceCartState.priceReported) {
+          result = {
+            ok: false,
+            error: "I haven't added anything yet. I couldn't verify that the selected store matches the lowest visible listing, so I won't add a different offer. Recheck the listing or ask me to compare again.",
           };
         } else {
           try {
@@ -411,6 +463,10 @@ async function stepLoop(task, {
           const amounts = [...new Set(priceRows.map((row) => row.amount))].sort((a, b) => a - b);
           if (priceCartState.searchSucceeded && distinctRows.size >= 2 && amounts.length >= 1 && priceCartState.comparisonAmount === null) {
             priceCartState.comparisonAmount = amounts[0];
+            priceCartState.lowestOffer = priceRows
+              .filter((row) => row.amount === amounts[0])
+              .sort((left, right) => left.name.localeCompare(right.name))[0];
+            priceCartState.comparedListingCount = distinctRows.size;
           }
           const matchingProduct = priceCartState.identityTerms.length >= 1
             && priceCartState.identityTerms.every((term) => screenText.toLowerCase().includes(term));
@@ -418,6 +474,14 @@ async function stepLoop(task, {
             priceCartState.productPageVerified = true;
           }
         }
+      }
+      if (call.name === "add_to_cart" && actionResultSucceeded(result)) {
+        task.cartVerificationPendingItem = call.args?.item || "the selected item";
+      }
+      if (call.name === "ui_read_screen" && task.cartVerificationPendingItem && actionResultSucceeded(result)
+        && cartContainsItem(result, task.cartVerificationPendingItem)) {
+        task.cartVerifiedItem = task.cartVerificationPendingItem;
+        task.cartVerificationPendingItem = null;
       }
 
       task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
@@ -484,8 +548,9 @@ async function stepLoop(task, {
   return snapshot(task);
 }
 
-async function startTask({ sessionId, ownerId = null, instruction, onStep = null }) {
+async function startTask({ sessionId, ownerId = null, instruction, onStep = null, requestId = null }) {
   const task = taskStore.createTask(sessionId, instruction, ownerId);
+  task.requestId = requestId;
   task.messages = [
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${PRICE_COMPARISON_PROMPT}` },
     { role: "user", content: instruction },
@@ -493,9 +558,10 @@ async function startTask({ sessionId, ownerId = null, instruction, onStep = null
   return stepLoop(task, { onStep });
 }
 
-async function confirmPending({ sessionId, taskId, confirmationId, approved, onStep = null }) {
+async function confirmPending({ sessionId, taskId, confirmationId, approved, onStep = null, requestId = null }) {
   const task = taskStore.getTask(taskId, sessionId);
   if (!task) return { error: "Task not found." };
+  if (requestId) task.requestId = requestId;
   if (task.status !== "awaiting_confirmation" || !task.pendingConfirmation) {
     return { error: "This task isn't waiting on a confirmation." };
   }
