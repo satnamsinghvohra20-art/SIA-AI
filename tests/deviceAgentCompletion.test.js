@@ -311,7 +311,7 @@ test("lowest-price shopping matches storage variants when retailer labels insert
   assert.ok(task.log.some((entry) => entry.type === "action" && entry.action === "add_to_cart" && entry.result.ok));
 });
 
-test("lowest-price comparison does not mistake a delivery fee for the item price", async () => {
+test("lowest-price comparison chooses the cheapest visible delivered total", async () => {
   const task = taskStore.createTask("shopping-delivery-fee-test", "Find the lowest price for Nova headphones and add them to my cart");
   const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
   const turns = [
@@ -320,8 +320,8 @@ test("lowest-price comparison does not mistake a delivery fee for the item price
     { tool_calls: [call("open", "open_url", { url: "https://shop.example/nova" })] },
     { tool_calls: [call("product", "ui_read_screen")] },
     {
-      content: "Lowest verified offer: INR 2,499 at Shop Example. I compared the same headphones at two stores. Adding it now.",
-      tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
+      content: "Lowest verified offer: INR 2,599 at Retail Example including free delivery. I compared the same headphones at two stores. Adding it now.",
+      tool_calls: [call("add", "add_to_cart", { store: "Retail Example", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
     },
     { tool_calls: [call("cart", "ui_read_screen")] },
     { content: "Nova headphones are in the cart." },
@@ -336,11 +336,11 @@ test("lowest-price comparison does not mistake a delivery fee for the item price
         screenReads += 1;
         const visibleElements = screenReads === 1
           ? [
-              { name: "Shop Example: Nova headphones INR 2,499 delivery INR 99" },
+              { name: "Shop Example: Nova headphones INR 2,499 delivery INR 199" },
               { name: "Retail Example: Nova headphones INR 2,599 free delivery" },
             ]
           : screenReads === 2
-            ? [{ name: "Nova headphones INR 2,499 Add to Cart" }]
+            ? [{ name: "Nova headphones INR 2,599 Add to Cart" }]
             : [{ name: "Cart: Nova headphones quantity 1" }];
         return { ok: true, result: { visibleElements } };
       }
@@ -350,8 +350,8 @@ test("lowest-price comparison does not mistake a delivery fee for the item price
 
   assert.equal(result.status, "done");
   const progress = task.log.find((entry) => entry.type === "progress");
-  assert.match(progress.content, /INR 2,499 at Shop Example/);
-  assert.doesNotMatch(progress.content, /INR 99\b/);
+  assert.match(progress.content, /INR 2,599 at Retail Example including free delivery/);
+  assert.doesNotMatch(progress.content, /INR 2,499 at Shop Example/);
 });
 
 test("device agent does not claim a cart add when the cart screen omits the item", async () => {
