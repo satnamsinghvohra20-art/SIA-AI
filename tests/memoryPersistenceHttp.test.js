@@ -45,7 +45,11 @@ async function startServer(t, dataDir) {
     await stopServer(child);
   });
 
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  // Node's default test runner starts files concurrently. On slower Windows
+  // hosts, unrelated test workers can delay server startup beyond six seconds.
+  // Allow 30 seconds so load does not turn a healthy server into a false test
+  // failure while still placing a firm bound on a real startup regression.
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     if (child.exitCode !== null) assert.fail(`SIA exited during startup (${child.exitCode}): ${startupOutput}`);
     const startupEvent = startupOutput.split(/\r?\n/).map((line) => {
       try { return JSON.parse(line); } catch { return null; }
