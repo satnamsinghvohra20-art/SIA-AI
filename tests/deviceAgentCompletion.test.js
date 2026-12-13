@@ -263,6 +263,97 @@ test("generic one-word product request can compare, announce, and add the lowest
   ]);
 });
 
+test("lowest-price shopping matches storage variants when retailer labels insert spaces", async () => {
+  const task = taskStore.createTask(
+    "shopping-spaced-variant-test",
+    "Find the lowest price for Samsung Galaxy S24 256GB Graphite and add it to my cart",
+  );
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Samsung Galaxy S24 256GB Graphite price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/s24" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    {
+      content: "Lowest verified offer: INR 49,999 at Shop Example. I compared the same 256GB Graphite variant at two retailers. Adding it now.",
+      tool_calls: [call("add", "add_to_cart", {
+        store: "Shop Example", item: "Samsung Galaxy S24 256GB Graphite", buttonText: "Add to Cart", x: 20, y: 30,
+      })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen")] },
+    { content: "The Samsung Galaxy S24 256GB Graphite is in the cart." },
+  ];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web" || name === "open_url") return { ok: true, result: { openedUrl: params?.url } };
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true } };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop Example: Samsung Galaxy S24 256 GB Graphite INR 49,999" },
+              { name: "Retail Example: Samsung Galaxy S24 256 GB Graphite INR 52,999" },
+            ]
+          : screenReads === 2
+            ? [{ name: "Samsung Galaxy S24 256 GB Graphite INR 49,999 Add to Cart" }]
+            : [{ name: "Cart: Samsung Galaxy S24 256 GB Graphite, quantity 1" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /in the cart/i);
+  assert.ok(task.log.some((entry) => entry.type === "progress" && /INR 49,999 at Shop Example/.test(entry.content)));
+  assert.ok(task.log.some((entry) => entry.type === "action" && entry.action === "add_to_cart" && entry.result.ok));
+});
+
+test("lowest-price comparison does not mistake a delivery fee for the item price", async () => {
+  const task = taskStore.createTask("shopping-delivery-fee-test", "Find the lowest price for Nova headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/nova" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    {
+      content: "Lowest verified offer: INR 2,499 at Shop Example. I compared the same headphones at two stores. Adding it now.",
+      tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
+    },
+    { tool_calls: [call("cart", "ui_read_screen")] },
+    { content: "Nova headphones are in the cart." },
+  ];
+  let screenReads = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web" || name === "open_url") return { ok: true, result: { openedUrl: params?.url } };
+      if (name === "add_to_cart") return { ok: true, result: { clicked: true } };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop Example: Nova headphones INR 2,499 delivery INR 99" },
+              { name: "Retail Example: Nova headphones INR 2,599 free delivery" },
+            ]
+          : screenReads === 2
+            ? [{ name: "Nova headphones INR 2,499 Add to Cart" }]
+            : [{ name: "Cart: Nova headphones quantity 1" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(result.status, "done");
+  const progress = task.log.find((entry) => entry.type === "progress");
+  assert.match(progress.content, /INR 2,499 at Shop Example/);
+  assert.doesNotMatch(progress.content, /INR 99\b/);
+});
+
 test("device agent does not claim a cart add when the cart screen omits the item", async () => {
   const task = taskStore.createTask("shopping-cart-verification-test", "add headphones to my cart");
   const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });

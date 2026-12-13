@@ -31,6 +31,21 @@ function shoppingScreenText(result) {
   return Array.isArray(rows) ? rows.map((row) => row?.name || "").join("\n") : "";
 }
 
+function normalizeProductText(text) {
+  return String(text || "")
+    .toLowerCase()
+    // Retailers vary between "256GB", "256 GB", and "256-GB" for the same variant.
+    .replace(/(\d)\s*[-.]?\s+(gb|tb|mb)\b/g, "$1$2")
+    .replace(/(\d)\s*[-.]?(gb|tb|mb)\b/g, "$1$2")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function containsProductTerms(text, terms) {
+  const normalizedWords = new Set(normalizeProductText(text).split(/\s+/).filter(Boolean));
+  return terms.length > 0 && terms.every((term) => normalizeProductText(term).split(/\s+/).every((part) => normalizedWords.has(part)));
+}
+
 // Ignore conversational filler as well as the shopping verbs. These words
 // describe how the user wants the task done, not which product listings match.
 // Without this, e.g. "tell me where the lowest price is, then add it" made
@@ -60,9 +75,12 @@ function productLinkedPriceRows(result, identityTerms) {
   if (!Array.isArray(rows)) return [];
   return rows.flatMap((row) => {
     const name = String(row?.name || "");
-    const lower = name.toLowerCase();
-    if (!identityTerms.every((term) => lower.includes(term))) return [];
-    return currencyAmounts(name).map((amount) => ({ name, amount }));
+    if (!containsProductTerms(name, identityTerms)) return [];
+    // Search snippets often include the item price followed by shipping, tax,
+    // or the crossed-out list price. Compare one primary price per listing so
+    // a small delivery fee cannot be mistaken for the item's lowest price.
+    const amount = currencyAmounts(name)[0];
+    return amount === undefined ? [] : [{ name, amount }];
   });
 }
 
@@ -94,13 +112,8 @@ function announceLowestOffer(priceCartState, store) {
 }
 
 function cartContainsItem(result, item) {
-  const normalize = (text) => String(text || "")
-    .toLowerCase()
-    .replace(/(\d)\s+(gb|tb|mb)\b/g, "$1$2")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-  const screenText = normalize(shoppingScreenText(result));
-  const productCore = normalize(item).replace(/^(?:(?:the|a|an)\s+)+/, "");
+  const screenText = normalizeProductText(shoppingScreenText(result));
+  const productCore = normalizeProductText(item).replace(/^(?:(?:the|a|an)\s+)+/, "");
   const productTerms = productCore.split(/\s+/).filter(Boolean);
   const screenHasCart = /\b(?:cart|basket|bag)\b/i.test(screenText);
   return Boolean(productTerms.length && screenHasCart && productTerms.every((term) => screenText.includes(term)));
@@ -477,8 +490,7 @@ async function stepLoop(task, {
               .sort((left, right) => left.name.localeCompare(right.name))[0];
             priceCartState.comparedListingCount = distinctRows.size;
           }
-          const matchingProduct = priceCartState.identityTerms.length >= 1
-            && priceCartState.identityTerms.every((term) => screenText.toLowerCase().includes(term));
+          const matchingProduct = containsProductTerms(screenText, priceCartState.identityTerms);
           if (priceCartState.productOpened && matchingProduct && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
             priceCartState.productPageVerified = true;
           }
