@@ -29,9 +29,30 @@ function shoppingScreenText(result) {
   return Array.isArray(rows) ? rows.map((row) => row?.name || "").join("\n") : "";
 }
 
+const SHOPPING_INTENT_WORDS = new Set("find search compare check tell show lowest cheapest least less best price priced deal offer add put place into to my the cart basket bag exact same for at from and with buy purchase order please it item one option product model version new used refurbished phone headphones laptop shoes shirt dress retailer retailers india amazon flipkart".split(" "));
+
+function productIdentityTerms(instruction = "") {
+  const tokens = String(instruction).match(/[A-Za-z0-9]+/g) || [];
+  return [...new Set(tokens
+    .filter((term) => (term.length > 1 || /^[A-Z]$/.test(term)) && !SHOPPING_INTENT_WORDS.has(term.toLowerCase()))
+    .map((term) => term.toLowerCase()))];
+}
+
+function productLinkedPriceRows(result, identityTerms) {
+  if (identityTerms.length < 2) return [];
+  const rows = result?.result?.visibleElements;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row) => {
+    const name = String(row?.name || "");
+    const lower = name.toLowerCase();
+    if (!identityTerms.every((term) => lower.includes(term))) return [];
+    return currencyAmounts(name).map((amount) => ({ name, amount }));
+  });
+}
+
 function initPriceCartState(task) {
   if (!isLowestPriceCartRequest(task.instruction)) return null;
-  return { searchSucceeded: false, comparisonAmount: null, productOpened: false, productPageVerified: false, priceReported: false };
+  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, productOpened: false, productPageVerified: false, priceReported: false };
 }
 
 function hasLowestOfferAnnouncement(content, lowestAmount) {
@@ -375,11 +396,15 @@ async function stepLoop(task, {
         }
         if (call.name === "ui_read_screen") {
           const screenText = shoppingScreenText(result);
-          const amounts = [...new Set(currencyAmounts(screenText))].sort((a, b) => a - b);
-          if (priceCartState.searchSucceeded && amounts.length >= 2 && priceCartState.comparisonAmount === null) {
+          const priceRows = productLinkedPriceRows(result, priceCartState.identityTerms);
+          const distinctRows = new Set(priceRows.map((row) => row.name));
+          const amounts = [...new Set(priceRows.map((row) => row.amount))].sort((a, b) => a - b);
+          if (priceCartState.searchSucceeded && distinctRows.size >= 2 && amounts.length >= 1 && priceCartState.comparisonAmount === null) {
             priceCartState.comparisonAmount = amounts[0];
           }
-          if (priceCartState.productOpened && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
+          const matchingProduct = priceCartState.identityTerms.length >= 2
+            && priceCartState.identityTerms.every((term) => screenText.toLowerCase().includes(term));
+          if (priceCartState.productOpened && matchingProduct && /\badd\s+to\s+(?:cart|basket|bag)\b/i.test(screenText)) {
             priceCartState.productPageVerified = true;
           }
         }

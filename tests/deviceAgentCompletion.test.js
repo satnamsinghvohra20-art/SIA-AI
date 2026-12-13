@@ -169,6 +169,43 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
   assert.equal(steps[progressIndex].content.includes("INR 29,999 at Shop Example"), true);
 });
 
+test("lowest-price shopping refuses to compare different product variants", async () => {
+  const instruction = "Find the lowest price for Nova X 256GB black phone and add it to my cart";
+  const task = taskStore.createTask("shopping-variant-gate-test", instruction);
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova X 256GB black price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/nova-x" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    { tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova X 256GB black", buttonText: "Add to Cart", x: 20, y: 30 })] },
+    { content: "I could not verify a second listing for the exact requested variant, so I did not add it." },
+  ];
+  let screenReads = 0;
+  let addCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name) => {
+      if (name === "search_web") return { ok: true, result: {} };
+      if (name === "open_url") return { ok: true, result: {} };
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Store A: Nova X 256GB black INR 29,999" },
+              { name: "Store B: Nova X 128GB black INR 24,999" },
+            ]
+          : [{ name: "Nova X 256GB black INR 29,999 Add to Cart" }];
+        return { ok: true, result: { visibleElements } };
+      }
+      if (name === "add_to_cart") addCalls += 1;
+      return { ok: true, result: {} };
+    },
+  });
+  assert.equal(addCalls, 0, "a different capacity must not count as a comparable offer");
+  assert.ok(task.log.some((entry) => entry.type === "action" && entry.action === "add_to_cart" && !entry.result.ok), "the mismatched offer should be refused with an action error");
+});
+
 test("lowest-price shopping refuses to add before comparison, product inspection, and price update", async () => {
   const instruction = "Find the lowest price for headphones and add them to my cart";
   const task = taskStore.createTask("shopping-gate-test", instruction);
