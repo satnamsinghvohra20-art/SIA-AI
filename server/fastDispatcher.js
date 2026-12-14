@@ -137,7 +137,7 @@ const APPROVAL_GATED_FAST_INTENTS = [
   /^(?:(?:check\s+)?git\s+(?:status|log)|check\s+my\s+ip|my\s+ip|ipconfig|check\s+ip|check\s+disk(?:\s+space)?|disk\s+space|whoami|hostname|ping\s+\S+)/i,
   /\bclipboard\b/i,
   /^(?:call|dial)\s+.+$/i,
-  /^(?:close|quit|exit|kill)\s+(?!(?:the\s+)?(?:active|this|current)\s+window\b).+$/i,
+  /^(?:close|quit|exit|kill)\s+.+$/i,
   /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
 ];
 

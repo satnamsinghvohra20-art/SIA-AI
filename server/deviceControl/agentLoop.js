@@ -418,7 +418,7 @@ async function runOfflineHeuristic(task, {
     }
 
     // 2. Sovereign Local Heuristic Tool Execution
-    const clean = instruction.trim().toLowerCase();
+    const clean = instruction.trim().toLowerCase().replace(/[.?!]+$/g, "").trim();
     let actionName = null;
     let actionParams = {};
 
@@ -442,6 +442,15 @@ async function runOfflineHeuristic(task, {
         actionName = "open_app";
         actionParams = { app: appName };
       }
+    } else if (/^(?:close|quit|exit|kill)\s+(?:(?:the|this|current|active)\s+)*window$/i.test(clean)
+      || /^(?:close|quit|exit|kill)\s+.+\s+window$/i.test(clean)) {
+      const namedWindowMatch = clean.match(/^(?:close|quit|exit|kill)\s+(.+?)\s+window$/i);
+      const titleText = namedWindowMatch?.[1]?.trim();
+      const title = titleText && !/^(?:(?:the|this|current|active)(?:\s+|$))+$/i.test(titleText)
+        ? titleText.replace(/^the\s+/i, "").trim()
+        : null;
+      actionName = "window_control";
+      actionParams = { action: "close", ...(title ? { title } : {}) };
     } else if (clean.startsWith("close ") || clean.startsWith("quit ")) {
       const appName = clean.replace(/^(?:close|quit)\s+/i, "").trim();
       if (appName) {

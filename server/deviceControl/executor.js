@@ -15,11 +15,37 @@ const HOSTED_DEVICE_ACTIONS = new Set([
   "list_dir", "read_file", "create_folder", "write_file", "move_file", "delete_file",
 ]);
 const BROWSER_COMPANION_ACTIONS = new Set([
-  "add_to_cart", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
+  "add_to_cart", "submit_order", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
 ]);
+const EXTERNAL_ACTION_BUTTON = /^(?:send|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay|buy\s+now|order\s+now|complete\s+purchase|confirm|delete|remove|transfer\b)(?:\b|$)/i;
 
 function isHostedRuntime() {
   return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
+}
+
+function requiresOwnerApproval(name, action, params) {
+  if (action.risk === "risky") return true;
+  if (name === "window_control" && String(params?.action || "").trim().toLowerCase() === "close") return true;
+  if (name === "ui_press_key") {
+    const baseKey = String(params?.key || "").trim().toLowerCase().split("+").at(-1);
+    if (baseKey === "enter" || baseKey === "return") return true;
+  }
+  if (name === "ui_click") {
+    const label = String(params?.buttonText || "").trim();
+    if (EXTERNAL_ACTION_BUTTON.test(label)) return true;
+  }
+  return false;
+}
+
+function confirmationResponse(name, params) {
+  return {
+    ok: false,
+    needsConfirmation: true,
+    confirmationId: randomUUID(),
+    action: name,
+    params,
+    note: `"${name}" needs your approval before it runs.`,
+  };
 }
 
 /**
@@ -51,11 +77,17 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     }
   }
 
+  const approvalRequired = requiresOwnerApproval(name, action, params || {});
+  if (approvalRequired && !confirmed) return confirmationResponse(name, params);
+
   if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
     try {
+      const browserParams = { ...(params && typeof params === "object" && !Array.isArray(params) ? params : {}) };
+      delete browserParams._ownerApproved;
+      if (approvalRequired && confirmed) browserParams._ownerApproved = true;
       const result = await browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", {
         action: name,
-        params: params || {},
+        params: browserParams,
       });
       return { ok: true, result };
     } catch (err) {
@@ -78,22 +110,8 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     };
   }
 
-  if (action.risk === "risky" && !confirmed) {
-    return {
-      ok: false,
-      needsConfirmation: true,
-      confirmationId: randomUUID(),
-      action: name,
-      params,
-      note: `"${name}" needs your approval before it runs.`,
-    };
-  }
-
   try {
     if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name)) {
-      if (action.risk === "risky" && !confirmed) {
-        return { ok: false, needsConfirmation: true, confirmationId: randomUUID(), action: name, params, note: `"${name}" needs your approval before it runs.` };
-      }
       const result = ownerId
         ? await desktopBridge.sendCommand(sessionId, name, params || {}, ownerId)
         : await desktopBridge.sendCommand(sessionId, name, params || {});
@@ -113,4 +131,4 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   }
 }
 
-module.exports = { executeAction, HOSTED_DEVICE_ACTIONS, BROWSER_COMPANION_ACTIONS };
+module.exports = { executeAction, requiresOwnerApproval, HOSTED_DEVICE_ACTIONS, BROWSER_COMPANION_ACTIONS };

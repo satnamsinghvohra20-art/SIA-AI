@@ -433,9 +433,7 @@ function renderChatApprovalCard(bubble, taskId, pending) {
   const card = document.createElement("section");
   card.className = "chat-approval-card";
   const prompt = document.createElement("p");
-  prompt.textContent = pending.action === "submit_order"
-    ? confirmationDescription(pending)
-    : `SIA needs your approval to ${String(pending.action || "continue").replace(/_/g, " ")}.`;
+  prompt.textContent = confirmationDescription(pending);
   const actions = document.createElement("div");
   actions.className = "chat-approval-actions";
   card.append(prompt, actions);
@@ -3364,8 +3362,8 @@ function renderNewLogEntries(log) {
 }
 
 function confirmationDescription(pending) {
+  const p = pending?.params || {};
   if (pending?.action === "submit_order") {
-    const p = pending.params || {};
     const quantity = Number.isInteger(Number(p.quantity)) ? Number(p.quantity) : 1;
     return [
       `Submit this purchase?`,
@@ -3377,7 +3375,28 @@ function confirmationDescription(pending) {
       `Final button: ${p.buttonText || "not provided"}`,
     ].join("\n");
   }
-  const paramsStr = pending.params && Object.keys(pending.params).length ? ` — ${JSON.stringify(pending.params)}` : "";
+  if (pending?.action === "send_whatsapp_message") {
+    return [`Send this WhatsApp message?`, `To: ${p.to || "not provided"}`, `Message: ${p.message || "not provided"}`].join("\n");
+  }
+  if (pending?.action === "send_instagram_message") {
+    return [`Send this Instagram message?`, `To: ${p.username || "not provided"}`, `Message: ${p.message || "not provided"}`].join("\n");
+  }
+  if (pending?.action === "place_call") {
+    return `Place a call to ${p.to || "the provided number"}?`;
+  }
+  if (pending?.action === "window_control" && String(p.action || "").toLowerCase() === "close") {
+    return `Close ${p.title ? `the “${p.title}” window` : "the active window"}? SIA will request a graceful close; unsaved work may prevent it.`;
+  }
+  if (pending?.action === "close_app") {
+    return `Close ${p.app || "this application"} gracefully? Unsaved work may prevent it from closing.`;
+  }
+  if (pending?.action === "ui_press_key" && /(?:^|\+)\s*(?:enter|return)$/i.test(String(p.key || ""))) {
+    return `Press ${p.key} in the active app? This may submit a form or send content. Review the current screen before approving.`;
+  }
+  if (pending?.action === "ui_click" && p.buttonText) {
+    return `Click “${p.buttonText}”? This control may send, publish, submit, or delete something. Review the current screen before approving.`;
+  }
+  const paramsStr = Object.keys(p).length ? ` — ${JSON.stringify(p)}` : "";
   return `Approve "${pending.action}"${paramsStr}?`;
 }
 
@@ -3397,9 +3416,7 @@ function applyTaskSnapshot(snapshot) {
   if (snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation) {
     showConfirmCard(snapshot.pendingConfirmation);
     const p = snapshot.pendingConfirmation;
-    speakDeviceReply(p.action === "submit_order"
-      ? confirmationDescription(p)
-      : `I need your approval to ${p.action.replace(/_/g, " ")}.`);
+    speakDeviceReply(confirmationDescription(p));
   } else {
     hideConfirmCard();
     if (snapshot.status === "done" && snapshot.finalAnswer) {

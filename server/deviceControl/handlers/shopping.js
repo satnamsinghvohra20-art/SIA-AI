@@ -82,11 +82,12 @@ async function submitOrder(params = {}) {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
     throw new Error("Quantity must be a whole number from 1 to 99.");
   }
-  return clickVisibleButton(
+  const result = await clickVisibleButton(
     params,
     buttonText,
-    `Submitted the reviewed ${quantity} × ${item} order to ${store} for ${total}. Check the store's confirmation page or order history before saying the order is complete.`,
+    `Clicked the approved final-order button for ${quantity} × ${item} at ${store} for ${total}. The purchase is not confirmed yet; inspect the updated screen for the store's order confirmation before reporting completion.`,
   );
+  return { ...result, verified: false };
 }
 
 module.exports = { addToCart, submitOrder, ADD_BUTTON_PATTERN, SUBMIT_BUTTON_PATTERN };

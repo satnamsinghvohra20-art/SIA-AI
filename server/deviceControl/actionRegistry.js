@@ -117,7 +117,7 @@ const ACTIONS = {
     handler: system.mediaControl,
   },
   window_control: {
-    description: "Manage windows: show desktop / minimize all windows, or minimize, maximize, restore, or close active window.",
+    description: "Manage windows: show desktop / minimize all windows, or minimize, maximize, restore, or close a window. Closing a window always requires owner approval and is graceful; never force-kill the app.",
     risk: "safe",
     params: {
       type: "object",
@@ -362,7 +362,7 @@ const ACTIONS = {
   },
   // --- Desktop UI control: works on ANY app, not just ones with an API ---
   ui_click: {
-    description: "Click (or double-click) a visible desktop or browser control at its screen/page coordinates. Include its exact visible label as buttonText. For browser pages, SIA checks that the label at the coordinates matches before clicking. For shopping orders, use submit_order for the final Place Order/Pay Now control so it cannot be clicked without the owner reviewing the order details.",
+    description: "Click (or double-click) a visible desktop or browser control at its screen/page coordinates. Include its exact visible label as buttonText. SIA requires owner approval for send, reply, submit, publish, delete, and similar consequential controls. For purchases, use submit_order so the item, total, delivery, and masked payment details are reviewed before approval.",
     risk: "safe",
     params: {
       type: "object",
@@ -388,7 +388,7 @@ const ACTIONS = {
     handler: ui.typeText,
   },
   ui_press_key: {
-    description: "Press a key or key combo on this computer, e.g. 'enter', 'escape', 'cmd+c', 'ctrl+v'.",
+    description: "Press a key or key combo on this computer, e.g. 'enter', 'escape', 'cmd+c', 'ctrl+v'. Enter/Return can submit a form or send content, so it requires owner approval.",
     risk: "safe",
     params: {
       type: "object",

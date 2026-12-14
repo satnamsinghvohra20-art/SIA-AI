@@ -89,7 +89,8 @@ test("submit_order is approval-gated and accepts only masked payment summaries",
   const submitted = await executeAction("submit_order", params, { confirmed: true });
   assert.equal(submitted.ok, true);
   assert.equal(submitted.result.clicked, true);
-  assert.match(submitted.result.note, /Check the store's confirmation page/);
+  assert.equal(submitted.result.verified, false);
+  assert.match(submitted.result.note, /purchase is not confirmed yet/i);
   assert.deepEqual(clicks, [{ x: 500, y: 800 }]);
 
   await assert.rejects(

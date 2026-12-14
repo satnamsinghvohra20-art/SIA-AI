@@ -28,7 +28,7 @@ function loadManifest(browser) {
 
 test("Chromium companion manifest points only to files present in its package", () => {
   const { folder, manifest } = loadManifest("edge");
-  assert.equal(manifest.version, "1.3.2");
+  assert.equal(manifest.version, "1.3.3");
   assert.equal(manifest.background.service_worker, "background.js");
   assert.ok(manifest.host_permissions.includes("https://web.whatsapp.com/*"));
   assert.ok(manifest.permissions.includes("scripting"));
@@ -40,6 +40,7 @@ test("Chromium companion manifest points only to files present in its package", 
   const backgroundScript = fs.readFileSync(path.join(folder, "background.js"), "utf8");
   assert.match(backgroundScript, /api\.permissions\.contains/);
   assert.match(backgroundScript, /SIA_DEVICE_ACTION/);
+  assert.match(backgroundScript, /"submit_order"/);
   assert.match(backgroundScript, /SIA_PAGE_ACTION/);
   assert.match(pairingScript, /scheduleRetry\(\)/);
   assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
@@ -48,7 +49,7 @@ test("Chromium companion manifest points only to files present in its package", 
 
 test("Firefox companion is self-contained and uses Firefox Manifest V3 background scripts", () => {
   const { folder, manifest } = loadManifest("firefox");
-  assert.equal(manifest.version, "1.3.2");
+  assert.equal(manifest.version, "1.3.3");
   assert.deepEqual(manifest.background.scripts, ["background.js"]);
   assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "128.0");
 
@@ -59,13 +60,14 @@ test("Firefox companion is self-contained and uses Firefox Manifest V3 backgroun
   const backgroundScript = fs.readFileSync(path.join(folder, "background.js"), "utf8");
   assert.match(backgroundScript, /api\.permissions\.contains/);
   assert.match(backgroundScript, /SIA_DEVICE_ACTION/);
+  assert.match(backgroundScript, /"submit_order"/);
   assert.match(pairingScript, /scheduleRetry\(\)/);
   assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
 });
 
 test("the Firefox manifest bundled with the Chromium package has the current permissions and version", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "edge", "manifest.firefox.json"), "utf8"));
-  assert.equal(manifest.version, "1.3.2");
+  assert.equal(manifest.version, "1.3.3");
   assert.ok(manifest.permissions.includes("scripting"));
   assert.deepEqual(manifest.optional_host_permissions, ["http://*/*", "https://*/*"]);
 });

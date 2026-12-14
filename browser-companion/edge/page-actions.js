@@ -6,7 +6,9 @@
   const MAX_ROWS = 160;
   const MAX_ROW_TEXT = 2200;
   const VISIBLE_MONEY = /(?:₹|\bINR\b|\bRs\.?\s*|\$|\bUSD\b|€|£|¥)\s*[\d,.]+|[\d,.]+\s*(?:INR|USD|EUR|GBP)\b/i;
-  const FINAL_ACTION = /\b(?:place\s+(?:your\s+)?order|submit\s+order|pay\s+now|buy\s+now|order\s+now|complete\s+purchase|confirm\s+(?:order|purchase|payment)|send\s+(?:message|email)|delete|remove\s+account|transfer\s+money)\b/i;
+  const FINAL_ACTION = /\b(?:send(?:\s+(?:message|email|now|reply))?|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay(?:\s+now)?|buy\s+now|order\s+now|complete\s+purchase|confirm(?:\s+(?:order|purchase|payment))?|delete|remove\s+account|transfer\s+money)\b/i;
+  const PURCHASE_ACTION = /\b(?:place\s+(?:your\s+)?order|submit(?:\s+order)?|pay(?:\s+now)?|buy\s+now|order\s+now|complete\s+purchase|confirm\s+(?:order|purchase|payment)|checkout|check\s+out)\b/i;
+  const SUBMIT_BUTTON = /^(?:place\s+(?:your\s+)?order|submit\s+order|confirm\s+order|complete\s+(?:the\s+)?(?:order|purchase)|pay\s+now|order\s+now)$/i;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function visible(element) {
@@ -113,7 +115,7 @@
     return target;
   }
 
-  function click(params, requireCart = false) {
+  function click(params, requireCart = false, protectedOrder = false) {
     if (String(params.button || "left").toLowerCase() !== "left") {
       throw new Error("Browser page controls currently support left-clicks only.");
     }
@@ -129,8 +131,11 @@
     if (requireCart && !/^add\s+(?:(?:to)\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(actualLabel)) {
       throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");
     }
-    if (!requireCart && FINAL_ACTION.test(actualLabel)) {
-      throw new Error("This is a consequential submit/send/purchase control. Use its protected action so SIA can ask for the required confirmation.");
+    if (!requireCart && !protectedOrder && PURCHASE_ACTION.test(actualLabel)) {
+      throw new Error("Purchase controls must use the protected submit_order action so SIA can review the item, total, delivery, and payment before approval.");
+    }
+    if (!requireCart && FINAL_ACTION.test(actualLabel) && params._ownerApproved !== true) {
+      throw new Error("This submit/send control requires owner approval before SIA can click it.");
     }
     target.click();
     if (params.double === true) {
@@ -147,6 +152,30 @@
       const result = click(params, true);
       await sleep(700);
       return { ...result, item: params.item, note: "Clicked the visible cart control. Read the updated page or cart to verify the item was added." };
+    }
+    if (action === "submit_order") {
+      const required = ["store", "item", "total", "deliverySummary", "paymentSummary", "buttonText"];
+      for (const key of required) {
+        if (typeof params[key] !== "string" || !params[key].trim()) throw new Error(`${key} is required before submitting an order.`);
+      }
+      if (params._ownerApproved !== true) throw new Error("Owner approval is required before submitting an order.");
+      if (!SUBMIT_BUTTON.test(params.buttonText.trim())) throw new Error("The visible control is not a recognized final order button.");
+      const quantity = params.quantity === undefined ? 1 : Number(params.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) throw new Error("Quantity must be a whole number from 1 to 99.");
+      if (/(?:\b(?:cvv|cvc|security code)\s*:?\s*\d{3,4}\b)|(?<!\d)(?:\d[ -]?){13,19}(?!\d)/i.test(params.paymentSummary)) {
+        throw new Error("Use a masked payment summary only; never include a card number or security code.");
+      }
+      const result = click(params, false, true);
+      await sleep(700);
+      return {
+        ...result,
+        store: params.store,
+        item: params.item,
+        quantity,
+        total: params.total,
+        verified: false,
+        note: "Clicked the approved final-order control. The purchase is not confirmed yet; read the updated page for the store's order confirmation before reporting completion.",
+      };
     }
     if (action === "ui_scroll") {
       const direction = params.direction === "up" ? -1 : params.direction === "down" ? 1 : 0;

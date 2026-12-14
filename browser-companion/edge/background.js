@@ -72,7 +72,7 @@ function connect(data) {
 }
 
 async function runPageAction({ action, params = {} }) {
-  const allowed = new Set(["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "add_to_cart"]);
+  const allowed = new Set(["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "add_to_cart", "submit_order"]);
   if (!allowed.has(action)) throw new Error("This browser action is not supported by SIA Companion.");
   const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab || !Number.isInteger(tab.id)) throw new Error("No active browser tab is available for SIA.");

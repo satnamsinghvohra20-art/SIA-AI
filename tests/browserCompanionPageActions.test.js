@@ -83,11 +83,64 @@ test("browser companion refuses a coordinate whose visible label does not match"
 });
 
 test("generic browser clicks refuse final purchase and send controls", async () => {
-  const page = createPage("Pay Now");
-  const result = await page.send("ui_click", { buttonText: "Pay Now", x: 20, y: 20 });
-  assert.equal(result.ok, false);
-  assert.match(result.error, /protected action/i);
-  assert.equal(page.clickCount(), 0);
+  for (const pageScript of [script, firefoxScript]) {
+    for (const buttonText of ["Pay Now", "Send", "Reply", "Submit", "Publish"]) {
+      const page = createPage(buttonText, pageScript);
+      const result = await page.send("ui_click", { buttonText, x: 20, y: 20 });
+      assert.equal(result.ok, false, `${buttonText} should use its protected action`);
+      assert.match(result.error, /owner approval|protected submit_order/i);
+      assert.equal(page.clickCount(), 0);
+
+      const approvedPage = createPage(buttonText, pageScript);
+      const approved = await approvedPage.send("ui_click", {
+        buttonText, x: 20, y: 20, _ownerApproved: true,
+      });
+      if (/^(?:pay now|submit)$/i.test(buttonText)) {
+        assert.equal(approved.ok, false, "purchase controls stay on the reviewed order action");
+        assert.equal(approvedPage.clickCount(), 0);
+      } else {
+        assert.equal(approved.ok, true, `${buttonText} should work after owner approval`);
+        assert.equal(approvedPage.clickCount(), 1);
+      }
+    }
+  }
+});
+
+test("browser order submission requires server approval and reports an unverified click", async () => {
+  for (const pageScript of [script, firefoxScript]) {
+    const params = {
+      store: "Example Store",
+      item: "Headphones, black",
+      quantity: 1,
+      total: "INR 2,499 including delivery",
+      deliverySummary: "Home address ending 1234",
+      paymentSummary: "Visa ending 1234",
+      buttonText: "Place order",
+      x: 20,
+      y: 20,
+    };
+    const page = createPage("Place order", pageScript);
+    const pending = await page.send("submit_order", params);
+    assert.equal(pending.ok, false);
+    assert.match(pending.error, /owner approval/i);
+    assert.equal(page.clickCount(), 0);
+
+    const approvedPage = createPage("Place order", pageScript);
+    const submitted = await approvedPage.send("submit_order", { ...params, _ownerApproved: true });
+    assert.equal(submitted.ok, true);
+    assert.equal(submitted.clicked, true);
+    assert.equal(submitted.verified, false);
+    assert.match(submitted.note, /purchase is not confirmed yet/i);
+    assert.equal(approvedPage.clickCount(), 1);
+
+    const invalidPayment = createPage("Place order", pageScript);
+    const refused = await invalidPayment.send("submit_order", {
+      ...params, paymentSummary: "4111 1111 1111 1111", _ownerApproved: true,
+    });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /masked payment summary/i);
+    assert.equal(invalidPayment.clickCount(), 0);
+  }
 });
 
 test("Edge and Firefox browser companions perform requested double-clicks and reject unsupported clicks", async () => {

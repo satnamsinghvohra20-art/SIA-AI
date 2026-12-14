@@ -150,6 +150,29 @@ test("offline device fallback pauses risky actions for approval", async () => {
   assert.equal(task.messages[0].tool_calls[0].id, task.pendingConfirmation.toolCallId);
 });
 
+test("offline fallback routes close-window requests to the approval-gated window action", async () => {
+  const task = taskStore.createTask("offline-close-window-approval", "Close the active window.");
+  let received;
+  const handled = await runOfflineHeuristic(task, {
+    tryFastDispatchImpl: async () => ({ matched: false }),
+    executeActionImpl: async (name, params) => {
+      received = { name, params };
+      return {
+        ok: false,
+        needsConfirmation: true,
+        confirmationId: "confirm-window-close",
+        note: "Closing a window needs approval.",
+      };
+    },
+  });
+
+  assert.equal(handled, true);
+  assert.deepEqual(received, { name: "window_control", params: { action: "close" } });
+  assert.equal(task.status, "awaiting_confirmation");
+  assert.equal(task.pendingConfirmation.action, "window_control");
+  assert.deepEqual(task.pendingConfirmation.params, { action: "close" });
+});
+
 test("device agent cannot claim success without a completed action", async () => {
   const task = taskStore.createTask("no-action-test", "open calculator");
   const result = await stepLoop(task, {

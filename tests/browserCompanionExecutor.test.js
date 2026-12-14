@@ -67,3 +67,55 @@ test("hosted browser actions report the browser companion requirement when disco
   assert.equal(result.ok, false);
   assert.match(result.error, /browser companion is not connected/i);
 });
+
+test("browser submission keys, external clicks, and purchases require approval before forwarding", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalBrowserSend = browserBridge.sendCommand;
+  const calls = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  browserBridge.isConnected = () => true;
+  browserBridge.sendCommand = async (...args) => { calls.push(args); return { pressed: "Enter" }; };
+  t.after(() => {
+    restoreEnv(env);
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalBrowserSend;
+  });
+
+  const enter = await executeAction("ui_press_key", { key: "Enter" }, { sessionId: "browser-session" });
+  assert.equal(enter.needsConfirmation, true);
+  const sendButton = await executeAction("ui_click", {
+    x: 10, y: 20, buttonText: "Send",
+  }, { sessionId: "browser-session" });
+  assert.equal(sendButton.needsConfirmation, true);
+  assert.equal(calls.length, 0, "nothing should reach the browser before approval");
+
+  const approved = await executeAction("ui_press_key", { key: "Enter" }, {
+    sessionId: "browser-session", confirmed: true,
+  });
+  assert.equal(approved.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2].action, "ui_press_key");
+  const approvedSend = await executeAction("ui_click", { x: 10, y: 20, buttonText: "Send" }, {
+    sessionId: "browser-session", confirmed: true,
+  });
+  assert.equal(approvedSend.ok, true);
+  assert.equal(calls[1][2].params._ownerApproved, true);
+
+  const order = {
+    store: "Example Store", item: "Headphones", quantity: 1, total: "INR 2,499 including delivery",
+    deliverySummary: "Home address ending 1234", paymentSummary: "Visa ending 1234",
+    buttonText: "Place order", x: 10, y: 20,
+  };
+  const pendingOrder = await executeAction("submit_order", order, { sessionId: "browser-session" });
+  assert.equal(pendingOrder.needsConfirmation, true);
+  assert.equal(calls.length, 2);
+  const approvedOrder = await executeAction("submit_order", order, {
+    sessionId: "browser-session", confirmed: true,
+  });
+  assert.equal(approvedOrder.ok, true);
+  assert.equal(calls[2][2].action, "submit_order");
+  assert.equal(calls[2][2].params._ownerApproved, true);
+});

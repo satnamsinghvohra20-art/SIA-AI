@@ -98,6 +98,54 @@ test("risky device actions require approval before running", async () => {
   }
 });
 
+test("consequential window and UI actions require approval while harmless controls stay available", async () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originals = {
+    window: ACTIONS.window_control.handler,
+    key: ACTIONS.ui_press_key.handler,
+    click: ACTIONS.ui_click.handler,
+  };
+  let calls = 0;
+  ACTIONS.window_control.handler = async ({ action }) => { calls++; return { success: true, action }; };
+  ACTIONS.ui_press_key.handler = async ({ key }) => { calls++; return { success: true, key }; };
+  ACTIONS.ui_click.handler = async ({ buttonText }) => { calls++; return { success: true, buttonText }; };
+  try {
+    const blocked = await executeAction("window_control", { action: "CLOSE" });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.needsConfirmation, true);
+    assert.equal(blocked.action, "window_control");
+    assert.equal(calls, 0);
+
+    const minimized = await executeAction("window_control", { action: "minimize" });
+    assert.equal(minimized.ok, true);
+    assert.equal(minimized.result.action, "minimize");
+    assert.equal(calls, 1);
+
+    const closed = await executeAction("window_control", { action: "close" }, { confirmed: true });
+    assert.equal(closed.ok, true);
+    assert.equal(closed.result.action, "close");
+    assert.equal(calls, 2);
+
+    const blockedEnter = await executeAction("ui_press_key", { key: "Ctrl+Enter" });
+    assert.equal(blockedEnter.needsConfirmation, true);
+    const blockedSend = await executeAction("ui_click", { x: 10, y: 10, buttonText: "Send" });
+    assert.equal(blockedSend.needsConfirmation, true);
+    assert.equal(calls, 2);
+
+    const harmlessClick = await executeAction("ui_click", { x: 10, y: 10, buttonText: "Open menu" });
+    assert.equal(harmlessClick.ok, true);
+    assert.equal(calls, 3);
+    const approvedEnter = await executeAction("ui_press_key", { key: "Ctrl+Enter" }, { confirmed: true });
+    assert.equal(approvedEnter.ok, true);
+    assert.equal(calls, 4);
+  } finally {
+    ACTIONS.window_control.handler = originals.window;
+    ACTIONS.ui_press_key.handler = originals.key;
+    ACTIONS.ui_click.handler = originals.click;
+  }
+});
+
 test("device executor reports handler-declared failures as failures", async () => {
   const { ACTIONS } = require("../server/deviceControl/actionRegistry");
   const { executeAction } = require("../server/deviceControl/executor");
@@ -326,6 +374,7 @@ test("fast dispatcher defers risky file, shell, clipboard, messaging, and call t
     "send a WhatsApp message to Anuj: Hello",
     "call +15551234567",
     "close notepad",
+    "close active window",
   ];
   for (const instruction of guardedTasks) {
     const result = await tryFastDispatch(instruction);
