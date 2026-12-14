@@ -93,6 +93,146 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
+function createBrowserActionHarness(browserName, initialTabs) {
+  const tabs = initialTabs.map((tab) => ({ ...tab }));
+  const sockets = [];
+  const websocketMessages = [];
+  const tabMessages = [];
+  const createdUrls = [];
+  const updatedTabs = [];
+  const updatedListeners = new Set();
+  let backgroundListener;
+  let nextTabId = Math.max(0, ...tabs.map((tab) => tab.id || 0)) + 1;
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.listeners = new Map();
+      sockets.push(this);
+      setTimeout(() => {
+        this.readyState = FakeWebSocket.OPEN;
+        this.emit("open");
+      }, 0);
+    }
+    addEventListener(type, listener, options = {}) {
+      const handlers = this.listeners.get(type) || [];
+      handlers.push({ listener, once: Boolean(options.once) });
+      this.listeners.set(type, handlers);
+    }
+    async emit(type, event = {}) {
+      const handlers = this.listeners.get(type) || [];
+      for (const handler of [...handlers]) {
+        await handler.listener(event);
+        if (handler.once) this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== handler));
+      }
+    }
+    send(data) { websocketMessages.push(JSON.parse(data)); }
+  }
+
+  const api = {
+    runtime: {
+      onInstalled: { addListener() {} },
+      onMessage: { addListener(listener) { backgroundListener = listener; } },
+    },
+    tabs: {
+      async query(options = {}) {
+        let result = tabs;
+        if (options.active) result = result.filter((tab) => tab.active);
+        if (options.url) {
+          const patterns = Array.isArray(options.url) ? options.url : [options.url];
+          result = result.filter((tab) => patterns.some((pattern) => {
+            const prefix = String(pattern).replace(/\*.*$/, "");
+            return String(tab.url || "").startsWith(prefix);
+          }));
+        }
+        return result;
+      },
+      async update(tabId, changes) {
+        const tab = tabs.find((item) => item.id === tabId);
+        if (!tab) throw new Error(`Unknown tab ${tabId}`);
+        Object.assign(tab, changes);
+        if (changes.active) {
+          for (const item of tabs) item.active = item.id === tabId;
+        }
+        updatedTabs.push({ tabId, changes: { ...changes } });
+        if (changes.url) {
+          tab.status = "complete";
+          for (const listener of [...updatedListeners]) listener(tabId, { status: "complete" }, { ...tab });
+        }
+        return { ...tab };
+      },
+      async create({ url, active }) {
+        const tab = { id: nextTabId++, url, active: Boolean(active), status: "complete" };
+        if (active) for (const item of tabs) item.active = false;
+        tabs.push(tab);
+        createdUrls.push(url);
+        return { ...tab };
+      },
+      async get(tabId) {
+        const tab = tabs.find((item) => item.id === tabId);
+        if (!tab) throw new Error(`Unknown tab ${tabId}`);
+        return { ...tab };
+      },
+      async sendMessage(tabId, message) {
+        tabMessages.push({ tabId, message });
+        if (message.type === "SIA_WA_READY") return { ready: true };
+        if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
+        throw new Error(`Unexpected tab message ${message.type}`);
+      },
+      reload: async () => {},
+      onUpdated: {
+        addListener(listener) { updatedListeners.add(listener); },
+        removeListener(listener) { updatedListeners.delete(listener); },
+      },
+    },
+    permissions: { async contains() { return true; } },
+  };
+
+  const script = fs.readFileSync(path.join(root, browserName, "background.js"), "utf8");
+  vm.runInNewContext(script, {
+    browser: api,
+    WebSocket: FakeWebSocket,
+    URL,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Map,
+    Set,
+    Date,
+    Math,
+    console,
+  });
+
+  return {
+    tabs,
+    tabMessages,
+    createdUrls,
+    updatedTabs,
+    async connect() {
+      return new Promise((resolve, reject) => {
+        const keepOpen = backgroundListener({
+          type: "SIA_PAIR",
+          origin: "https://sia-production-b745073e.up.railway.app",
+          sessionId: `action-session-${browserName}`,
+          pairToken: "test-pair-token",
+        }, {}, resolve);
+        if (keepOpen !== true) reject(new Error("The companion did not start its connection."));
+      });
+    },
+    async command(message) {
+      const activeSocket = sockets.at(-1);
+      if (!activeSocket) throw new Error("No test WebSocket was captured.");
+      const previousCount = websocketMessages.length;
+      await activeSocket.emit("message", { data: JSON.stringify(message) });
+      const response = websocketMessages[previousCount];
+      if (!response) throw new Error("The browser companion did not respond to the command.");
+      return response;
+    },
+  };
+}
+
 test("browser companion popup can reconnect through an existing SIA tab without opening or navigating tabs", async () => {
   const harness = createBackgroundHarness({
     tabs: [{ id: 7, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/", sessionId: "live-session" }],
@@ -207,3 +347,68 @@ test("Edge and Firefox content scripts return their paired session and share con
     assert.equal(pairCount, 1, `${browser} should establish one socket connection`);
   }
 });
+
+for (const browserName of ["edge", "firefox"]) {
+  test(`${browserName} companion reuses an open tab for the requested website`, async () => {
+    const targetUrl = "https://amazon.in/dp/example-item";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://mail.google.com/mail/u/0/#inbox" },
+      { id: 2, active: false, status: "complete", url: "https://www.amazon.in/" },
+    ]);
+    assert.equal((await harness.connect()).ok, true);
+
+    const response = await harness.command({
+      id: "reuse-existing-site",
+      type: "SIA_OPEN_URL",
+      params: { url: targetUrl },
+    });
+
+    assert.equal(response.ok, true, response.error);
+    assert.equal(response.result.reusedTab, true);
+    assert.equal(response.result.tabId, 2);
+    assert.equal(harness.tabs.length, 2);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.equal(harness.tabs.find((tab) => tab.id === 2).url, targetUrl);
+  });
+
+  test(`${browserName} companion opens a new tab only when the requested site is absent`, async () => {
+    const targetUrl = "https://www.flipkart.com/search?q=phone";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://mail.google.com/mail/u/0/#inbox" },
+    ]);
+    assert.equal((await harness.connect()).ok, true);
+
+    const response = await harness.command({
+      id: "open-missing-site",
+      type: "SIA_OPEN_URL",
+      params: { url: targetUrl },
+    });
+
+    assert.equal(response.ok, true, response.error);
+    assert.equal(response.result.reusedTab, false);
+    assert.equal(harness.tabs.length, 2);
+    assert.deepEqual(harness.createdUrls, [targetUrl]);
+  });
+
+  test(`${browserName} WhatsApp send reuses its existing tab and restores the prior active tab`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://mail.google.com/mail/u/0/#inbox" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ]);
+    assert.equal((await harness.connect()).ok, true);
+
+    const response = await harness.command({
+      id: "send-in-existing-whatsapp",
+      type: "send_whatsapp",
+      params: { to: "Anuj", message: "Hey bro." },
+    });
+
+    assert.equal(response.ok, true, response.error);
+    assert.equal(response.result.reusedTab, true);
+    assert.equal(response.result.createdNewTab, false);
+    assert.equal(harness.tabs.length, 2);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.deepEqual(harness.tabMessages.map(({ tabId, message }) => [tabId, message.type]), [[2, "SIA_WA_READY"], [2, "SIA_WA_SEND"]]);
+    assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
+  });
+}
