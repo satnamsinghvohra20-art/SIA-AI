@@ -466,31 +466,36 @@ function buildDeepServiceUrl(serviceName, query) {
   return null;
 }
 
-async function focusExistingWindow(query, { timeoutMs = 2_000 } = {}) {
+async function focusExistingWindow(query, { timeoutMs = 2_000, runImpl = run, platform = PLATFORM } = {}) {
   if (!query) return false;
   const raw = String(query).trim().toLowerCase();
   if (!raw) return false;
 
   const candidateTitles = SERVICE_TITLE_MAP[raw] || [query];
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     const titlesJson = JSON.stringify(candidateTitles);
+    const boundedTimeoutMs = Math.max(250, Math.min(45_000, Number(timeoutMs) || 2_000));
     const script = `
 $wsh = New-Object -ComObject WScript.Shell;
 $titles = ConvertFrom-Json '${titlesJson.replace(/'/g, "''")}';
+$deadline = [DateTime]::UtcNow.AddMilliseconds(${boundedTimeoutMs});
+do {
 foreach ($t in $titles) {
   if ($wsh.AppActivate($t)) {
     Write-Output "FOCUSED";
     exit 0;
   }
 }
+Start-Sleep -Milliseconds 250;
+} while ([DateTime]::UtcNow -lt $deadline);
 Write-Output "NOT_FOUND";
 `;
-    const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: timeoutMs }).catch(() => "");
+    const out = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: boundedTimeoutMs + 5_000 }).catch(() => "");
     return out.includes("FOCUSED");
-  } else if (PLATFORM === "darwin") {
+  } else if (platform === "darwin") {
     for (const t of candidateTitles) {
       const script = `tell application "${t}" to activate`;
-      const res = await run("osascript", ["-e", script]).catch(() => null);
+      const res = await runImpl("osascript", ["-e", script]).catch(() => null);
       if (res !== null) return true;
     }
     return false;
@@ -503,7 +508,7 @@ async function openApp({ app, query }, {
   ownerId = null,
   platform = PLATFORM,
   launchImpl = launchDetached,
-  focusImpl = focusExistingWindow,
+  runImpl = run,
 } = {}) {
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
@@ -528,10 +533,13 @@ async function openApp({ app, query }, {
     if (!await launchImpl("explorer.exe", [appTarget])) {
       throw new Error("Windows could not start the Calculator app activation.");
     }
-    if (!await focusImpl("calculator", { timeoutMs: 30_000 })) {
+    const appState = await listRunningApps({}, { runImpl, platform });
+    const calculatorWindow = appState.windows.find((window) =>
+      /calculator/i.test(window.title || "") || /CalculatorApp/i.test(window.name || ""));
+    if (!calculatorWindow) {
       throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
     }
-    return { opened: "Calculator", mode: "packaged_app", verifiedWindow: true };
+    return { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: calculatorWindow.title };
   }
 
   // 1. Dedicated WhatsApp Handler (Reuses existing window first!)
@@ -993,8 +1001,8 @@ async function lockWorkstation(_params = {}, { runImpl = run, platform = PLATFOR
   throw new Error(`Lock workstation is not supported on ${platform}.`);
 }
 
-async function listRunningApps(_params = {}, { runImpl = run } = {}) {
-  if (PLATFORM === "win32") {
+async function listRunningApps(_params = {}, { runImpl = run, platform = PLATFORM } = {}) {
+  if (platform === "win32") {
     const script = `
 $procs = Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -Property Id, ProcessName, MainWindowTitle | Select-Object -First 30;
 $procs | ConvertTo-Json -Compress;

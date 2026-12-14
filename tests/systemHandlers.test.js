@@ -24,22 +24,25 @@ test("Windows Calculator uses its installed app ID and requires visible-window c
   envNames.forEach((name) => delete process.env[name]);
   try {
     let launchCall;
-    let focusCall;
+    let listCall;
     const result = await system.openApp({ app: "calculater" }, {
       platform: "win32",
       launchImpl: async (...args) => { launchCall = args; return true; },
-      focusImpl: async (...args) => { focusCall = args; return true; },
+      runImpl: async (command, args, options) => {
+        listCall = { command, args, options };
+        return JSON.stringify({ Id: 42, ProcessName: "ApplicationFrameHost", MainWindowTitle: "Calculator" });
+      },
     });
 
     assert.deepEqual(launchCall, ["explorer.exe", ["shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"]]);
-    assert.equal(focusCall[0], "calculator");
-    assert.equal(focusCall[1].timeoutMs, 30_000);
-    assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true });
+    assert.equal(listCall.command, "powershell.exe");
+    assert.equal(listCall.options.timeout, 45_000);
+    assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: "Calculator" });
 
     await assert.rejects(system.openApp({ app: "calculator" }, {
       platform: "win32",
       launchImpl: async () => true,
-      focusImpl: async () => false,
+      runImpl: async () => "[]",
     }), /could not verify a visible Calculator window/i);
   } finally {
     for (const name of envNames) {
@@ -47,6 +50,24 @@ test("Windows Calculator uses its installed app ID and requires visible-window c
       else process.env[name] = originalEnv[name];
     }
   }
+});
+
+test("Windows window activation retries for a bounded period", async () => {
+  let captured;
+  const focused = await system.focusExistingWindow("calculator", {
+    platform: "win32",
+    timeoutMs: 1_500,
+    runImpl: async (command, args, options) => {
+      captured = { command, args, options };
+      return "FOCUSED";
+    },
+  });
+
+  assert.equal(focused, true);
+  assert.equal(captured.command, "powershell.exe");
+  assert.match(captured.args.at(-1), /Start-Sleep -Milliseconds 250/);
+  assert.match(captured.args.at(-1), /while \(\[DateTime\]::UtcNow -lt \$deadline\)/);
+  assert.equal(captured.options.timeout, 6_500);
 });
 
 test("URL normalization permits only valid http(s) web addresses", () => {
