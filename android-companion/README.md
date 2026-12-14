@@ -5,11 +5,22 @@ the screen, in ANY app — via Android's Accessibility Service (the same
 mechanism TalkBack uses), not per-app APIs. Runs as a background service
 so it stays connected while you're not looking at it.
 
+Companion version **1.1.0 (version code 2)** adds editability metadata to
+screen reads. SIA uses that metadata to tell a sent message from text still
+left in the message composer. Rebuild and install this version before using
+Android WhatsApp or Instagram send verification; older companions can still
+perform taps and typing, but SIA will report their send result as unverified.
+
 ## Build it
 
-1. Open the `android-companion/` folder in **Android Studio** (Koala or
-   newer). It'll prompt to sync Gradle — let it.
-2. Plug in your phone (USB debugging on) or use an emulator, hit **Run**.
+1. Open the `android-companion/` folder in **Android Studio** with a JDK 17
+   runtime and Android SDK installed. Let Gradle sync.
+2. Plug in your phone (USB debugging on) or use an emulator, then choose
+   **Build > Build Bundle(s) / APK(s) > Build APK(s)** to create an installable
+   debug APK. To build from a terminal, run `gradlew.bat assembleDebug` on
+   Windows or `./gradlew assembleDebug` on macOS/Linux.
+3. Install `app/build/outputs/apk/debug/app-debug.apk` on the phone and enable
+   its Accessibility Service again if Android asks.
 
 There's no server-side build step needed for this — it's a normal Android
 app project, just handed to you pre-wired for Sia instead of starting from

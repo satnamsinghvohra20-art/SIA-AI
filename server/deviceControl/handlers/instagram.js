@@ -1,6 +1,6 @@
 const mobileBridge = require("../mobileBridge");
 const mobile = require("./mobile");
-const { tapLabel } = require("./mobileUiHelpers");
+const { tapLabel, sleep, hasVisibleNonEditableText } = require("./mobileUiHelpers");
 
 /**
  * INSTAGRAM HANDLER — free, phone-only
@@ -67,7 +67,16 @@ async function sendInstagramMessage({ username, message }, context = {}) {
     );
   }
 
-  return { username, message, method: "on-device Instagram" };
+  await sleep(900);
+  const { screen = "" } = await mobile.readScreen({}, context);
+  if (!hasVisibleNonEditableText(screen, message)) {
+    throw new Error(
+      `Instagram did not show the message to ${username} outside the composer after tapping Send. ` +
+        "It may or may not have sent; check the phone before retrying to avoid a duplicate."
+    );
+  }
+
+  return { username, message, status: "sent", verified: true, method: "on-device Instagram" };
 }
 
 module.exports = { sendInstagramMessage };

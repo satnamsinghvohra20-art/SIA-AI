@@ -83,7 +83,7 @@ test("WhatsApp reports failure when the browser cannot verify a message", async 
   );
 });
 
-test("WhatsApp Android fallback opens a prefilled recipient link and verifies visible text", async (t) => {
+test("WhatsApp Android fallback opens a prefilled recipient link and verifies non-composer text", async (t) => {
   const opened = [];
   const taps = [];
   t.after(restore);
@@ -91,7 +91,7 @@ test("WhatsApp Android fallback opens a prefilled recipient link and verifies vi
     mobileBridge: { isDeviceConnected: () => true },
     mobile: {
       openUrl: async ({ url }) => { opened.push(url); },
-      readScreen: async () => ({ screen: "Message sent: Hello Anuj" }),
+      readScreen: async () => ({ screen: "SIA_SCREEN_V2\n[20,30] (editable)\n[50,60] Hello Anuj" }),
     },
     mobileUi: { tapLabel: async (_context, labels) => { taps.push(labels); }, sleep: async () => {} },
   });
@@ -100,6 +100,25 @@ test("WhatsApp Android fallback opens a prefilled recipient link and verifies vi
   assert.deepEqual(taps, [["Send"]]);
   assert.equal(result.method, "Android WhatsApp");
   assert.equal(result.verified, true);
+});
+
+test("WhatsApp Android does not confuse text left in the composer with a sent message", async (t) => {
+  const taps = [];
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    mobileBridge: { isDeviceConnected: () => true },
+    mobile: {
+      openUrl: async () => {},
+      readScreen: async () => ({ screen: "SIA_SCREEN_V2\n[20,30] (editable) Hello Anuj" }),
+    },
+    mobileUi: { tapLabel: async (_context, labels) => { taps.push(labels); }, sleep: async () => {} },
+  });
+
+  await assert.rejects(
+    sendWhatsappMessage({ to: "+91 98765 43210", message: "Hello Anuj" }, { sessionId: "android-session" }),
+    /outside the composer.*may or may not have sent/,
+  );
+  assert.deepEqual(taps, [["Send"]]);
 });
 
 test("WhatsApp does not claim delivery without a connected companion", async (t) => {

@@ -301,6 +301,27 @@ function snapshot(task) {
   };
 }
 
+function knownActionOutcome(entry) {
+  if (!entry?.result?.ok) return null;
+  const payload = entry.result.result || {};
+  if (entry.action === "open_app" && payload.opened) return `Opened ${payload.opened}.`;
+  if (entry.action === "send_whatsapp_message" && payload.status === "sent" && payload.verified === true) {
+    return `Confirmed the WhatsApp message to ${payload.to || entry.params?.to || "the selected contact"} was sent.`;
+  }
+  if (entry.action === "send_instagram_message" && payload.status === "sent" && payload.verified === true) {
+    return `Confirmed the Instagram message to ${payload.username || entry.params?.username || "the selected account"} was sent.`;
+  }
+  if (entry.action === "take_screenshot" && payload.screenshot) return "Captured a screenshot.";
+  return null;
+}
+
+function knownActionOutcomes(task) {
+  return (task.log || [])
+    .filter((entry) => entry.type === "action")
+    .map(knownActionOutcome)
+    .filter(Boolean);
+}
+
 async function runOfflineHeuristic(task, {
   onStep = null,
   tryFastDispatchImpl = null,
@@ -485,7 +506,13 @@ async function stepLoop(task, {
       if (!message) {
         if (task.hasExecutedAction) {
           task.status = "error";
-          task.finalAnswer = "A device action ran, but the agent could not verify whether the full task completed because its model connection failed.";
+          if (task.cartVerificationPendingItem) {
+            task.finalAnswer = `I clicked Add to Cart for ${task.cartVerificationPendingItem}, but couldn't check whether it appeared in the cart because my model connection failed. Check the cart before asking me to retry, so I don't add a duplicate.`;
+          } else {
+            const outcomes = knownActionOutcomes(task);
+            const knownResult = outcomes.length ? `Known result: ${outcomes.join(" ")} ` : "A device action ran. ";
+            task.finalAnswer = `${knownResult}The model connection failed before I could confirm whether any follow-up steps were needed. Check the task history before retrying.`;
+          }
           task.log.push({ type: "error", content: task.finalAnswer });
           break;
         }

@@ -36,6 +36,61 @@ test("device agent uses the paired local Ollama model after cloud model failure"
     && ownerId === "owner-local-test"));
 });
 
+test("model failure after a verified message reports what already succeeded", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  desktopBridge.isConnected = () => false;
+  t.after(() => { desktopBridge.isConnected = originalConnected; });
+
+  const task = taskStore.createTask("verified-message-model-failure", "send a WhatsApp message to Anuj: Hello");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return {
+        tool_calls: [{ id: "send", type: "function", function: {
+          name: "send_whatsapp_message",
+          arguments: JSON.stringify({ to: "Anuj", message: "Hello" }),
+        } }],
+      };
+      throw new Error("Provider connection timed out");
+    },
+    executeActionImpl: async () => ({
+      ok: true,
+      result: { to: "Anuj", status: "sent", verified: true, method: "Existing WhatsApp Web tab" },
+    }),
+  });
+
+  assert.equal(result.status, "error", "the final model turn did not arrive");
+  assert.match(result.finalAnswer, /Known result: Confirmed the WhatsApp message to Anuj was sent\./);
+  assert.match(result.finalAnswer, /model connection failed before I could confirm whether any follow-up steps were needed/i);
+});
+
+test("model failure during cart verification tells the user to check before retrying", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  desktopBridge.isConnected = () => false;
+  t.after(() => { desktopBridge.isConnected = originalConnected; });
+
+  const task = taskStore.createTask("cart-model-failure", "add Nova headphones to my cart");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return {
+        tool_calls: [{ id: "add", type: "function", function: {
+          name: "add_to_cart",
+          arguments: JSON.stringify({ store: "Shop Example", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 }),
+        } }],
+      };
+      throw new Error("Provider connection timed out");
+    },
+    executeActionImpl: async () => ({ ok: true, result: { clicked: true } }),
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /clicked Add to Cart for Nova headphones/i);
+  assert.match(result.finalAnswer, /Check the cart before asking me to retry.*duplicate/i);
+});
+
 test("offline device fallback reports action failures instead of marking them done", async () => {
   const task = taskStore.createTask("offline-failure-test", "open calculator");
   const handled = await runOfflineHeuristic(task, {

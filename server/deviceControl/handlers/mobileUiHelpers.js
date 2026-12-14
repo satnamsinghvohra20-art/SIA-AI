@@ -6,7 +6,9 @@ const mobile = require("./mobile");
  * Shared building block for any free, on-device automation flow (WhatsApp,
  * calls, Instagram): SiaAccessibilityService.readScreen() returns lines like
  *
+ *   SIA_SCREEN_V2
  *   [980,2050] (tappable) Send
+ *   [500,2050] (tappable) (editable) Message
  *
  * — screen coordinates, whether it's tappable, then the label. This finds
  * a line whose label matches one of the given candidates and taps its
@@ -14,7 +16,7 @@ const mobile = require("./mobile");
  * open/render after open_url or open_app.
  */
 
-const LINE_RE = /^\[(\d+),(\d+)\]\s*(\(tappable\)\s*)?(.*)$/;
+const LINE_RE = /^\[(\d+),(\d+)\]\s*(.*)$/;
 
 function parseScreen(screenText) {
   return String(screenText || "")
@@ -22,7 +24,15 @@ function parseScreen(screenText) {
     .map((line) => {
       const m = line.match(LINE_RE);
       if (!m) return null;
-      return { x: Number(m[1]), y: Number(m[2]), tappable: Boolean(m[3]), label: m[4].trim() };
+      const metadata = m[3];
+      const label = metadata.replace(/\((?:tappable|editable)\)\s*/g, "").trim();
+      return {
+        x: Number(m[1]),
+        y: Number(m[2]),
+        tappable: /(?:^|\s)\(tappable\)(?:\s|$)/.test(metadata),
+        editable: /(?:^|\s)\(editable\)(?:\s|$)/.test(metadata),
+        label,
+      };
     })
     .filter(Boolean);
 }
@@ -31,6 +41,14 @@ function findByLabel(elements, candidates) {
   const lowerCandidates = candidates.map((c) => c.toLowerCase());
   return elements.find((el) => lowerCandidates.some((c) => el.label.toLowerCase() === c))
     || elements.find((el) => lowerCandidates.some((c) => el.label.toLowerCase().includes(c)));
+}
+
+function hasVisibleNonEditableText(screenText, text) {
+  const expected = String(text || "").trim();
+  if (!expected) return false;
+  const screen = String(screenText || "");
+  if (!screen.split(/\r?\n/).some((line) => line.trim() === "SIA_SCREEN_V2")) return false;
+  return parseScreen(screen).some((element) => !element.editable && element.label.includes(expected));
 }
 
 async function sleep(ms) {
@@ -64,4 +82,4 @@ async function tapLabel(context, labels, opts) {
   return match;
 }
 
-module.exports = { parseScreen, findByLabel, waitForLabel, tapLabel, sleep };
+module.exports = { parseScreen, findByLabel, hasVisibleNonEditableText, waitForLabel, tapLabel, sleep };

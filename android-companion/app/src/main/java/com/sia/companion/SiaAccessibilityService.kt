@@ -108,8 +108,8 @@ class SiaAccessibilityService : AccessibilityService() {
     // screen — this is what lets the model decide "tap the send button"
     // without needing a screenshot + vision round trip.
     fun readScreen(): String {
-        val root = rootInActiveWindow ?: return "(no active window)"
-        val sb = StringBuilder()
+        val root = rootInActiveWindow ?: return "SIA_SCREEN_V2\n(no active window)"
+        val sb = StringBuilder("SIA_SCREEN_V2\n")
         collectText(root, sb)
         return sb.toString().ifBlank { "(no visible text/labels found)" }
     }
@@ -122,6 +122,7 @@ class SiaAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(bounds)
             sb.append("[${bounds.centerX()},${bounds.centerY()}] ")
             if (node.isClickable) sb.append("(tappable) ")
+            if (node.isEditable) sb.append("(editable) ")
             sb.append(label).append("\n")
         }
         for (i in 0 until node.childCount) collectText(node.getChild(i), sb)

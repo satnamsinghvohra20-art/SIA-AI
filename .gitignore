@@ -35,6 +35,8 @@ test*.js
 # Build / Bundle output
 dist/
 build/
+.gradle/
+local.properties
 
 data/knowledge.json
 data/live-status.json

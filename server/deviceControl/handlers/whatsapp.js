@@ -1,7 +1,7 @@
 const browserBridge = require("../browserBridge");
 const mobileBridge = require("../mobileBridge");
 const mobile = require("./mobile");
-const { tapLabel, sleep } = require("./mobileUiHelpers");
+const { tapLabel, sleep, hasVisibleNonEditableText } = require("./mobileUiHelpers");
 const screenReader = require("./screenReader");
 
 function toWaMeNumber(to) {
@@ -25,8 +25,8 @@ async function sendOnAndroid({ to, message, number }, context) {
   await tapLabel(context, ["Send"], { attempts: 12, intervalMs: 700 });
   await sleep(900);
   const { screen = "" } = await mobile.readScreen({}, context);
-  if (!screen.includes(message)) {
-    throw new Error("The phone did not show the message in the WhatsApp conversation after tapping Send. Check the chat before retrying.");
+  if (!hasVisibleNonEditableText(screen, message)) {
+    throw new Error("The phone did not show the message outside the composer after tapping Send. It may or may not have sent; check the chat before retrying to avoid a duplicate.");
   }
   return { to, message, status: "sent", verified: true, method: "Android WhatsApp" };
 }
