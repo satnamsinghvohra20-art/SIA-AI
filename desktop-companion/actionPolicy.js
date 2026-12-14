@@ -22,6 +22,8 @@ module.exports = new Set([
   "ui_press_key",
   "ui_scroll",
   "ui_read_screen",
+  "ground_ui_element",
+  "verify_action_result",
   "run_command",
   "run_script",
   "list_dir",

@@ -15,6 +15,43 @@ test("desktop companion allowlist contains every action routed by hosted SIA", (
   }
 });
 
+test("hosted visual grounding and verification are dispatched to the paired PC", async () => {
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-hosted-service";
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "visual-session" && ownerId === "visual-owner";
+  desktopBridge.sendCommand = async (sessionId, action, params, ownerId) => {
+    sent.push({ sessionId, action, params, ownerId });
+    return { ok: true, action };
+  };
+
+  try {
+    const grounding = await executeAction("ground_ui_element", { targetDescription: "Search button" }, {
+      sessionId: "visual-session",
+      ownerId: "visual-owner",
+    });
+    const verification = await executeAction("verify_action_result", { expectedOutcome: "The page is open" }, {
+      sessionId: "visual-session",
+      ownerId: "visual-owner",
+    });
+
+    assert.deepEqual(grounding, { ok: true, result: { ok: true, action: "ground_ui_element" } });
+    assert.deepEqual(verification, { ok: true, result: { ok: true, action: "verify_action_result" } });
+    assert.deepEqual(sent, [
+      { sessionId: "visual-session", action: "ground_ui_element", params: { targetDescription: "Search button" }, ownerId: "visual-owner" },
+      { sessionId: "visual-session", action: "verify_action_result", params: { expectedOutcome: "The page is open" }, ownerId: "visual-owner" },
+    ]);
+  } finally {
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+  }
+});
+
 function waitForCredential(ws) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Timed out waiting for companion credential")), 3000);
