@@ -33,6 +33,8 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(htmlSource.includes('style.css?v=2.6.12'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
+  assert.ok(appSource.includes('eventName === "stream_done"'), "chat should handle the completed model event");
+  assert.ok(appSource.includes('modelNameSpan.textContent = `${modelLabel} · ${category}`'), "chat should show which cloud or local model actually answered");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
   assert.ok(appSource.includes('renameButton.setAttribute("aria-label"'));
   assert.ok(appSource.includes('/pin`'), "chats should be pinnable from previous chats");

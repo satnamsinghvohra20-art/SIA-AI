@@ -5,6 +5,8 @@ const path = require("path");
 const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
 const allowed = require("./actionPolicy");
+const { createLocalOllamaInference } = require("./localModel");
+const invokeLocalModel = createLocalOllamaInference();
 
 const [argOrigin, argSessionId, pairToken, argOwnerId] = process.argv.slice(2);
 const stateDirectory = process.env.LOCALAPPDATA
@@ -78,9 +80,14 @@ function connect() {
     }
     if (!msg.id) return;
     try {
-      if (!allowed.has(msg.action) || !ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
-      const result = await ACTIONS[msg.action].handler(msg.params || {}, {});
-      if (result?.success === false || result?.ok === false || result?.error) throw new Error(result.error || "The local action failed.");
+      let result;
+      if (msg.action === "local_model_infer") {
+        result = await invokeLocalModel(msg.params || {});
+      } else {
+        if (!allowed.has(msg.action) || !ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
+        result = await ACTIONS[msg.action].handler(msg.params || {}, {});
+        if (result?.success === false || result?.ok === false || result?.error) throw new Error(result.error || "The local action failed.");
+      }
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: msg.id, ok: true, result }));
     } catch (error) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: msg.id, ok: false, error: error.message }));

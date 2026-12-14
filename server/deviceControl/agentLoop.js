@@ -8,6 +8,7 @@ const { actionResultSucceeded } = require("./resultStatus");
 const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
 const { logModelCompletion } = require("../modelTelemetry");
 const { logStructuredEvent } = require("../structuredLogger");
+const desktopBridge = require("./desktopBridge");
 
 const MAX_ITERATIONS = 50;
 
@@ -438,20 +439,46 @@ async function stepLoop(task, {
     } catch (err) {
       logModelCompletion({ requestId: task.requestId, category: "device_control", model, durationMs: Date.now() - modelStartedAt, outcome: "error" });
       logStructuredEvent("device_agent.model", { requestId: task.requestId, action: "invoke_model", status: "offline_fallback", code: err?.code || "MODEL_UNAVAILABLE" });
-      if (task.hasExecutedAction) {
+      if (desktopBridge.isConnected(task.sessionId, task.ownerId)) {
+        try {
+          message = await desktopBridge.sendCommand(task.sessionId, "local_model_infer", {
+            messages: task.messages,
+            tools,
+            max_tokens: 1200,
+            temperature: 0.2,
+          }, task.ownerId);
+          if (!message || (typeof message.content !== "string" && !Array.isArray(message.tool_calls))) {
+            throw new Error("The local model returned an invalid response.");
+          }
+          logModelCompletion({
+            requestId: task.requestId,
+            category: "device_control",
+            model: message.model || "ollama/local",
+            durationMs: message.latencyMs ?? Date.now() - modelStartedAt,
+            usage: message.usage,
+          });
+          logStructuredEvent("device_agent.model", { requestId: task.requestId, action: "invoke_model", status: "local_fallback", code: "LOCAL_MODEL_USED" });
+        } catch (localError) {
+          logStructuredEvent("device_agent.model", { requestId: task.requestId, action: "local_fallback", status: "failed", code: localError?.code || "LOCAL_MODEL_UNAVAILABLE" });
+          message = null;
+        }
+      }
+      if (!message) {
+        if (task.hasExecutedAction) {
+          task.status = "error";
+          task.finalAnswer = "A device action ran, but the agent could not verify whether the full task completed because its model connection failed.";
+          task.log.push({ type: "error", content: task.finalAnswer });
+          break;
+        }
+        const offlineHandled = await runOfflineHeuristic(task, { onStep });
+        if (offlineHandled) {
+          break;
+        }
         task.status = "error";
-        task.finalAnswer = "A device action ran, but the agent could not verify whether the full task completed because its model connection failed.";
+        task.finalAnswer = "SIA could not reach its AI model, and no device action was completed.";
         task.log.push({ type: "error", content: task.finalAnswer });
         break;
       }
-      const offlineHandled = await runOfflineHeuristic(task, { onStep });
-      if (offlineHandled) {
-        break;
-      }
-      task.status = "error";
-      task.finalAnswer = "SIA could not reach its AI model, and no device action was completed.";
-      task.log.push({ type: "error", content: task.finalAnswer });
-      break;
     }
 
     // Preserve the assistant's tool-call message BEFORE anything else — every

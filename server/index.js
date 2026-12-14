@@ -809,12 +809,21 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       ...persistedHistory,
       { role: "user", content: multimodalUserContent },
     ];
+    const localModelAvailable = desktopBridge.isConnected(req.sessionId, req.ownerId)
+      && messages.every((item) => item.content === null || typeof item.content === "string");
 
     const streamResult = await streamOpenRouterCompletion({
       model: targetModel,
       messages,
       strictModel: Boolean(forceModel),
       signal: streamController.signal,
+      localFallback: localModelAvailable
+        ? ({ messages: localMessages, max_tokens, temperature }) => desktopBridge.sendCommand(req.sessionId, "local_model_infer", {
+          messages: localMessages,
+          max_tokens,
+          temperature,
+        }, req.ownerId)
+        : null,
       onChunk: ({ content, reasoning, done, model }) => {
         if (reasoning) {
           sendEvent("reasoning", { text: reasoning });
@@ -823,7 +832,11 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           sendEvent("token", { content });
         }
         if (done) {
-          sendEvent("stream_done", { model });
+          const localModel = typeof model === "string" && model.startsWith("ollama/");
+          sendEvent("stream_done", {
+            model,
+            modelLabel: localModel ? `Local Ollama · ${model.slice("ollama/".length)}` : model,
+          });
         }
       },
     });

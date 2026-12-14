@@ -2,6 +2,39 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
+const desktopBridge = require("../server/deviceControl/desktopBridge");
+
+test("device agent uses the paired local Ollama model after cloud model failure", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  const originalSend = desktopBridge.sendCommand;
+  const localTurns = [
+    { content: "", model: "ollama/qwen3:4b", tool_calls: [{ id: "local-open", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } }] },
+    { content: "Calculator opened.", model: "ollama/qwen3:4b", tool_calls: [] },
+  ];
+  const requests = [];
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async (...args) => {
+    requests.push(args);
+    return localTurns.shift();
+  };
+  t.after(() => {
+    desktopBridge.isConnected = originalConnected;
+    desktopBridge.sendCommand = originalSend;
+  });
+
+  const task = taskStore.createTask("local-ollama-fallback-test", "open calculator", "owner-local-test");
+  const result = await stepLoop(task, {
+    invokeModel: async () => { throw new Error("Cloud provider returned 429"); },
+    executeActionImpl: async (name, args) => ({ ok: name === "open_app" && args.app === "calculator" }),
+  });
+
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /Calculator opened/);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(([sessionId, action, params, ownerId]) => sessionId === task.sessionId
+    && action === "local_model_infer" && Array.isArray(params.messages) && Array.isArray(params.tools)
+    && ownerId === "owner-local-test"));
+});
 
 test("offline device fallback reports action failures instead of marking them done", async () => {
   const task = taskStore.createTask("offline-failure-test", "open calculator");

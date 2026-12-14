@@ -111,18 +111,49 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     });
   });
 
+  // A paired desktop with Ollama can answer hosted inference requests too.
+  // Keep this integration test independent of external AI providers while
+  // still exercising the new server-to-companion inference path.
+  ws.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.action !== "local_model_infer") return;
+    const instruction = [...(message.params?.messages || [])]
+      .reverse()
+      .find((item) => item.role === "user")?.content || "";
+    const toolResult = (message.params?.messages || []).find((item) => item.role === "tool");
+    if (toolResult) {
+      const answer = /screenshot/i.test(instruction) ? "Captured screenshot." : "Opened Calculator.";
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { content: answer, tool_calls: [], model: "ollama/test-model" } }));
+      return;
+    }
+    const screenshot = /screenshot/i.test(instruction);
+    const action = screenshot ? "take_screenshot" : "open_app";
+    const args = screenshot ? {} : { app: "Calculator" };
+    ws.send(JSON.stringify({
+      id: message.id,
+      ok: true,
+      result: {
+        content: "",
+        tool_calls: [{ id: `local-${Date.now()}`, type: "function", function: { name: action, arguments: JSON.stringify(args) } }],
+        model: "ollama/test-model",
+      },
+    }));
+  });
+
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await status.json(), { ok: true, connected: true });
 
   const commandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("screenshot command did not reach the companion")), 3000);
-    ws.once("message", (raw) => {
+    const onMessage = (raw) => {
       const message = JSON.parse(raw.toString());
       if (message.action !== "take_screenshot") return;
+      ws.off("message", onMessage);
       clearTimeout(timeout);
       ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\capture.png" } }));
       resolve();
-    });
+    };
+    ws.on("message", onMessage);
   });
   const commandResponse = await fetch(`${base}/api/device/command`, {
     method: "POST",
@@ -138,13 +169,15 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const chatCommandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("chat screenshot command did not reach the companion")), 3000);
-    ws.once("message", (raw) => {
+    const onMessage = (raw) => {
       const message = JSON.parse(raw.toString());
       if (message.action !== "take_screenshot") return;
+      ws.off("message", onMessage);
       clearTimeout(timeout);
       ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\chat-capture.png" } }));
       resolve();
-    });
+    };
+    ws.on("message", onMessage);
   });
   const chatResponse = await fetch(`${base}/api/chat`, {
     method: "POST",
@@ -159,13 +192,15 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const calculatorCommandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("calculator command did not reach the paired companion")), 3000);
-    ws.once("message", (raw) => {
+    const onMessage = (raw) => {
       const message = JSON.parse(raw.toString());
       if (message.action !== "open_app") return;
+      ws.off("message", onMessage);
       clearTimeout(timeout);
       ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: "Calculator" } }));
       resolve();
-    });
+    };
+    ws.on("message", onMessage);
   });
   const calculatorResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",

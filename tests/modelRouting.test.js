@@ -213,6 +213,30 @@ test("provider rate limits remain visible if the offline fallback cannot answer"
   }
 });
 
+test("chat streams a response from the paired local model after free providers fail", async () => {
+  const provider = mockProvider({ failAll: true, providerStatus: 429, providerError: "rate limited" });
+  process.env.SIA_FREE_ONLY = "true";
+  const chunks = [];
+  try {
+    const result = await streamOpenRouterCompletion({
+      model: primaryModel,
+      messages: [{ role: "user", content: "Give me a short greeting" }],
+      localFallback: async ({ messages }) => {
+        assert.equal(messages[0].content, "Give me a short greeting");
+        return { content: "Hello from your PC.", model: "ollama/qwen3:4b", latencyMs: 23 };
+      },
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+    assert.equal(result.answer, "Hello from your PC.");
+    assert.equal(result.model, "ollama/qwen3:4b");
+    assert.equal(chunks.at(-1).type, "done");
+    assert.ok(provider.attempted.length > 0);
+    assert.ok(provider.attempted.every((model) => model.endsWith(":free") || model === "openrouter/free"));
+  } finally {
+    provider.restore();
+  }
+});
+
 test("free-only mode blocks an explicitly selected paid model before a completion request", async () => {
   const provider = mockProvider({ failPrimary: false });
   process.env.SIA_FREE_ONLY = "true";
@@ -281,6 +305,26 @@ test("manual model override stays exact in streaming mode", async () => {
     assert.ok(provider.attempted.every((model) => model === streamingPrimaryModel));
   } finally {
     provider.restore();
+  }
+});
+
+test("paired local inference can answer when OpenRouter has no API key", async () => {
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  const chunks = [];
+  try {
+    const result = await require("../server/openrouterClient").streamOpenRouterCompletion({
+      model: streamingPrimaryModel,
+      messages: [{ role: "user", content: "Say LOCAL_OK" }],
+      localFallback: async () => ({ content: "LOCAL_OK", model: "ollama/qwen3:4b" }),
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+    assert.equal(result.answer, "LOCAL_OK");
+    assert.equal(result.model, "ollama/qwen3:4b");
+    assert.deepEqual(chunks.map((chunk) => chunk.type), ["token", "done"]);
+  } finally {
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
   }
 });
 

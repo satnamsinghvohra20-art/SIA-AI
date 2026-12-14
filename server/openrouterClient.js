@@ -512,9 +512,35 @@ async function streamOpenRouterCompletion({
   strictModel = false,
   deepReasoning = false,
   signal = null,
+  localFallback = null,
 }) {
+  const completeLocally = async () => {
+    if (strictModel || typeof localFallback !== "function") return null;
+    try {
+      const localResult = await localFallback({ messages, max_tokens, temperature });
+      const localAnswer = typeof localResult?.content === "string" ? localResult.content.trim() : "";
+      if (!localAnswer) return null;
+      const localModel = localResult.model || "ollama/local";
+      if (onChunk) {
+        onChunk({ type: "token", content: localAnswer, model: localModel });
+        onChunk({ type: "done", content: localAnswer, reasoning: "", model: localModel, done: true });
+      }
+      return {
+        answer: localAnswer,
+        reasoning: "",
+        model: localModel,
+        usage: localResult.usage || null,
+      };
+    } catch (localError) {
+      logStructuredEvent("openrouter.local_model", { action: "fallback", status: "failed", code: localError?.code || "LOCAL_MODEL_UNAVAILABLE" });
+      return null;
+    }
+  };
+
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
+    const localResult = await completeLocally();
+    if (localResult) return localResult;
     throw new Error("Missing OPENROUTER_API_KEY. Add it to your .env file.");
   }
 
@@ -730,6 +756,12 @@ async function streamOpenRouterCompletion({
     throw lastError || new Error(`The selected model ${model} could not complete this request.`);
   }
   if (lastError?.paidBudgetBlocked || paidRequestWasAttempted) throw lastError;
+
+  if (typeof localFallback === "function") {
+    const localResult = await completeLocally();
+    if (localResult) return localResult;
+    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+  }
 
   // Offline fallback is available only for automatic routing, never a manual model override.
   logStructuredEvent("openrouter.fallback", { action: "stream", status: "local" });

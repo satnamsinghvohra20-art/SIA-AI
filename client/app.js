@@ -3022,6 +3022,11 @@ composer.addEventListener("submit", async (e) => {
               routeChip.insertBefore(cacheBadge, modelNameSpan);
             }
           }
+        } else if (eventName === "stream_done" && typeof eventData.model === "string") {
+          const category = String(currentRouting?.category || "general").replace(/_/g, " ");
+          const modelLabel = String(eventData.modelLabel || eventData.model);
+          currentRouting = { ...(currentRouting || {}), model: eventData.model, modelLabel };
+          modelNameSpan.textContent = `${modelLabel} · ${category}`;
         } else if (eventName === "media_intent") {
           openMediaStudioFromIntent(eventData);
         } else if (eventName === "reasoning") {
