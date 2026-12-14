@@ -75,14 +75,27 @@ const ACTIONS = {
     handler: system.closeApp,
   },
   set_volume: {
-    description: "Set system output volume, 0-100.",
+    description: "Set system output volume to an exact 0-100 level, or mute/unmute. Supply either level or mute, not both.",
     risk: "safe",
     params: {
       type: "object",
-      properties: { level: { type: "number", description: "0-100" } },
-      required: ["level"],
+      properties: {
+        level: { type: "number", description: "Exact output volume level from 0 to 100; do not use for relative changes." },
+        mute: { type: "boolean", description: "Set true to mute or false to unmute while preserving the current output level." },
+      },
+      required: [],
     },
     handler: system.setVolume,
+  },
+  adjust_volume: {
+    description: "Increase or decrease the current system output volume by a relative number of percentage points (delta from -100 to 100).",
+    risk: "safe",
+    params: {
+      type: "object",
+      properties: { delta: { type: "number", description: "Relative percentage-point change: positive raises volume, negative lowers it." } },
+      required: ["delta"],
+    },
+    handler: system.adjustVolume,
   },
   take_screenshot: {
     description: "Capture a screenshot of the current screen and save it.",

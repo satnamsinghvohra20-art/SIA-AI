@@ -8,13 +8,18 @@ test("Windows audio commands use explicit mute state and exact bounded volume", 
   const unmuteScript = buildWindowsAudioScript({ mute: false });
   const muteScript = buildWindowsAudioScript({ mute: true });
   const volumeScript = buildWindowsAudioScript({ level: 72 });
+  const adjustScript = buildWindowsAudioScript({ delta: 12 });
 
   assert.match(unmuteScript, /SetMute\(\$false\)/);
   assert.match(muteScript, /SetMute\(\$true\)/);
   assert.match(volumeScript, /SetVolume\(0\.72\)/);
+  assert.match(adjustScript, /AdjustVolume\(0\.12\)/);
+  assert.match(adjustScript, /CultureInfo\]::InvariantCulture/);
   assert.doesNotMatch(muteScript, /SendKeys/);
   assert.doesNotMatch(muteScript, /catch\s*\{\s*\}/);
-  assert.throws(() => buildWindowsAudioScript({}), /mute state or numeric volume/);
+  assert.throws(() => buildWindowsAudioScript({}), /exactly one mute state/);
+  assert.throws(() => buildWindowsAudioScript({ mute: true, level: 20 }), /exactly one mute state/);
+  assert.throws(() => buildWindowsAudioScript({ delta: 101 }), /between -100 and 100/);
 });
 
 test("Windows Core Audio interop script compiles without changing audio state", { skip: process.platform !== "win32" }, async () => {

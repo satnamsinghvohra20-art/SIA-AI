@@ -726,10 +726,11 @@ if ($remaining.Count -gt 0) { throw "'$appName' is still open; it may have unsav
 
 async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM } = {}) {
   if (mute === true || mute === false) {
+    if (level !== undefined) throw new Error("Provide either a mute state or a volume level, not both.");
     if (platform === "win32") {
       const { buildWindowsAudioScript } = require("./windowsAudio");
       const script = buildWindowsAudioScript({ mute });
-      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
     } else if (platform === "darwin") {
       await runImpl("osascript", ["-e", `set volume ${mute ? "with" : "without"} output muted`]);
     } else if (platform === "linux") {
@@ -740,7 +741,8 @@ async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM }
     return { muted: mute };
   }
 
-  const requested = level === undefined ? 50 : level;
+  if (level === undefined) throw new Error("Provide a volume level from 0 to 100 or a mute state.");
+  const requested = level;
   if (typeof requested !== "number" || !Number.isFinite(requested)) throw new Error("level must be a finite number from 0 to 100");
   const pct = Math.max(0, Math.min(100, requested));
 
@@ -751,11 +753,67 @@ async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM }
   } else if (platform === "win32") {
     const { buildWindowsAudioScript } = require("./windowsAudio");
     const script = buildWindowsAudioScript({ level: pct });
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
   } else {
     throw new Error(`Volume controls are not supported on ${platform}.`);
   }
   return { volume: pct, approximate: false };
+}
+
+function parseAmixerVolume(output) {
+  const values = [...String(output || "").matchAll(/\[(\d{1,3})%\]/g)].map((match) => Number(match[1]));
+  if (!values.length || values.some((value) => value < 0 || value > 100)) return null;
+  return { volume: Math.round(values.reduce((sum, value) => sum + value, 0) / values.length), approximate: new Set(values).size > 1 };
+}
+
+async function adjustVolume({ delta }, { runImpl = run, platform = PLATFORM } = {}) {
+  if (typeof delta !== "number" || !Number.isFinite(delta) || delta < -100 || delta > 100) {
+    throw new Error("delta must be a finite number from -100 to 100.");
+  }
+  if (delta === 0) return { volume: null, adjustedBy: 0, verified: false };
+
+  if (platform === "win32") {
+    const { buildWindowsAudioScript } = require("./windowsAudio");
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", buildWindowsAudioScript({ delta })], { timeout: 45_000 });
+    const scalar = Number.parseFloat(String(output || "").trim());
+    if (!Number.isFinite(scalar) || scalar < 0 || scalar > 1) return { volume: null, adjustedBy: null, requestedDelta: delta, verified: false };
+    const volume = Math.round(scalar * 100);
+    return { volume, adjustedBy: null, verified: true };
+  }
+
+  if (platform === "darwin") {
+    const script = [
+      "set currentVolume to output volume of (get volume settings)",
+      `set targetVolume to currentVolume + ${delta}`,
+      "if targetVolume > 100 then set targetVolume to 100",
+      "if targetVolume < 0 then set targetVolume to 0",
+      "set volume output volume targetVolume",
+      "get volume settings",
+    ].join("\n");
+    const output = await runImpl("osascript", ["-e", script], { timeout: 15_000 });
+    const match = String(output || "").match(/output volume:\s*(\d{1,3})/i);
+    if (!match) return { volume: null, adjustedBy: null, requestedDelta: delta, verified: false };
+    const volume = Number(match[1]);
+    if (volume < 0 || volume > 100) return { volume: null, adjustedBy: null, requestedDelta: delta, verified: false };
+    return { volume, adjustedBy: null, verified: true };
+  }
+
+  if (platform === "linux") {
+    const beforeOutput = await runImpl("amixer", ["-D", "pulse", "sget", "Master"], { timeout: 15_000 });
+    const before = parseAmixerVolume(beforeOutput);
+    if (!before) throw new Error("SIA could not read the current Linux volume level.");
+    const change = `${Math.abs(delta)}%${delta > 0 ? "+" : "-"}`;
+    const afterOutput = await runImpl("amixer", ["-D", "pulse", "sset", "Master", change], { timeout: 15_000 });
+    let after = parseAmixerVolume(afterOutput);
+    if (!after) {
+      const verifyOutput = await runImpl("amixer", ["-D", "pulse", "sget", "Master"], { timeout: 15_000 });
+      after = parseAmixerVolume(verifyOutput);
+    }
+    if (!after) return { volume: null, adjustedBy: null, requestedDelta: delta, verified: false };
+    return { volume: after.volume, adjustedBy: after.volume - before.volume, verified: true, approximate: before.approximate || after.approximate };
+  }
+
+  throw new Error(`Volume controls are not supported on ${platform}.`);
 }
 
 async function systemPower({ action }) {
@@ -1093,6 +1151,7 @@ module.exports = {
   openUrl,
   searchWeb,
   setVolume,
+  adjustVolume,
   systemPower,
   takeScreenshot,
   getSystemInfo,

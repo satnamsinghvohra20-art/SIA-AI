@@ -107,18 +107,23 @@ function resolveClient(sessionId, ownerId = null) {
 }
 
 function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
+function commandTimeoutMs(action) {
+  if (action === "local_model_infer") return 125_000;
+  if (action === "open_app" || action === "list_running_apps") return 60_000;
+  if (action === "ui_read_screen") return 40_000;
+  if (action === "set_volume" || action === "adjust_volume") return 60_000;
+  return 20_000;
+}
+
 function sendCommand(sessionId, action, params = {}, ownerId = null) {
   const ws = resolveClient(sessionId, ownerId);
   if (!ws || ws.readyState !== 1) return Promise.reject(new Error("Your local SIA Desktop Companion is not connected."));
   const id = randomUUID();
   return new Promise((resolve, reject) => {
-    const timeout = action === "local_model_infer" ? 125_000
-      : action === "ui_read_screen" ? 40_000
-        : action === "open_app" || action === "list_running_apps" ? 60_000
-          : 20_000;
+    const timeout = commandTimeoutMs(action);
     const timer = setTimeout(() => { pending.delete(id); reject(new Error("Local desktop companion timed out.")); }, timeout);
     pending.set(id, { sessionId, socket: ws, resolve, reject, timer });
     ws.send(JSON.stringify({ id, action, params }));
   });
 }
-module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand };
+module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand, commandTimeoutMs };

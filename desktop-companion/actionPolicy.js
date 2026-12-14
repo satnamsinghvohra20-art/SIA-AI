@@ -6,6 +6,7 @@ module.exports = new Set([
   "search_web",
   "close_app",
   "set_volume",
+  "adjust_volume",
   "take_screenshot",
   "get_system_info",
   "system_power",

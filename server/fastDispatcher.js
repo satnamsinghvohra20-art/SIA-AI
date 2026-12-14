@@ -91,7 +91,7 @@ function actionPayload(response) {
 
 function hostedDeviceTaskError(text) {
   const patterns = [
-    /^(?:mute|unmute|set\s+volume|turn\s+volume|volume\s+(?:up|down|to)|increase\s+volume|decrease\s+volume)/i,
+    /^(?:mute|unmute|set\s+volume|turn\s+(?:the\s+)?volume|volume\s+(?:up|down|to)|increase\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume|raise\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume)/i,
     /^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause|next track|next song|skip song|skip track|previous track|previous song|stop music|stop playback)$/i,
     /^(?:take\s+)?screenshot$|^capture\s+screen$/i,
     /^(?:show\s+desktop|minimize|maximize|restore|close\s+active\s+window|lock\s+(?:the\s+)?(?:screen|pc|computer|workstation))/i,
@@ -522,19 +522,31 @@ async function executeSingleIntent(rawInput, context = {}) {
     const res = await dispatchDeviceAction("set_volume", { mute: false }, context);
     return { action: "set_volume", params: { mute: false }, summary: "Unmuted volume", result: res };
   }
-  const exactVolMatch = text.match(/^(?:set\s+volume\s+(?:to\s+)?|turn\s+volume\s+(?:to\s+)?|volume\s+(?:to\s+)?)(\d+)%?$/i);
+  const exactVolMatch = text.match(/^(?:(?:set|turn)\s+(?:the\s+)?volume\s+(?:to\s+)?|volume\s+(?:to\s+)?)(\d+)%?$/i);
   if (exactVolMatch) {
     const level = Math.min(100, Math.max(0, parseInt(exactVolMatch[1], 10)));
     const res = await dispatchDeviceAction("set_volume", { level }, context);
     return { action: "set_volume", params: { level }, summary: `Set volume to ${level}%`, result: res };
   }
-  if (/^(?:volume up|increase volume|raise volume)(?:\s+by\s+(\d+))?$/i.test(text)) {
-    const res = await dispatchDeviceAction("set_volume", { level: 75 }, context);
-    return { action: "set_volume", params: { level: 75 }, summary: "Increased volume to 75%", result: res };
+  const volumeUpMatch = text.match(/^(?:volume up|turn (?:the )?volume up|(?:increase|raise) (?:the )?volume)(?: by (\d+)\s*%?)?$/i);
+  if (volumeUpMatch) {
+    const delta = Math.min(100, Number.parseInt(volumeUpMatch[1] || "10", 10));
+    const res = await dispatchDeviceAction("adjust_volume", { delta }, context);
+    const payload = actionPayload(res);
+    const summary = Number.isFinite(payload.adjustedBy) && Number.isFinite(payload.volume)
+      ? payload.adjustedBy === 0 ? "Volume is already at its maximum" : `Raised volume by ${payload.adjustedBy} points to ${payload.volume}%`
+      : Number.isFinite(payload.volume) ? `Raised volume to ${payload.volume}%` : `Requested a volume increase of ${delta} points`;
+    return { action: "adjust_volume", params: { delta }, summary, result: res };
   }
-  if (/^(?:volume down|decrease volume|lower volume)(?:\s+by\s+(\d+))?$/i.test(text)) {
-    const res = await dispatchDeviceAction("set_volume", { level: 30 }, context);
-    return { action: "set_volume", params: { level: 30 }, summary: "Decreased volume to 30%", result: res };
+  const volumeDownMatch = text.match(/^(?:volume down|turn (?:the )?volume down|(?:decrease|lower) (?:the )?volume)(?: by (\d+)\s*%?)?$/i);
+  if (volumeDownMatch) {
+    const delta = -Math.min(100, Number.parseInt(volumeDownMatch[1] || "10", 10));
+    const res = await dispatchDeviceAction("adjust_volume", { delta }, context);
+    const payload = actionPayload(res);
+    const summary = Number.isFinite(payload.adjustedBy) && Number.isFinite(payload.volume)
+      ? payload.adjustedBy === 0 ? "Volume is already at its minimum" : `Lowered volume by ${Math.abs(payload.adjustedBy)} points to ${payload.volume}%`
+      : Number.isFinite(payload.volume) ? `Lowered volume to ${payload.volume}%` : `Requested a volume decrease of ${Math.abs(delta)} points`;
+    return { action: "adjust_volume", params: { delta }, summary, result: res };
   }
 
   // 13. Screen & Screenshots

@@ -7,7 +7,7 @@ const browserBridge = require("./browserBridge");
 // Browser and Android companions have their own session-bound bridges; direct
 // OS actions must not quietly run against (or report success for) the server.
 const HOSTED_DEVICE_ACTIONS = new Set([
-  "close_app", "set_volume", "take_screenshot", "get_system_info", "system_power",
+  "close_app", "set_volume", "adjust_volume", "take_screenshot", "get_system_info", "system_power",
   "media_control", "window_control", "clipboard_control", "set_brightness",
   "lock_workstation", "list_running_apps", "add_to_cart", "submit_order", "run_command", "run_script",
   "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",

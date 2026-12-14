@@ -15,6 +15,37 @@ test("desktop companion allowlist contains every action routed by hosted SIA", (
   }
 });
 
+test("desktop audio commands get enough time for the Windows audio helper to start", () => {
+  assert.equal(desktopBridge.commandTimeoutMs("set_volume"), 60_000);
+  assert.equal(desktopBridge.commandTimeoutMs("adjust_volume"), 60_000);
+  assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 20_000);
+});
+
+test("hosted relative volume changes are routed to the paired desktop owner", async () => {
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-volume-service";
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "volume-session" && ownerId === "volume-owner";
+  desktopBridge.sendCommand = async (...args) => { sent.push(args); return { volume: 42, adjustedBy: -8, verified: true }; };
+
+  try {
+    const result = await executeAction("adjust_volume", { delta: -8 }, {
+      sessionId: "volume-session",
+      ownerId: "volume-owner",
+    });
+    assert.deepEqual(result, { ok: true, result: { volume: 42, adjustedBy: -8, verified: true } });
+    assert.deepEqual(sent, [["volume-session", "adjust_volume", { delta: -8 }, "volume-owner"]]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
+
 test("hosted visual grounding and verification are dispatched to the paired PC", async () => {
   const { executeAction } = require("../server/deviceControl/executor");
   const originalServiceId = process.env.RAILWAY_SERVICE_ID;

@@ -208,10 +208,79 @@ test("volume control rejects unsupported platforms and non-finite values", async
   });
   assert.deepEqual(result, { volume: 45, approximate: false });
   assert.equal(received.command, "powershell.exe");
-  assert.equal(received.options.timeout, 15_000);
+  assert.equal(received.options.timeout, 45_000);
   assert.match(received.args.at(-1), /SetVolume\(0\.45\)/);
+  const mute = await system.setVolume({ mute: true }, {
+    platform: "linux",
+    runImpl: async (command, args) => { received = { command, args }; return "OK"; },
+  });
+  assert.deepEqual(mute, { muted: true });
+  assert.deepEqual(received, { command: "amixer", args: ["-D", "pulse", "sset", "Master", "mute"] });
   await assert.rejects(system.setVolume({ level: 35 }, { platform: "freebsd" }), /not supported on freebsd/);
   await assert.rejects(system.setVolume({ level: Number.POSITIVE_INFINITY }, { platform: "win32" }), /finite number/);
+  await assert.rejects(system.setVolume({}, { platform: "win32" }), /Provide a volume level/);
+  await assert.rejects(system.setVolume({ level: 30, mute: true }, { platform: "win32" }), /either a mute state or a volume level/);
+});
+
+test("relative Windows volume changes read back the resulting output level", async () => {
+  let received;
+  const result = await system.adjustVolume({ delta: 15 }, {
+    platform: "win32",
+    runImpl: async (command, args, options) => {
+      received = { command, args, options };
+      return "0.65";
+    },
+  });
+  assert.deepEqual(result, { volume: 65, adjustedBy: null, verified: true });
+  assert.equal(received.command, "powershell.exe");
+  assert.equal(received.options.timeout, 45_000);
+  assert.match(received.args.at(-1), /AdjustVolume\(0\.15\)/);
+});
+
+test("relative volume reports an unverified request instead of failing after an accepted OS command", async () => {
+  const result = await system.adjustVolume({ delta: 8 }, {
+    platform: "win32",
+    runImpl: async () => "",
+  });
+  assert.deepEqual(result, { volume: null, adjustedBy: null, requestedDelta: 8, verified: false });
+});
+
+test("relative macOS volume changes clamp and verify the resulting output level", async () => {
+  let received;
+  const result = await system.adjustVolume({ delta: 15 }, {
+    platform: "darwin",
+    runImpl: async (command, args, options) => {
+      received = { command, args, options };
+      return "output volume: 100, input volume: 0, alert volume: 100, output muted:false";
+    },
+  });
+  assert.deepEqual(result, { volume: 100, adjustedBy: null, verified: true });
+  assert.equal(received.command, "osascript");
+  assert.match(received.args[1], /currentVolume \+ 15/);
+  assert.match(received.args[1], /targetVolume > 100/);
+});
+
+test("relative Linux volume changes honor the requested delta and report the applied change", async () => {
+  const calls = [];
+  const mixerOutput = (volume) => `Simple mixer control 'Master',0\n  Front Left: Playback 32768 [${volume}%] [-20.00dB] [on]\n  Front Right: Playback 32768 [${volume}%] [-20.00dB] [on]`;
+  const result = await system.adjustVolume({ delta: 15 }, {
+    platform: "linux",
+    runImpl: async (command, args) => {
+      calls.push([command, args]);
+      return args[2] === "sget" ? mixerOutput(95) : mixerOutput(100);
+    },
+  });
+  assert.deepEqual(result, { volume: 100, adjustedBy: 5, verified: true, approximate: false });
+  assert.deepEqual(calls, [
+    ["amixer", ["-D", "pulse", "sget", "Master"]],
+    ["amixer", ["-D", "pulse", "sset", "Master", "15%+"]],
+  ]);
+});
+
+test("relative volume rejects missing, out-of-range, and unsupported requests", async () => {
+  await assert.rejects(system.adjustVolume({}, { platform: "win32" }), /delta must be a finite number/);
+  await assert.rejects(system.adjustVolume({ delta: 101 }, { platform: "win32" }), /from -100 to 100/);
+  await assert.rejects(system.adjustVolume({ delta: 10 }, { platform: "freebsd" }), /not supported on freebsd/);
 });
 
 test("media controls surface command failure and reject actions that cannot be performed", async () => {

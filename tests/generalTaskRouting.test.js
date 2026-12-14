@@ -16,6 +16,14 @@ test("explicit device actions still enter device control", async () => {
   assert.equal(result.method, "heuristic");
 });
 
+test("relative volume commands route to device control", async () => {
+  for (const prompt of ["increase the volume by 10%", "lower volume by 5", "turn the volume down", "set the volume to 42%"]) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should route to device control`);
+    assert.equal(result.method, "heuristic");
+  }
+});
+
 test("routing matches whole keywords and keeps code generation separate from PC commands", async () => {
   const cases = [
     ["OCR this image", "vision_fast"],
