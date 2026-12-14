@@ -114,6 +114,12 @@
   }
 
   function click(params, requireCart = false) {
+    if (String(params.button || "left").toLowerCase() !== "left") {
+      throw new Error("Browser page controls currently support left-clicks only.");
+    }
+    if (requireCart && params.double === true) {
+      throw new Error("Add to Cart must be a single click to avoid adding the item twice.");
+    }
     const target = getTarget(params.x, params.y);
     const actualLabel = label(target);
     const expected = String(params.buttonText || "").replace(/\s+/g, " ").trim();
@@ -127,7 +133,11 @@
       throw new Error("This is a consequential submit/send/purchase control. Use its protected action so SIA can ask for the required confirmation.");
     }
     target.click();
-    return { clicked: true, buttonText: actualLabel, x: Number(params.x), y: Number(params.y) };
+    if (params.double === true) {
+      target.click();
+      target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, view: window }));
+    }
+    return { clicked: true, buttonText: actualLabel, x: Number(params.x), y: Number(params.y), double: params.double === true };
   }
 
   async function run(action, params = {}) {

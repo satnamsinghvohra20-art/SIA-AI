@@ -369,6 +369,7 @@ const ACTIONS = {
       properties: {
         x: { type: "number" },
         y: { type: "number" },
+        button: { type: "string", enum: ["left", "right", "middle"], description: "Mouse button; browser companion page clicks support left only" },
         buttonText: { type: "string", description: "Exact visible label of the control at these coordinates (required for browser page actions)" },
         double: { type: "boolean", description: "Double-click instead of single-click" },
       },
@@ -403,7 +404,7 @@ const ACTIONS = {
       type: "object",
       properties: {
         direction: { type: "string", enum: ["up", "down"] },
-        amount: { type: "number", description: "Scroll 'clicks', default 3" },
+        amount: { type: "integer", minimum: 1, maximum: 20, description: "Scroll steps, from 1 to 20; defaults to 3" },
       },
       required: ["direction"],
     },

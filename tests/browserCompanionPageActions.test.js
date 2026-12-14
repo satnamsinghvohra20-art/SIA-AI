@@ -5,10 +5,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "..", "browser-companion", "edge", "page-actions.js"), "utf8");
+const firefoxScript = fs.readFileSync(path.join(__dirname, "..", "browser-companion", "firefox", "page-actions.js"), "utf8");
 
-function createPage(buttonText = "Add to Cart") {
+function createPage(buttonText = "Add to Cart", pageScript = script) {
   let listener;
   let clickCount = 0;
+  let doubleClickCount = 0;
   class Element {
     constructor(text) { this.innerText = text; this.textContent = text; }
     getAttribute(name) { return name === "aria-label" || name === "title" ? "" : null; }
@@ -16,6 +18,7 @@ function createPage(buttonText = "Add to Cart") {
     closest() { return this; }
     matches(selector) { return selector === "a[href]" && false; }
     click() { clickCount += 1; }
+    dispatchEvent(event) { if (event.type === "dblclick") doubleClickCount += 1; return true; }
   }
   const button = new Element(buttonText);
   const document = {
@@ -41,11 +44,12 @@ function createPage(buttonText = "Add to Cart") {
     InputEvent: class InputEvent {},
     Event: class Event {},
     KeyboardEvent: class KeyboardEvent {},
+    MouseEvent: class MouseEvent { constructor(type, init) { this.type = type; Object.assign(this, init); } },
     setTimeout,
     clearTimeout,
   };
   context.globalThis = context;
-  vm.runInNewContext(script, context);
+  vm.runInNewContext(pageScript, context);
   return {
     async send(action, params = {}) {
       return new Promise((resolve) => {
@@ -53,6 +57,7 @@ function createPage(buttonText = "Add to Cart") {
       });
     },
     clickCount: () => clickCount,
+    doubleClickCount: () => doubleClickCount,
   };
 }
 
@@ -83,4 +88,32 @@ test("generic browser clicks refuse final purchase and send controls", async () 
   assert.equal(result.ok, false);
   assert.match(result.error, /protected action/i);
   assert.equal(page.clickCount(), 0);
+});
+
+test("Edge and Firefox browser companions perform requested double-clicks and reject unsupported clicks", async () => {
+  for (const pageScript of [script, firefoxScript]) {
+    const page = createPage("Open menu", pageScript);
+    const result = await page.send("ui_click", { buttonText: "Open menu", x: 20, y: 20, double: true });
+    assert.equal(result.ok, true);
+    assert.equal(page.clickCount(), 2);
+    assert.equal(page.doubleClickCount(), 1);
+
+    const rightClick = createPage("Open menu", pageScript);
+    const refused = await rightClick.send("ui_click", { buttonText: "Open menu", x: 20, y: 20, button: "right" });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /left-clicks only/);
+    assert.equal(rightClick.clickCount(), 0);
+  }
+});
+
+test("browser companions prevent double-click cart additions", async () => {
+  for (const pageScript of [script, firefoxScript]) {
+    const page = createPage();
+    const result = await page.send("add_to_cart", {
+      item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20, double: true,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /single click/);
+    assert.equal(page.clickCount(), 0);
+  }
 });

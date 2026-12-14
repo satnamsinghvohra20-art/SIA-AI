@@ -14,27 +14,34 @@ function run(cmd, args = [], { timeout = 10_000 } = {}) {
 }
 
 async function click({ x, y, button = "left", double = false }, { runImpl = run, platform = PLATFORM } = {}) {
-  if (typeof x !== "number" || typeof y !== "number") {
-    throw new Error("x and y (numbers) are required");
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 10_000 || Math.abs(y) > 10_000) {
+    throw new Error("x and y must be finite screen coordinates between -10000 and 10000");
   }
+  const clickButton = String(button || "left").toLowerCase();
+  if (!["left", "right", "middle"].includes(clickButton)) throw new Error("button must be left, right, or middle");
+  if (typeof double !== "boolean") throw new Error("double must be true or false");
 
   if (platform === "win32") {
     const clicks = double ? 2 : 1;
-    const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${x},${y}); Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Click { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint data, int extra); }'; for ($i=0; $i -lt ${clicks}; $i++) { [Click]::mouse_event(0x0002,0,0,0,0); [Click]::mouse_event(0x0004,0,0,0,0); }`;
+    const flags = { left: ["0x0002", "0x0004"], right: ["0x0008", "0x0010"], middle: ["0x0020", "0x0040"] }[clickButton];
+    const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${Math.trunc(x)},${Math.trunc(y)}); Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Click { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint data, int extra); }'; for ($i=0; $i -lt ${clicks}; $i++) { [Click]::mouse_event(${flags[0]},0,0,0,0); [Click]::mouse_event(${flags[1]},0,0,0,0); }`;
     // Wait for Windows to finish the click script. Detached UI clicks could
     // report success before the click ran, or hide a PowerShell failure.
     await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
   } else if (platform === "darwin") {
+    if (clickButton === "middle") throw new Error("Middle-click is not supported on macOS by this control.");
     const clickCount = double ? 2 : 1;
-    const script = `tell application "System Events" to ${clickCount === 2 ? "double " : ""}click at {${x}, ${y}}`;
+    const modifier = clickButton === "right" ? " using {control down}" : "";
+    const script = `tell application "System Events" to ${clickCount === 2 ? "double " : ""}click at {${Math.trunc(x)}, ${Math.trunc(y)}}${modifier}`;
     await runImpl("osascript", ["-e", script]);
+  } else if (platform === "linux") {
+    await runImpl("xdotool", ["mousemove", String(Math.trunc(x)), String(Math.trunc(y))]);
+    const buttonNumber = { left: "1", middle: "2", right: "3" }[clickButton];
+    for (let i = 0; i < (double ? 2 : 1); i++) await runImpl("xdotool", ["click", "--clearmodifiers", buttonNumber]);
   } else {
-    const args = ["mousemove", String(x), String(y)];
-    await runImpl("xdotool", args);
-    await runImpl("xdotool", ["click", "--clearmodifiers", double ? "--repeat" : "", "1"].filter(Boolean));
-    if (double) await runImpl("xdotool", ["click", "1"]);
+    throw new Error(`Click control is not supported on ${platform}.`);
   }
-  return { clicked: { x, y, button, double } };
+  return { clicked: { x: Math.trunc(x), y: Math.trunc(y), button: clickButton, double } };
 }
 
 async function typeText({ text }, { runImpl = run, platform = PLATFORM } = {}) {
@@ -109,20 +116,25 @@ async function pressKey({ key }, { runImpl = run, platform = PLATFORM } = {}) {
   return { pressed: key };
 }
 
-async function scroll({ direction = "down", amount = 3 }) {
+async function scroll({ direction = "down", amount = 3 }, { runImpl = run, platform = PLATFORM } = {}) {
   const dir = String(direction).toLowerCase();
-  if (PLATFORM === "win32") {
-    const delta = dir === "up" ? 120 * amount : -120 * amount;
+  if (dir !== "up" && dir !== "down") throw new Error("direction must be up or down");
+  const steps = Number(amount);
+  if (!Number.isInteger(steps) || steps < 1 || steps > 20) throw new Error("amount must be a whole number from 1 to 20");
+  if (platform === "win32") {
+    const delta = dir === "up" ? 120 * steps : -120 * steps;
     const script = `Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Scroll{[DllImport("user32.dll")]public static extern void mouse_event(uint f,uint dx,uint dy,uint data,int extra);}'; [Scroll]::mouse_event(0x0800,0,0,${delta},0)`;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
-  } else if (PLATFORM === "darwin") {
-    const clicks = dir === "up" ? amount : -amount;
-    await run("osascript", ["-e", `tell application "System Events" to scroll ${clicks}`]).catch(() => {});
-  } else {
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+  } else if (platform === "darwin") {
+    const clicks = dir === "up" ? steps : -steps;
+    await runImpl("osascript", ["-e", `tell application "System Events" to scroll ${clicks}`]);
+  } else if (platform === "linux") {
     const button = dir === "up" ? "4" : "5";
-    for (let i = 0; i < amount; i++) await run("xdotool", ["click", button]);
+    for (let i = 0; i < steps; i++) await runImpl("xdotool", ["click", button]);
+  } else {
+    throw new Error(`Scroll control is not supported on ${platform}.`);
   }
-  return { scrolled: { direction: dir, amount } };
+  return { scrolled: { direction: dir, amount: steps } };
 }
 
 function parseVisibleElements(output) {

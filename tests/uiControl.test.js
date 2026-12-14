@@ -23,7 +23,7 @@ test("UI controls validate inputs and dispatch desktop actions through mocked pr
     callback(null, "", "");
   };
   const ui = require(uiPath);
-  await assert.rejects(ui.click({ x: "1", y: 2 }), /x and y \(numbers\) are required/);
+  await assert.rejects(ui.click({ x: "1", y: 2 }), /finite screen coordinates/);
   await assert.rejects(ui.typeText({ text: "" }), /text is required/);
   await assert.rejects(ui.pressKey({ key: "" }), /key is required/);
 
@@ -45,7 +45,10 @@ test("UI controls validate inputs and dispatch desktop actions through mocked pr
     runImpl: async (command, args, options) => { pressedCommand = { command, args, options }; return ""; },
   }), { pressed: "ctrl+shift+n" });
   assert.match(pressedCommand.args.at(-1), /SendWait\('\^\+n'\)/);
-  assert.deepEqual(await ui.scroll({ direction: "up", amount: 2 }), { scrolled: { direction: "up", amount: 2 } });
+  assert.deepEqual(await ui.scroll({ direction: "up", amount: 2 }, {
+    platform: "win32",
+    runImpl: async (command, args) => { executed.push({ command, args }); return ""; },
+  }), { scrolled: { direction: "up", amount: 2 } });
   assert.equal(executed.length, 2);
   assert.equal(executed[0].command, "powershell.exe");
   assert.equal(executed[0].args[0], "-NoProfile");
@@ -114,6 +117,43 @@ test("Windows UI click reports PowerShell failures instead of claiming a click",
     }),
     /PowerShell click failed/,
   );
+});
+
+test("UI clicks honor mouse buttons, double-click settings, and reject unsupported combinations", async () => {
+  const ui = require(uiPath);
+  let script;
+  await ui.click({ x: 15, y: 25, button: "right" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return ""; },
+  });
+  assert.match(script, /mouse_event\(0x0008/);
+  assert.match(script, /mouse_event\(0x0010/);
+  await ui.click({ x: 15, y: 25, button: "middle", double: true }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return ""; },
+  });
+  assert.match(script, /mouse_event\(0x0020/);
+  assert.match(script, /mouse_event\(0x0040/);
+  assert.match(script, /-lt 2/);
+  await assert.rejects(ui.click({ x: 1, y: 2, button: "middle" }, {
+    platform: "darwin", runImpl: async () => "",
+  }), /Middle-click is not supported/);
+  await assert.rejects(ui.click({ x: 1e20, y: 2 }, { platform: "win32" }), /finite screen coordinates/);
+});
+
+test("scroll validates direction and bounded steps, and never hides platform failures", async () => {
+  const ui = require(uiPath);
+  await assert.rejects(ui.scroll({ direction: "sideways", amount: 2 }, { platform: "win32" }), /direction must be up or down/);
+  await assert.rejects(ui.scroll({ direction: "down", amount: 21 }, { platform: "win32" }), /whole number from 1 to 20/);
+  await assert.rejects(ui.scroll({ direction: "up", amount: "1; calc" }, { platform: "win32" }), /whole number from 1 to 20/);
+  await assert.rejects(ui.scroll({ direction: "down", amount: 2 }, {
+    platform: "darwin", runImpl: async () => { throw new Error("AppleScript scroll failed"); },
+  }), /AppleScript scroll failed/);
+  const linuxCalls = [];
+  assert.deepEqual(await ui.scroll({ direction: "up", amount: 2 }, {
+    platform: "linux", runImpl: async (_command, args) => { linuxCalls.push(args); return ""; },
+  }), { scrolled: { direction: "up", amount: 2 } });
+  assert.deepEqual(linuxCalls, [["click", "4"], ["click", "4"]]);
 });
 
 test("UI screenshot control delegates capture and returns its result", async (t) => {

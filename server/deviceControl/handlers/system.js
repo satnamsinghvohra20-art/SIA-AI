@@ -751,7 +751,7 @@ try {
   $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
   $graphics = [System.Drawing.Graphics]::FromImage($bmp)
   $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bounds.Size)
-  $bmp.Save('${psPath}', [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Save(${quotePowerShellLiteral(psPath)}, [System.Drawing.Imaging.ImageFormat]::Png)
 } catch {
   Write-Error $_
   exit 1
