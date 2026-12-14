@@ -50,7 +50,7 @@ function createBackgroundHarness({ tabs }) {
       onMessage: { addListener(listener) { messageListeners.push(listener); backgroundListener = listener; } },
     },
     tabs: {
-      async query() { return tabs; },
+      async query(options = {}) { return options.active ? tabs.filter((tab) => tab.active) : tabs; },
       async sendMessage(tabId, message) {
         tabMessages.push({ tabId, message });
         if (message.type === "SIA_REPAIR") {
@@ -113,6 +113,30 @@ test("browser companion reconnect explains when no SIA tab is open and does not 
   assert.equal(result.connected, false);
   assert.match(result.error, /Open SIA in this browser and sign in/);
   assert.equal(harness.createdTabs, 0);
+});
+
+test("a dropped browser socket repairs the SIA tab that owns that session", async () => {
+  const harness = createBackgroundHarness({
+    tabs: [
+      { id: 8, active: false, status: "complete", url: "https://sia-production-b745073e.up.railway.app/", sessionId: "other-session" },
+      { id: 9, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/", sessionId: "matching-session" },
+    ],
+  });
+
+  const initial = await harness.send({ type: "SIA_RECONNECT" });
+  assert.equal(initial.connected, true);
+  assert.equal(initial.sessionId, "matching-session");
+  harness.sockets[0].close();
+
+  const deadline = Date.now() + 1_000;
+  while ((harness.sockets.length < 2 || harness.sockets[1].readyState !== 1) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  assert.equal(harness.sockets.length, 2, "the closed session should reconnect");
+  const repairs = harness.tabMessages.filter((entry) => entry.message.type === "SIA_REPAIR");
+  assert.deepEqual(repairs.map((entry) => entry.tabId), [9, 9]);
+  assert.ok(harness.tabMessages.some((entry) => entry.tabId === 8 && entry.message.type === "SIA_SESSION_STATUS"));
 });
 
 test("Edge and Firefox content scripts return their paired session and share concurrent reconnects", async () => {
