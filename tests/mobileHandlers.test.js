@@ -32,10 +32,14 @@ function restore() {
 test("mobile action handlers forward each command to the requested paired session", async (t) => {
   const sent = [];
   t.after(restore);
-  mobileBridge.sendCommand = async (...args) => { sent.push(args); return { ok: true, command: args[1] }; };
+  mobileBridge.sendCommand = async (...args) => {
+    sent.push(args);
+    if (args[1] === "read_screen") return { screen: "SIA_SCREEN_V2\n[10,20] (tappable) Home" };
+    return { ok: true, command: args[1] };
+  };
   const mobile = reload(mobilePath);
   const context = { sessionId: "phone-session" };
-  await mobile.tap({ x: 10, y: 20 }, context);
+  await mobile.tap({ x: 10, y: 20, buttonText: "Home" }, context);
   await mobile.swipe({ direction: "up" }, context);
   await mobile.typeText({ text: "hello" }, context);
   await mobile.openApp({ app: "Calendar" }, context);
@@ -43,8 +47,28 @@ test("mobile action handlers forward each command to the requested paired sessio
   await mobile.readScreen({}, context);
   await mobile.notify({ text: "Done" }, context);
   await mobile.openUrl({ url: "https://example.com" }, context);
-  assert.deepEqual(sent.map((args) => args[1]), ["tap", "swipe", "type", "open_app", "press_key", "read_screen", "notify", "open_url"]);
+  assert.deepEqual(sent.map((args) => args[1]), ["read_screen", "tap", "swipe", "type", "open_app", "press_key", "read_screen", "notify", "open_url"]);
   assert.ok(sent.every((args) => args[0] === "phone-session"));
+});
+
+test("Android taps are rejected unless the live screen label and coordinates match", async (t) => {
+  t.after(restore);
+  const sent = [];
+  mobileBridge.sendCommand = async (...args) => {
+    sent.push(args);
+    return { screen: "SIA_SCREEN_V2\n[100,200] (tappable) Send" };
+  };
+  const mobile = reload(mobilePath);
+  const context = { sessionId: "phone-session" };
+  await assert.rejects(
+    mobile.tap({ x: 100, y: 200, buttonText: "Search" }, context),
+    /no longer shows "Search" at the requested tap coordinates/
+  );
+  await assert.rejects(
+    mobile.tap({ x: 400, y: 500, buttonText: "Send" }, context),
+    /no longer shows "Send" at the requested tap coordinates/
+  );
+  assert.deepEqual(sent.map((args) => args[1]), ["read_screen", "read_screen"]);
 });
 
 test("mobile action handlers require session context", async (t) => {

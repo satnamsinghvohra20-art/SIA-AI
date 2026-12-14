@@ -78,7 +78,7 @@ async function waitForLabel(context, labels, { attempts = 6, intervalMs = 700 } 
 
 async function tapLabel(context, labels, opts) {
   const match = await waitForLabel(context, labels, opts);
-  await mobile.tap({ x: match.x, y: match.y }, context);
+  await mobile.tap({ x: match.x, y: match.y, buttonText: match.label }, context);
   return match;
 }
 

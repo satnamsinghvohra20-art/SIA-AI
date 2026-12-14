@@ -17,7 +17,29 @@ function requireSession(context) {
 }
 
 async function tap(params, context) {
-  return mobileBridge.sendCommand(requireSession(context), "tap", params);
+  const sessionId = requireSession(context);
+  const buttonText = String(params?.buttonText || "").trim();
+  const x = Number(params?.x);
+  const y = Number(params?.y);
+  if (!buttonText || !Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error("Android taps require coordinates and the exact visible control label.");
+  }
+
+  // Re-read the phone immediately before tapping. This prevents a stale or
+  // mislabeled coordinate from silently hitting a different Android control.
+  const { screen = "" } = await mobileBridge.sendCommand(sessionId, "read_screen", {});
+  const expectedLabel = buttonText.replace(/\s+/g, " ").toLocaleLowerCase();
+  const grounded = String(screen).split(/\r?\n/).some((line) => {
+    const match = line.match(/^\[(\d+),(\d+)\]\s*(.*)$/);
+    if (!match || !/\(tappable\)/.test(match[3])) return false;
+    const label = match[3].replace(/\((?:tappable|editable)\)\s*/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+    return label === expectedLabel && Math.abs(Number(match[1]) - x) <= 30 && Math.abs(Number(match[2]) - y) <= 30;
+  });
+  if (!grounded) {
+    throw new Error(`Android screen no longer shows "${buttonText}" at the requested tap coordinates. Read the screen again before retrying.`);
+  }
+
+  return mobileBridge.sendCommand(sessionId, "tap", { x, y });
 }
 
 async function swipe(params, context) {
