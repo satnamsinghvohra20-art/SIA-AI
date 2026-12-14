@@ -181,6 +181,29 @@ test("device agent suppresses model claims of success without a confirming tool 
   assert.match(result.finalAnswer, /couldn't verify/i);
 });
 
+test("device agent rejects local-model claims after a failed read action", async () => {
+  const task = taskStore.createTask("failed-read-false-claim", "Check whether Downloads contains SIA_LOCAL_TEST.txt");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return {
+        tool_calls: [{ id: "read-test-file", type: "function", function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "Downloads/SIA_LOCAL_TEST.txt" }),
+        } }],
+      };
+      return { content: "The file is present in Downloads, but I could not read it." };
+    },
+    executeActionImpl: async () => ({ ok: false, error: "File access was denied." }),
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /read file failed: File access was denied/i);
+  assert.match(result.finalAnswer, /haven't confirmed whether the task completed/i);
+  assert.doesNotMatch(result.finalAnswer, /file is present/i);
+});
+
 test("device agent does not expose provider errors or claim success offline", async () => {
   const task = taskStore.createTask("provider-error-test", "summarize a poem about roses");
   const result = await stepLoop(task, {

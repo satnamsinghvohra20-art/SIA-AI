@@ -301,6 +301,36 @@ function snapshot(task) {
   };
 }
 
+function latestFailedAction(task) {
+  for (let index = task.log.length - 1; index >= 0; index -= 1) {
+    const entry = task.log[index];
+    if (entry?.type !== "action" || actionResultSucceeded(entry.result)) continue;
+    let error = "";
+    const findError = (value, seen = new WeakSet()) => {
+      if (!value || typeof value !== "object" || seen.has(value)) return "";
+      seen.add(value);
+      if (typeof value.error === "string" && value.error.trim()) return value.error.trim();
+      for (const key of ["result", "open", "type", "steps"]) {
+        const found = findError(value[key], seen);
+        if (found) return found;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = findError(item, seen);
+          if (found) return found;
+        }
+      }
+      return "";
+    };
+    error = findError(entry.result);
+    return {
+      action: String(entry.action || "device action").replace(/_/g, " "),
+      error: error.replace(/[.!?]+$/, "").slice(0, 240),
+    };
+  }
+  return null;
+}
+
 function knownActionOutcome(entry) {
   if (!entry?.result?.ok) return null;
   const payload = entry.result.result || {};
@@ -583,11 +613,14 @@ async function stepLoop(task, {
         if (onStep) onStep(entry);
         break;
       }
+      const failedAction = !succeeded && task.hasExecutedAction ? latestFailedAction(task) : null;
       task.finalAnswer = succeeded
         ? (modelReply || "The device action completed successfully.")
-        : (modelReply && !unverifiedCompletionClaim
-          ? modelReply
-          : "I couldn't verify that action, so I haven't marked it complete. Tell me what you expected SIA to do, or check that the required device or service is connected and try again.");
+        : failedAction
+          ? `I couldn't verify the requested result because ${failedAction.action} failed${failedAction.error ? `: ${failedAction.error}` : ""}. I haven't confirmed whether the task completed.`
+          : (modelReply && !unverifiedCompletionClaim
+            ? modelReply
+            : "I couldn't verify that action, so I haven't marked it complete. Tell me what you expected SIA to do, or check that the required device or service is connected and try again.");
       const entry = succeeded
         ? { type: "final", content: task.finalAnswer }
         : { type: "error", content: task.finalAnswer };
