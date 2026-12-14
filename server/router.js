@@ -10,9 +10,9 @@ const { logModelCompletion } = require("./modelTelemetry");
  * ROUTER
  * ------
  * The main orchestration function:
- *   1. Ensure account tier (free vs paid) is known so 0ms is wasted on 402s
+ *   1. Check account tier before selecting an eligible provider route
  *   2. Handle Super-Blend Multi-Model Fusion when requested
- *   3. Classify task & match the #1 working model from 460+ live models
+ *   3. Classify the task and select from the available model catalog
  *   4. Call with Sia's identity system prompt & return answer + routing metadata
  */
 async function route({ message, history = [], forceCategory = null, forceModel = null, requestId = null }) {
@@ -28,7 +28,7 @@ async function route({ message, history = [], forceCategory = null, forceModel =
         classifiedBy: "multi_model_fusion",
         model: blend.synthesisModel,
         modelLabel: `⚡ Super-Blend Fusion (${blend.consensusCount} Models · ${blend.totalLatencyMs}ms)`,
-        why: "Combined multiple top AI specialists in parallel and synthesized the strongest verified answer.",
+        why: `Combined ${blend.consensusCount} successful configured model responses; independently verify important claims.`,
       },
       perspectives: blend.perspectives,
     };
@@ -37,8 +37,8 @@ async function route({ message, history = [], forceCategory = null, forceModel =
   let targetModel = null;
   let modelLabel = null;
   let categoryName = "general";
-  let classifiedBy = "460_model_matcher";
-  let why = "Auto-selected #1 working AI model";
+  let classifiedBy = "available_model_catalog";
+  let why = "Auto-selected a model using task fit, available capabilities, account tier, and recent provider health; availability can still vary.";
 
   if (forceModel) {
     targetModel = forceModel;
@@ -68,7 +68,7 @@ async function route({ message, history = [], forceCategory = null, forceModel =
       targetModel = bestMatch.model;
       modelLabel = bestMatch.modelLabel;
       categoryName = bestMatch.category;
-      classifiedBy = "460_model_matcher";
+      classifiedBy = "available_model_catalog";
       why = bestMatch.why;
     }
   }
@@ -99,7 +99,7 @@ async function route({ message, history = [], forceCategory = null, forceModel =
       category: categoryName,
       classifiedBy,
       model: res.model || targetModel,
-      modelLabel,
+      modelLabel: res.modelLabel || modelLabel,
       latencyMs: res.latencyMs,
       why,
     },

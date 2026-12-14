@@ -141,14 +141,15 @@ class AmbientSentinel {
       }
       return {
         tier: health.tier,
-        completionRatePct: health.summary?.completionRatePct ?? 100,
+        completionRatePct: health.summary?.completionRatePct ?? null,
+        totalCalls: health.summary?.totalCalls ?? 0,
         quarantinedCount: health.quarantined.length,
         cacheHitRate: cacheStats.hitRate,
         findings,
         checkedAt: new Date().toISOString(),
       };
     } catch (_) {
-      return { findings: [], checkedAt: new Date().toISOString() };
+      return { completionRatePct: null, totalCalls: 0, findings: [], checkedAt: new Date().toISOString() };
     }
   }
 
@@ -174,7 +175,14 @@ class AmbientSentinel {
       batterySnippet = ` Battery level is currently at ${report.batteryLevel}%.`;
     }
 
-    const briefing = `${greeting}. Sia online and operating under Sovereign Core. System memory is at ${report.memUsagePct}%, and uptime is ${report.uptimeHours} hours.${batterySnippet} All defensive, execution, and neural channels are 100% operational.`;
+    const findingCount = report.audit?.findings?.length || 0;
+    const healthSummary = findingCount
+      ? `The service health snapshot reports ${findingCount} finding${findingCount === 1 ? "" : "s"}.`
+      : "The service health snapshot reports no current findings; it does not verify every feature.";
+    const completionSummary = Number.isFinite(report.audit?.completionRatePct)
+      ? ` Model request completion since startup is ${report.audit.completionRatePct}% across ${report.audit.totalCalls} request${report.audit.totalCalls === 1 ? "" : "s"}.`
+      : " Model request completion is not measured yet.";
+    const briefing = `${greeting}. Sia's service health snapshot is ready. System memory is at ${report.memUsagePct}%, and uptime is ${report.uptimeHours} hours.${batterySnippet} ${healthSummary}${completionSummary}`;
 
     this.lastBriefingDate = now.toDateString();
     return {

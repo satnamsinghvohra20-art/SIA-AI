@@ -24,7 +24,7 @@ let historyGeneration = 0;
 let conversationSearchTimer = null;
 let conversationSearchGeneration = 0;
 
-// 300+ Models Catalog Elements
+// Available Models Catalog Elements
 const modelsCatalogBtn = document.getElementById("models-catalog-btn");
 const modelsOverlay = document.getElementById("models-overlay");
 const modelsCloseBtn = document.getElementById("models-close-btn");
@@ -604,7 +604,7 @@ function loadModels() {
         modelsCountBadge.textContent = catalogAvailable ? `${totalCount} Models Listed` : "Catalog Unavailable";
       }
 
-      // Populate overrideSelect with categories + all 300+ models
+      // Populate model overrides from the current catalog response.
       if (overrideSelect) {
         overrideSelect.innerHTML = `<option value="">🤖 Auto-Route (Intelligent)</option>`;
 
@@ -623,7 +623,7 @@ function loadModels() {
 
         if (allModelsList.length > 0) {
           const modelGroup = document.createElement("optgroup");
-          modelGroup.label = `🌐 All ${allModelsList.length}+ AI Models`;
+          modelGroup.label = `🌐 ${allModelsList.length} AI Models`;
           allModelsList.forEach((m) => {
             const opt = document.createElement("option");
             opt.value = `model:${m.id}`;
@@ -637,7 +637,7 @@ function loadModels() {
 
       // Populate liveAgentSelect with categories + all models
       if (liveAgentSelect) {
-        liveAgentSelect.innerHTML = `<option value="">🤖 Auto-Route (All Protocols)</option>`;
+        liveAgentSelect.innerHTML = `<option value="">🤖 Auto-Route (Available Models)</option>`;
         const catGroup = document.createElement("optgroup");
         catGroup.label = "⚡ Specialized Superpowers";
         Object.entries(allCategoriesMap).forEach(([category, entry]) => {
@@ -652,7 +652,7 @@ function loadModels() {
 
         if (allModelsList.length > 0) {
           const modelGroup = document.createElement("optgroup");
-          modelGroup.label = `🌐 All ${allModelsList.length}+ Models`;
+          modelGroup.label = `🌐 ${allModelsList.length} Models`;
           allModelsList.forEach((m) => {
             const opt = document.createElement("option");
             opt.value = `model:${m.id}`;
@@ -745,7 +745,7 @@ function selectModel(model) {
   }
 
   if (modelsBtnLabel) {
-    modelsBtnLabel.textContent = model ? `${model.icon || "⚡"} ${model.name.split(" ")[0]}` : "🌐 300+ AI Models";
+    modelsBtnLabel.textContent = model ? `${model.icon || "⚡"} ${model.name.split(" ")[0]}` : "🌐 AI Models";
   }
 
   renderModelCards();
@@ -1278,7 +1278,7 @@ function stopSpeaking(triggerCallback = false) {
   }
 }
 
-// Streaming Sentence-Level TTS Queue (<180ms Time-To-First-Voice)
+// Streaming Sentence-Level TTS Queue
 function enqueueStreamChunk(sentence, btnElement) {
   const cleaned = cleanTextForSpeech(sentence);
   if (!cleaned || cleaned.length < 2) return;
@@ -1399,7 +1399,7 @@ async function speakText(text, btnElement = null, onFinish = null) {
         await audio.play();
         return;
       } else {
-        console.warn("ElevenLabs quota exceeded or unavailable. Instantly switching to natural browser voice.");
+        console.warn("ElevenLabs quota was exceeded or unavailable; switching to browser speech synthesis.");
         setVoiceEngine("browser");
       }
     } catch (err) {
@@ -2112,7 +2112,7 @@ async function dispatchLiveConversation(spokenText) {
 
   playChime("send");
 
-  // Immediate 0ms local launch for instant perceived speed
+  // Start local launch without waiting for unrelated UI work.
   detectAndLaunchImmediate(spokenText);
 
   // Pause speech recognition while Sia thinks and talks back
@@ -2679,10 +2679,10 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   const requestedCategory = String((routing && routing.category) || "general");
   const category = /^[a-z0-9_-]{1,64}$/i.test(requestedCategory) ? requestedCategory : "general";
   const color = `var(--route-${category}, var(--accent))`;
-  const isAuto300 = routing && routing.classifiedBy === "300_model_matcher";
+  const isAutoRouted = routing && /model_matcher|model_catalog/.test(String(routing.classifiedBy || ""));
   const isCacheHit = fromCache || routing?.category === "cached";
   const modelLabel = String((routing && routing.modelLabel) || "Sia Assistant");
-  const titleText = routing && routing.why ? `${routing.why} (Evaluated & Ranked among 300+ AI Models)` : `Model: ${modelLabel}`;
+  const titleText = routing && routing.why ? routing.why : `Model: ${modelLabel}`;
 
   // Extract action URLs for client launching and interactive preview cards
   let actionUrls = [];
@@ -2711,8 +2711,8 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
     <div class="msg-meta">
       <div class="route-chip" style="--route-color:${escapeHtml(color)}" title="${escapeHtml(titleText)}">
         <span class="dot"></span>
-        ${isCacheHit ? `<span class="cache-hit-badge" style="font-size:10px; font-weight:700; color:#5ee0c8; margin-right:4px; letter-spacing:0.4px; background:rgba(94,224,200,0.15); border:1px solid rgba(94,224,200,0.4); padding:2px 6px; border-radius:4px;">⚡ &lt;1MS CACHE</span>` : ""}
-        ${isAuto300 ? `<span class="auto-300-badge" style="font-size:10px; font-weight:700; color:#38bdf8; margin-right:4px; letter-spacing:0.4px;">✨ 300+ AUTO</span>` : ""}
+        ${isCacheHit ? `<span class="cache-hit-badge" style="font-size:10px; font-weight:700; color:#5ee0c8; margin-right:4px; letter-spacing:0.4px; background:rgba(94,224,200,0.15); border:1px solid rgba(94,224,200,0.4); padding:2px 6px; border-radius:4px;">⚡ CACHE</span>` : ""}
+        ${isAutoRouted ? `<span class="auto-route-badge" style="font-size:10px; font-weight:700; color:#38bdf8; margin-right:4px; letter-spacing:0.4px;">✨ AUTO</span>` : ""}
         <span class="model-name">${escapeHtml(modelLabel)}</span>
         <span>· ${escapeHtml(category.replace(/_/g, " "))}</span>
       </div>
@@ -3018,7 +3018,7 @@ composer.addEventListener("submit", async (e) => {
               cacheBadge = document.createElement("span");
               cacheBadge.className = "cache-hit-badge";
               cacheBadge.style.cssText = "font-size:10px; font-weight:700; color:#5ee0c8; margin-right:4px; letter-spacing:0.4px; background:rgba(94,224,200,0.15); border:1px solid rgba(94,224,200,0.4); padding:2px 6px; border-radius:4px;";
-              cacheBadge.textContent = "⚡ <1MS CACHE";
+              cacheBadge.textContent = "⚡ CACHE";
               routeChip.insertBefore(cacheBadge, modelNameSpan);
             }
           }
@@ -3078,7 +3078,7 @@ composer.addEventListener("submit", async (e) => {
           bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
           scrollToBottom();
 
-          // Incremental Streaming Sentence Speech Synthesis (Time-To-First-Voice <180ms)
+          // Incremental Streaming Sentence Speech Synthesis
           if (autoVoiceEnabled || isLiveModeActive) {
             streamSentenceBuffer += eventData.content || "";
             const sentenceMatch = streamSentenceBuffer.match(/^([\s\S]+?[.!?\n])(\s+[\s\S]*|$)/);
@@ -3401,7 +3401,7 @@ if (desktopPairBtn) desktopPairBtn.addEventListener("click", async () => {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Pairing could not start.");
     desktopPairStatus.hidden = false;
-    desktopPairStatus.textContent = `On this PC, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThe one-time pairing code expires in five minutes. After pairing, the companion saves a private reconnect credential on this PC. Keep the command private.`;
+    desktopPairStatus.textContent = `On the computer you want SIA to control, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThat computer needs Node.js 22.15+ and this repository installed first. Setup guide: docs/SECOND_PC_SETUP.md\n\nThe one-time pairing code expires in five minutes and can be used once. The companion then saves a private reconnect credential on that computer. Keep the command private.`;
     desktopPairStatus.dataset.pairCommandActive = "true";
     desktopPairStartedAt = Date.now();
     startDesktopPairStatusPolling();

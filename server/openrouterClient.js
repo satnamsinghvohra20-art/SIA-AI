@@ -11,7 +11,7 @@ const FREE_FALLBACK_MODELS = [
   "google/gemma-4-31b-it:free",
   "meta/muse-ember-1.1:free",
   "nvidia/nemotron-3.5-super-vl:free",
-  "liquid/lfm-2.5-2.6b:free",
+  "liquid/lfm-3-1.7b:free",
   "openrouter/free",
   "nvidia/nemotron-3.5-lightning:free",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
@@ -269,10 +269,10 @@ function getModelHealthReport() {
       quarantined.push({ id, status: q.status, reason: q.reason, remainingSec: Math.round((q.expiresAt - Date.now()) / 1000) });
     }
   }
-  const completionRate =
-    globalMetrics.totalCalls > 0
-      ? Number(((globalMetrics.totalSuccesses / globalMetrics.totalCalls) * 100).toFixed(1))
-      : 100;
+  const hasMeasuredCalls = globalMetrics.totalCalls > 0;
+  const completionRate = hasMeasuredCalls
+    ? Number(((globalMetrics.totalSuccesses / globalMetrics.totalCalls) * 100).toFixed(1))
+    : null;
 
   return {
     tier: isFreeTierAccount() ? "free" : "paid",
@@ -282,15 +282,29 @@ function getModelHealthReport() {
     summary: {
       ...globalMetrics,
       completionRatePct: completionRate,
-      errorRatePct: Number((100 - completionRate).toFixed(1)),
+      errorRatePct: hasMeasuredCalls ? Number((100 - completionRate).toFixed(1)) : null,
     },
     quarantined,
     models: stats,
   };
 }
 
+function localFallbackRequestFromMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const latestUserIndex = list.findLastIndex((message) => message?.role === "user");
+  if (latestUserIndex < 0) throw new Error("Offline fallback needs a current text request.");
+  const current = list[latestUserIndex]?.content;
+  if (typeof current !== "string" || !current.trim()) {
+    throw new Error("The offline fallback cannot process image, audio, or other non-text attachments. Reconnect an AI model and retry.");
+  }
+  const history = list.slice(0, latestUserIndex).filter((message) =>
+    message && ["user", "assistant"].includes(message.role),
+  );
+  return { message: current, history };
+}
+
 /**
- * Maps a paid model ID to the closest verified working free specialist model
+ * Maps a paid model ID to its configured free-tier specialist model
  * when the account is free-tier (avoids wasting 500ms+ on guaranteed 402s).
  */
 function mapPaidToFreeSpecialist(model = "") {
@@ -514,6 +528,7 @@ async function streamOpenRouterCompletion({
   signal = null,
   localFallback = null,
 }) {
+  const requestStartedAt = Date.now();
   const completeLocally = async () => {
     if (strictModel || typeof localFallback !== "function") return null;
     try {
@@ -529,6 +544,8 @@ async function streamOpenRouterCompletion({
         answer: localAnswer,
         reasoning: "",
         model: localModel,
+        modelLabel: localResult.modelLabel || localModel,
+        latencyMs: Date.now() - requestStartedAt,
         usage: localResult.usage || null,
       };
     } catch (localError) {
@@ -766,10 +783,9 @@ async function streamOpenRouterCompletion({
   // Offline fallback is available only for automatic routing, never a manual model override.
   logStructuredEvent("openrouter.fallback", { action: "stream", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
-  const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   let localResult;
   try {
-    localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+    localResult = await generateLocalFallback(localFallbackRequestFromMessages(messages));
   } catch (fallbackError) {
     if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
     throw fallbackError;
@@ -790,6 +806,8 @@ async function streamOpenRouterCompletion({
     answer: localResult.answer,
     reasoning: "",
     model: localResult.routing.modelLabel,
+    modelLabel: localResult.routing.modelLabel,
+    latencyMs: Date.now() - requestStartedAt,
   };
 }
 
@@ -805,6 +823,7 @@ async function callOpenRouter({
   returnMetadata = false,
   deepReasoning = false,
 }) {
+  const requestStartedAt = Date.now();
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
     throw new Error("Missing OPENROUTER_API_KEY. Add it to your .env file.");
@@ -919,10 +938,9 @@ async function callOpenRouter({
   // Offline fallback is available only for automatic routing, never a manual model override.
   logStructuredEvent("openrouter.fallback", { action: "complete", status: "local" });
   const { generateLocalFallback } = require("./localBrain");
-  const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   let localResult;
   try {
-    localResult = await generateLocalFallback({ message: typeof lastUserMsg === "string" ? lastUserMsg : "Hello" });
+    localResult = await generateLocalFallback(localFallbackRequestFromMessages(messages));
   } catch (fallbackError) {
     if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
     throw fallbackError;
@@ -931,8 +949,9 @@ async function callOpenRouter({
     return {
       content: localResult.answer,
       reasoning: "",
-      model: localResult.routing.modelLabel,
-      latencyMs: 1,
+      model: localResult.routing.model,
+      modelLabel: localResult.routing.modelLabel,
+      latencyMs: Date.now() - requestStartedAt,
     };
   }
   return localResult.answer;

@@ -1,6 +1,6 @@
 # 🤖 AGENT.md — Sia Autonomous Agent & Multi-Model Orchestrator Spec
 
-> **Sia AI** is an advanced autonomous personal agent, device orchestrator, and voice companion operating with the poise, intelligence, and execution speed of Tony Stark's **J.A.R.V.I.S.** protocol.
+> **Sia AI** is a multi-model assistant with chat, voice, memory, and connected-device tools. Its available actions depend on configuration, browser permissions, companion connections, and provider availability.
 
 ---
 
@@ -11,14 +11,14 @@ graph TD
     Client["Client Interfaces<br/>(Web / Voice HUD / CLI)"] --> Gateway["Express Server Gateway<br/>(server/index.js)"]
 
     subgraph "Intelligent Dispatch & Superpower Routing"
-        Gateway --> FastPath["Fast-Path Dispatcher (<50ms)<br/>(server/fastDispatcher.js)"]
+        Gateway --> FastPath["Deterministic Intent Dispatcher<br/>(server/fastDispatcher.js)"]
         Gateway --> SSEStream["SSE Token & Reasoning Stream<br/>(/api/chat/stream)"]
         Gateway --> Consensus["Council of AI Deliberation<br/>(/api/chat/consensus)"]
         Gateway --> DeviceLoop["Autonomous Device Agent Loop<br/>(server/deviceControl/agentLoop.js)"]
     end
 
     subgraph "Execution & Extensibility Layer"
-        DeviceLoop --> ToolRegistry["Action Registry (36+ Tools)<br/>(server/deviceControl/actionRegistry.js)"]
+        DeviceLoop --> ToolRegistry["Registered Action Tools<br/>(server/deviceControl/actionRegistry.js)"]
         ToolRegistry --> SystemActions["System & Shell Control"]
         ToolRegistry --> WebApps["Web & App Automation"]
         ToolRegistry --> VisionGrounding["Vision Coordinate Grounding"]
@@ -36,12 +36,12 @@ graph TD
 ## ⚡ 2. Core Subsystems
 
 ### 2.1 Fast-Path Direct Intent Dispatcher (`server/fastDispatcher.js`)
-- **Latency**: `<50ms` execution without waiting for multi-turn LLM inference.
+- **Latency**: Recognized deterministic actions avoid model inference, but execution time varies by action, browser, device, and connection.
 - **Matched Intents**:
   - **App & Web Launching**: `open/launch/go to <app>` (e.g. YouTube, Spotify, WhatsApp, Flipkart, Amazon, Gmail, Netflix, Discord).
-  - **Shopping & E-Commerce**: `open flipkart and place order for <item>`, `order <item> on amazon`.
+  - **Shopping & E-Commerce**: Search and compare accessible listings, inspect a specific product, and add it to the cart after site access is approved. Checkout requires a separate review and approval.
   - **Media Playback**: `play <song/video> on youtube/spotify`.
-  - **Direct Shell Execution**: `run command <cmd>`, `run shell <cmd>`.
+  - **Shell Execution**: Registered commands and scripts are approval-gated.
   - **Telephony & Calling**: `call <number/contact>`, `dial <number>`.
   - **System Volume & Screenshots**: `mute`, `unmute`, `take screenshot`.
   - **Compound Chaining**: `open youtube and play lo-fi and mute volume`.
@@ -49,21 +49,18 @@ graph TD
 ### 2.2 Autonomous Device Agent Loop (`server/deviceControl/agentLoop.js`)
 - **Multi-Turn Function Calling**: Handles complex, multi-step tasks across host Windows OS and paired Android devices.
 - **Execution Directives**:
-  - **100% Autonomous**: Infers missing parameters and carries out instructions completely without asking clarifying questions or confirmation prompts.
-  - **Window Reuse**: Automatically focuses and reuses existing open browser tabs instead of opening duplicates.
+  - **Approval gates**: Risky actions and external communications pause for approval; Sia asks for missing details instead of inventing them.
+  - **Window reuse**: The browser companion reuses a matching open site tab and opens one only when no matching tab exists.
   - **Strict Anti-Hallucination**: Reports tool outcomes grounded strictly in verified programmatic execution results.
 
-### 2.3 Real-Time SSE Token & Neural Reasoning Streaming (`/api/chat/stream`)
-- **First-Token Latency**: Sub-second streaming directly from OpenRouter.
-- **Chain-of-Thought (CoT) Extraction**: Live streaming of internal reasoning tokens into a collapsible UI HUD for reasoning models (DeepSeek-R1, Claude 3.7 Thinking, Gemini Flash Thinking).
+### 2.3 Real-Time SSE Token Streaming (`/api/chat/stream`)
+- Streams response tokens when the selected provider supports streaming; latency depends on the provider and network.
+- Some providers expose separate reasoning metadata. This is provider-dependent and is not available on every model or request.
 - **Interactive Markdown & Code Syntax**: Automatically parses fenced code blocks with language tags and copy-to-clipboard buttons.
 
 ### 2.4 "Council of AI" Multi-Model Consensus Engine (`server/consensusEngine.js`)
-- Simultaneously queries 3 frontier models:
-  1. **Claude Sonnet 5** (`anthropic/claude-sonnet-5`) — Architecture, nuance, and depth.
-  2. **DeepSeek R1** (`deepseek/deepseek-r1`) — Deep reasoning and first-principles logic.
-  3. **GPT-5.4 Mini** (`openai/gpt-5.4-mini`) — Omni knowledge and pragmatic synthesis.
-- Sia synthesizes a unified master answer highlighting consensus and resolving divergences alongside individual perspective cards.
+- Uses the specialist models configured in the project and runs independent requests concurrently.
+- Sia synthesizes successful responses; provider failures can reduce the number of available perspectives.
 
 ---
 
@@ -72,8 +69,8 @@ graph TD
 | Category | Available Tools | Description |
 | :--- | :--- | :--- |
 | **System & Shell** | `run_command`, `run_script`, `take_screenshot`, `set_volume`, `get_system_info` | Execute terminal commands, capture screen, adjust sound, and query specs. |
-| **Filesystem** | `list_dir`, `read_file`, `write_file`, `move_file`, `delete_file` | Full workspace file manipulation and code generation. |
-| **Web & Browsing** | `open_url`, `open_app`, `search_web`, `read_web_page` | Browser automation, search query execution, and web scraping. |
+| **Filesystem** | `list_dir`, `read_file`, `write_file`, `move_file`, `delete_file` | File operations confined to the configured `SIA_DEVICE_ROOT`. |
+| **Web & Browsing** | `open_url`, `open_app`, `search_web`, `ui_read_screen`, `ui_click` | Browser tasks use the companion and site-specific user permission; search results and page content can be incomplete. |
 | **Communication** | `send_whatsapp_message`, `read_whatsapp_messages`, `place_call`, `send_instagram_message` | WhatsApp messaging, automated telecom dialers, and social messaging. |
 | **UI Automation** | `ui_click`, `ui_type`, `ui_press_key`, `ground_ui_element`, `verify_action_result` | Coordinate-based input, keystroke typing, and visual verification. |
 | **Model Context Protocol** | Dynamic MCP Tools (GitHub, Postgres, Brave Search, etc.) | External community tool discovery via `data/mcp_servers.json`. |
@@ -99,15 +96,15 @@ data/
 - **User Profile & Preferences**: Name, coding style, interface preferences.
 - **Active Projects**: Tracked repositories, ongoing implementations, and technical stacks.
 - **Contacts**: Telephone numbers, emails, handles, and affiliations.
-- **Persistent Facts**: Atomic facts automatically extracted by a background AI worker during conversation without blocking turns.
+- **Persistent Facts**: Facts may be written by memory features and are scoped to the signed-in session; review and remove saved facts from the Memory Graph.
 
 ---
 
-## 🎙️ 5. Live Voice 2.0 with Instant Barge-In
+## 🎙️ 5. Live Voice
 
 - **Continuous Hands-Free Interaction**: Glowing reactive arc-reactor orb visualizer.
-- **Instant Vocal Energy Barge-In**: Web Audio API energy analyzer immediately cuts assistant TTS speech the moment the user starts speaking.
-- **Snappy Pause Buffer**: Dispatches instructions in **`700ms`** after speech concludes.
+- **Speech interruption**: Voice activity detection can interrupt assistant speech; browser support, microphone permissions, and background noise affect results.
+- **Automatic turn end**: Voice turns submit after a detected pause. Timing is tuned by speech activity events and is not a fixed `700ms` guarantee.
 - **Multi-Engine TTS**: Supports browser native speech synthesis and high-fidelity neural voices via ElevenLabs.
 
 ---
@@ -120,7 +117,7 @@ data/
 | `POST` | `/api/chat/stream` | Server-Sent Events (SSE) token and reasoning streaming. |
 | `POST` | `/api/chat/consensus` | Multi-model Council of AI parallel deliberation. |
 | `POST` | `/api/files/process` | Multimodal parser for images (Base64), CSVs, PDFs, and code. |
-| `GET` | `/api/models` | List of 460+ online models and 27 superpower categories. |
+| `GET` | `/api/models` | Current model catalog and task categories; count and provider availability vary. |
 | `GET` | `/api/memory/knowledge` | Retrieve user preferences, projects, contacts, and facts. |
 | `POST` | `/api/memory/knowledge` | Manually add a persistent fact to the knowledge graph. |
 | `DELETE`| `/api/memory/knowledge/:id` | Remove a fact from the knowledge graph. |

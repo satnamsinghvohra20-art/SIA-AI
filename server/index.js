@@ -215,7 +215,7 @@ if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured
   logStructuredEvent("storage.configuration", { action: "railway_volume", status: "missing", code: "PERSISTENT_VOLUME_MISSING" });
 }
 
-// Expose public model registry, full 300+ model directory, and voice configuration
+// Expose the current public model catalog and voice configuration.
 app.get("/api/models", async (req, res) => {
   try {
     const all = await getAllModels();
@@ -273,7 +273,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
 
   try {
-    // 1. Fast-Path Direct Dispatch (<50ms execution)
+    // 1. Try deterministic dispatch before model inference.
     if (!forceModel) {
     const ownerId = auth.getOwnerId();
     const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
@@ -286,8 +286,8 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
           steps: fastResult.steps,
           routing: {
             category: "fast_dispatch",
-            modelLabel: "⚡ Instant Dispatcher (<50ms)",
-            why: "Direct deterministic command executed instantly without network latency.",
+            modelLabel: "⚡ Direct Dispatcher",
+            why: "Matched a deterministic command and dispatched it directly; elapsed time varies by action and device.",
           },
         });
       }
@@ -637,7 +637,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         return res.end();
       }
 
-      // 1B. Fast-Path Direct Dispatch (<10ms execution)
+      // 1B. Direct dispatch for supported safe actions
       const fastResult = await tryFastDispatch(userText, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -647,8 +647,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           category: "device_control",
           classifiedBy: "fast_dispatcher",
           model: "direct-dispatch",
-          modelLabel: "⚡ Instant Dispatcher (<50ms)",
-          why: "Direct deterministic command executed instantly without network latency.",
+          modelLabel: "⚡ Direct Dispatcher",
+          why: "Matched a deterministic command and dispatched it directly; elapsed time varies by action and device.",
         });
         sendEvent("token", { content: fastResult.answer });
         sendEvent("steps", { steps: fastResult.steps });
@@ -656,7 +656,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
         return res.end();
       }
 
-      // 1C. Sub-Millisecond Semantic LRU Cache (<1ms execution)
+      // 1C. Semantic LRU cache
       const cached = semanticCache.get(userText, { scope: memorySessionId });
       if (cached) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -666,8 +666,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
           category: "cached",
           classifiedBy: "semantic_lru_cache",
           model: "in-memory-lru",
-          modelLabel: "⚡ In-Memory Semantic Cache (<1ms)",
-          why: `Instant cache hit (${cached.matchType} match, $0 API credit cost).`,
+          modelLabel: "⚡ In-Memory Semantic Cache",
+          why: `Reused a prior answer (${cached.matchType} match); no model-provider request was made for this reply.`,
         });
         sendEvent("token", { content: cached.answer });
         sendEvent("steps", { steps: cached.steps || [] });
@@ -708,8 +708,8 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 
     // 2. Resolve Model and Category
     let modelLabel = null;
-    let classifiedBy = "460_model_matcher";
-    let why = "Auto-selected #1 working AI model";
+    let classifiedBy = "available_model_catalog";
+    let why = "Auto-selected a model using task fit, available capabilities, account tier, and recent provider health; availability can still vary.";
 
     const hasImages = files.some((f) => f.kind === "image");
     const hasTabularFiles = files.some((f) => f.kind === "tabular");
@@ -794,7 +794,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
       targetModel = bestMatch.model;
       modelLabel = bestMatch.modelLabel;
       categoryName = bestMatch.category;
-      classifiedBy = "460_model_matcher";
+      classifiedBy = "available_model_catalog";
       why = bestMatch.why;
     }
 
@@ -858,7 +858,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
 
-    // Populate Semantic LRU Cache for sub-millisecond repeat recall
+    // Populate Semantic LRU Cache for repeat recall
     if (files.length === 0 && finalAnswer && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       semanticCache.set(userText, {
         answer: finalAnswer,
@@ -1042,7 +1042,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   try {
 // ... [rest of the document unchanged until the legacy REST fallback]
 
-    // 1. Fast-Path Direct Dispatch & Goal Planner (<50ms execution)
+    // 1. Try goal planning and deterministic dispatch before model inference.
     if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       if (goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
@@ -1079,8 +1079,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
             category: "device_control",
             classifiedBy: "fast_dispatcher",
             model: "direct-dispatch",
-            modelLabel: "⚡ Instant Dispatcher (<50ms)",
-            why: "Direct deterministic command executed instantly without network latency.",
+          modelLabel: "⚡ Direct Dispatcher",
+            why: "Matched a deterministic command and dispatched it directly; elapsed time varies by action and device.",
           },
           steps: fastResult.steps,
         });
@@ -1126,7 +1126,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
 
-    // Save to Semantic LRU Cache for sub-millisecond future recall
+    // Save to Semantic LRU Cache for future repeat recall
     if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
       semanticCache.set(message, result, { scope: memorySessionId });
     }
@@ -1218,7 +1218,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
   }
 
   try {
-    // 1. High-Performance Instant Dispatch (<50ms execution)
+    // 1. Try deterministic dispatch before starting the agent loop.
     const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "fast_dispatch", status: "matched" });
@@ -1359,7 +1359,7 @@ const httpServer = app.listen(PORT, HOST, () => {
   const actualPort = httpServer.address()?.port || Number(PORT);
   logStructuredEvent("server.lifecycle", { action: "startup", status: "online", port: actualPort });
   ambientSentinel.start();
-  // Warm up account tier & live OpenRouter catalog in background so first request has 0ms cold-start
+  // Warm up account tier and the live OpenRouter catalog during startup.
   refreshAccountTier().then(() => getAllModels()).catch(() => {});
 
   if (!process.env.OPENROUTER_API_KEY) {

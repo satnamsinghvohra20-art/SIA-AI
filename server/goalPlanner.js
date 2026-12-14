@@ -74,7 +74,7 @@ class GoalPlanner {
       if (onStepUpdate) onStepUpdate(step);
 
       try {
-        // 1. Check Fast Dispatcher for deterministic action (<50ms)
+        // 1. Check the deterministic dispatcher before starting model planning.
         const fastResult = await this.tryFastDispatch(step.command, { sessionId, ownerId });
         if (fastResult.matched) {
           const stepOk = fastResult.ok !== false;

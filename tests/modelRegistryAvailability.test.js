@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MODEL_REGISTRY, getModelRegistryAvailability } = require("../server/modelRegistry");
-const { CURATED_MODELS } = require("../server/modelsCatalog");
+const { MODEL_REGISTRY, getModelForCategory, getModelRegistryAvailability } = require("../server/modelRegistry");
+const { CURATED_MODELS, buildModelCatalog } = require("../server/modelsCatalog");
 
 function currentRegistryIds() {
   return new Set(Object.values(MODEL_REGISTRY).flatMap((entry) => [entry.model, entry.freeModel]));
@@ -42,4 +42,70 @@ test("free routes that disappeared from OpenRouter are replaced", () => {
 test("curated model catalog contains each model ID only once", () => {
   const ids = CURATED_MODELS.map((model) => model.id);
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test("live catalog metadata overrides stale curated model claims", () => {
+  const [model] = buildModelCatalog([{
+    id: "test-provider/sample-model",
+    name: "Provider's current name",
+    description: "Current provider description",
+    context_length: 64_000,
+    pricing: { prompt: "0.01", completion: "0.02" },
+    supported_parameters: ["tools"],
+    architecture: { modality: "text->text" },
+  }], [{
+    id: "test-provider/sample-model",
+    name: "Stale marketing name",
+    provider: "other",
+    category: "coding",
+    context: "2M",
+    description: "Stale description",
+    featured: true,
+    isFree: true,
+    supportsTools: false,
+    supportsVision: true,
+    supportsReasoning: true,
+  }]);
+
+  assert.equal(model.name, "Provider's current name");
+  assert.equal(model.description, "Current provider description");
+  assert.equal(model.context, "64k");
+  assert.equal(model.isFree, false);
+  assert.equal(model.supportsTools, true);
+  assert.equal(model.supportsVision, false);
+  assert.equal(model.supportsReasoning, false);
+  assert.equal(model.category, "coding");
+  assert.equal(model.featured, true);
+});
+
+test("models with no provider context length are not shown as 128k", () => {
+  const [model] = buildModelCatalog([{
+    id: "test-provider/contextless-model",
+    name: "Contextless Model",
+    pricing: { prompt: "0", completion: "0" },
+  }], []);
+
+  assert.equal(model.context, "Unknown");
+  assert.equal(model.isFree, true);
+});
+
+test("catalog fallback marks curated metadata and avoids presenting guessed names or context as live facts", () => {
+  const [model] = buildModelCatalog(null, [{
+    id: "example/provider-model",
+    name: "Guessed display name",
+    provider: "other",
+    category: "general",
+    context: "1M",
+    description: "Unverified context and capabilities",
+  }]);
+
+  assert.equal(model.name, "example/provider-model");
+  assert.equal(model.context, "Unknown");
+  assert.equal(model.description, "");
+  assert.equal(model.metadataSource, "curated-fallback");
+});
+
+test("category routing labels expose the exact selected model ID", () => {
+  assert.equal(getModelForCategory("coding").label, MODEL_REGISTRY.coding.model);
+  assert.equal(getModelForCategory("coding", { freeTier: true }).label, MODEL_REGISTRY.coding.freeModel);
 });

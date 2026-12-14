@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { launchDesktopCompanion } = require("../scripts/startDesktopCompanion");
@@ -22,4 +23,15 @@ test("desktop companion startup uses the saved local pairing and system certific
   assert.equal(call[2].windowsHide, true);
   assert.equal(call[2].stdio, "ignore");
   assert.equal(detachedChild, true);
+});
+
+test("second-PC instructions include setup prerequisites and separate browser access", () => {
+  const guide = fs.readFileSync(path.join(__dirname, "../docs/SECOND_PC_SETUP.md"), "utf8");
+  const client = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+
+  assert.match(guide, /Node\.js \*\*22\.15\.0 or newer\*\*/);
+  assert.match(guide, /one-time command/);
+  assert.match(guide, /browser extension separately/);
+  assert.match(guide, /Do not copy `\.env` or provider API keys/);
+  assert.match(client, /computer you want SIA to control/);
 });

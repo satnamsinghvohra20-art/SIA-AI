@@ -6,15 +6,17 @@
 **Deployment:** Hosted at https://sia-production-b745073e.up.railway.app. Configure SIA_PASSWORD and private AI-provider credentials before hosting another copy.
 <!-- portfolio-summary:end -->
 
-One chat box. Every message gets classified and routed to whichever AI model
-is currently best suited for that kind of task — coding to Claude, deep
-reasoning to o3, research to Perplexity Sonar, vision to Gemini, and so on.
+One chat box. SIA classifies requests and routes them through configured
+OpenRouter models. The task classifier and route table are heuristics; model
+availability, capability, response quality, and speed can vary by request.
+The model picker uses OpenRouter's live catalog when it can reach it and falls
+back to a curated list if it cannot.
 
-Sia also remembers — chat history and any active multi-step task persist to
-disk per-session (`brain.md` / `data/sessions/<id>/`), so a page reload or
-server restart never loses context, and two users never share one brain.
-Add `SIA_PASSWORD` to `.env` before deploying this anywhere reachable by
-others — see **Auth & sessions** below.
+Chat history and active task state are scoped to a browser session and stored
+through the configured persistence backend. On a hosted deployment, reload and
+restart durability depends on a configured database or persistent disk; see
+**Memory & the task loop** below. Set `SIA_PASSWORD` before exposing a new
+deployment to other people.
 
 ## How it works
 
@@ -26,7 +28,7 @@ classifier.js  ──► figures out the task category
                     (heuristic keyword match first, LLM fallback if unsure)
      │
      ▼
-modelRegistry.js ──► category -> best model for that category
+modelRegistry.js ──► category -> configured model route
      │
      ▼
 openrouterClient.js ──► sends the request to that model via OpenRouter
@@ -35,14 +37,14 @@ openrouterClient.js ──► sends the request to that model via OpenRouter
 your answer, tagged with which model handled it, persisted to brainStore
 ```
 
-**Why OpenRouter?** It's a single API that proxies hundreds of models — OpenAI,
-Anthropic, Google, Meta, DeepSeek, Mistral, Qwen, xAI, and more — so you get
-one key instead of juggling a dozen provider accounts. Swap any model in
-`server/modelRegistry.js` any time a better one comes out.
+**Why OpenRouter?** It provides one API for model providers and model IDs
+configured by this project. The live catalog is fetched at runtime when
+available. The task router uses category and capability hints; it does not
+benchmark every model or guarantee that a provider will accept a request.
 
 ## Setup
 
-**Requirements:** Node.js 22.13.0 or newer.
+**Requirements:** Node.js 22.15.0 or newer.
 
 ```bash
 # 1. Install dependencies
@@ -80,7 +82,7 @@ sia-ai/
 │   ├── index.js             # Express server + API routes, auth + rate-limit wiring
 │   ├── router.js            # orchestration: classify -> pick model -> call it
 │   ├── classifier.js        # task classification (heuristic + LLM fallback)
-│   ├── modelRegistry.js     # category -> best model mapping (EDIT THIS to tune routing)
+│   ├── modelRegistry.js     # category -> configured model mapping (EDIT THIS to tune routing)
 │   ├── openrouterClient.js  # thin wrapper around the OpenRouter API
 │   ├── session.js           # per-browser session cookie -> isolated brain state
 │   ├── auth.js               # password gate + signed auth cookie
@@ -166,10 +168,11 @@ The dropdown next to the input box lets you force a specific category instead
 of trusting auto-routing — useful for testing or when you know exactly which
 model you want.
 
-**Council mode** asks Claude Sonnet 5.5, Gemini 4 Carbon, and DeepSeek V4.1
-Flash for independent perspectives in parallel, then uses the default model
-to synthesize them. This combines answers at the orchestration layer; it does
-not merge or copy model weights.
+**Council mode** runs the specialist model IDs configured in
+`server/consensusEngine.js` in parallel, then uses a synthesis model to combine
+successful replies. Provider failures can reduce the number of perspectives.
+This combines responses at the orchestration layer; it does not merge model
+weights.
 
 ## Next steps you might want to add
 
@@ -190,11 +193,15 @@ Desktop Companion; browser tasks use the browser companion, and phone tasks
 require the Android companion. The device agent
 (`server/deviceControl/agentLoop.js`) can run up to 50 tool steps per request.
 
-On Windows, pair the Desktop Companion once from SIA, then run
+On Windows, pair the Desktop Companion from SIA, then run
 `powershell -ExecutionPolicy Bypass -File scripts/installDesktopCompanionStartup.ps1`
 to reconnect it automatically after this Windows user signs in. The shortcut
 starts the companion hidden and reuses its locally saved pairing credential;
 it does not put the credential in the startup command.
+
+To use hosted SIA on another Windows PC, follow the [second-PC setup guide](docs/SECOND_PC_SETUP.md).
+The second PC needs its own local companion for PC control; website tasks also
+need the browser extension. Chat alone needs only a browser and sign-in.
 
 **Safety model, enforced server-side (not just by prompting):**
 - Every action is either `safe` (runs immediately) or `risky` (file access or
@@ -218,86 +225,48 @@ To add a new action: write a handler function in
 `server/deviceControl/handlers/`, then register it (name, description,
 JSON-schema params, and `risk` level) in `actionRegistry.js`.
 
-## Voice control — one command, does the task, talks back
+## Voice input and device actions
 
-This is the "control everything by voice" layer, and it's what the
-WhatsApp/Instagram/call actions above are built on — there's no per-app
-API or token anywhere in this project. It drives the **operating system
-directly**, on whichever device it's running on, the same way a person
-would with a mouse/keyboard/finger. That's what makes it work in apps
-that don't have a public API at all.
+SIA can pass recognized speech into the same chat and device-task flows as
+typed requests. Recognition requires a supported browser or the optional
+standalone voice service, plus microphone access. Actions are limited to the
+registered tools and connected, permissioned companions; voice does not make
+every app or device controllable.
 
 | Device | How it's controlled | Setup |
 |---|---|---|
-| **This PC/Mac/Linux box** | `ui_click` / `ui_type` / `ui_press_key` / `ui_scroll` — OS-level input simulation (PowerShell / AppleScript / xdotool) | Built in, nothing extra to install (Linux needs `xdotool`) |
+| **This computer** | Registered desktop and UI actions through the local SIA process or Desktop Companion | A local process/companion must be installed and running; supported actions depend on the operating system |
 | **Your Android phone** | `mobile_tap` / `mobile_type` / `mobile_open_app` / `mobile_read_screen` — forwarded to a companion app's Accessibility Service | Build & pair `/android-companion` — see its README |
 | **Your iPhone** | Voice remote only (`/api/voice-command`) — iOS doesn't allow cross-app automation for any app, including this one | Set up the Shortcut in `/ios-companion` |
 
-**Always-listening wake word (runs on the PC):**
+**Optional standalone wake-word service:**
 
 ```bash
 npm install                      # ws is required; picovoice/node-record are optional
-cp .env.example .env             # fill in PICOVOICE_ACCESS_KEY + PICOVOICE_KEYWORD_PATH
-                                  # (free, from https://console.picovoice.ai) and
-                                  # GROQ_API_KEY or OPENAI_API_KEY for transcription
+cp .env.example .env             # fill in the wake-word and transcription provider settings
 node server/voice/voiceAgent.js
 ```
 
-Say the wake word, then your instruction — e.g. *"open Chrome and search
-for flight prices to Goa"* or *"tell my phone to open WhatsApp and read
-the screen."* It:
+The service waits for the configured wake word and then captures a request. It:
 
 1. transcribes what you said,
 2. decides if it's a device task or a plain question,
-3. for device tasks, runs it step by step through the same agent loop as
-   the Device Control panel — narrating **each completed step out loud**
-   as it happens (not silence until the very end),
-4. speaks the final result when done.
+3. for supported device tasks, runs actions through the same permissioned
+   agent loop as the Device Control panel,
+4. returns a final result and can speak it when text-to-speech is configured.
 
-This process talks to the router/agent loop directly (no HTTP hop), so
-run it on the same machine as the server, or point it at a remote server
-by adapting it to hit `/api/voice-command` instead if you split them
-across machines.
+This process calls the local router and agent loop directly. It therefore
+needs the server and voice service configured on the same machine.
 
-**Browser wake word:** click **Sia Live** once and allow microphone access. While
-that SIA tab remains open, it listens for **“Sia”**, then listens for your
-instruction. After replying, it waits for **“Sia”** again. The browser's
-speech-recognition service handles recognition; this does not wake a closed or
-backgrounded browser. For a PC-level wake word outside the browser, use the
-Picovoice voice agent above.
+**Browser voice:** click **Sia Live** and allow microphone access. If the
+browser provides speech recognition, SIA can listen for the wake word and a
+request while the tab remains open. Browser support, recognition accuracy,
+microphone permissions, and background-tab behavior vary; this does not wake a
+closed browser.
 
-**No wake-word setup yet?** `/api/voice-command` (text in, spoken-ready
-text out) works standalone right now — that's what both the iOS Shortcut
-and the Android app's own on-device speech recognition can hit directly,
-without the Picovoice/Groq setup above.
-"# SIA-AI" 
-
-## Recent changes (device control + voice)
-
-- **Fixed a real bug**: after approving a risky action (e.g. "yes, send that
-  WhatsApp message"), the resume step was losing track of which session's
-  phone to use, so the very action you'd just approved would fail. Fixed
-  in `agentLoop.js`.
-- **WhatsApp, calls, and Instagram are now free-only, phone-only** —
-  removed Twilio/Meta Graph API entirely. Every step drives your real
-  paired phone (Accessibility Service), no tokens, no accounts, no paid
-  fallback sitting around unused. If no phone is paired, these actions
-  fail with a clear message telling you to pair one — they don't silently
-  reach for a paid API instead. See `handlers/whatsapp.js`,
-  `handlers/calls.js`, `handlers/instagram.js`.
-- Added a new `mobile_open_url` / `open_url` command (server + companion
-  app) so Sia can jump straight into a WhatsApp chat or the dialer via a
-  link instead of tapping through screens — **this requires rebuilding and
-  reinstalling `/android-companion`** for it to actually work; until you
-  do, `open_url` calls will fail with "Unknown command type" on an
-  already-installed older build of the app.
-- The Device Control panel now has its own microphone button — free,
-  continuous browser speech recognition (no time/word cutoff), auto-runs
-  your instruction after a beat of silence so you don't have to tap Run.
-  Replies are spoken back automatically using the same free browser voice
-  (or ElevenLabs if you've configured it), and the agent's final replies
-  are now instructed to stay short and conversational since they're read
-  aloud.
+`/api/voice-command` accepts text requests when authentication and an AI
+provider are configured. The Android companion can use its on-device speech
+recognition to send such requests; availability depends on that device and app.
 # Chat history and memory persistence
 
 SIA archives each session's complete chat transcript and loads the latest messages first, with older messages available through **Load older messages**. Relevant earlier messages and the session's knowledge graph are supplied to the model as recall context. Sessions keep separate histories and facts.

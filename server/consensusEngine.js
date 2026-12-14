@@ -52,8 +52,7 @@ function getCouncilConfig() {
 
 /**
  * Runs multi-model consensus deliberation.
- * Queries specialized top AI models in parallel, extracts their strongest verified
- * insights, and synthesizes a unified master answer.
+ * Queries the configured specialist models in parallel and synthesizes successful replies.
  */
 async function runCouncilConsensus({ message, history = [], onProgress, modelsOverride = null, requestId = null, category = "consensus" }) {
   await refreshAccountTier();
@@ -128,13 +127,13 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
 
   const synthesisUserPrompt = `User Query: "${message}"
 
-${successfulPerspectives.length} specialized frontier models analyzed the query in parallel:
+${successfulPerspectives.length} configured specialist models returned perspectives for this query:
 ${perspectivesFormatted}
 
-TASK: Combine the strongest, most accurate elements from ALL specialists into ONE definitive, superior Master Answer:
-1. Merge the best technical details, code, facts, and reasoning from each model.
-2. Eliminate any weak, redundant, or contradicted claims.
-3. Deliver a crisp, well-structured, high-impact response addressed respectfully to "sir".`;
+TASK: Write a coherent answer using the specialist perspectives:
+1. Combine useful details while preserving meaningful disagreements or uncertainty.
+2. Do not present unsupported claims as verified facts.
+3. Answer the user's request clearly and directly.`;
 
   const synthesisStartedAt = Date.now();
   let synthesisResult;
@@ -165,8 +164,7 @@ TASK: Combine the strongest, most accurate elements from ALL specialists into ON
 }
 
 /**
- * Fast 2-model Super-Blend Fusion: pairs the best Reasoning model + best Speed/Code specialist
- * for maximum intelligence with low latency.
+ * Runs two configured specialist models and synthesizes their responses.
  */
 async function runSuperBlend({ message, history = [], onProgress, requestId = null }) {
   const freeTier = isFreeTierAccount();
@@ -183,12 +181,12 @@ async function runSuperBlend({ message, history = [], onProgress, requestId = nu
           ? {
               id: "nvidia/nemotron-3.5-lightning:free",
               label: "NVIDIA Nemotron 3.5 Lightning",
-              specialty: "Code Generation & Bug-Free Implementation",
+              specialty: "Code generation and bug fixes",
             }
           : {
               id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
               label: "Nemotron 3 Nano Omni",
-              specialty: "Ultra-Fast Precision Verification",
+              specialty: "Independent response comparison",
             },
       ]
     : [

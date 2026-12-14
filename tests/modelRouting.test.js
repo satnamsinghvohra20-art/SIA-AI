@@ -213,6 +213,73 @@ test("provider rate limits remain visible if the offline fallback cannot answer"
   }
 });
 
+test("offline text fallback keeps conversation context and reports the actual provider label and elapsed time", async () => {
+  const provider = mockProvider({ failAll: true, providerStatus: 503, providerError: "temporary provider failure" });
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  let fallbackInput;
+  process.env.SIA_FREE_ONLY = "true";
+  localBrain.generateLocalFallback = async (input) => {
+    fallbackInput = input;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return {
+      answer: "You said the launch is on April 22.",
+      routing: { model: "ollama/local", modelLabel: "Ollama Local SLM (Offline)", latencyMs: 25 },
+    };
+  };
+  try {
+    const result = await callOpenRouter({
+      model: primaryModel,
+      returnMetadata: true,
+      messages: [
+        { role: "system", content: "Sia system prompt" },
+        { role: "user", content: "The launch is on April 22." },
+        { role: "assistant", content: "I have noted the date." },
+        { role: "user", content: "When is the launch?" },
+      ],
+    });
+
+    assert.equal(fallbackInput.message, "When is the launch?");
+    assert.deepEqual(fallbackInput.history, [
+      { role: "system", content: "Sia system prompt" },
+      { role: "user", content: "The launch is on April 22." },
+      { role: "assistant", content: "I have noted the date." },
+    ].filter((message) => message.role !== "system"));
+    assert.equal(result.model, "ollama/local");
+    assert.equal(result.modelLabel, "Ollama Local SLM (Offline)");
+    assert.ok(result.latencyMs >= 20);
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
+    provider.restore();
+  }
+});
+
+test("offline text fallback refuses a multimodal turn instead of answering a fabricated greeting", async () => {
+  const provider = mockProvider({ failAll: true, providerStatus: 503, providerError: "temporary provider failure" });
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  let fallbackCalled = false;
+  process.env.SIA_FREE_ONLY = "true";
+  localBrain.generateLocalFallback = async () => { fallbackCalled = true; return { answer: "Hello" }; };
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      returnMetadata: true,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: "Describe this image." },
+          { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+        ],
+      }],
+    }), /cannot process image, audio, or other non-text attachments/i);
+    assert.equal(fallbackCalled, false);
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
+    provider.restore();
+  }
+});
+
 test("chat streams a response from the paired local model after free providers fail", async () => {
   const provider = mockProvider({ failAll: true, providerStatus: 429, providerError: "rate limited" });
   process.env.SIA_FREE_ONLY = "true";

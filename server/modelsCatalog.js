@@ -1,8 +1,8 @@
 /**
- * SIA 460+ AI AGENT & MODEL DIRECTORY (2026 Live Catalog + Smart Scorer)
+ * SIA AI MODEL DIRECTORY (Live Catalog + Task-Fit Scorer)
  * ----------------------------------------------------------------------
- * Verified registry of frontier, free-tier, reasoning, coding, multimodal,
- * and specialized AI models synchronized live with OpenRouter (/api/v1/models).
+ * Curated routing hints refreshed from OpenRouter's live model catalog when it
+ * is available. A listed model can still reject or rate-limit an inference call.
  */
 
 const https = require("https");
@@ -31,9 +31,9 @@ const EXCLUDED_MODELS = new Set([
   "thinkingmachines/inkling-2-small:free", // Harness-locked (403 via direct API)
 ]);
 
-// Verified live 2026 curated directory on OpenRouter (zero dead IDs)
+// Curated fallbacks used only when the live catalog cannot be reached.
 const CURATED_MODELS = [
-  // --- VERIFIED WORKING FREE FRONTIER MODELS ($0 / Instant Access) ---
+  // --- Free model fallbacks (provider availability can vary) ---
   {
     id: "nvidia/nemotron-3-ultra-550b-a55b:free",
     name: "NVIDIA Nemotron 3 Ultra 550B (Free Flagship Reasoning)",
@@ -100,18 +100,6 @@ const CURATED_MODELS = [
     description: "Free Meta model with text, image, audio, video, and file inputs, plus native tool support.",
   },
   {
-    id: "liquid/lfm-2.5-2.6b:free",
-    name: "Liquid LFM 2.5 2.6B (Free Edge Speed)",
-    provider: "liquid",
-    category: "fast",
-    context: "64k",
-    isFree: true,
-    supportsTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    description: "Ultra-lightweight Liquid Foundation Model for rapid structured outputs ($0).",
-  },
-  {
     id: "liquid/lfm-3-1.7b:free",
     name: "Liquid LFM 3 1.7B (Free 262k Nano)",
     provider: "liquid",
@@ -123,8 +111,8 @@ const CURATED_MODELS = [
     supportsReasoning: true,
   },
   {
-    id: "recursive/flint-v1.0:free",
-    name: "Recursive Flint v1.0 (Free 262k)",
+    id: "recursive/flint-v1.1:free",
+    name: "Recursive Flint 1.1 (Free)",
     provider: "other",
     category: "open_source",
     context: "262k",
@@ -191,8 +179,6 @@ const CURATED_MODELS = [
   { id: "google/gemini-4-argon", name: "Google Gemini 4 Argon (Deep Agentic Coding)", provider: "google", category: "coding", context: "1M", featured: true, isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
   { id: "google/gemini-3.8-flash", name: "Google Gemini 3.8 Flash (High-Speed Multimodal)", provider: "google", category: "fast", context: "1M", featured: true, isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
   { id: "google/gemini-3.5-flash-lite", name: "Google Gemini 3.5 Flash Lite", provider: "google", category: "fast", context: "1M", isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
-  { id: "google/gemini-2.5-pro", name: "Google Gemini 2.5 Pro", provider: "google", category: "vision", context: "2M", isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
-  { id: "google/gemini-2.5-flash", name: "Google Gemini 2.5 Flash", provider: "google", category: "fast", context: "1M", isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
 
   // --- DEEPSEEK (V4 MoE High-Throughput Reasoning & Code) ---
   { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (Ultra-Value Coding & Vision)", provider: "deepseek", category: "coding", context: "1M", featured: true, isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
@@ -221,7 +207,6 @@ const CURATED_MODELS = [
 
   // --- MISTRAL AI ---
   { id: "mistralai/mistral-large-4-0", name: "Mistral Large 4.0 (Enterprise Security)", provider: "mistral", category: "enterprise", context: "1M", featured: true, isFree: false, supportsTools: true, supportsVision: true, supportsReasoning: true },
-  { id: "mistralai/devstral-2512", name: "Mistral Devstral 2512 (Coding Agent)", provider: "mistral", category: "coding", context: "262k", isFree: false, supportsTools: true, supportsVision: false, supportsReasoning: false },
   { id: "mistralai/codestral-2508", name: "Codestral 2508", provider: "mistral", category: "coding", context: "256k", isFree: false, supportsTools: true, supportsVision: false, supportsReasoning: false },
 
   // --- PERPLEXITY (Live Web Search & Citations) ---
@@ -280,10 +265,68 @@ function inferProvider(id) {
   return "other";
 }
 
+function curatedFallbackEntry(model) {
+  return {
+    ...model,
+    name: model.id,
+    context: "Unknown",
+    description: "",
+    metadataSource: "curated-fallback",
+    icon: PROVIDER_ICONS[model.provider] || "🤖",
+  };
+}
+
 function formatContextLength(len) {
-  if (!len || typeof len !== "number") return "128k";
+  if (!len || typeof len !== "number") return "Unknown";
   if (len >= 1000000) return `${(len / 1000000).toFixed(len % 1000000 === 0 ? 0 : 1)}M`;
   return `${Math.round(len / 1000)}k`;
+}
+
+function buildModelCatalog(liveList, curatedModels = CURATED_MODELS) {
+  const modelMap = new Map();
+  for (const model of curatedModels) {
+    if (!model?.id || EXCLUDED_MODELS.has(model.id)) continue;
+    modelMap.set(model.id, curatedFallbackEntry(model));
+  }
+
+  if (!Array.isArray(liveList)) return Array.from(modelMap.values());
+  for (const item of liveList) {
+    if (!item?.id || EXCLUDED_MODELS.has(item.id)) continue;
+    const existing = modelMap.get(item.id);
+    const provider = inferProvider(item.id) || existing?.provider || "other";
+    const params = Array.isArray(item.supported_parameters) ? item.supported_parameters : null;
+    const hasPricing = item.pricing
+      && item.pricing.prompt !== undefined
+      && item.pricing.completion !== undefined;
+    const modality = typeof item.architecture?.modality === "string"
+      ? item.architecture.modality.toLowerCase()
+      : null;
+    const isFree = item.id.endsWith(":free")
+      || (hasPricing && Number(item.pricing.prompt) === 0 && Number(item.pricing.completion) === 0)
+      || (!hasPricing && Boolean(existing?.isFree));
+
+    modelMap.set(item.id, {
+      id: item.id,
+      // Provider catalog metadata is authoritative; curated fields are routing hints only.
+      name: item.name || existing?.name || item.id,
+      provider,
+      category: existing?.category || inferCategory(item.id, item.name || ""),
+      context: typeof item.context_length === "number"
+        ? formatContextLength(item.context_length)
+        : existing?.context || "Unknown",
+      description: item.description || existing?.description || "",
+      metadataSource: "openrouter",
+      featured: Boolean(existing?.featured),
+      isFree,
+      supportsTools: params ? params.includes("tools") : Boolean(existing?.supportsTools),
+      supportsVision: modality ? modality.includes("image") : Boolean(existing?.supportsVision),
+      supportsReasoning: params
+        ? params.includes("reasoning") || params.includes("include_reasoning")
+        : Boolean(existing?.supportsReasoning),
+      icon: PROVIDER_ICONS[provider] || "🤖",
+    });
+  }
+  return Array.from(modelMap.values());
 }
 
 async function fetchOpenRouterModels() {
@@ -344,48 +387,14 @@ async function getAllModels() {
     return dynamicModelsCache;
   }
 
-  const modelMap = new Map();
-  for (const m of CURATED_MODELS) {
-    modelMap.set(m.id, {
-      ...m,
-      icon: PROVIDER_ICONS[m.provider] || "🤖",
-    });
-  }
-
   const liveList = await fetchOpenRouterModels();
   if (liveList && Array.isArray(liveList)) {
     rememberLiveModelIds(liveList);
-    for (const item of liveList) {
-      if (!item?.id || EXCLUDED_MODELS.has(item.id)) continue;
-      const existing = modelMap.get(item.id);
-      const provider = existing?.provider || inferProvider(item.id);
-      const category = existing?.category || inferCategory(item.id, item.name || "");
-      const ctx = item.context_length ? formatContextLength(item.context_length) : (existing?.context || "128k");
-      const params = Array.isArray(item.supported_parameters) ? item.supported_parameters : [];
-      const modality = String(item.architecture?.modality || "text->text").toLowerCase();
-      const isFree =
-        existing?.isFree ??
-        (item.id.endsWith(":free") || (Number(item.pricing?.prompt) === 0 && Number(item.pricing?.completion) === 0));
-
-      modelMap.set(item.id, {
-        id: item.id,
-        name: existing?.name || item.name || item.id,
-        provider,
-        category,
-        context: ctx,
-        description: existing?.description || item.description || "",
-        featured: Boolean(existing?.featured),
-        isFree,
-        supportsTools: existing?.supportsTools ?? params.includes("tools"),
-        supportsVision: existing?.supportsVision ?? modality.includes("image"),
-        supportsReasoning: existing?.supportsReasoning ?? (params.includes("reasoning") || params.includes("include_reasoning")),
-        icon: PROVIDER_ICONS[provider] || "🤖",
-      });
-    }
   }
 
+  const modelList = liveList ? buildModelCatalog(liveList) : buildModelCatalog(null);
   // Sort so free working models & featured models appear cleanly at the top
-  dynamicModelsCache = Array.from(modelMap.values()).sort((a, b) => {
+  dynamicModelsCache = modelList.sort((a, b) => {
     if (a.isFree !== b.isFree && isFreeTierAccount()) return a.isFree ? -1 : 1;
     if (a.featured !== b.featured) return a.featured ? -1 : 1;
     return 0;
@@ -395,9 +404,9 @@ async function getAllModels() {
 }
 
 /**
- * Intelligent 460+ Model Evaluation & Match Engine
- * Automatically picks the #1 fastest, healthiest, capability-matched model
- * for the user's query and account tier (free vs paid).
+ * Selects a model from the available catalog using task-fit signals,
+ * capabilities, account tier, and recent provider health. This is a heuristic,
+ * not a benchmark of model accuracy or a guarantee of availability.
  */
 function matchBestModelFrom300(query, options = {}) {
   const q = String(query || "").toLowerCase().trim();
@@ -405,7 +414,7 @@ function matchBestModelFrom300(query, options = {}) {
   const requireVision = Boolean(options.requireVision);
   const requireTools = Boolean(options.requireTools);
 
-  const rawModels = dynamicModelsCache || CURATED_MODELS;
+  const rawModels = dynamicModelsCache || CURATED_MODELS.map(curatedFallbackEntry);
 
   // Filter strictly by working capabilities & account tier
   let candidates = rawModels.filter((m) => {
@@ -520,7 +529,7 @@ function matchBestModelFrom300(query, options = {}) {
     score: best.score,
     provider: best.provider,
     icon: best.icon || PROVIDER_ICONS[best.provider] || "🤖",
-    why: `Auto-selected #1 working ${freeTierOnly ? "free-frontier " : ""}model (${best.name}) for optimal ${best.category} speed & accuracy.`,
+    why: `Selected ${best.name} for ${best.category} task fit${freeTierOnly ? " and the free-only account setting" : ""}; response quality and availability can vary by request.`,
     topMatches: scored.slice(0, 5).map((s) => ({ id: s.id, name: s.name, score: s.score })),
   };
 }
@@ -530,11 +539,13 @@ function getModelByIdSync(id) {
     const found = dynamicModelsCache.find((m) => m.id === id);
     if (found) return found;
   }
-  return CURATED_MODELS.find((m) => m.id === id) || null;
+  const fallback = CURATED_MODELS.find((m) => m.id === id);
+  return fallback ? curatedFallbackEntry(fallback) : null;
 }
 
 module.exports = {
   getAllModels,
+  buildModelCatalog,
   getLiveModelIds,
   getModelByIdSync,
   matchBestModelFrom300,

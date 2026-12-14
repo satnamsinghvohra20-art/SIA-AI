@@ -27,13 +27,13 @@ test("server dashboard starts without invented telemetry and names its scope", (
   assert.doesNotMatch(html, /12 MB|512 AGENTS|&lt; 15ms|SIA OMNI-CORE:/);
   assert.match(html, /SIA SERVER:/);
   assert.match(html, /SERVER RSS:/);
-  assert.match(html, /HOST CPU:/);
-  assert.match(html, /API PING:/);
+  assert.match(html, /SERVER CPU:/);
+  assert.match(html, /SIA PING:/);
   assert.match(serverSource, /process\.memoryUsage\(\)\.rss/);
   assert.match(appSource, /Number\.isFinite\(data\.processMemoryMB\)/);
   assert.match(appSource, /data\.catalogAvailable !== false/);
-  assert.match(html, /app\.js\?v=2\.7\.30/);
-  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.30"));
+  assert.match(html, /app\.js\?v=2\.7\.32/);
+  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.32"));
 });
 
 test("file picker exposes the tabular formats the server can parse", () => {

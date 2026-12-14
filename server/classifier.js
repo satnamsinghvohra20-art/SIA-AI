@@ -3,7 +3,7 @@ const { getModelForCategory } = require("./modelRegistry");
 const { logStructuredEvent } = require("./structuredLogger");
 
 /**
- * CLASSIFIER (Instant 0ms Heuristic + Ultra-Fast LLM Fallback)
+ * CLASSIFIER (Heuristic routing with an optional model fallback)
  * -------------------------------------------------------------
  * Decides which specialized AI model best suits the user's task.
  */
@@ -78,7 +78,7 @@ const CATEGORY_KEYWORDS = {
     "peer-reviewed", "find sources", "deep research", "recent evidence",
   ],
 
-  // Instant News & Breaking Facts
+  // Current news and factual lookups
   research_fast: [
     "latest news", "current price", "stock price", "today's news", "who won",
     "weather today", "what happened today", "live score", "recent news",
@@ -90,7 +90,7 @@ const CATEGORY_KEYWORDS = {
     "chart analysis", "infographic", "visual graph", "ui design review",
   ],
 
-  // Instant OCR & Screenshots
+  // Image, OCR, and screenshot requests
   vision_fast: [
     "ocr", "screenshot", "read image", "extract text from image", "photo text",
     "receipt scan",
@@ -161,7 +161,7 @@ const CATEGORY_KEYWORDS = {
     "llama 405b", "largest open model", "massive open weights",
   ],
 
-  // Ultra-Fast Chat (<100ms)
+  // Short conversational requests
   ultra_fast_chat: [
     "hi", "hello", "hey", "yo", "good morning", "good evening", "howdy",
     "thanks", "thank you", "bye", "goodbye", "ping",
@@ -215,7 +215,7 @@ const DEVICE_CONTROL_PATTERNS = [
 function heuristicClassify(text) {
   const lower = text.toLowerCase().trim();
 
-  // 1. Instant Regex Detection for Device Control
+  // 1. Regex detection for explicit device-control requests
   for (const pattern of DEVICE_CONTROL_PATTERNS) {
     if (pattern.test(lower)) {
       return "device_control";
@@ -245,7 +245,7 @@ async function llmClassify(text) {
     (c) => c !== "default" && c !== "super_blend"
   );
 
-  const systemPrompt = `You are an ultra-fast task classifier. Classify the user's prompt into exactly one of these categories: ${categories.join(
+  const systemPrompt = `Classify the user's prompt into exactly one of these categories: ${categories.join(
     ", "
   )}. Reply with ONLY the category name and nothing else.`;
 
@@ -281,7 +281,7 @@ async function classify(text) {
   // an implicit device/system/app action that regex didn't catch.
   const maybeDeviceAction = /\b(app|screen|window|tab|browser|phone|mobile|pc|computer|laptop|desktop|file|folder|whatsapp|instagram|youtube|spotify|volume|battery|brightness|wifi|bluetooth|notify|notification)\b/i.test(text);
   if (!maybeDeviceAction) {
-    return { category: "default", method: "instant_zero_ms" };
+    return { category: "default", method: "heuristic" };
   }
 
   const llmGuess = await llmClassify(text);

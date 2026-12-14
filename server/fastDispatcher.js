@@ -9,7 +9,7 @@ const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 
 /**
- * FAST-PATH UNIVERSAL TASK DISPATCHER (<50ms Execution)
+ * FAST-PATH DETERMINISTIC TASK DISPATCHER
  * -----------------------------------------------------
  * Directly executes deterministic owner commands across apps, websites,
  * files/folders, shell/terminal, UI typing/keys/scrolling, media, volume,

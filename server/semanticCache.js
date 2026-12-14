@@ -1,6 +1,6 @@
 /**
  * In-Memory Semantic LRU Response Cache for Sia AI
- * Provides sub-millisecond (<1ms) responses for repeated or high-similarity queries.
+ * Reuses prior responses for repeated or high-similarity queries within the configured TTL.
  */
 
 class SemanticCache {

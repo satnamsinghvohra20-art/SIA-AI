@@ -309,7 +309,7 @@ async function runOfflineHeuristic(task, {
     const instruction = task.instruction || (task.messages && task.messages.find(m => m.role === "user")?.content) || "";
     if (!instruction) return false;
 
-    // 1. Fast Dispatcher (<50ms execution)
+    // 1. Try deterministic local dispatch before invoking a model.
     const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
     if (fastRes && fastRes.matched) {
       logStructuredEvent("device_agent.fast_dispatch", { requestId: task.requestId, status: "matched" });

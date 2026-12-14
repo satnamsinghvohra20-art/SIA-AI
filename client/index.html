@@ -12,8 +12,8 @@
     <div class="hiltron-hud-bar" id="hiltron-hud-bar">
       <div class="hud-item"><span class="hud-pulse"></span> <span class="hud-label">SIA SERVER:</span> <strong class="hud-val" id="hud-server-status">CHECKING</strong></div>
       <div class="hud-item"><span class="hud-icon">🧠</span> <span class="hud-label">SERVER RSS:</span> <span class="hud-val" id="hud-memory">—</span></div>
-      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">HOST CPU:</span> <span class="hud-val" id="hud-cpu">—</span></div>
-      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">API PING:</span> <span class="hud-val" id="hud-latency">—</span></div>
+      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">SERVER CPU:</span> <span class="hud-val" id="hud-cpu">—</span></div>
+      <div class="hud-item"><span class="hud-icon">⚡</span> <span class="hud-label">SIA PING:</span> <span class="hud-val" id="hud-latency">—</span></div>
       <div class="hud-item"><span class="hud-icon">🌐</span> <span class="hud-label">MODEL CATALOG:</span> <span class="hud-val" id="hud-models">Loading</span></div>
       <div class="hud-item" id="hud-battery-item" hidden><span class="hud-icon">🔋</span> <span class="hud-label">BATTERY:</span> <span class="hud-val" id="hud-battery">--%</span></div>
       <div class="hud-item" id="hud-alert-item" hidden style="background:rgba(239, 68, 68, 0.2); border:1px solid #ef4444; border-radius:4px; padding:2px 6px; color:#fca5a5;"><span class="hud-icon">⚠️</span> <span id="hud-alert-text"></span></div>
@@ -31,7 +31,7 @@
             <span class="live-orb-mini sentinel-orb-glow"></span>
             <span>🛡️ Sentinel</span>
           </button>
-          <button id="consensus-toggle-btn" class="live-voice-btn consensus-btn" type="button" title="Toggle Council of 3 Frontier AI Models">
+          <button id="consensus-toggle-btn" class="live-voice-btn consensus-btn" type="button" title="Toggle Council of configured AI models">
             <span class="live-orb-mini consensus-orb-glow"></span>
             <span>🏛️ Council of AI</span>
           </button>
@@ -39,9 +39,9 @@
             <span class="live-orb-mini memory-orb-glow"></span>
             <span>🧠 Memory Graph</span>
           </button>
-          <button id="models-catalog-btn" class="live-voice-btn models-btn" type="button" title="Browse 470+ AI Agents & Models">
+          <button id="models-catalog-btn" class="live-voice-btn models-btn" type="button" title="Browse available AI models">
             <span class="live-orb-mini model-orb-glow"></span>
-            <span id="models-btn-label">🌐 470+ AI Models</span>
+            <span id="models-btn-label">🌐 AI Models</span>
           </button>
           <button id="media-studio-btn" class="live-voice-btn media-studio-btn" type="button" title="Generate or edit images and videos">
             <span class="live-orb-mini"></span>
@@ -214,12 +214,12 @@
       </div>
     </div>
 
-    <!-- 300+ AI Models Catalog Modal -->
+    <!-- AI Models Catalog Modal -->
     <div class="models-overlay" id="models-overlay" hidden>
       <div class="models-modal">
         <div class="models-modal-header">
           <div class="models-modal-title">
-            <h2>⚡ 300+ AI Models & Agents</h2>
+            <h2>⚡ AI Model Catalog</h2>
             <span class="models-count-badge" id="models-count-badge">Loading models...</span>
           </div>
           <button id="models-close-btn" class="live-icon-btn" type="button" title="Close">
@@ -235,7 +235,7 @@
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input id="models-search-input" type="text" placeholder="Search 300+ models by name, provider (Claude, OpenAI, Gemini, DeepSeek, Llama...), or task..." autocomplete="off" />
+          <input id="models-search-input" type="text" placeholder="Search available models by name, provider, or task..." autocomplete="off" />
           <button id="models-clear-btn" type="button" class="models-clear-btn" hidden>&times;</button>
         </div>
 
@@ -245,7 +245,7 @@
           <button class="filter-tab" data-category="coding">💻 Coding</button>
           <button class="filter-tab" data-category="reasoning">🧠 Reasoning</button>
           <button class="filter-tab" data-category="vision">👁️ Vision</button>
-          <button class="filter-tab" data-category="fast">⚡ Ultra-Fast</button>
+          <button class="filter-tab" data-category="fast">⚡ Fast</button>
           <button class="filter-tab" data-category="open_source">🌐 Open Source</button>
           <button class="filter-tab" data-category="research">🔍 Search & Citations</button>
           <button class="filter-tab" data-category="creative">🎨 Creative</button>
@@ -267,7 +267,7 @@
       <div class="live-header">
         <div class="live-status-pill">
           <span class="live-status-dot"></span>
-          <span id="live-status-text">Sia Online · At your service, sir</span>
+          <span id="live-status-text">Connecting to SIA…</span>
         </div>
         <div id="live-model-badge" class="live-model-badge" hidden>
           <span class="dot"></span>
@@ -459,7 +459,7 @@
           </svg>
         </button>
         <select id="override-select" title="Force a specific model category">
-          <option value="">Auto-route (300+)</option>
+          <option value="">Auto-route</option>
         </select>
         <div class="input-wrapper">
           <input
@@ -509,6 +509,6 @@
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.4"></script>
-  <script src="app.js?v=2.7.30"></script>
+  <script src="app.js?v=2.7.32"></script>
 </body>
 </html>
