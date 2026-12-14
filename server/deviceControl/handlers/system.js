@@ -92,6 +92,7 @@ const APP_MAP = {
 };
 
 const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator" });
+const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 
 function normalizeAppName(appName) {
   const key = String(appName || "").trim().toLowerCase();
@@ -465,7 +466,7 @@ function buildDeepServiceUrl(serviceName, query) {
   return null;
 }
 
-async function focusExistingWindow(query) {
+async function focusExistingWindow(query, { timeoutMs = 2_000 } = {}) {
   if (!query) return false;
   const raw = String(query).trim().toLowerCase();
   if (!raw) return false;
@@ -484,7 +485,7 @@ foreach ($t in $titles) {
 }
 Write-Output "NOT_FOUND";
 `;
-    const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 2000 }).catch(() => "");
+    const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: timeoutMs }).catch(() => "");
     return out.includes("FOCUSED");
   } else if (PLATFORM === "darwin") {
     for (const t of candidateTitles) {
@@ -497,7 +498,13 @@ Write-Output "NOT_FOUND";
   return false;
 }
 
-async function openApp({ app, query }, { sessionId = null, ownerId = null } = {}) {
+async function openApp({ app, query }, {
+  sessionId = null,
+  ownerId = null,
+  platform = PLATFORM,
+  launchImpl = launchDetached,
+  focusImpl = focusExistingWindow,
+} = {}) {
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
 
@@ -511,6 +518,20 @@ async function openApp({ app, query }, { sessionId = null, ownerId = null } = {}
         break;
       }
     }
+  }
+
+  // Windows' `calc` alias can return a process ID while the packaged app
+  // window never appears. Activate the installed AUMID and require visible
+  // window confirmation before reporting Calculator as opened.
+  if (platform === "win32" && name === "calculator" && !isHostedRuntime()) {
+    const appTarget = `shell:AppsFolder\\${WINDOWS_CALCULATOR_APP_ID}`;
+    if (!await launchImpl("explorer.exe", [appTarget])) {
+      throw new Error("Windows could not start the Calculator app activation.");
+    }
+    if (!await focusImpl("calculator", { timeoutMs: 30_000 })) {
+      throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
+    }
+    return { opened: "Calculator", mode: "packaged_app", verifiedWindow: true };
   }
 
   // 1. Dedicated WhatsApp Handler (Reuses existing window first!)
@@ -986,7 +1007,7 @@ $procs | ConvertTo-Json -Compress;
       out = await runImpl(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")],
-        { timeout: 18_000 },
+        { timeout: 45_000 },
       );
     } catch {
       throw new Error("Could not read open application windows; the Windows process query timed out or failed.");

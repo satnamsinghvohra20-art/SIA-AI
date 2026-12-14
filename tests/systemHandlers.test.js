@@ -18,6 +18,37 @@ test("system information labels Windows clearly and reports architecture separat
   assert.ok(Number.isInteger(info.cpuCount) && info.cpuCount > 0);
 });
 
+test("Windows Calculator uses its installed app ID and requires visible-window confirmation", async () => {
+  const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID", "RENDER"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    let launchCall;
+    let focusCall;
+    const result = await system.openApp({ app: "calculater" }, {
+      platform: "win32",
+      launchImpl: async (...args) => { launchCall = args; return true; },
+      focusImpl: async (...args) => { focusCall = args; return true; },
+    });
+
+    assert.deepEqual(launchCall, ["explorer.exe", ["shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"]]);
+    assert.equal(focusCall[0], "calculator");
+    assert.equal(focusCall[1].timeoutMs, 30_000);
+    assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true });
+
+    await assert.rejects(system.openApp({ app: "calculator" }, {
+      platform: "win32",
+      launchImpl: async () => true,
+      focusImpl: async () => false,
+    }), /could not verify a visible Calculator window/i);
+  } finally {
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
 test("URL normalization permits only valid http(s) web addresses", () => {
   assert.equal(system.normalizeUrl("example.com/path"), "https://example.com/path");
   assert.equal(system.normalizeUrl("http://localhost:3000/health"), "http://localhost:3000/health");
@@ -91,7 +122,7 @@ test("running-app query allows slow Windows PowerShell startup and parses one re
     },
   });
 
-  assert.equal(options.timeout, 18_000);
+  assert.equal(options.timeout, 45_000);
   assert.equal(result.success, true);
   assert.equal(result.count, 1);
   assert.deepEqual(result.windows, [{ pid: 42, name: "CalculatorApp", title: "Calculator" }]);
