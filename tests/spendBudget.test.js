@@ -66,6 +66,21 @@ test("daily spend budget holds reservation when provider omits cost", async () =
   assert.equal(status.remainingUsd, 0);
 });
 
+test("daily spend budget can release a reservation after a definitive provider rejection", async () => {
+  const budget = createSpendBudget({
+    connectionString: "postgres://test",
+    createClient: () => fakeNeon(),
+    now: () => new Date("2026-12-13T12:00:00.000Z"),
+  });
+  const reservation = await budget.reserve(0.25);
+  assert.equal(await budget.release(reservation), true);
+  const status = await budget.getStatus(0.25);
+  assert.equal(status.spentUsd, 0);
+  assert.equal(status.reservedUsd, 0);
+  assert.equal(status.remainingUsd, 0.25);
+  assert.equal((await budget.reserve(0.25)).amountUsd, 0.25);
+});
+
 test("paid budget fails closed without Neon and limit parser rejects invalid configuration", async () => {
   const budget = createSpendBudget({ connectionString: "", createClient: () => { throw new Error("must not connect"); } });
   await assert.rejects(budget.reserve(0.25), /require a configured Neon database/i);

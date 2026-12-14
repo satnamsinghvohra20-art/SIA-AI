@@ -12,9 +12,11 @@ function mockProvider({ failPrimary, failAll = false, providerStatus = 503, prov
   const originalKey = process.env.OPENROUTER_API_KEY;
   const originalFreeOnly = process.env.SIA_FREE_ONLY;
   const settled = [];
+  const released = [];
   const heldBudget = {
     async reserve() { return { day: "2026-12-13", amountUsd: 0.25 }; },
     async settle(reservation, cost) { settled.push({ reservation, cost }); return { settled: true }; },
+    async release(reservation) { released.push(reservation); return true; },
     async getStatus() { return { configured: true, spentUsd: 0, reservedUsd: 0, remainingUsd: 0.25 }; },
   };
   process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
@@ -43,6 +45,7 @@ function mockProvider({ failPrimary, failAll = false, providerStatus = 503, prov
     attempted,
     bodies,
     settled,
+    released,
     restore() {
       setSpendBudgetForTesting();
       global.fetch = originalFetch;
@@ -63,9 +66,36 @@ test("paid automatic routing makes no duplicate provider attempt after a request
       returnMetadata: true,
     }), /returned 503/);
     assert.deepEqual(provider.attempted, [primaryModel]);
+    assert.equal(provider.released.length, 0, "a server failure may have reached inference, so keep its spend reservation");
     const health = getModelHealthReport();
     assert.doesNotMatch(JSON.stringify(health), /private prompt text|abc123/);
     assert.equal(health.models[primaryModel].lastError, "Upstream HTTP 503");
+  } finally {
+    provider.restore();
+  }
+});
+
+test("definitive provider rejections release paid reservations for chat, tools, and streaming", async () => {
+  const provider = mockProvider({ failAll: true, providerStatus: 400, providerError: "invalid request" });
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+    }), /returned 400/);
+    await assert.rejects(callOpenRouterWithTools({
+      model: primaryModel,
+      messages: [{ role: "user", content: "use a tool" }],
+      tools: [],
+    }), /returned 400/);
+    await assert.rejects(streamOpenRouterCompletion({
+      model: streamingPrimaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      onChunk: () => {},
+    }), /returned 400/);
+
+    assert.equal(provider.attempted.length, 3);
+    assert.equal(provider.released.length, 3);
+    assert.equal(provider.settled.length, 0);
   } finally {
     provider.restore();
   }

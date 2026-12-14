@@ -386,6 +386,35 @@ async function settlePaidRequest(reservation, usage) {
   if (reservation) await spendBudget.settle(reservation, usage?.cost);
 }
 
+async function releaseRejectedPaidRequest(reservation, status) {
+  // A final 4xx (except 408, whose outcome may be ambiguous) means the
+  // provider rejected the request before returning a completion. Free that
+  // reservation so a corrected request can use the remaining daily budget.
+  // Keep reservations for timeouts, network failures, and 5xx responses:
+  // those may have reached inference even when SIA received no usage record.
+  if (!reservation || status < 400 || status >= 500 || status === 408) return false;
+  try {
+    const released = await spendBudget.release(reservation);
+    if (released) {
+      logStructuredEvent("openrouter.budget", {
+        action: "release",
+        status: "released",
+        code: "PROVIDER_REJECTED_REQUEST",
+      });
+    }
+    return released;
+  } catch (error) {
+    // Preserve the provider error for the user; an unsuccessful release keeps
+    // the reservation in place, which fails closed against accidental spend.
+    logStructuredEvent("openrouter.budget", {
+      action: "release",
+      status: "failed",
+      code: error?.code || "SPEND_RESERVATION_RELEASE_FAILED",
+    });
+    return false;
+  }
+}
+
 function singleCandidateWhenPaid(models) {
   // A request can only reserve one daily allowance. Do not make hidden retries
   // or model failovers that could spend that allowance more than once.
@@ -632,6 +661,7 @@ async function streamOpenRouterCompletion({
         if (!response.ok) {
           const finalErr = await response.text().catch(() => errText);
           handleErrorStatus(currentModel, response.status, finalErr || errText);
+          await releaseRejectedPaidRequest(paidRequest.reservation, response.status);
           recordModelOutcome(currentModel, {
             ok: false,
             latencyMs: Date.now() - tStart,
@@ -896,6 +926,7 @@ async function callOpenRouter({
         if (!response.ok) {
           const finalErr = await response.text().catch(() => errText);
           handleErrorStatus(currentModel, response.status, finalErr || errText);
+          await releaseRejectedPaidRequest(paidRequest.reservation, response.status);
           recordModelOutcome(currentModel, {
             ok: false,
             latencyMs: Date.now() - tStart,
@@ -1018,6 +1049,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       if (!response.ok) {
         const errText = await response.text().catch(() => "");
         handleErrorStatus(currentModel, response.status, errText);
+        await releaseRejectedPaidRequest(paidRequest.reservation, response.status);
         if (response.status === 400) {
           quarantineModel(currentModel, errText.slice(0, 120), 400);
         }
