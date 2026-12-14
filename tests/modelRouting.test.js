@@ -415,10 +415,21 @@ test("automatic chat skips free providers after the daily quota is exhausted", a
 
   try {
     await require("../server/openrouterClient").refreshAccountTier(true);
-    await assert.rejects(
-      callOpenRouter({ model: "nvidia/nemotron-3-ultra-550b-a55b:free", messages: [{ role: "user", content: "Summarize a book" }] }),
-      /Cloud AI models are unavailable and no local Ollama model is responding/,
-    );
+    const quotaExhausted = (error) => error.code === "FREE_DAILY_QUOTA_EXHAUSTED";
+    await assert.rejects(callOpenRouter({
+      model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+      messages: [{ role: "user", content: "Summarize a book" }],
+    }), quotaExhausted);
+    await assert.rejects(callOpenRouterWithTools({
+      model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+      messages: [{ role: "user", content: "Open Calculator" }],
+      tools: [],
+    }), quotaExhausted);
+    await assert.rejects(streamOpenRouterCompletion({
+      model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+      messages: [{ role: "user", content: "Reply briefly" }],
+      onChunk: () => {},
+    }), quotaExhausted);
     assert.equal(completionRequests, 0);
   } finally {
     resetTier = true;

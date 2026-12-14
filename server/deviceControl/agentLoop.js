@@ -479,7 +479,8 @@ async function stepLoop(task, {
     } catch (err) {
       logModelCompletion({ requestId: task.requestId, category: "device_control", model, durationMs: Date.now() - modelStartedAt, outcome: "error" });
       logStructuredEvent("device_agent.model", { requestId: task.requestId, action: "invoke_model", status: "offline_fallback", code: err?.code || "MODEL_UNAVAILABLE" });
-      if (desktopBridge.isConnected(task.sessionId, task.ownerId)) {
+      const localCompanionConnected = desktopBridge.isConnected(task.sessionId, task.ownerId);
+      if (localCompanionConnected) {
         try {
           message = await desktopBridge.sendCommand(task.sessionId, "local_model_infer", {
             messages: task.messages,
@@ -504,14 +505,20 @@ async function stepLoop(task, {
         }
       }
       if (!message) {
+        const freeQuotaExhausted = err?.code === "FREE_DAILY_QUOTA_EXHAUSTED";
+        const modelFailureReason = freeQuotaExhausted
+          ? localCompanionConnected
+            ? "The daily free AI request limit is exhausted and the connected PC's local model did not return a response."
+            : "The daily free AI request limit is exhausted and the local PC companion is disconnected."
+          : "The model connection failed before I could confirm whether any follow-up steps were needed.";
         if (task.hasExecutedAction) {
           task.status = "error";
           if (task.cartVerificationPendingItem) {
-            task.finalAnswer = `I clicked Add to Cart for ${task.cartVerificationPendingItem}, but couldn't check whether it appeared in the cart because my model connection failed. Check the cart before asking me to retry, so I don't add a duplicate.`;
+            task.finalAnswer = `I clicked Add to Cart for ${task.cartVerificationPendingItem}, but couldn't check whether it appeared in the cart. ${modelFailureReason} Check the cart before asking me to retry, so I don't add a duplicate.`;
           } else {
             const outcomes = knownActionOutcomes(task);
             const knownResult = outcomes.length ? `Known result: ${outcomes.join(" ")} ` : "A device action ran. ";
-            task.finalAnswer = `${knownResult}The model connection failed before I could confirm whether any follow-up steps were needed. Check the task history before retrying.`;
+            task.finalAnswer = `${knownResult}${modelFailureReason} Check the task history before retrying.`;
           }
           task.log.push({ type: "error", content: task.finalAnswer });
           break;
@@ -521,7 +528,9 @@ async function stepLoop(task, {
           break;
         }
         task.status = "error";
-        task.finalAnswer = "SIA could not reach its AI model, and no device action was completed.";
+        task.finalAnswer = freeQuotaExhausted && !localCompanionConnected
+          ? "SIA's daily free AI request limit is exhausted and the local PC companion is disconnected; no device action was completed. Reconnect the companion or retry when free requests reset."
+          : "SIA could not reach its AI model, and no device action was completed.";
         task.log.push({ type: "error", content: task.finalAnswer });
         break;
       }

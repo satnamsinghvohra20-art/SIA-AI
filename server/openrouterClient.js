@@ -512,6 +512,12 @@ function isFreeQuotaExhausted() {
   );
 }
 
+function freeQuotaExhaustedError() {
+  const error = new Error("OpenRouter's daily free-model request quota is exhausted.");
+  error.code = "FREE_DAILY_QUOTA_EXHAUSTED";
+  return error;
+}
+
 /**
  * Streams chat completions from OpenRouter via Server-Sent Events (SSE).
  * Calls onChunk({ type, content, text, model, done }) as tokens arrive.
@@ -576,6 +582,7 @@ async function streamOpenRouterCompletion({
     if (signal?.aborted) throw new Error("Stream aborted by client.");
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
       logStructuredEvent("openrouter.quota", { action: "stream", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+      lastError = freeQuotaExhaustedError();
       break;
     }
     let effectiveMaxTokens = max_tokens;
@@ -777,7 +784,7 @@ async function streamOpenRouterCompletion({
   if (typeof localFallback === "function") {
     const localResult = await completeLocally();
     if (localResult) return localResult;
-    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    if (lastError?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
   }
 
   // Offline fallback is available only for automatic routing, never a manual model override.
@@ -787,7 +794,7 @@ async function streamOpenRouterCompletion({
   try {
     localResult = await generateLocalFallback(localFallbackRequestFromMessages(messages));
   } catch (fallbackError) {
-    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    if (lastError?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
     throw fallbackError;
   }
 
@@ -842,6 +849,7 @@ async function callOpenRouter({
   for (const currentModel of modelsToTry) {
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
       logStructuredEvent("openrouter.quota", { action: "complete", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+      lastError = freeQuotaExhaustedError();
       break;
     }
     let effectiveMaxTokens = max_tokens;
@@ -942,7 +950,7 @@ async function callOpenRouter({
   try {
     localResult = await generateLocalFallback(localFallbackRequestFromMessages(messages));
   } catch (fallbackError) {
-    if (/\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    if (lastError?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
     throw fallbackError;
   }
   if (returnMetadata) {
@@ -976,6 +984,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
   for (const currentModel of modelsToTry) {
     if (isFreeQuotaExhausted() && isModelFree(currentModel)) {
       logStructuredEvent("openrouter.quota", { action: "tools", status: "exhausted", code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+      lastError = freeQuotaExhaustedError();
       break;
     }
     const tStart = Date.now();
@@ -1044,7 +1053,11 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
     }
   }
 
-  throw new Error(`All candidate tool models failed. Last error: ${lastError?.message}`);
+  const error = new Error(lastError
+    ? `All candidate tool models failed. Last error: ${lastError.message}`
+    : "All candidate tool models failed without a provider response.");
+  if (lastError?.code) error.code = lastError.code;
+  throw error;
 }
 
 async function getSpendBudgetStatus() {
@@ -1061,6 +1074,7 @@ module.exports = {
   streamOpenRouterCompletion,
   refreshAccountTier,
   isFreeTierAccount,
+  isFreeQuotaExhausted,
   isModelQuarantined,
   getModelHealthReport,
   getModelScore,

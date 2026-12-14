@@ -65,6 +65,34 @@ test("model failure after a verified message reports what already succeeded", as
   assert.match(result.finalAnswer, /model connection failed before I could confirm whether any follow-up steps were needed/i);
 });
 
+test("device agent identifies free quota exhaustion and a disconnected local fallback", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  desktopBridge.isConnected = () => false;
+  t.after(() => { desktopBridge.isConnected = originalConnected; });
+
+  const task = taskStore.createTask("quota-model-failure", "open Calculator");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return {
+        tool_calls: [{ id: "open-calculator", type: "function", function: {
+          name: "open_app",
+          arguments: JSON.stringify({ app: "calculator" }),
+        } }],
+      };
+      throw Object.assign(new Error("Free quota exhausted"), { code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+    },
+    executeActionImpl: async () => ({ ok: true, result: { opened: "Calculator" } }),
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /Known result: Opened Calculator\./);
+  assert.match(result.finalAnswer, /daily free AI request limit is exhausted/i);
+  assert.match(result.finalAnswer, /local PC companion is disconnected/i);
+  assert.match(result.finalAnswer, /Check the task history before retrying/i);
+});
+
 test("model failure during cart verification tells the user to check before retrying", async (t) => {
   const originalConnected = desktopBridge.isConnected;
   desktopBridge.isConnected = () => false;

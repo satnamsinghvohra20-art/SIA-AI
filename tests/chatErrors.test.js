@@ -24,6 +24,17 @@ test("chat error responses explain unavailable quota or local fallback", () => {
   assert.match(result.message, /unavailable or out of quota/);
 });
 
+test("free quota exhaustion is explicit without implying that paid requests are allowed", () => {
+  const result = getChatError(Object.assign(new Error("OpenRouter free daily request quota exhausted"), {
+    code: "FREE_DAILY_QUOTA_EXHAUSTED",
+  }));
+  assert.equal(result.status, 503);
+  assert.equal(result.code, "AI_FREE_QUOTA_EXHAUSTED");
+  assert.match(result.message, /daily free AI request limit is exhausted/i);
+  assert.match(result.message, /local Ollama fallback did not respond/i);
+  assert.match(result.message, /Paid model requests remain disabled/);
+});
+
 test("provider HTTP errors are sanitized and unexpected errors stay internal", () => {
   const provider = getChatError(new Error("Model provider/model returned 503: secret provider body"));
   assert.equal(provider.status, 503);

@@ -3,12 +3,17 @@ const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider k
 const PAID_MODELS_DISABLED = "Paid OpenRouter models are disabled in SIA's free-only mode. Choose a free model or enable paid model routing in the server configuration.";
 const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
 const AI_RATE_LIMITED = "SIA's AI provider is temporarily rate-limiting requests. Wait a little, then retry.";
+const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted, and its local Ollama fallback did not respond. Wait for free requests to reset or check that the local SIA companion and Ollama are running. Paid model requests remain disabled.";
 
 function getChatError(error) {
   const message = String(error?.message || error || "");
 
   if (/Missing OPENROUTER_API_KEY/i.test(message)) {
     return { status: 503, code: "AI_PROVIDER_NOT_CONFIGURED", message: AI_NOT_CONFIGURED };
+  }
+
+  if (error?.code === "FREE_DAILY_QUOTA_EXHAUSTED") {
+    return { status: 503, code: "AI_FREE_QUOTA_EXHAUSTED", message: AI_FREE_QUOTA_EXHAUSTED };
   }
 
   if (/paid model is blocked because SIA is in free-only mode/i.test(message)) {

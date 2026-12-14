@@ -768,13 +768,34 @@ async function refreshModelUsageSummary() {
   if (!modelUsageSummary) return;
   modelUsageSummary.textContent = "Loading AI usage totals…";
   try {
-    const response = await fetch("/api/models/health", { credentials: "same-origin", cache: "no-store" });
+    const [response, companionResponse] = await Promise.all([
+      fetch("/api/models/health", { credentials: "same-origin", cache: "no-store" }),
+      fetch("/api/desktop-companion/status", { credentials: "same-origin", cache: "no-store" }).catch(() => null),
+    ]);
     if (response.status === 401) {
       modelUsageSummary.textContent = "Sign in to view AI usage totals.";
       return;
     }
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "Could not load AI usage totals.");
+    const account = data.account || {};
+    const hasFreeQuota = account.freeDailyRemaining !== null
+      && account.freeDailyRemaining !== undefined
+      && Number.isFinite(Number(account.freeDailyRemaining));
+    const freeQuotaText = data.tier === "free"
+      ? hasFreeQuota
+        ? Number(account.freeDailyRemaining) === 0
+          ? "Free daily model requests: exhausted."
+          : `Free daily model requests remaining: ${Number(account.freeDailyRemaining).toLocaleString()}.`
+        : "Free daily model request availability is unknown."
+      : "";
+    let localModelText = "Local PC model status is unavailable.";
+    if (companionResponse?.ok) {
+      const companion = await companionResponse.json();
+      localModelText = companion.connected
+        ? "Local PC companion: connected."
+        : "Local PC companion: disconnected; local Ollama fallback is unavailable to this SIA session.";
+    }
     const usage = data.usage || {};
     const cost = Number(usage.reportedCost);
     const costText = Number(usage.costReportedResponses) > 0 && Number.isFinite(cost)
@@ -796,7 +817,7 @@ async function refreshModelUsageSummary() {
       : budget.configured && budget.available !== false && budget.remainingUsd !== null && Number.isFinite(Number(budget.remainingUsd))
         ? `Daily OpenRouter cap: $${Number(budget.limitUsd).toFixed(2)}; $${Number(budget.spentUsd).toFixed(4)} spent, $${Number(budget.reservedUsd).toFixed(4)} reserved, $${Number(budget.remainingUsd).toFixed(4)} remaining.`
         : "Paid requests are blocked until the durable daily budget database is available.";
-    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} ${dailyBudgetText} ${availabilityText} Some providers may not return usage data.`;
+    modelUsageSummary.textContent = `Reported AI usage since service restart: ${responses} responses · ${tokens} tokens · ${costText}. ${routingMode} ${freeQuotaText} ${localModelText} ${dailyBudgetText} ${availabilityText} Some providers may not return usage data.`;
   } catch (error) {
     modelUsageSummary.textContent = error.message || "AI usage totals are unavailable.";
   }
