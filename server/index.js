@@ -5,11 +5,14 @@ const siaIdentity = require("./siaIdentity");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { getPersistenceStatus } = require("./dataDirectory");
 const memoryPersistence = require("./memoryPersistence");
-const memoryInitialization = memoryPersistence.initialize().catch((error) => error);
+const { createMemoryInitialization, requiresMemoryPersistence } = require("./memoryInitialization");
+const ensureMemoryInitialized = createMemoryInitialization({ initialize: () => memoryPersistence.initialize() });
+ensureMemoryInitialized().catch(() => {});
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
 const { createNeonRateLimitStore } = require("./neonRateLimitStore");
+const { createFallbackRateLimitStore } = require("./fallbackRateLimitStore");
 const { route } = require("./router");
 const { classify } = require("./classifier");
 const { MODEL_REGISTRY, getModelForCategory, getModelRegistryAvailability } = require("./modelRegistry");
@@ -129,7 +132,13 @@ const mediaStatusLimiter = rateLimit({
   message: { error: "This media task has reached its status-check limit. Wait and retry." },
 });
 
-const loginRateLimitStore = sharedRateLimitStorageReady ? createNeonRateLimitStore() : undefined;
+const loginRateLimitStore = sharedRateLimitStorageReady
+  ? createFallbackRateLimitStore(
+    createNeonRateLimitStore(),
+    new rateLimit.MemoryStore(),
+    (error) => logStructuredEvent("rate_limit.store", { action: "login_fallback", status: "local", code: error?.code || "RATE_LIMIT_STORE_UNAVAILABLE" }),
+  )
+  : undefined;
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -178,13 +187,13 @@ app.get("/api/health", (_req, res) => {
 
 // A configured remote memory database is the durable source of truth. Do not
 // serve authenticated data routes until its initial restore has completed.
-app.use(async (_req, res, next) => {
+app.use(async (req, res, next) => {
+  if (!requiresMemoryPersistence(req.path)) return next();
   try {
-    const result = await memoryInitialization;
-    if (result instanceof Error) throw result;
+    await ensureMemoryInitialized();
     next();
   } catch (error) {
-    logStructuredEvent("memory.persistence", { requestId: _req.requestId, action: "initialize", status: "failed", code: error?.code || "MEMORY_UNAVAILABLE" });
+    logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "initialize", status: "failed", code: error?.code || "MEMORY_UNAVAILABLE" });
     res.status(503).json({ error: "SIA memory storage is temporarily unavailable. Please retry shortly." });
   }
 });
@@ -193,6 +202,7 @@ app.use(async (_req, res, next) => {
 // Neon before the HTTP response finishes, so a successful response confirms
 // that this turn's chat and memory data reached durable storage.
 app.use((req, res, next) => {
+  if (!requiresMemoryPersistence(req.path)) return next();
   const originalEnd = res.end.bind(res);
   let ending = false;
   res.end = (...args) => {

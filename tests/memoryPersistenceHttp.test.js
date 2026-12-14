@@ -19,7 +19,7 @@ async function stopServer(child) {
   }
 }
 
-async function startServer(t, dataDir) {
+async function startServer(t, dataDir, environment = {}) {
   const child = spawn(process.execPath, [serverPath], {
     cwd: path.join(__dirname, ".."),
     env: {
@@ -35,6 +35,7 @@ async function startServer(t, dataDir) {
       RAILWAY_SERVICE_ID: "memory-restart-test",
       HOST: "127.0.0.1",
       PORT: "0",
+      ...environment,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -57,7 +58,7 @@ async function startServer(t, dataDir) {
     if (startupEvent?.port) {
       const base = `http://127.0.0.1:${startupEvent.port}`;
       try {
-        if ((await fetch(`${base}/api/health`)).ok) return { child, base };
+        if ((await fetch(`${base}/api/health`)).ok) return { child, base, getOutput: () => startupOutput };
       } catch (_) { /* The socket may not be accepting yet; retry the health probe. */ }
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -71,6 +72,54 @@ function cookieFrom(login) {
     : [login.headers.get("set-cookie")];
   return values.map((value) => value.split(";")[0]).filter(Boolean).join("; ");
 }
+
+test("temporary Neon outage leaves login available and retries memory restoration", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-memory-outage-"));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const server = await startServer(t, dataDir, {
+    NEON_DATABASE_URL: "postgresql://test:test@127.0.0.1:1/sia?sslmode=require",
+  });
+  const request = async (pathname, options) => {
+    try { return await fetch(`${server.base}${pathname}`, options); }
+    catch (error) { throw new Error(`Request ${pathname} failed. Server output: ${server.getOutput()}`, { cause: error }); }
+  };
+
+  const authStatus = await request("/api/auth-status");
+  assert.equal(authStatus.status, 200, "login discovery should work while memory storage is unavailable");
+  assert.deepEqual(await authStatus.json(), { authRequired: true });
+
+  const login = await request("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "memory-restart-test-password" }),
+  });
+  assert.equal(login.status, 200, "auth should not be coupled to the database restore");
+  const cookie = cookieFrom(login);
+  assert.ok(cookie);
+
+  const failedLogins = [];
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    failedLogins.push(await request("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
+      body: JSON.stringify({ password: "incorrect-test-password" }),
+    }));
+  }
+  assert.equal(failedLogins.slice(0, 10).every((response) => response.status === 401), true);
+  assert.equal(failedLogins[10].status, 429, "the local fallback must continue limiting login attempts during a Neon outage");
+
+  const unavailableHistory = await request("/api/history", { headers: { Cookie: cookie } });
+  assert.equal(unavailableHistory.status, 503, "memory-backed APIs should fail clearly until restore succeeds");
+  assert.match((await unavailableHistory.json()).error, /memory storage is temporarily unavailable/i);
+
+  await new Promise((resolve) => setTimeout(resolve, 1_050));
+  const retriedHistory = await request("/api/history", { headers: { Cookie: cookie } });
+  assert.equal(retriedHistory.status, 503, "a later request should retry initialization without crashing the process");
+  assert.match((await retriedHistory.json()).error, /memory storage is temporarily unavailable/i);
+
+  const authStatusAfterFailure = await request("/api/auth-status");
+  assert.equal(authStatusAfterFailure.status, 200, "a failed database attempt must not poison auth endpoints");
+});
 
 test("chat history and knowledge memory survive a server restart on persistent storage", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-memory-restart-"));
