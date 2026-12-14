@@ -9,6 +9,7 @@ const root = path.join(__dirname, "..", "browser-companion");
 function createBackgroundHarness({ tabs }) {
   const messageListeners = [];
   const sockets = [];
+  const socketMessages = [];
   const tabMessages = [];
   let createdTabs = 0;
 
@@ -36,7 +37,7 @@ function createBackgroundHarness({ tabs }) {
         if (entry.once) this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== entry));
       }
     }
-    send() {}
+    send(data) { socketMessages.push(JSON.parse(data)); }
     close() {
       this.readyState = 3;
       this.emit("close");
@@ -80,6 +81,7 @@ function createBackgroundHarness({ tabs }) {
   return {
     messageListeners,
     sockets,
+    socketMessages,
     tabMessages,
     get createdTabs() { return createdTabs; },
     send(message) {
@@ -103,6 +105,18 @@ test("browser companion popup can reconnect through an existing SIA tab without 
   assert.equal(harness.createdTabs, 0);
   assert.deepEqual(harness.tabMessages.map((entry) => [entry.tabId, entry.message.type]), [[7, "SIA_REPAIR"]]);
   assert.equal(harness.sockets.length, 1);
+});
+
+test("browser companion answers server heartbeats on its WebSocket", async () => {
+  const harness = createBackgroundHarness({
+    tabs: [{ id: 7, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/", sessionId: "heartbeat-session" }],
+  });
+
+  const result = await harness.send({ type: "SIA_RECONNECT" });
+  assert.equal(result.connected, true, result.error);
+  harness.sockets[0].emit("message", { data: JSON.stringify({ type: "ping" }) });
+
+  assert.deepEqual(harness.socketMessages, [{ type: "pong" }]);
 });
 
 test("browser companion reconnect explains when no SIA tab is open and does not create one", async () => {
