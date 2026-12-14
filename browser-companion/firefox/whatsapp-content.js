@@ -37,14 +37,26 @@ function findContactSearchField() {
   });
 }
 function controlLabel(el) {
-  return [el.getAttribute("aria-label"), el.getAttribute("title"), el.getAttribute("data-testid"), el.innerText].filter(Boolean).join(" ").trim();
+  const labels = [el];
+  if (typeof el.querySelectorAll === "function") {
+    labels.push(...el.querySelectorAll("[aria-label], [title], [data-testid], [data-icon]"));
+  }
+  return labels.flatMap((item) => [
+    item.getAttribute("aria-label"),
+    item.getAttribute("title"),
+    item.getAttribute("data-testid"),
+    item.getAttribute("data-icon"),
+    item.innerText,
+  ]).filter(Boolean).join(" ").trim();
 }
 async function openContactSearch() {
   let field = findContactSearchField();
   if (field) return field;
 
-  const controls = [...document.querySelectorAll('button,[role="button"],[data-testid]')].filter(isVisible);
-  const search = controls.find((el) => /search/i.test(controlLabel(el)));
+  // WhatsApp sometimes exposes the Search name only on an SVG/icon inside the
+  // clickable control. Include those descendants when resolving its label.
+  const controls = [...document.querySelectorAll('button,[role="button"],[tabindex="0"],[data-testid]')].filter(isVisible);
+  const search = controls.find((el) => /(?:\bsearch\b|search[-_ ]?(?:outline|icon))/i.test(controlLabel(el)));
   if (search) {
     search.click();
     field = await waitFor(findContactSearchField, 2500);
