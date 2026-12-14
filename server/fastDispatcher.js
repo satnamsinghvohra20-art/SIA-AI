@@ -1,4 +1,3 @@
-const fs = require("fs/promises");
 const path = require("path");
 const system = require("./deviceControl/handlers/system");
 const whatsapp = require("./deviceControl/handlers/whatsapp");
@@ -230,7 +229,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     };
   }
 
-  // 3. File & Folder Operations (Unrestricted Host Filesystem)
+  // 3. File & Folder Operations (sandboxed to SIA_DEVICE_ROOT)
   // 3a. Create / write file: "create file X with Y", "write 'Y' to file X", "save Y in X"
   const createFileWithMatch = raw.match(/^(?:create|write|make|save)\s+(?:a\s+)?file\s+([^\s]+(?:\s+on\s+(?:desktop|downloads|documents))?)\s+(?:with(?:\s+content|\s+text)?|containing|saying)\s+(.+)$/i);
   if (createFileWithMatch) {
@@ -284,12 +283,15 @@ async function executeSingleIntent(rawInput, context = {}) {
     if (mkdirMatch[2]) {
       folderPath = path.join(files.resolvePath(mkdirMatch[2]), mkdirMatch[1].trim());
     }
-    await fs.mkdir(folderPath, { recursive: true });
+    const createResult = await files.createFolder({ dir: folderPath });
+    const success = createResult.success === true;
     return {
       action: "create_folder",
       params: { dir: folderPath },
-      summary: `Created folder ${folderPath}`,
-      result: { dir: folderPath, success: true },
+      summary: success
+        ? `Created folder ${createResult.dir}`
+        : `Failed to create folder: ${createResult.error || "No completion confirmed."}`,
+      result: { ...createResult, ok: success },
     };
   }
 

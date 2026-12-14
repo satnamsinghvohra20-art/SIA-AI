@@ -345,6 +345,35 @@ test("file handlers are limited to the configured device root", async () => {
   }
 });
 
+test("file handler refuses folder creation through a symlink outside the configured root", async (t) => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-root-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-outside-"));
+  const files = require("../server/deviceControl/handlers/files");
+  const originalRoot = process.env.SIA_DEVICE_ROOT;
+  process.env.SIA_DEVICE_ROOT = tempDir;
+  try {
+    const link = path.join(tempDir, "outside-link");
+    try {
+      await fs.symlink(outsideDir, link, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (["EPERM", "EACCES", "ENOTSUP", "EINVAL"].includes(error.code)) {
+        t.skip(`The current environment does not allow creating a directory symlink (${error.code}).`);
+        return;
+      }
+      throw error;
+    }
+
+    const result = await files.createFolder({ dir: path.join("outside-link", "should-not-exist") });
+    assert.match(result.error, /outside SIA_DEVICE_ROOT/);
+    await assert.rejects(fs.stat(path.join(outsideDir, "should-not-exist")), { code: "ENOENT" });
+  } finally {
+    if (originalRoot === undefined) delete process.env.SIA_DEVICE_ROOT;
+    else process.env.SIA_DEVICE_ROOT = originalRoot;
+    await fs.rm(tempDir, { recursive: true, force: true });
+    await fs.rm(outsideDir, { recursive: true, force: true });
+  }
+});
+
 test("agent loop reports its iteration limit instead of claiming success", async () => {
   const { stepLoop } = require("../server/deviceControl/agentLoop");
   const task = {
