@@ -31,6 +31,8 @@ The Firefox package contains its own background worker and content scripts. Fire
 
 The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. It accesses retailer pages only after you approve the active site in the popup; it sends visible page text needed for the task to SIA's hosted service.
 
+If the browser extensions page shows **service worker (Inactive)**, that usually means the background worker is idle; the browser starts it again when an extension event arrives. Check the companion popup for the actual SIA connection state. If it says disconnected, use **Reconnect to SIA** to ask an already-open SIA tab to pair again. This does not open another tab. If the page script is missing, refresh that existing SIA tab and retry.
+
 ## Android companion
 
 The extension popup displays the SIA session ID and has a copy button. Paste that ID into the Android Sia Companion's Session ID field so both companions are bound to the same chat. Set the server address to wss://sia-production-b745073e.up.railway.app and enter the server's ANDROID_PAIR_TOKEN. Grant the Sia Companion accessibility permission and keep its foreground service running.

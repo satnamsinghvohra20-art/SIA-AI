@@ -24,11 +24,45 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ connected: Boolean(active), sessionId: active ? active[0] : "" });
     return false;
   }
+  if (message && message.type === "SIA_RECONNECT") {
+    reconnectCompanion().then(sendResponse).catch((error) => sendResponse({ connected: false, error: error.message }));
+    return true;
+  }
   if (message && message.type === "SIA_PAIR") {
     connect(message).then(sendResponse).catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
 });
+
+async function reconnectCompanion() {
+  const patterns = companionTabPatterns.slice(0, 2);
+  const [tabs, activeTabs] = await Promise.all([
+    api.tabs.query({ url: patterns }),
+    api.tabs.query({ url: patterns, active: true, lastFocusedWindow: true }),
+  ]);
+  const tab = activeTabs.find((item) => Number.isInteger(item.id))
+    || tabs.find((item) => item.status === "complete" && Number.isInteger(item.id))
+    || tabs.find((item) => Number.isInteger(item.id));
+  if (!tab) throw new Error("Open SIA in this browser and sign in before reconnecting.");
+
+  let pairing;
+  try {
+    pairing = await api.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" });
+  } catch (_) {
+    throw new Error("The SIA page script is unavailable. Refresh the existing SIA tab, then try reconnecting again.");
+  }
+  if (!pairing?.ok || !pairing.sessionId) {
+    throw new Error(pairing?.error || "The SIA page could not start pairing. Refresh the existing SIA tab and retry.");
+  }
+
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const connection = connections.get(pairing.sessionId);
+    if (connection?.readyState === WebSocket.OPEN) return { connected: true, sessionId: pairing.sessionId };
+    await sleep(250);
+  }
+  throw new Error("SIA did not reconnect. Sign in and refresh the existing SIA tab, then try again.");
+}
 
 function connect(data) {
   if (!data.origin || !data.sessionId || !data.pairToken) throw new Error("Incomplete SIA pairing data.");
@@ -95,9 +129,19 @@ async function runPageAction({ action, params = {} }) {
 }
 
 async function repair(sessionId) {
-  const tabs = await api.tabs.query({ url: [companionTabPatterns[0]] });
-  const tab = tabs.find((item) => item.status === "complete") || tabs[0];
-  if (tab && tab.id) api.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" }).catch(() => {});
+  const tabs = await api.tabs.query({ url: companionTabPatterns.slice(0, 2) });
+  const candidates = await Promise.all(tabs.filter((item) => Number.isInteger(item.id)).map(async (tab) => {
+    try {
+      const state = await api.tabs.sendMessage(tab.id, { type: "SIA_SESSION_STATUS" });
+      return { tab, sessionId: state?.sessionId || "" };
+    } catch (_) {
+      return { tab, sessionId: "" };
+    }
+  }));
+  const match = candidates.find((candidate) => candidate.sessionId === sessionId);
+  const fallback = candidates.find((candidate) => candidate.tab.status === "complete") || candidates[0];
+  const target = match || fallback;
+  if (target?.tab?.id) api.tabs.sendMessage(target.tab.id, { type: "SIA_REPAIR" }).catch(() => {});
 }
 
 async function waitForReady(tabId) {

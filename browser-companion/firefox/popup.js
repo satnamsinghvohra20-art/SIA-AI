@@ -2,11 +2,14 @@ const api = globalThis.browser || globalThis.chrome;
 const status = document.getElementById("status");
 const session = document.getElementById("session");
 const copy = document.getElementById("copy");
+const reconnect = document.getElementById("reconnect");
 const siteLabel = document.getElementById("site");
 const siteAccess = document.getElementById("site-access");
 
 async function showStatus() {
   const connection = await api.runtime.sendMessage({ type: "SIA_STATUS" }).catch(() => null);
+  session.replaceChildren();
+  reconnect.hidden = Boolean(connection?.connected);
   if (connection?.connected) {
     status.textContent = "Connected to SIA.";
     session.textContent = "Session ID for the Android companion:";
@@ -19,7 +22,8 @@ async function showStatus() {
       copy.textContent = "Copied";
     };
   } else {
-    status.textContent = "Not connected yet. Open SIA in this browser, sign in, then reload the page.";
+    status.textContent = "Not connected to SIA yet.";
+    copy.hidden = true;
   }
 
   const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
@@ -52,5 +56,21 @@ async function showStatus() {
     }
   };
 }
+
+reconnect.addEventListener("click", async () => {
+  reconnect.disabled = true;
+  reconnect.textContent = "Reconnecting…";
+  status.textContent = "Asking the open SIA tab to reconnect…";
+  const result = await api.runtime.sendMessage({ type: "SIA_RECONNECT" }).catch((error) => ({ connected: false, error: error.message }));
+  if (result?.connected) {
+    status.textContent = "Connected to SIA.";
+    await showStatus();
+  } else {
+    status.textContent = result?.error || "Could not reconnect. Refresh the existing SIA tab and retry.";
+  }
+  reconnect.disabled = false;
+  reconnect.textContent = "Reconnect to SIA";
+  reconnect.hidden = Boolean(result?.connected);
+});
 
 showStatus();

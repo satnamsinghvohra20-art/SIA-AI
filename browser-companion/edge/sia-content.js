@@ -4,7 +4,8 @@
   window.__siaCompanionPairingInstalled = true;
   let retryDelay = 1000;
   let retryTimer = null;
-  let pairing = false;
+  let pairingPromise = null;
+  let pairedSessionId = "";
 
   function scheduleRetry() {
     if (retryTimer) return;
@@ -16,33 +17,43 @@
     }, delay);
   }
 
-  async function pair() {
-    if (pairing) return;
-    pairing = true;
-    try {
-      const response = await fetch("/api/browser-companion/pair", {
-        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}"
-      });
-      if (!response.ok) throw new Error("Pairing request returned " + response.status);
-      const payload = await response.json();
-      if (!payload.sessionId || !payload.pairToken) throw new Error("Pairing response was incomplete.");
-      const result = await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
-      if (!result?.ok) throw new Error(result?.error || "The browser connection did not open.");
-      retryDelay = 1000;
-      if (retryTimer) clearTimeout(retryTimer);
-      retryTimer = null;
-    } catch (error) {
-      console.warn("[SIA Companion] Pairing unavailable:", error.message);
-      scheduleRetry();
-    } finally {
-      pairing = false;
-    }
+  function pair() {
+    if (pairingPromise) return pairingPromise;
+    pairingPromise = (async () => {
+      try {
+        const response = await fetch("/api/browser-companion/pair", {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}"
+        });
+        if (!response.ok) throw new Error("Pairing request returned " + response.status);
+        const payload = await response.json();
+        if (!payload.sessionId || !payload.pairToken) throw new Error("Pairing response was incomplete.");
+        const result = await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
+        if (!result?.ok) throw new Error(result?.error || "The browser connection did not open.");
+        pairedSessionId = payload.sessionId;
+        retryDelay = 1000;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = null;
+        return { ok: true, sessionId: pairedSessionId };
+      } catch (error) {
+        console.warn("[SIA Companion] Pairing unavailable:", error.message);
+        scheduleRetry();
+        return { ok: false, error: error.message };
+      }
+    })().finally(() => {
+      pairingPromise = null;
+    });
+    return pairingPromise;
   }
-  api.runtime.onMessage.addListener((message) => {
+  api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message && message.type === "SIA_REPAIR") {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
-      pair();
+      pair().then(sendResponse);
+      return true;
+    }
+    if (message && message.type === "SIA_SESSION_STATUS") {
+      sendResponse({ sessionId: pairedSessionId });
+      return false;
     }
   });
   pair();
