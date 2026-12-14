@@ -5,6 +5,7 @@ const classifier = require("../server/classifier");
 const registry = require("../server/modelRegistry");
 const openrouter = require("../server/openrouterClient");
 const consensus = require("../server/consensusEngine");
+const desktopBridge = require("../server/deviceControl/desktopBridge");
 const identity = require("../server/siaIdentity");
 const catalog = require("../server/modelsCatalog");
 const routerPath = require.resolve("../server/router");
@@ -16,6 +17,8 @@ const original = {
   isFreeTierAccount: openrouter.isFreeTierAccount,
   callOpenRouter: openrouter.callOpenRouter,
   runSuperBlend: consensus.runSuperBlend,
+  desktopIsConnected: desktopBridge.isConnected,
+  desktopSendCommand: desktopBridge.sendCommand,
   systemPrompt: identity.systemPrompt,
   getModelByIdSync: catalog.getModelByIdSync,
   matchBestModelFrom300: catalog.matchBestModelFrom300,
@@ -50,6 +53,10 @@ function restoreRouterDeps() {
     callOpenRouter: original.callOpenRouter,
   });
   Object.assign(consensus, { runSuperBlend: original.runSuperBlend });
+  Object.assign(desktopBridge, {
+    isConnected: original.desktopIsConnected,
+    sendCommand: original.desktopSendCommand,
+  });
   Object.assign(identity, { systemPrompt: original.systemPrompt });
   Object.assign(catalog, {
     getModelByIdSync: original.getModelByIdSync,
@@ -111,6 +118,75 @@ test("router matches ordinary prompts to the catalog", async (t) => {
   assert.equal(result.routing.model, "test/provider-model");
   assert.equal(result.routing.modelLabel, "Catalog choice");
   assert.equal(result.routing.why, "best test match");
+});
+
+test("router uses the connected PC's local Ollama model when cloud inference fails", async (t) => {
+  t.after(restoreRouterDeps);
+  const calls = [];
+  const { route } = setupRouter({
+    openrouter: {
+      callOpenRouter: async () => {
+        throw Object.assign(new Error("Free request quota exhausted"), { code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+      },
+    },
+  });
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "test-session" && ownerId === "test-owner";
+  desktopBridge.sendCommand = async (...args) => {
+    calls.push(args);
+    return { content: "Answer from the paired PC", model: "ollama/qwen2.5:3b", latencyMs: 14 };
+  };
+
+  const result = await route({
+    message: "Explain this simply",
+    history: [{ role: "assistant", content: "Earlier turn" }],
+    sessionId: "test-session",
+    ownerId: "test-owner",
+  });
+
+  assert.equal(result.answer, "Answer from the paired PC");
+  assert.equal(result.routing.model, "ollama/qwen2.5:3b");
+  assert.equal(result.routing.modelLabel, "Local Ollama · qwen2.5:3b");
+  assert.match(result.routing.why, /paired PC/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "test-session");
+  assert.equal(calls[0][1], "local_model_infer");
+  assert.equal(calls[0][3], "test-owner");
+  assert.equal(calls[0][2].messages[0].content, "Test SIA identity");
+  assert.equal(calls[0][2].messages.at(-1).content, "Explain this simply");
+});
+
+test("router does not send multimodal requests to the text-only PC fallback", async (t) => {
+  t.after(restoreRouterDeps);
+  const quotaError = Object.assign(new Error("Free request quota exhausted"), { code: "FREE_DAILY_QUOTA_EXHAUSTED" });
+  const { route } = setupRouter({ openrouter: { callOpenRouter: async () => { throw quotaError; } } });
+  let localCalls = 0;
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async () => { localCalls += 1; return { content: "unexpected" }; };
+
+  await assert.rejects(route({
+    message: "Describe this image",
+    history: [{ role: "user", content: [{ type: "image_url" }] }],
+    sessionId: "test-session",
+    ownerId: "test-owner",
+  }), (error) => error === quotaError);
+  assert.equal(localCalls, 0);
+});
+
+test("router honors explicit model selection instead of using the PC fallback", async (t) => {
+  t.after(restoreRouterDeps);
+  const modelError = new Error("The selected model is unavailable.");
+  const { route } = setupRouter({ openrouter: { callOpenRouter: async () => { throw modelError; } } });
+  let localCalls = 0;
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async () => { localCalls += 1; return { content: "unexpected" }; };
+
+  await assert.rejects(route({
+    message: "Use this model",
+    forceModel: "test/manual-model",
+    sessionId: "test-session",
+    ownerId: "test-owner",
+  }), (error) => error === modelError);
+  assert.equal(localCalls, 0);
 });
 
 test("router returns the multi-model synthesis when Super Blend is requested", async (t) => {

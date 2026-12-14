@@ -271,12 +271,12 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   }
 
   const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
+  const ownerId = auth.getOwnerId();
 
   try {
     // 1. Try deterministic dispatch before model inference.
     if (!forceModel) {
-    const ownerId = auth.getOwnerId();
-    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
+      const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
       if (fastResult.matched) {
         await brain.appendMessage(sid, "user", text);
         await brain.appendMessage(sid, "assistant", fastResult.answer);
@@ -318,7 +318,14 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       });
     }
     const persistedHistory = brain.getContextForModel(sid, text);
-    const result = await route({ message: text, history: persistedHistory, forceModel, requestId: req.requestId });
+    const result = await route({
+      message: text,
+      history: persistedHistory,
+      forceModel,
+      requestId: req.requestId,
+      sessionId: sid,
+      ownerId,
+    });
     await brain.appendMessage(sid, "user", text);
     await brain.appendMessage(sid, "assistant", result.answer);
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
@@ -1134,7 +1141,15 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
         taskId: snapshot.taskId,
       };
     } else {
-      result = await route({ message, history: persistedHistory, forceCategory: forceCategory || null, forceModel, requestId: req.requestId });
+      result = await route({
+        message,
+        history: persistedHistory,
+        forceCategory: forceCategory || null,
+        forceModel,
+        requestId: req.requestId,
+        sessionId: req.sessionId,
+        ownerId: req.ownerId,
+      });
     }
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", message);

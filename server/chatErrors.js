@@ -3,7 +3,7 @@ const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider k
 const PAID_MODELS_DISABLED = "Paid OpenRouter models are disabled in SIA's free-only mode. Choose a free model or enable paid model routing in the server configuration.";
 const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
 const AI_RATE_LIMITED = "SIA's AI provider is temporarily rate-limiting requests. Wait a little, then retry.";
-const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted, and its local Ollama fallback did not respond. Wait for free requests to reset or check that the local SIA companion and Ollama are running. Paid model requests remain disabled.";
+const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted, and no available local Ollama model could answer this request. Wait for free requests to reset or check that a local model is installed and reachable. Paid model requests remain disabled.";
 
 function getChatError(error) {
   const message = String(error?.message || error || "");
