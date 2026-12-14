@@ -240,6 +240,12 @@ function isLowestPriceCartRequest(instruction = "") {
   return mentionsCart && asksForLowPrice;
 }
 
+function localToolsForInstruction(instruction, tools) {
+  if (!isLowestPriceCartRequest(instruction)) return tools;
+  const needed = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
+  return tools.filter((tool) => needed.has(tool?.function?.name));
+}
+
 // Reads the FULL set of tool calls the model requested this turn — not just
 // the first one. This is the root-cause fix: OpenRouter validates that every
 // tool_call_id in an assistant message gets a matching tool-result message
@@ -443,7 +449,7 @@ async function stepLoop(task, {
         try {
           message = await desktopBridge.sendCommand(task.sessionId, "local_model_infer", {
             messages: task.messages,
-            tools,
+            tools: localToolsForInstruction(task.instruction, tools),
             max_tokens: 1200,
             temperature: 0.2,
           }, task.ownerId);
@@ -781,4 +787,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, productIdentityTerms, cartContainsItem };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, localToolsForInstruction, productIdentityTerms, cartContainsItem };

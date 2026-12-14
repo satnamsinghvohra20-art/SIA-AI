@@ -1,21 +1,49 @@
 (() => {
   const api = globalThis.browser || globalThis.chrome;
-  if (window.__siaCompanionPaired) return;
-  window.__siaCompanionPaired = true;
+  if (window.__siaCompanionPairingInstalled) return;
+  window.__siaCompanionPairingInstalled = true;
+  let retryDelay = 1000;
+  let retryTimer = null;
+  let pairing = false;
+
+  function scheduleRetry() {
+    if (retryTimer) return;
+    const delay = retryDelay;
+    retryDelay = Math.min(retryDelay * 2, 30_000);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      pair();
+    }, delay);
+  }
+
   async function pair() {
+    if (pairing) return;
+    pairing = true;
     try {
       const response = await fetch("/api/browser-companion/pair", {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}"
       });
       if (!response.ok) throw new Error("Pairing request returned " + response.status);
       const payload = await response.json();
-      await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
+      if (!payload.sessionId || !payload.pairToken) throw new Error("Pairing response was incomplete.");
+      const result = await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
+      if (!result?.ok) throw new Error(result?.error || "The browser connection did not open.");
+      retryDelay = 1000;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
     } catch (error) {
       console.warn("[SIA Companion] Pairing unavailable:", error.message);
+      scheduleRetry();
+    } finally {
+      pairing = false;
     }
   }
   api.runtime.onMessage.addListener((message) => {
-    if (message && message.type === "SIA_REPAIR") pair();
+    if (message && message.type === "SIA_REPAIR") {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      pair();
+    }
   });
   pair();
 })();

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, cartContainsItem } = require("../server/deviceControl/agentLoop");
+const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 
@@ -166,6 +166,14 @@ test("lowest-price cart requests do not stream an unverified offer", async () =>
   assert.deepEqual(events.slice(0, 2), ["action", "error"]);
   assert.equal(task.log.some((entry) => entry.type === "progress"), false);
   assert.equal(isLowestPriceCartRequest("add headphones to my cart"), false);
+});
+
+test("local shopping fallback gets only the tools needed for compare and cart", () => {
+  const tools = ["search_web", "open_url", "ui_read_screen", "add_to_cart", "submit_order", "run_script"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const selected = localToolsForInstruction("place an iPhone 15 Pro Max in my cart for the less price", tools);
+  assert.deepEqual(selected.map((tool) => tool.function.name), ["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
+  assert.strictEqual(localToolsForInstruction("open calculator", tools), tools);
 });
 
 test("shopping agent compares listings, announces the lowest offer, adds it, and checks the cart", async () => {

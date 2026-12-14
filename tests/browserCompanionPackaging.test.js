@@ -30,6 +30,10 @@ test("Chromium companion manifest points only to files present in its package", 
   assert.equal(manifest.background.service_worker, "background.js");
   assert.ok(manifest.host_permissions.includes("https://web.whatsapp.com/*"));
   assert.ok(!fs.readFileSync(path.join(folder, "popup.js"), "utf8").includes("Open SIA in Edge"));
+  const pairingScript = fs.readFileSync(path.join(folder, "sia-content.js"), "utf8");
+  assert.match(pairingScript, /scheduleRetry\(\)/);
+  assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
+  assert.match(pairingScript, /message\.type === "SIA_REPAIR"/);
 });
 
 test("Firefox companion is self-contained and uses Firefox Manifest V3 background scripts", () => {
@@ -40,4 +44,7 @@ test("Firefox companion is self-contained and uses Firefox Manifest V3 backgroun
   for (const filename of fs.readdirSync(folder).filter((name) => name.endsWith(".js"))) {
     assert.doesNotThrow(() => new vm.Script(fs.readFileSync(path.join(folder, filename), "utf8")), filename);
   }
+  const pairingScript = fs.readFileSync(path.join(folder, "sia-content.js"), "utf8");
+  assert.match(pairingScript, /scheduleRetry\(\)/);
+  assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
 });
