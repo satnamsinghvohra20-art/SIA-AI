@@ -65,8 +65,8 @@ const ACTIONS = {
     handler: system.searchWeb,
   },
   close_app: {
-    description: "Close/quit a running application.",
-    risk: "safe",
+    description: "Request a graceful close of an application. Never force-kill it; report if the process did not exit or may have unsaved changes.",
+    risk: "risky",
     params: {
       type: "object",
       properties: { app: { type: "string" } },

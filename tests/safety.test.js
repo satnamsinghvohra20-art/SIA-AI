@@ -64,9 +64,11 @@ test("risky device actions require approval before running", async () => {
   const { executeAction } = require("../server/deviceControl/executor");
   const original = ACTIONS.write_file.handler;
   const originalCreateFolder = ACTIONS.create_folder.handler;
+  const originalCloseApp = ACTIONS.close_app.handler;
   let calls = 0;
   ACTIONS.write_file.handler = async () => { calls++; return { success: true }; };
   ACTIONS.create_folder.handler = async () => { calls++; return { success: true }; };
+  ACTIONS.close_app.handler = async () => { calls++; return { closeRequested: true }; };
   try {
     const blocked = await executeAction("write_file", { file: "note.txt", content: "x" });
     assert.equal(blocked.ok, false);
@@ -75,17 +77,24 @@ test("risky device actions require approval before running", async () => {
     const blockedFolder = await executeAction("create_folder", { dir: "reports" });
     assert.equal(blockedFolder.ok, false);
     assert.equal(blockedFolder.needsConfirmation, true);
+    const blockedClose = await executeAction("close_app", { app: "notepad" });
+    assert.equal(blockedClose.ok, false);
+    assert.equal(blockedClose.needsConfirmation, true);
     assert.equal(calls, 0);
     const res = await executeAction("write_file", { file: "note.txt", content: "x" }, { confirmed: true });
     assert.equal(res.ok, true);
     assert.equal(calls, 1);
     const folder = await executeAction("create_folder", { dir: "reports" }, { confirmed: true });
     assert.equal(folder.ok, true);
-    assert.equal(calls, 2);
+    const closed = await executeAction("close_app", { app: "notepad" }, { confirmed: true });
+    assert.equal(closed.ok, true);
+    assert.equal(calls, 3);
     assert.equal(ACTIONS.write_file.risk, "risky");
+    assert.equal(ACTIONS.close_app.risk, "risky");
   } finally {
     ACTIONS.write_file.handler = original;
     ACTIONS.create_folder.handler = originalCreateFolder;
+    ACTIONS.close_app.handler = originalCloseApp;
   }
 });
 
@@ -316,6 +325,7 @@ test("fast dispatcher defers risky file, shell, clipboard, messaging, and call t
     "read clipboard",
     "send a WhatsApp message to Anuj: Hello",
     "call +15551234567",
+    "close notepad",
   ];
   for (const instruction of guardedTasks) {
     const result = await tryFastDispatch(instruction);

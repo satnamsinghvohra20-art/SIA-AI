@@ -681,51 +681,79 @@ async function closeApp({ app }, { runImpl = run, platform = PLATFORM } = {}) {
   if (!String(app || "").trim()) throw new Error("An application name is required.");
   const target = resolveApp(app) || app;
   if (platform === "win32") {
-    const image = target.toLowerCase().endsWith(".exe") ? target : `${target}.exe`;
+    const processName = path.basename(target).replace(/\.exe$/i, "").replace(/'/g, "''");
+    const appName = normalizeAppName(app).replace(/'/g, "''");
+    const script = `
+$ErrorActionPreference = 'Stop'
+$processName = '${processName}'
+$appName = '${appName}'
+$processes = @(Get-Process | Where-Object {
+  $_.MainWindowHandle -ne [IntPtr]::Zero -and (
+    $_.ProcessName -ieq $processName -or
+    ([string]$_.MainWindowTitle).IndexOf($appName, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+    ($appName -ieq 'calculator' -and $_.ProcessName -match 'CalculatorApp')
+  )
+})
+if ($processes.Count -eq 0) { throw "No visible window for '$appName' was found." }
+foreach ($process in $processes) {
+  if (-not $process.CloseMainWindow()) { throw "'$appName' did not accept a normal close request." }
+}
+$deadline = [DateTime]::UtcNow.AddSeconds(3)
+do {
+  Start-Sleep -Milliseconds 150
+  $remaining = @($processes | Where-Object { Get-Process -Id $_.Id -ErrorAction SilentlyContinue })
+} while ($remaining.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
+if ($remaining.Count -gt 0) { throw "'$appName' is still open; it may have unsaved changes or a confirmation prompt." }
+'OK'
+`;
     try {
-      await runImpl("taskkill", ["/IM", image, "/F"], { timeout: 10_000 });
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
     } catch (error) {
       throw new Error(`SIA could not close ${app}: ${error.message}`);
     }
+    return { closed: app, verified: true, mode: "graceful" };
   } else if (platform === "darwin" || platform === "linux") {
     try {
-      await runImpl("pkill", ["-if", target], { timeout: 10_000 });
+      await runImpl("pkill", ["-i", "-x", target], { timeout: 10_000 });
     } catch (error) {
       throw new Error(`SIA could not close ${app}: ${error.message}`);
     }
+    return { closeRequested: true, app, verified: false, mode: "graceful" };
   } else {
     throw new Error(`Closing applications is not supported on ${platform}.`);
   }
-  return { closed: app };
 }
 
-async function setVolume({ level, mute }) {
+async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM } = {}) {
   if (mute === true || mute === false) {
-    if (PLATFORM === "win32") {
+    if (platform === "win32") {
       const { buildWindowsAudioScript } = require("./windowsAudio");
       const script = buildWindowsAudioScript({ mute });
-      await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
-    } else if (PLATFORM === "darwin") {
-      await run("osascript", ["-e", `set volume ${mute ? "with" : "without"} output muted`]);
-    } else if (PLATFORM === "linux") {
-      await run("amixer", ["-D", "pulse", "sset", "Master", mute ? "mute" : "unmute"]);
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+    } else if (platform === "darwin") {
+      await runImpl("osascript", ["-e", `set volume ${mute ? "with" : "without"} output muted`]);
+    } else if (platform === "linux") {
+      await runImpl("amixer", ["-D", "pulse", "sset", "Master", mute ? "mute" : "unmute"]);
     } else {
-      throw new Error(`Volume controls are not supported on ${PLATFORM}.`);
+      throw new Error(`Volume controls are not supported on ${platform}.`);
     }
     return { muted: mute };
   }
 
-  const pct = Math.max(0, Math.min(100, Number(level !== undefined ? level : 50)));
-  if (Number.isNaN(pct)) throw new Error("level must be a number 0-100");
+  const requested = level === undefined ? 50 : level;
+  if (typeof requested !== "number" || !Number.isFinite(requested)) throw new Error("level must be a finite number from 0 to 100");
+  const pct = Math.max(0, Math.min(100, requested));
 
-  if (PLATFORM === "darwin") {
-    await run("osascript", ["-e", `set volume output volume ${pct}`]);
-  } else if (PLATFORM === "linux") {
-    await run("amixer", ["-D", "pulse", "sset", "Master", `${pct}%`]);
-  } else if (PLATFORM === "win32") {
+  if (platform === "darwin") {
+    await runImpl("osascript", ["-e", `set volume output volume ${pct}`]);
+  } else if (platform === "linux") {
+    await runImpl("amixer", ["-D", "pulse", "sset", "Master", `${pct}%`]);
+  } else if (platform === "win32") {
     const { buildWindowsAudioScript } = require("./windowsAudio");
     const script = buildWindowsAudioScript({ level: pct });
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+  } else {
+    throw new Error(`Volume controls are not supported on ${platform}.`);
   }
   return { volume: pct, approximate: false };
 }
@@ -900,6 +928,13 @@ if ($hwnd -eq [IntPtr]::Zero) { throw 'No active window was found.' }
 $targetProcess = Get-Process | Where-Object { $_.MainWindowHandle -eq $hwnd } | Select-Object -First 1
 if (-not $targetProcess) { throw 'No process owns the target window.' }
 if (-not $targetProcess.CloseMainWindow()) { throw 'The target window did not accept a close request.' }
+$targetProcessId = $targetProcess.Id
+$deadline = [DateTime]::UtcNow.AddSeconds(3)
+do {
+  Start-Sleep -Milliseconds 150
+  $remainingProcess = Get-Process -Id $targetProcessId -ErrorAction SilentlyContinue
+} while ($remainingProcess -and [DateTime]::UtcNow -lt $deadline)
+if ($remainingProcess) { throw 'The target window is still open; it may have unsaved changes or a confirmation prompt.' }
 `
       : `
 [WinUtil]::ShowWindowAsync($hwnd, ${cmdShow}) | Out-Null
@@ -926,7 +961,7 @@ ${actionScript}
 'OK'
 `;
     await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
-    return { success: true, action: act === "close" ? "close_requested" : act, target: title || "active_window" };
+    return { success: true, action: act, target: title || "active_window", verified: true };
   } else if (platform === "darwin") {
     if (act === "show_desktop" || act === "minimize_all") {
       await runImpl("osascript", ["-e", `tell application "System Events" to set visible of every process whose visible is true to false`], { timeout: 10_000 });

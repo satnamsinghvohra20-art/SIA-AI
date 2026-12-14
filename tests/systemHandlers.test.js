@@ -174,15 +174,44 @@ test("closing an application reports process-control failures", async () => {
   let received;
   const result = await system.closeApp({ app: "Notepad" }, {
     platform: "win32",
-    runImpl: async (command, args) => { received = { command, args }; return ""; },
+    runImpl: async (command, args, options) => { received = { command, args, options }; return "OK"; },
   });
-  assert.deepEqual(result, { closed: "Notepad" });
-  assert.equal(received.command, "taskkill");
-  assert.deepEqual(received.args, ["/IM", "notepad.exe", "/F"]);
+  assert.deepEqual(result, { closed: "Notepad", verified: true, mode: "graceful" });
+  assert.equal(received.command, "powershell.exe");
+  assert.equal(received.options.timeout, 10_000);
+  assert.match(received.args.at(-1), /CloseMainWindow\(\)/);
+  assert.match(received.args.at(-1), /may have unsaved changes/);
+  assert.doesNotMatch(received.args.at(-1), /taskkill|Stop-Process -Force/);
   await assert.rejects(system.closeApp({ app: "Notepad" }, {
     platform: "win32",
     runImpl: async () => { throw new Error("The app wasn't running"); },
   }), /could not close Notepad/);
+});
+
+test("Unix app close targets an exact process name and does not claim the exit was verified", async () => {
+  let received;
+  const result = await system.closeApp({ app: "test-process" }, {
+    platform: "linux",
+    runImpl: async (command, args, options) => { received = { command, args, options }; return ""; },
+  });
+  assert.deepEqual(result, { closeRequested: true, app: "test-process", verified: false, mode: "graceful" });
+  assert.equal(received.command, "pkill");
+  assert.deepEqual(received.args, ["-i", "-x", "test-process"]);
+  assert.equal(received.options.timeout, 10_000);
+});
+
+test("volume control rejects unsupported platforms and non-finite values", async () => {
+  let received;
+  const result = await system.setVolume({ level: 45 }, {
+    platform: "win32",
+    runImpl: async (command, args, options) => { received = { command, args, options }; return "OK"; },
+  });
+  assert.deepEqual(result, { volume: 45, approximate: false });
+  assert.equal(received.command, "powershell.exe");
+  assert.equal(received.options.timeout, 15_000);
+  assert.match(received.args.at(-1), /SetVolume\(0\.45\)/);
+  await assert.rejects(system.setVolume({ level: 35 }, { platform: "freebsd" }), /not supported on freebsd/);
+  await assert.rejects(system.setVolume({ level: Number.POSITIVE_INFINITY }, { platform: "win32" }), /finite number/);
 });
 
 test("media controls surface command failure and reject actions that cannot be performed", async () => {
@@ -215,14 +244,27 @@ test("window controls verify the target and report native command failures", asy
   assert.match(script, /ShowWindowAsync/);
   assert.match(script, /IsZoomed/);
 
+  let closeScript;
+  const closed = await system.windowControl({ action: "close", title: "Notepad" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { closeScript = args.at(-1); return "OK"; },
+  });
+  assert.deepEqual(closed, { success: true, action: "close", target: "Notepad", verified: true });
+  assert.match(closeScript, /CloseMainWindow\(\)/);
+  assert.match(closeScript, /target window is still open/);
+  assert.doesNotMatch(closeScript, /Stop-Process -Force|taskkill/);
+
   if (process.platform === "win32") {
-    const tempScript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sia-window-script-")), "window.ps1");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-window-script-"));
     try {
-      fs.writeFileSync(tempScript, script, "utf8");
-      const parseCommand = `$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('${tempScript.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }`;
-      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parseCommand], { stdio: "pipe" });
+      for (const [name, content] of [["maximize", script], ["close", closeScript]]) {
+        const tempScript = path.join(tempDir, `${name}.ps1`);
+        fs.writeFileSync(tempScript, content, "utf8");
+        const parseCommand = `$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('${tempScript.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }`;
+        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parseCommand], { stdio: "pipe" });
+      }
     } finally {
-      fs.rmSync(path.dirname(tempScript), { recursive: true, force: true });
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   }
 

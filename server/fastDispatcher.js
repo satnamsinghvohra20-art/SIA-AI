@@ -137,6 +137,7 @@ const APPROVAL_GATED_FAST_INTENTS = [
   /^(?:(?:check\s+)?git\s+(?:status|log)|check\s+my\s+ip|my\s+ip|ipconfig|check\s+ip|check\s+disk(?:\s+space)?|disk\s+space|whoami|hostname|ping\s+\S+)/i,
   /\bclipboard\b/i,
   /^(?:call|dial)\s+.+$/i,
+  /^(?:close|quit|exit|kill)\s+(?!(?:the\s+)?(?:active|this|current)\s+window\b).+$/i,
   /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
 ];
 
@@ -447,7 +448,11 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (closeMatch && !text.includes("window")) {
     const targetApp = closeMatch[1].trim();
     const res = await dispatchDeviceAction("close_app", { app: targetApp }, context);
-    return { action: "close_app", params: { app: targetApp }, summary: `Closed ${targetApp}`, result: res };
+    const closed = res?.result?.closed;
+    const summary = closed
+      ? `Closed ${targetApp}`
+      : `Requested a graceful close of ${targetApp}; the process exit was not verified`;
+    return { action: "close_app", params: { app: targetApp }, summary, result: res };
   }
 
   // 9. Universal App & Website Launcher
