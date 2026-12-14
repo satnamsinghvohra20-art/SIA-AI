@@ -4,7 +4,22 @@ Open the hosted SIA page on any computer to use chat. To let SIA control that
 computer, install and pair the local Desktop Companion on the computer you
 want to control. The hosted server cannot operate a PC by itself.
 
-## Set up the Desktop Companion
+## Quick setup on another Windows PC
+
+Install Node.js **22.15.0 or newer** from the [official Node.js download page](https://nodejs.org/en/download), then open PowerShell on the target PC and run:
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$setup = Join-Path $env:TEMP "install-sia-second-pc.ps1"
+Invoke-WebRequest "https://raw.githubusercontent.com/satnamsinghvohra20-art/SIA-AI/main/scripts/installSecondPc.ps1" -OutFile $setup
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup
+```
+
+The installer downloads the current public GitHub source into `%LOCALAPPDATA%\SIA\SIA-AI`, installs production dependencies, opens hosted SIA, and opens PowerShell in the install folder. It does not copy `.env` files or provider keys to the PC. The one-time pairing command is still generated inside your signed-in SIA session.
+
+In SIA, open **Device Control → Pair this PC** and paste the displayed one-time command into the PowerShell window the installer opened. Pairing commands expire after five minutes. Wait until SIA shows **PC connected** before trying a device action.
+
+## Set up manually
 
 1. Install Node.js **22.15.0 or newer** on the target PC. Download it from the
    [official Node.js site](https://nodejs.org/en/download).
