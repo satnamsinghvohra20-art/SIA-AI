@@ -223,7 +223,7 @@ app.get("/api/models", async (req, res) => {
       categories: MODEL_REGISTRY,
       models: all,
       total: all.length,
-      catalogAvailable: true,
+      catalogAvailable: all.some((model) => model.metadataSource === "openrouter"),
     });
   } catch (err) {
     logStructuredEvent("model_catalog", { action: "refresh", status: "unavailable", code: "MODEL_CATALOG_UNAVAILABLE" });

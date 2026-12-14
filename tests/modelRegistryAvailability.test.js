@@ -76,6 +76,7 @@ test("live catalog metadata overrides stale curated model claims", () => {
   assert.equal(model.supportsReasoning, false);
   assert.equal(model.category, "coding");
   assert.equal(model.featured, true);
+  assert.equal(model.metadataSource, "openrouter");
 });
 
 test("models with no provider context length are not shown as 128k", () => {
