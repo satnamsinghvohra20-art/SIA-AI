@@ -345,7 +345,7 @@ test("file handlers are limited to the configured device root", async () => {
   }
 });
 
-test("file handler refuses folder creation through a symlink outside the configured root", async (t) => {
+test("file handlers refuse symlink escapes without creating anything outside the configured root", async (t) => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-root-"));
   const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-owner-files-outside-"));
   const files = require("../server/deviceControl/handlers/files");
@@ -366,6 +366,23 @@ test("file handler refuses folder creation through a symlink outside the configu
     const result = await files.createFolder({ dir: path.join("outside-link", "should-not-exist") });
     assert.match(result.error, /outside SIA_DEVICE_ROOT/);
     await assert.rejects(fs.stat(path.join(outsideDir, "should-not-exist")), { code: "ENOENT" });
+
+    const write = await files.writeFile({
+      file: path.join("outside-link", "write-escape", "note.txt"),
+      content: "must not escape",
+    });
+    assert.match(write.error, /outside SIA_DEVICE_ROOT/);
+    await assert.rejects(fs.stat(path.join(outsideDir, "write-escape")), { code: "ENOENT" });
+
+    const source = await files.writeFile({ file: "move-source.txt", content: "keep inside" });
+    assert.equal(source.success, true);
+    const move = await files.moveFile({
+      from: "move-source.txt",
+      to: path.join("outside-link", "move-escape", "moved.txt"),
+    });
+    assert.match(move.error, /outside SIA_DEVICE_ROOT/);
+    await assert.rejects(fs.stat(path.join(outsideDir, "move-escape")), { code: "ENOENT" });
+    assert.equal((await files.readFile({ file: "move-source.txt" })).content, "keep inside");
   } finally {
     if (originalRoot === undefined) delete process.env.SIA_DEVICE_ROOT;
     else process.env.SIA_DEVICE_ROOT = originalRoot;

@@ -59,8 +59,8 @@ async function writeFile({ file, content = "" }) {
   try {
     if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > 1_000_000) throw new Error("Content must be text no larger than 1 MB.");
     const target = resolvePath(file);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const safeTarget = await assertInsideRoot(target, { allowMissing: true });
+    const parent = await createSafeParentDirectory(target);
+    const safeTarget = await assertInsideRoot(path.join(parent, path.basename(target)), { allowMissing: true });
     await fs.writeFile(safeTarget, content, { encoding: "utf8", flag: "w" });
     return { file: safeTarget, success: true, bytesWritten: Buffer.byteLength(content, "utf8") };
   } catch (err) { return { error: err.message }; }
@@ -93,12 +93,18 @@ async function createFolder({ dir }) {
   } catch (err) { return { error: err.message }; }
 }
 
+async function createSafeParentDirectory(target) {
+  const result = await createFolder({ dir: path.dirname(target) });
+  if (!result.success) throw new Error(result.error || "Could not create a safe parent directory.");
+  return result.dir;
+}
+
 async function moveFile({ from, to }) {
   try {
     const src = await assertInsideRoot(resolvePath(from));
     const dest = resolvePath(to);
-    await fs.mkdir(path.dirname(dest), { recursive: true });
-    const safeDest = await assertInsideRoot(dest, { allowMissing: true });
+    const parent = await createSafeParentDirectory(dest);
+    const safeDest = await assertInsideRoot(path.join(parent, path.basename(dest)), { allowMissing: true });
     await fs.rename(src, safeDest);
     return { from: src, to: safeDest, success: true };
   } catch (err) { return { error: err.message }; }
