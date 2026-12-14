@@ -15,9 +15,11 @@ const ALLOWED_SESSION_FILES = new Set([
   "knowledge.json",
 ]);
 const syncQueue = new Map();
+const failedKeys = new Set();
 let sql = null;
 let readyPromise = null;
 let persistenceState = "disabled";
+let persistenceInitialized = false;
 
 function memoryKeyForPath(filePath) {
   const relative = path.relative(DATA_DIR, path.resolve(filePath));
@@ -140,11 +142,18 @@ function trackFile(filePath) {
   const previous = syncQueue.get(key) || Promise.resolve();
   const pending = previous.catch(() => {}).then(() => persistFileKey(key));
   syncQueue.set(key, pending);
-  pending.catch((error) => {
+  pending.then(() => {
+    failedKeys.delete(key);
+  }, (error) => {
+    failedKeys.add(key);
     persistenceState = "degraded";
     logStructuredEvent("memory.persistence", { action: "save", status: "failed", code: error?.code || "MEMORY_SAVE_FAILED" });
   }).finally(() => {
     if (syncQueue.get(key) === pending) syncQueue.delete(key);
+    if (persistenceInitialized && sql && persistenceState === "degraded"
+      && failedKeys.size === 0 && syncQueue.size === 0) {
+      persistenceState = "connected";
+    }
   });
 }
 
@@ -163,10 +172,12 @@ async function flush() {
 async function initialize() {
   const connectionString = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
   if (!connectionString) {
+    persistenceInitialized = false;
     persistenceState = "disabled";
     return;
   }
   if (readyPromise) return readyPromise;
+  persistenceInitialized = false;
   readyPromise = (async () => {
     sql = neon(connectionString);
     persistenceState = "connecting";
@@ -178,8 +189,12 @@ async function initialize() {
     const remoteRows = await sql`SELECT file_key, content FROM sia_memory_files ORDER BY file_key`;
     const localFiles = await readLocalMemoryFiles();
     await synchronizeMemoryFiles(remoteRows, localFiles);
+    await flush();
+    failedKeys.clear();
+    persistenceInitialized = true;
     persistenceState = "connected";
   })().catch((error) => {
+    persistenceInitialized = false;
     persistenceState = "degraded";
     readyPromise = null;
     sql = null;
