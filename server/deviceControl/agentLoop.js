@@ -510,7 +510,7 @@ async function stepLoop(task, {
   executeActionImpl = executeAction,
 } = {}) {
   const model = getModelForCategory("device_control", { freeTier: isFreeTierAccount() }).model;
-  const tools = toToolDefinitions();
+  const tools = await toToolDefinitions();
   let steps = 0;
   const priceCartState = task.priceCartState || initPriceCartState(task);
   if (priceCartState) task.priceCartState = priceCartState;

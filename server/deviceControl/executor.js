@@ -28,7 +28,28 @@ function isHostedRuntime() {
  */
 async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null } = {}) {
   const action = ACTIONS[name];
-  if (!action) return { ok: false, error: `Unknown action "${name}"` };
+  const mcpClient = action ? null : require("../plugins/mcpClient");
+  const mcpTool = action ? null : mcpClient.getActiveTool(name);
+  if (!action && !mcpTool) return { ok: false, error: `Unknown action "${name}"` };
+
+  if (mcpTool) {
+    if (mcpTool.risk !== "safe" && !confirmed) {
+      return {
+        ok: false,
+        needsConfirmation: true,
+        confirmationId: randomUUID(),
+        action: name,
+        params,
+        note: `"${name}" needs your approval before it runs.`,
+      };
+    }
+    try {
+      const result = await mcpClient.executeTool(name, params || {});
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
 
   if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
     try {

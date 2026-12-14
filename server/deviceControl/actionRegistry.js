@@ -545,7 +545,7 @@ const ACTIONS = {
   },
 };
 
-function toToolDefinitions() {
+async function toToolDefinitions() {
   const baseTools = Object.entries(ACTIONS).map(([name, def]) => ({
     type: "function",
     function: {
@@ -557,7 +557,7 @@ function toToolDefinitions() {
 
   try {
     const mcp = require("../plugins/mcpClient");
-    const mcpTools = mcp.getActiveTools().map((t) => ({
+    const mcpTools = (await mcp.getActiveTools()).map((t) => ({
       type: "function",
       function: {
         name: t.name,

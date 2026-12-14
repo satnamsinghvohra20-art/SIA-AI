@@ -174,6 +174,43 @@ successful replies. Provider failures can reduce the number of perspectives.
 This combines responses at the orchestration layer; it does not merge model
 weights.
 
+## MCP tool servers
+
+SIA supports configured MCP servers that use the Streamable HTTP transport.
+Tools are discovered from the live server and called with JSON-RPC; saved
+placeholder tool definitions are not executed. A tool is treated as risky and
+requires approval by default. Only mark a tool safe in `toolRisks` when you
+trust that server and have checked that the tool cannot change external data.
+
+Add a server through the authenticated `POST /api/mcp/servers` endpoint:
+
+```json
+{
+  "server": {
+    "name": "my-tools",
+    "url": "https://mcp.example.com/mcp",
+    "enabled": true,
+    "authEnv": "SIA_MCP_MYTOOLS_TOKEN",
+    "authHeader": "Authorization",
+    "authScheme": "Bearer",
+    "toolRisks": { "lookup": "safe" }
+  }
+}
+```
+
+Set any credential in the server environment under a dedicated `SIA_MCP_*`
+variable. SIA does not save raw credentials in its MCP configuration or return
+them from the configuration endpoint. Hosted servers must use HTTPS and
+resolve to public IP addresses; HTTP is allowed only for a local development
+server. SIA pins the validated server address, rejects redirects, applies
+timeouts and response-size limits, and omits remote image/audio payloads from
+tool results. The runtime configuration is stored in `data/mcp_servers.json`;
+on a hosted service without a persistent volume, re-add it after a deployment.
+
+The client supports the MCP `2025-03-26`, `2025-06-18`, and `2025-11-25`
+protocol versions over Streamable HTTP. It does not currently launch stdio
+servers or connect to the deprecated HTTP+SSE transport.
+
 ## Next steps you might want to add
 
 - **More launch hardening** — request timeouts, model fallback, spend limits,

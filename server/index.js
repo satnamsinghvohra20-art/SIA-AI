@@ -1007,26 +1007,40 @@ app.delete("/api/memory/knowledge/:factId", (req, res) => {
 });
 
 // --- MCP Server Management Endpoints ---
-app.get("/api/mcp/servers", (req, res) => {
+app.get("/api/mcp/servers", async (req, res) => {
   const config = mcpClient.getMcpConfig();
-  const activeTools = mcpClient.getActiveTools();
-  res.json({ ok: true, servers: config.servers || [], activeTools });
+  const activeTools = await mcpClient.refreshActiveTools();
+  res.json({
+    ok: true,
+    servers: (config.servers || []).map(mcpClient.publicServer),
+    serverStatuses: mcpClient.getServerStatuses(),
+    activeTools,
+  });
 });
 
-app.post("/api/mcp/servers", (req, res) => {
+app.post("/api/mcp/servers", async (req, res) => {
   const { server } = req.body || {};
   if (!server || !server.name) {
     return res.status(400).json({ error: "Valid server object is required" });
   }
-  const config = mcpClient.getMcpConfig();
-  const existingIndex = config.servers.findIndex((s) => s.name === server.name);
-  if (existingIndex >= 0) {
-    config.servers[existingIndex] = { ...config.servers[existingIndex], ...server };
-  } else {
-    config.servers.push(server);
+  try {
+    const config = mcpClient.getMcpConfig();
+    const servers = [...(config.servers || [])];
+    const existingIndex = servers.findIndex((item) => item.name === server.name);
+    if (existingIndex >= 0) servers[existingIndex] = { ...servers[existingIndex], ...server };
+    else servers.push(server);
+    const saved = mcpClient.saveMcpConfig({ servers });
+    const activeTools = await mcpClient.refreshActiveTools();
+    return res.json({
+      ok: true,
+      config: { servers: saved.servers.map(mcpClient.publicServer) },
+      serverStatuses: mcpClient.getServerStatuses(),
+      activeTools,
+      message: activeTools.length ? `Connected; discovered ${activeTools.length} MCP tool(s).` : "Saved, but no enabled MCP tools were discovered. Check the endpoint and credentials.",
+    });
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "Invalid MCP server configuration." });
   }
-  mcpClient.saveMcpConfig(config);
-  res.json({ ok: true, config });
 });
 
 // Main chat endpoint (Legacy REST fallback)
