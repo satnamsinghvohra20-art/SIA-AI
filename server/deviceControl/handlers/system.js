@@ -769,8 +769,10 @@ try {
 }
 
 async function getSystemInfo() {
+  const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };
   return {
-    platform: PLATFORM,
+    platform: platformNames[PLATFORM] || PLATFORM,
+    architecture: os.arch(),
     hostname: os.hostname(),
     uptimeSeconds: Math.round(os.uptime()),
     freeMemMB: Math.round(os.freemem() / 1024 / 1024),

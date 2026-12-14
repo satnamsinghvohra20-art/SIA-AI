@@ -9,6 +9,15 @@ const { execFileSync } = require("node:child_process");
 
 const system = require("../server/deviceControl/handlers/system");
 
+test("system information labels Windows clearly and reports architecture separately", async () => {
+  const info = await system.getSystemInfo();
+  const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };
+
+  assert.equal(info.platform, platformNames[process.platform] || process.platform);
+  assert.equal(info.architecture, os.arch());
+  assert.ok(Number.isInteger(info.cpuCount) && info.cpuCount > 0);
+});
+
 test("URL normalization permits only valid http(s) web addresses", () => {
   assert.equal(system.normalizeUrl("example.com/path"), "https://example.com/path");
   assert.equal(system.normalizeUrl("http://localhost:3000/health"), "http://localhost:3000/health");
