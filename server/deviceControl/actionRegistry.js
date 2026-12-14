@@ -419,12 +419,16 @@ const ACTIONS = {
 
   // --- Mobile control: forwarded to the paired Android companion app ---
   mobile_tap: {
-    description: "Tap a point on the connected Android phone's screen, in any app.",
+    description: "Tap a visible, labeled control on the connected Android phone. Read the screen first and provide the exact visible label as buttonText. Coordinate-only taps and consequential controls require owner approval; use the dedicated messaging/call/order actions for those tasks.",
     risk: "safe",
     params: {
       type: "object",
-      properties: { x: { type: "number" }, y: { type: "number" } },
-      required: ["x", "y"],
+      properties: {
+        x: { type: "number" },
+        y: { type: "number" },
+        buttonText: { type: "string", description: "Exact visible label of the tappable control" },
+      },
+      required: ["x", "y", "buttonText"],
     },
     handler: mobile.tap,
   },

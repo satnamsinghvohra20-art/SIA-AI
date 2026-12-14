@@ -146,6 +146,34 @@ test("consequential window and UI actions require approval while harmless contro
   }
 });
 
+test("Android taps require a visible label and owner approval for consequential controls", async () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const { executeAction } = require("../server/deviceControl/executor");
+  const original = ACTIONS.mobile_tap.handler;
+  const taps = [];
+  ACTIONS.mobile_tap.handler = async (params) => { taps.push(params); return { tapped: true }; };
+  try {
+    const ungrounded = await executeAction("mobile_tap", { x: 100, y: 200 });
+    assert.equal(ungrounded.needsConfirmation, true);
+    assert.equal(taps.length, 0);
+
+    const send = await executeAction("mobile_tap", { x: 100, y: 200, buttonText: "Send" });
+    assert.equal(send.needsConfirmation, true);
+    assert.equal(taps.length, 0);
+
+    const navigation = await executeAction("mobile_tap", { x: 100, y: 200, buttonText: "Open menu" });
+    assert.equal(navigation.ok, true);
+    assert.equal(taps.length, 1);
+
+    const approvedSend = await executeAction("mobile_tap", { x: 100, y: 200, buttonText: "Send" }, { confirmed: true });
+    assert.equal(approvedSend.ok, true);
+    assert.equal(taps.length, 2);
+    assert.equal(ACTIONS.mobile_tap.risk, "safe");
+  } finally {
+    ACTIONS.mobile_tap.handler = original;
+  }
+});
+
 test("device executor reports handler-declared failures as failures", async () => {
   const { ACTIONS } = require("../server/deviceControl/actionRegistry");
   const { executeAction } = require("../server/deviceControl/executor");

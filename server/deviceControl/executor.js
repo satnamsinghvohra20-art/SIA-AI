@@ -17,7 +17,7 @@ const HOSTED_DEVICE_ACTIONS = new Set([
 const BROWSER_COMPANION_ACTIONS = new Set([
   "add_to_cart", "submit_order", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
 ]);
-const EXTERNAL_ACTION_BUTTON = /^(?:send|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay|buy\s+now|order\s+now|complete\s+purchase|confirm|delete|remove|transfer\b)(?:\b|$)/i;
+const EXTERNAL_ACTION_BUTTON = /^(?:send|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay|buy\s+now|order\s+now|complete\s+purchase|confirm(?:\s+order)?|delete|remove|transfer|call|dial|invite|follow|subscribe|unsubscribe|book|reserve|approve|save\s+changes)(?:\b|$)/i;
 
 function isHostedRuntime() {
   return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
@@ -33,6 +33,13 @@ function requiresOwnerApproval(name, action, params) {
   if (name === "ui_click") {
     const label = String(params?.buttonText || "").trim();
     if (EXTERNAL_ACTION_BUTTON.test(label)) return true;
+  }
+  // A coordinate-only phone tap is impossible to review meaningfully. Require
+  // approval unless the model supplies the visible label, and always require
+  // approval for labels that can send, publish, delete, purchase, or contact.
+  if (name === "mobile_tap") {
+    const label = String(params?.buttonText || "").trim();
+    if (!label || EXTERNAL_ACTION_BUTTON.test(label)) return true;
   }
   return false;
 }
