@@ -3247,12 +3247,30 @@ async function refreshBrowserPairStatus() {
 
 async function refreshDesktopPairStatus() {
   if (!desktopPairStatus || !desktopPairBtn) return false;
+  const pairingCommandActive = () => desktopPairStatus.dataset.pairCommandActive === "true";
+  const showDisconnectedStatus = () => {
+    if (pairingCommandActive()) return;
+    desktopPairStatus.hidden = false;
+    desktopPairStatus.textContent = "The PC companion is disconnected. Click Pair this PC to reconnect.";
+  };
   try {
     const response = await fetch("/api/desktop-companion/status", {
       credentials: "same-origin",
       cache: "no-store",
     });
-    if (!response.ok) return false;
+    if (!response.ok) {
+      desktopPairBtn.textContent = "Pair this PC";
+      desktopPairBtn.disabled = false;
+      if (response.status === 401) {
+        if (!pairingCommandActive()) {
+          desktopPairStatus.hidden = false;
+          desktopPairStatus.textContent = "SIA sign-in is required to check or pair this PC.";
+        }
+      } else {
+        showDisconnectedStatus();
+      }
+      return false;
+    }
     const payload = await response.json();
     if (payload.connected) {
       desktopPairStatus.hidden = false;
@@ -3264,13 +3282,12 @@ async function refreshDesktopPairStatus() {
     }
     desktopPairBtn.textContent = "Pair this PC";
     desktopPairBtn.disabled = false;
-    if (desktopPairBtn.textContent === "Pair this PC" && desktopPairStatus.dataset.pairCommandActive !== "true") {
-      if (!desktopPairStatus.hidden && desktopPairStatus.textContent.startsWith("This PC is paired")) {
-        desktopPairStatus.textContent = "The PC companion is disconnected. Click Pair this PC to reconnect.";
-      }
-    }
+    showDisconnectedStatus();
     return false;
   } catch {
+    desktopPairBtn.textContent = "Pair this PC";
+    desktopPairBtn.disabled = false;
+    showDisconnectedStatus();
     return false;
   }
 }
