@@ -6,8 +6,13 @@ const reconnect = document.getElementById("reconnect");
 const siteLabel = document.getElementById("site");
 const siteAccess = document.getElementById("site-access");
 
-async function showStatus() {
-  const connection = await api.runtime.sendMessage({ type: "SIA_STATUS" }).catch(() => null);
+async function showStatus({ autoReconnect = true } = {}) {
+  let connection = await api.runtime.sendMessage({ type: "SIA_STATUS" }).catch(() => null);
+  if (!connection?.connected && autoReconnect) {
+    status.textContent = "Reconnecting to SIA through an open tab…";
+    connection = await api.runtime.sendMessage({ type: "SIA_RECONNECT" })
+      .catch((error) => ({ connected: false, error: error.message }));
+  }
   session.replaceChildren();
   reconnect.hidden = Boolean(connection?.connected);
   if (connection?.connected) {
@@ -22,7 +27,7 @@ async function showStatus() {
       copy.textContent = "Copied";
     };
   } else {
-    status.textContent = "Not connected to SIA yet.";
+    status.textContent = connection?.error || "Not connected to SIA yet.";
     copy.hidden = true;
   }
 
@@ -63,8 +68,7 @@ reconnect.addEventListener("click", async () => {
   status.textContent = "Asking the open SIA tab to reconnect…";
   const result = await api.runtime.sendMessage({ type: "SIA_RECONNECT" }).catch((error) => ({ connected: false, error: error.message }));
   if (result?.connected) {
-    status.textContent = "Connected to SIA.";
-    await showStatus();
+    await showStatus({ autoReconnect: false });
   } else {
     status.textContent = result?.error || "Could not reconnect. Refresh the existing SIA tab and retry.";
   }

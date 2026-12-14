@@ -31,7 +31,7 @@ The Firefox package contains its own background worker and content scripts. Fire
 
 The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. It accesses retailer pages only after you approve the active site in the popup; it sends visible page text needed for the task to SIA's hosted service.
 
-If the browser extensions page shows **service worker (Inactive)**, that usually means the background worker is idle; the browser starts it again when an extension event arrives. Check the companion popup for the actual SIA connection state. If it says disconnected, use **Reconnect to SIA** to ask an already-open SIA tab to pair again. This does not open another tab. If the page script is missing, refresh that existing SIA tab and retry.
+If the browser extensions page shows **service worker (Inactive)**, that means the background worker is idle; the browser starts it again when an extension event arrives. This is normal for Manifest V3. Opening the companion popup checks the connection and automatically asks an already-open SIA tab to reconnect when needed. The popup offers **Reconnect to SIA** if automatic recovery fails. It does not open another tab. If the page script is missing, refresh that existing SIA tab and retry.
 
 ## Android companion
 
