@@ -7,16 +7,20 @@ const vm = require("node:vm");
 const script = fs.readFileSync(path.join(__dirname, "..", "browser-companion", "edge", "page-actions.js"), "utf8");
 const firefoxScript = fs.readFileSync(path.join(__dirname, "..", "browser-companion", "firefox", "page-actions.js"), "utf8");
 
-function createPage(buttonText = "Add to Cart", pageScript = script) {
+function createPage(buttonText = "Add to Cart", pageScript = script, { disabled = false, ariaDisabled = null } = {}) {
   let listener;
   let clickCount = 0;
   let doubleClickCount = 0;
   class Element {
-    constructor(text) { this.innerText = text; this.textContent = text; }
-    getAttribute(name) { return name === "aria-label" || name === "title" ? "" : null; }
+    constructor(text) { this.innerText = text; this.textContent = text; this.disabled = disabled; }
+    getAttribute(name) { return name === "aria-label" || name === "title" ? "" : name === "aria-disabled" ? ariaDisabled : null; }
     getBoundingClientRect() { return { left: 10, top: 10, width: 100, height: 30, right: 110, bottom: 40 }; }
     closest() { return this; }
-    matches(selector) { return selector === "a[href]" && false; }
+    matches(selector) {
+      if (selector === "a[href]") return false;
+      if (selector === ":disabled") return this.disabled;
+      return selector.includes("button") || selector.includes("input");
+    }
     click() { clickCount += 1; }
     dispatchEvent(event) { if (event.type === "dblclick") doubleClickCount += 1; return true; }
   }
@@ -25,7 +29,7 @@ function createPage(buttonText = "Add to Cart", pageScript = script) {
     title: "Product page",
     activeElement: null,
     body: {},
-    querySelectorAll: () => [],
+    querySelectorAll: (selector) => selector.includes("button") ? [button] : [],
     elementFromPoint: () => button,
   };
   const api = { runtime: { onMessage: { addListener(callback) { listener = callback; } } } };
@@ -70,6 +74,22 @@ test("browser companion clicks only an exactly labeled Add to Cart control", asy
   assert.equal(result.clicked, true);
   assert.equal(result.item, "iPhone 15 Pro Max 256GB");
   assert.equal(page.clickCount(), 1);
+});
+
+test("Edge and Firefox companions expose and refuse disabled cart controls", async () => {
+  for (const pageScript of [script, firefoxScript]) {
+    for (const options of [{ disabled: true }, { ariaDisabled: "true" }]) {
+      const page = createPage("Add to Cart", pageScript, options);
+      const snapshot = await page.send("ui_read_screen");
+      assert.equal(snapshot.visibleElements.find((row) => row.name === "Add to Cart").enabled, false);
+      const result = await page.send("add_to_cart", {
+        item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20,
+      });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /disabled or unavailable/i);
+      assert.equal(page.clickCount(), 0);
+    }
+  }
 });
 
 test("browser companion refuses a coordinate whose visible label does not match", async () => {

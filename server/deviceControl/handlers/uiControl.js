@@ -147,6 +147,7 @@ function parseVisibleElements(output) {
     .map((item) => ({
       name: item.name.replace(/\s+/g, " ").trim().slice(0, 180),
       role: String(item.role || "Element").replace(/^ControlType\./, ""),
+      ...(typeof item.enabled === "boolean" ? { enabled: item.enabled } : {}),
       x: Math.round(Number(item.x)),
       y: Math.round(Number(item.y)),
     }))
@@ -175,6 +176,7 @@ for ($i = 0; $i -lt $all.Count -and $rows.Count -lt 160; $i++) {
       $rows.Add([pscustomobject]@{
         name = $name
         role = $current.ControlType.ProgrammaticName
+        enabled = [bool]$current.IsEnabled
         x = [int][Math]::Round($bounds.Left + ($bounds.Width / 2))
         y = [int][Math]::Round($bounds.Top + ($bounds.Height / 2))
       })

@@ -38,6 +38,19 @@ test("add_to_cart refuses to click if the live screen no longer has the exact bu
   assert.equal(clicked, false);
 });
 
+test("add_to_cart refuses an exact but disabled cart control", async (t) => {
+  const originalClick = ui.click;
+  const originalReadScreen = ui.readScreen;
+  let clicked = false;
+  ui.click = async () => { clicked = true; return { clicked: true }; };
+  ui.readScreen = async () => ({ visibleElements: [{ name: "Add to Cart", role: "Button", enabled: false, x: 420, y: 740 }] });
+  t.after(() => { ui.click = originalClick; ui.readScreen = originalReadScreen; });
+  await assert.rejects(shopping.addToCart({
+    store: "Example Store", item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 420, y: 740,
+  }), /Could not verify the visible/);
+  assert.equal(clicked, false);
+});
+
 test("add_to_cart rejects unrelated button text", async () => {
   await assert.rejects(
     shopping.addToCart({ store: "Example Store", item: "Headphones", buttonText: "Buy Now", x: 1, y: 2 }),

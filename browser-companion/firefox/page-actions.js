@@ -39,7 +39,11 @@
       const name = String(text).replace(/\s+/g, " ").trim().slice(0, MAX_ROW_TEXT);
       if (name.length < 2 || seen.has(name)) return;
       seen.add(name);
-      rows.push({ name, role, ...point(element) });
+      const isControl = element.matches("button,[role='button'],input[type='submit'],input[type='button'],a[href]");
+      const enabled = !isControl || !(element.disabled === true
+        || element.getAttribute("aria-disabled") === "true"
+        || element.matches(":disabled"));
+      rows.push({ name, role, ...(isControl ? { enabled } : {}), ...point(element) });
     };
 
     const cardSelectors = [
@@ -71,8 +75,12 @@
     const sellerSelectors = '#merchant-info, [id*="seller"], [class*="seller"], [data-testid*="seller"]';
     const sellerTexts = [...document.querySelectorAll(sellerSelectors)]
       .filter(visible).map(label).filter((text) => text.length < 300).slice(0, 3);
-    if (headings.length && (priceTexts.length || deliveryTexts.length)) {
-      const contextText = [...headings.map(label), ...priceTexts, ...deliveryTexts, ...sellerTexts]
+    const availabilitySelectors = '[id*="availability"], [class*="availability"], [data-testid*="availability"], [id*="stock"], [class*="stock"], [data-testid*="stock"]';
+    const unavailableText = /\b(?:out\s+of\s+stock|sold\s+out|currently\s+unavailable|temporarily\s+unavailable|discontinued|not\s+available)\b/i;
+    const availabilityTexts = [...document.querySelectorAll(`${availabilitySelectors}, [role='status'], [aria-live], p, li`)]
+      .filter(visible).map(label).filter((text) => text.length < 300 && unavailableText.test(text)).slice(0, 5);
+    if (headings.length && (priceTexts.length || deliveryTexts.length || availabilityTexts.length)) {
+      const contextText = [...headings.map(label), ...priceTexts, ...deliveryTexts, ...sellerTexts, ...availabilityTexts]
         .filter(Boolean).join(" | ").slice(0, MAX_ROW_TEXT);
       push(headings[0], "Product details", contextText);
     } else {
@@ -127,6 +135,9 @@
     const expected = String(params.buttonText || "").replace(/\s+/g, " ").trim();
     if (!expected || actualLabel.toLowerCase() !== expected.toLowerCase()) {
       throw new Error("The control at that position does not match the visible button label. Read the page again before clicking.");
+    }
+    if (target.disabled === true || target.getAttribute("aria-disabled") === "true" || target.matches(":disabled")) {
+      throw new Error(`The visible “${actualLabel}” control is disabled or unavailable. SIA did not click it.`);
     }
     if (requireCart && !/^add\s+(?:(?:to)\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(actualLabel)) {
       throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");

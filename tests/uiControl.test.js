@@ -179,6 +179,17 @@ test("accessibility snapshot parses one Windows UI Automation element", async ()
   assert.deepEqual(elements, [{ name: "Add to Cart", role: "Button", x: 420, y: 740 }]);
 });
 
+test("accessibility snapshots preserve enabled state for purchase controls", () => {
+  const ui = require(uiPath);
+  assert.deepEqual(ui.parseVisibleElements(JSON.stringify([
+    { name: "Add to Cart", role: "ControlType.Button", enabled: false, x: 10, y: 20 },
+    { name: "Buy Now", role: "ControlType.Button", enabled: true, x: 30, y: 40 },
+  ])), [
+    { name: "Add to Cart", role: "Button", enabled: false, x: 10, y: 20 },
+    { name: "Buy Now", role: "Button", enabled: true, x: 30, y: 40 },
+  ]);
+});
+
 test("accessibility snapshot fails clearly on malformed output", async () => {
   const ui = require(uiPath);
   await assert.rejects(ui.readAccessibleElements({ platform: "win32", runImpl: async () => "not-json" }), /unreadable screen data/);

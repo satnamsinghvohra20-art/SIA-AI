@@ -4,6 +4,13 @@ const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForIn
 const taskStore = require("../server/deviceControl/taskStore");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 
+function productPageElements(details, x = 700, y = 500) {
+  return [
+    { name: details, role: "Product details", x, y },
+    { name: "Add to Cart", role: "Button", enabled: true, x, y: y + 40 },
+  ];
+}
+
 test("device agent uses the paired local Ollama model after cloud model failure", async (t) => {
   const originalConnected = desktopBridge.isConnected;
   const originalSend = desktopBridge.sendCommand;
@@ -382,7 +389,7 @@ test("shopping agent compares listings, announces the lowest offer, adds it, and
                 { name: "Shop Example listing: Nova X phone, 256GB, black, INR 29,999", role: "Text", x: 600, y: 400 },
                 { name: "Retail Example listing: Nova X phone, 256GB, black, INR 31,499", role: "Text", x: 600, y: 500 },
               ]
-            : [{ name: "Nova X 256GB, black, INR 29,999, Add to Cart", role: "Text", x: 600, y: 500 }];
+            : productPageElements("Nova X 256GB, black, INR 29,999", 600, 500);
         return { ok: true, result: { visibleElements } };
       }
       if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
@@ -441,7 +448,7 @@ test("generic one-word product request can compare, announce, and add the lowest
               { name: "Retail Example: Nova headphones INR 2,999", x: 500, y: 400 },
             ]
           : screenReads === 2
-            ? [{ name: "Nova headphones INR 2,499 Add to Cart", x: 700, y: 500 }]
+            ? productPageElements("Nova headphones INR 2,499", 700, 500)
             : [{ name: "Cart: Nova headphones quantity 1 INR 2,499", x: 500, y: 300 }];
         return { ok: true, result: { visibleElements } };
       }
@@ -497,7 +504,7 @@ test("lowest-price shopping matches storage variants when retailer labels insert
               { name: "Retail Example: Samsung Galaxy S24 256 GB Graphite INR 52,999" },
             ]
           : screenReads === 2
-            ? [{ name: "Samsung Galaxy S24 256 GB Graphite INR 49,999 Add to Cart" }]
+            ? productPageElements("Samsung Galaxy S24 256 GB Graphite INR 49,999")
             : [{ name: "Cart: Samsung Galaxy S24 256 GB Graphite, quantity 1" }];
         return { ok: true, result: { visibleElements } };
       }
@@ -522,6 +529,21 @@ test("new-product price comparison ignores renewed offers and condition words in
   ] } }, terms, instruction);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].amount, 75000);
+});
+
+test("price comparison ignores unavailable stock and conditional card or exchange prices", () => {
+  const { productIdentityTerms, productLinkedPriceRows } = require("../server/deviceControl/agentLoop");
+  const instruction = "Find the lowest price for a new iPhone 15 Pro Max 256GB";
+  const terms = productIdentityTerms(instruction);
+  const rows = productLinkedPriceRows({ result: { visibleElements: [
+    { name: "Retail A Apple iPhone 15 Pro Max 256GB ₹1,19,999 with HDFC credit card offer" },
+    { name: "Retail B Apple iPhone 15 Pro Max 256GB ₹1,09,999 with exchange" },
+    { name: "Retail C Apple iPhone 15 Pro Max 256GB ₹1,29,999 currently out of stock" },
+    { name: "Retail D Apple iPhone 15 Pro Max 256GB ₹1,34,900" },
+  ] } }, terms, instruction);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].amount, 134900);
+  assert.match(rows[0].name, /Retail D/);
 });
 
 test("lowest-price comparison parses Indian rupee digit grouping for iPhone listings", () => {
@@ -566,7 +588,7 @@ test("lowest-price comparison chooses the cheapest visible delivered total", asy
               { name: "Retail Example: Nova headphones INR 2,599 free delivery" },
             ]
           : screenReads === 2
-            ? [{ name: "Nova headphones INR 2,599 Add to Cart" }]
+            ? productPageElements("Nova headphones INR 2,599")
             : [{ name: "Cart: Nova headphones quantity 1" }];
         return { ok: true, result: { visibleElements } };
       }
@@ -578,6 +600,46 @@ test("lowest-price comparison chooses the cheapest visible delivered total", asy
   const progress = task.log.find((entry) => entry.type === "progress");
   assert.match(progress.content, /INR 2,599 at Retail Example including free delivery/);
   assert.doesNotMatch(progress.content, /INR 2,499 at Shop Example/);
+});
+
+test("lowest-price shopping refuses an out-of-stock product page even if its cart control looks enabled", async () => {
+  const task = taskStore.createTask("shopping-out-of-stock-product-test", "Find the lowest price for new Nova headphones and add them to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("search", "search_web", { query: "Nova headphones price" })] },
+    { tool_calls: [call("results", "ui_read_screen")] },
+    { tool_calls: [call("open", "open_url", { url: "https://shop.example/nova" })] },
+    { tool_calls: [call("product", "ui_read_screen")] },
+    {
+      content: "Lowest price is INR 2,499 at Shop Example; adding it now.",
+      tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 30 })],
+    },
+    { content: "I could not add the product because it is out of stock." },
+  ];
+  let screenReads = 0;
+  let addCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name, params) => {
+      if (name === "search_web") return { ok: true, result: {} };
+      if (name === "open_url") return { ok: true, result: { openedUrl: params.url } };
+      if (name === "add_to_cart") { addCalls += 1; return { ok: true, result: { clicked: true } }; }
+      if (name === "ui_read_screen") {
+        screenReads += 1;
+        const visibleElements = screenReads === 1
+          ? [
+              { name: "Shop Example: Nova headphones INR 2,499" },
+              { name: "Retail Example: Nova headphones INR 2,799" },
+            ]
+          : productPageElements("Nova headphones INR 2,499 currently out of stock");
+        return { ok: true, result: { visibleElements } };
+      }
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+  assert.equal(addCalls, 0);
+  assert.equal(result.status, "error");
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart").result.error, /unavailable|out of stock/i);
 });
 
 test("lowest-price shopping refuses cart clicks when the open retailer differs from the cheapest offer", async () => {
@@ -609,7 +671,7 @@ test("lowest-price shopping refuses cart clicks when the open retailer differs f
               { name: "Shop A: Nova headphones INR 2,499" },
               { name: "Retail B: Nova headphones INR 2,999" },
             ]
-          : [{ name: "Nova headphones INR 2,999 Add to Cart" }];
+          : productPageElements("Nova headphones INR 2,999");
         return { ok: true, result: { visibleElements } };
       }
       return { ok: false, error: `Unexpected action ${name}` };
@@ -651,7 +713,7 @@ test("lowest-price shopping uses a labeled sale price instead of the MRP", async
               { name: "Shop B: Nova headphones INR 26,999" },
             ]
           : screenReads === 2
-            ? [{ name: "Nova headphones INR 24,999 Add to Cart" }]
+            ? productPageElements("Nova headphones INR 24,999")
             : [{ name: "Cart: Nova headphones quantity 1 INR 24,999" }];
         return { ok: true, result: { visibleElements } };
       }
@@ -691,7 +753,7 @@ test("lowest-price shopping refuses ambiguous multiple prices on a listing", asy
               { name: "Shop A: Nova headphones INR 29,999 INR 24,999" },
               { name: "Shop B: Nova headphones INR 26,999" },
             ]
-          : [{ name: "Nova headphones INR 26,999 Add to Cart" }];
+          : productPageElements("Nova headphones INR 26,999");
         return { ok: true, result: { visibleElements } };
       }
       return { ok: false, error: `Unexpected action ${name}` };
@@ -732,7 +794,7 @@ test("shopping preserves USD prices and delivery instead of labeling them INR", 
               { name: "Retail Example: Sony WH1000 headphones USD $92.00 free delivery" },
             ]
           : screenReads === 2
-            ? [{ name: "Sony WH1000 headphones USD $92.00 Add to Cart" }]
+            ? productPageElements("Sony WH1000 headphones USD $92.00")
             : [{ name: "Cart: Sony WH1000 headphones quantity 1" }];
         return { ok: true, result: { visibleElements } };
       }
@@ -882,8 +944,10 @@ test("lowest-price shopping does not add until the lowest verified price and sto
         screenRead += 1;
         const label = screenRead === 1
           ? "Shop A INR 2,499; Shop B INR 2,999"
-          : "Headphones, Add to Cart";
-        return { ok: true, result: { visibleElements: [{ name: label, x: 20, y: 30 }] } };
+          : "Headphones";
+        return { ok: true, result: { visibleElements: screenRead === 1
+          ? [{ name: label, x: 20, y: 30 }]
+          : productPageElements(label, 20, 30) } };
       }
       return { ok: true, result: { openedUrl: params?.url } };
     },

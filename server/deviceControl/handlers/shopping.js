@@ -25,6 +25,7 @@ async function clickVisibleButton(params, buttonText, outcome) {
   const candidates = (Array.isArray(screen?.visibleElements) ? screen.visibleElements : [])
     .filter((element) => String(element?.name || "").replace(/\s+/g, " ").trim().toLowerCase() === expected)
     .filter((element) => /^(?:button|hyperlink)$/i.test(String(element?.role || "")))
+    .filter((element) => element?.enabled !== false && element?.disabled !== true)
     .map((element) => ({
       x: Number(element.x),
       y: Number(element.y),
