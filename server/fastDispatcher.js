@@ -544,7 +544,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     return {
       action: "get_system_info",
       params: {},
-      summary: `System Status: ${info.platform} (${info.arch || process.arch}), Free RAM: ${memMB}MB/${info.totalMemMB}MB, CPUs: ${info.cpuCount ?? info.cpus ?? "?"}, Uptime: ${Math.round(info.uptimeSeconds / 60)}m`,
+      summary: `System Status: ${info.platform} (${info.architecture || info.arch || process.arch}), Free RAM: ${memMB}MB/${info.totalMemMB}MB, CPUs: ${info.cpuCount ?? info.cpus ?? "?"}, Uptime: ${info.uptimeFormatted || `${Math.round(info.uptimeSeconds / 60)}m`}`,
       result: res,
     };
   }

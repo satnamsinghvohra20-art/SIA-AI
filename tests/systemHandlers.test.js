@@ -15,7 +15,14 @@ test("system information labels Windows clearly and reports architecture separat
 
   assert.equal(info.platform, platformNames[process.platform] || process.platform);
   assert.equal(info.architecture, os.arch());
+  assert.equal(info.uptimeFormatted, system.formatUptime(info.uptimeSeconds));
   assert.ok(Number.isInteger(info.cpuCount) && info.cpuCount > 0);
+});
+
+test("system uptime formatting preserves days, hours, minutes, and seconds", () => {
+  assert.equal(system.formatUptime(18_979), "5h 16m 19s");
+  assert.equal(system.formatUptime(90_061), "1d 1h 1m 1s");
+  assert.equal(system.formatUptime(0), "0s");
 });
 
 test("Windows Calculator uses its installed app ID and requires visible-window confirmation", async () => {

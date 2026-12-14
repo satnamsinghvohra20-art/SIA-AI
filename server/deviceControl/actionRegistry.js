@@ -91,7 +91,7 @@ const ACTIONS = {
     handler: system.takeScreenshot,
   },
   get_system_info: {
-    description: "Read basic system stats (platform, uptime, memory, CPU count).",
+    description: "Read basic system stats (platform, architecture, uptime, memory, CPU count). The uptimeFormatted value is already converted; repeat it exactly and never recalculate it.",
     risk: "safe",
     params: { type: "object", properties: {} },
     handler: system.getSystemInfo,

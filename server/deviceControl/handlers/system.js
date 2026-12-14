@@ -797,13 +797,29 @@ try {
   return { screenshot: file };
 }
 
+function formatUptime(seconds) {
+  const totalSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const remainingSeconds = totalSeconds % 60;
+  return [
+    days ? `${days}d` : "",
+    days || hours ? `${hours}h` : "",
+    days || hours || minutes ? `${minutes}m` : "",
+    `${remainingSeconds}s`,
+  ].filter(Boolean).join(" ");
+}
+
 async function getSystemInfo() {
+  const uptimeSeconds = Math.round(os.uptime());
   const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };
   return {
     platform: platformNames[PLATFORM] || PLATFORM,
     architecture: os.arch(),
     hostname: os.hostname(),
-    uptimeSeconds: Math.round(os.uptime()),
+    uptimeSeconds,
+    uptimeFormatted: formatUptime(uptimeSeconds),
     freeMemMB: Math.round(os.freemem() / 1024 / 1024),
     totalMemMB: Math.round(os.totalmem() / 1024 / 1024),
     cpuCount: os.cpus().length,
@@ -1045,6 +1061,7 @@ module.exports = {
   systemPower,
   takeScreenshot,
   getSystemInfo,
+  formatUptime,
   focusExistingWindow,
   mediaControl,
   windowControl,

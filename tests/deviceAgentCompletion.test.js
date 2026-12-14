@@ -171,6 +171,36 @@ test("device agent relays a useful clarification when no tool call is needed", a
   assert.doesNotMatch(result.finalAnswer, /completed successfully|done, sir/i);
 });
 
+test("device agent answers system facts from verified PC data instead of model arithmetic", async () => {
+  const task = taskStore.createTask("verified-system-info", "Check this PC and tell me which operating system it is running.");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return {
+        tool_calls: [{ id: "system-info", type: "function", function: {
+          name: "get_system_info",
+          arguments: "{}",
+        } }],
+      };
+      return { content: "Windows, with 18979 seconds of uptime (about 24 minutes).", tool_calls: [] };
+    },
+    executeActionImpl: async () => ({ ok: true, result: {
+      platform: "Windows",
+      architecture: "x64",
+      uptimeSeconds: 18_979,
+      uptimeFormatted: "5h 16m 19s",
+      freeMemMB: 3436,
+      totalMemMB: 16025,
+      cpuCount: 12,
+    } }),
+  });
+
+  assert.equal(result.status, "done");
+  assert.equal(result.finalAnswer, "This PC is running Windows (x64).");
+  assert.doesNotMatch(result.finalAnswer, /uptime|minutes|memory|CPU/i);
+});
+
 test("device agent suppresses model claims of success without a confirming tool result", async () => {
   const task = taskStore.createTask("false-success-test", "open calculator");
   const result = await stepLoop(task, {
