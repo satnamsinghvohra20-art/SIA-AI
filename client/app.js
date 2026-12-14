@@ -1543,22 +1543,8 @@ async function startVoiceActivityDetection(capture) {
       if (elapsed < 600) {
         capture.noiseFloor = SiaVoiceActivity.updateNoiseFloor(capture.noiseFloor, rms, elapsed);
       }
-      const threshold = SiaVoiceActivity.getThreshold(capture.noiseFloor);
-      if (rms >= threshold) {
-        capture.voiceFrames += 1;
-        if (capture.voiceFrames >= 2) {
-          capture.speechStarted = true;
-          capture.lastVoiceAt = Date.now();
-        }
-      } else {
-        capture.voiceFrames = 0;
-      }
-
-      if (capture.speechStarted && Date.now() - capture.lastVoiceAt >= 2000) {
-        stopVoiceCapture(capture, "silence");
-      } else if (!capture.speechStarted && elapsed >= 20000) {
-        stopVoiceCapture(capture, "no-speech");
-      }
+      const stopReason = SiaVoiceActivity.updateCaptureFrame(capture, rms, elapsed, Date.now());
+      if (stopReason) stopVoiceCapture(capture, stopReason);
     }, 100);
     return true;
   } catch (error) {

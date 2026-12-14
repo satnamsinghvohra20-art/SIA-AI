@@ -21,6 +21,34 @@ test("initial speech is not learned as background noise", () => {
   assert.equal(voiceActivity.updateNoiseFloor(afterRoomNoise, 0.001, 700), afterRoomNoise, "noise-floor learning ends after startup calibration");
 });
 
+test("automatic capture stop waits for two speech frames and two seconds of silence", () => {
+  const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100), null);
+  assert.equal(capture.speechStarted, false, "one loud frame is not enough to count as speech");
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200), null);
+  assert.equal(capture.speechStarted, true);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_199, 2_199), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_200, 2_200), "silence");
+});
+
+test("short pauses do not stop capture and renewed speech resets the silence timer", () => {
+  const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
+  voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100);
+  voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 1_900, 1_900), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_000, 2_000), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_100, 2_100), null);
+  assert.equal(capture.lastVoiceAt, 2_100);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_099, 4_099), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_100, 4_100), "silence");
+});
+
+test("automatic capture reports no speech after its twenty-second listening timeout", () => {
+  const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 19_999, 19_999), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 20_000, 20_000), "no-speech");
+});
+
 test("voice activity threshold stays bounded and available before the main app script", () => {
   assert.equal(voiceActivity.getThreshold(1), 0.03);
   assert.equal(voiceActivity.getThreshold(Number.NaN), 0.003);
@@ -32,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.4") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.5") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {

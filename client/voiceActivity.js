@@ -20,6 +20,23 @@
     return Math.min(0.015, floor * 0.85 + Math.max(0, rms) * 0.15);
   }
 
+  function updateCaptureFrame(capture, rms, elapsedMs, now = Date.now()) {
+    if (!capture || typeof capture !== "object") return null;
+    if (isVoiceActive(rms, capture.noiseFloor)) {
+      capture.voiceFrames = (Number.isFinite(capture.voiceFrames) ? capture.voiceFrames : 0) + 1;
+      if (capture.voiceFrames >= 2) {
+        capture.speechStarted = true;
+        capture.lastVoiceAt = now;
+      }
+    } else {
+      capture.voiceFrames = 0;
+    }
+
+    if (capture.speechStarted && now - capture.lastVoiceAt >= 2_000) return "silence";
+    if (!capture.speechStarted && elapsedMs >= 20_000) return "no-speech";
+    return null;
+  }
+
   function parseWakeCommand(value) {
     const text = String(value || "").trim();
     const match = text.match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया|voice(?:\s+text)?)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
@@ -41,7 +58,7 @@
     return followUpActive ? text : null;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
