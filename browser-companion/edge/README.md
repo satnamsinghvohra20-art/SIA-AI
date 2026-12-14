@@ -15,6 +15,10 @@ The Chromium package uses a Manifest V3 service worker and is intended for Googl
 5. Keep the SIA page open and sign in to WhatsApp Web once in the same browser profile.
 6. For page-reading or browser-control tasks, open the SIA Companion popup while the target site is active and choose **Allow this site for SIA**. Access is optional and granted separately for each site. The companion sends visible page text needed for the task to your SIA hosted service; it does not collect values typed into form fields.
 
+## Update an existing installation
+
+Download or pull the latest repository files into the same permanent folder selected during installation, then open the browser extensions page and click **Reload** on SIA Companion. If the folder location changed, remove the old unpacked extension and load the updated `browser-companion/edge` folder. Reload the open SIA tab afterward so it reconnects using the updated companion.
+
 ## Install in Firefox
 
 1. Keep the `browser-companion/firefox` folder from this repository in a permanent location on your PC.
