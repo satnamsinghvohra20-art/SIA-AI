@@ -512,6 +512,11 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
 });
 
 // Creates a one-minute pairing token for the Edge companion, scoped to this authenticated SIA session.
+app.get("/api/browser-companion/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  return res.json({ ok: true, connected: browserBridge.isConnected(req.sessionId) });
+});
+
 app.post("/api/browser-companion/pair", (req, res) => {
   try {
     const sessionId = req.sessionId;

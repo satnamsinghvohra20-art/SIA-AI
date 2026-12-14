@@ -362,13 +362,14 @@ const ACTIONS = {
   },
   // --- Desktop UI control: works on ANY app, not just ones with an API ---
   ui_click: {
-    description: "Click (or double-click) at a screen coordinate on this computer, in any app. For shopping orders, use submit_order for the final Place Order/Pay Now control so it cannot be clicked without the owner reviewing the order details.",
+    description: "Click (or double-click) a visible desktop or browser control at its screen/page coordinates. Include its exact visible label as buttonText. For browser pages, SIA checks that the label at the coordinates matches before clicking. For shopping orders, use submit_order for the final Place Order/Pay Now control so it cannot be clicked without the owner reviewing the order details.",
     risk: "safe",
     params: {
       type: "object",
       properties: {
         x: { type: "number" },
         y: { type: "number" },
+        buttonText: { type: "string", description: "Exact visible label of the control at these coordinates (required for browser page actions)" },
         double: { type: "boolean", description: "Double-click instead of single-click" },
       },
       required: ["x", "y"],
@@ -409,7 +410,7 @@ const ACTIONS = {
     handler: ui.scroll,
   },
   ui_read_screen: {
-    description: "Capture this computer's screen and return visible accessibility labels/text with screen coordinates when available. Use those labels to ground the next click/type; if no labels are returned, do not guess coordinates.",
+    description: "Read visible text and controls from the connected browser page when available, otherwise read the desktop screen. Browser page access must first be approved for that site in SIA Companion. Returned browser coordinates are CSS pixels relative to the page viewport; desktop coordinates are screen pixels. Use visible labels to ground actions; never guess coordinates.",
     risk: "safe",
     params: { type: "object", properties: {} },
     handler: ui.readScreen,

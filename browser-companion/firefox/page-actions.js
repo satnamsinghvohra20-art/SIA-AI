@@ -1,0 +1,182 @@
+(() => {
+  const api = globalThis.browser || globalThis.chrome;
+  if (globalThis.__siaPageActionsReady) return;
+  globalThis.__siaPageActionsReady = true;
+
+  const MAX_ROWS = 160;
+  const MAX_ROW_TEXT = 2200;
+  const VISIBLE_MONEY = /(?:₹|\bINR\b|\bRs\.?\s*|\$|\bUSD\b|€|£|¥)\s*[\d,.]+|[\d,.]+\s*(?:INR|USD|EUR|GBP)\b/i;
+  const FINAL_ACTION = /\b(?:place\s+(?:your\s+)?order|submit\s+order|pay\s+now|buy\s+now|order\s+now|complete\s+purchase|confirm\s+(?:order|purchase|payment)|send\s+(?:message|email)|delete|remove\s+account|transfer\s+money)\b/i;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function visible(element) {
+    if (!(element instanceof Element)) return false;
+    const style = getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
+      && rect.top < innerHeight && rect.left < innerWidth;
+  }
+
+  function label(element) {
+    const value = element.getAttribute("aria-label") || element.getAttribute("title")
+      || element.innerText || element.textContent || element.getAttribute("placeholder") || "";
+    return String(value).replace(/\s+/g, " ").trim().slice(0, MAX_ROW_TEXT);
+  }
+
+  function point(element) {
+    const rect = element.getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  }
+
+  function readScreen() {
+    const rows = [];
+    const seen = new Set();
+    const push = (element, role = "Text", text = label(element)) => {
+      if (!visible(element) || !text) return;
+      const name = String(text).replace(/\s+/g, " ").trim().slice(0, MAX_ROW_TEXT);
+      if (name.length < 2 || seen.has(name)) return;
+      seen.add(name);
+      rows.push({ name, role, ...point(element) });
+    };
+
+    const cardSelectors = [
+      '[data-component-type="s-search-result"]', "article", '[role="article"]',
+      '[data-testid*="product"]', '[data-qa*="product"]', '[class*="product-card"]',
+      '[class*="productCard"]', ".MjjYud", "a[href*='/dp/']", "a[href*='/gp/product/']", "a[href*='/p/']",
+    ];
+    for (const selector of cardSelectors) {
+      for (const element of document.querySelectorAll(selector)) {
+        const text = label(element);
+        if (text.length >= 24 && VISIBLE_MONEY.test(text)) push(element, "Product/result listing", text);
+        if (rows.length >= MAX_ROWS - 30) break;
+      }
+      if (rows.length >= MAX_ROWS - 30) break;
+    }
+
+    // On a product page, return the visible product title, price, delivery,
+    // seller, and cart controls together. Input values and hidden DOM are never read.
+    const headings = [...document.querySelectorAll("h1")].filter(visible).slice(0, 3);
+    const priceSelectors = [
+      '[itemprop="price"]', ".a-price .a-offscreen", '[class*="price"]',
+      '[id*="price"]', '[data-testid*="price"]',
+    ].join(",");
+    const priceTexts = [...document.querySelectorAll(priceSelectors)]
+      .filter(visible).map(label).filter((text) => text && VISIBLE_MONEY.test(text)).slice(0, 8);
+    const deliverySelectors = '[id*="delivery"], [class*="delivery"], [data-testid*="delivery"]';
+    const deliveryTexts = [...document.querySelectorAll(deliverySelectors)]
+      .filter(visible).map(label).filter((text) => text.length < 500).slice(0, 4);
+    const sellerSelectors = '#merchant-info, [id*="seller"], [class*="seller"], [data-testid*="seller"]';
+    const sellerTexts = [...document.querySelectorAll(sellerSelectors)]
+      .filter(visible).map(label).filter((text) => text.length < 300).slice(0, 3);
+    if (headings.length && (priceTexts.length || deliveryTexts.length)) {
+      const contextText = [...headings.map(label), ...priceTexts, ...deliveryTexts, ...sellerTexts]
+        .filter(Boolean).join(" | ").slice(0, MAX_ROW_TEXT);
+      push(headings[0], "Product details", contextText);
+    } else {
+      for (const heading of [...document.querySelectorAll("h1,h2,h3")].filter(visible).slice(0, 12)) {
+        push(heading, "Heading");
+      }
+    }
+
+    for (const element of document.querySelectorAll("button,[role='button'],input[type='submit'],input[type='button'],a[href]")) {
+      if (rows.length >= MAX_ROWS) break;
+      const text = label(element);
+      if (text) push(element, element.matches("a[href]") ? "Link" : "Button", text);
+    }
+
+    if (rows.length === 0) {
+      for (const element of document.querySelectorAll("main p, main li, main h1, main h2, main h3, [role='main'] p, [role='main'] li")) {
+        if (rows.length >= MAX_ROWS) break;
+        push(element, "Text");
+      }
+    }
+
+    return {
+      title: document.title,
+      url: location.href,
+      viewport: { width: innerWidth, height: innerHeight },
+      visibleElements: rows.slice(0, MAX_ROWS),
+      note: "Only visible page labels/listings and control names were read. Form field values were not collected. Coordinates are CSS pixels relative to the page viewport.",
+    };
+  }
+
+  function getTarget(x, y) {
+    const px = Number(x);
+    const py = Number(y);
+    if (!Number.isFinite(px) || !Number.isFinite(py) || px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) {
+      throw new Error("The requested browser position is outside the visible page. Read the page again before clicking.");
+    }
+    const hit = document.elementFromPoint(px, py);
+    const target = hit?.closest("button,[role='button'],input[type='submit'],input[type='button'],a[href]");
+    if (!target || !visible(target)) throw new Error("No visible button or link is at that position. Read the page again before clicking.");
+    return target;
+  }
+
+  function click(params, requireCart = false) {
+    const target = getTarget(params.x, params.y);
+    const actualLabel = label(target);
+    const expected = String(params.buttonText || "").replace(/\s+/g, " ").trim();
+    if (!expected || actualLabel.toLowerCase() !== expected.toLowerCase()) {
+      throw new Error("The control at that position does not match the visible button label. Read the page again before clicking.");
+    }
+    if (requireCart && !/^add\s+(?:(?:to)\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(actualLabel)) {
+      throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");
+    }
+    if (!requireCart && FINAL_ACTION.test(actualLabel)) {
+      throw new Error("This is a consequential submit/send/purchase control. Use its protected action so SIA can ask for the required confirmation.");
+    }
+    target.click();
+    return { clicked: true, buttonText: actualLabel, x: Number(params.x), y: Number(params.y) };
+  }
+
+  async function run(action, params = {}) {
+    if (action === "ui_read_screen") return readScreen();
+    if (action === "ui_click") return click(params, false);
+    if (action === "add_to_cart") {
+      const result = click(params, true);
+      await sleep(700);
+      return { ...result, item: params.item, note: "Clicked the visible cart control. Read the updated page or cart to verify the item was added." };
+    }
+    if (action === "ui_scroll") {
+      const direction = params.direction === "up" ? -1 : params.direction === "down" ? 1 : 0;
+      const amount = Math.max(1, Math.min(8, Math.round(Number(params.amount) || 3)));
+      if (!direction) throw new Error("Choose up or down before scrolling.");
+      window.scrollBy({ top: direction * amount * 360, behavior: "instant" });
+      return { scrolled: { direction: direction < 0 ? "up" : "down", amount } };
+    }
+    if (action === "ui_type") {
+      const text = typeof params.text === "string" ? params.text : "";
+      const target = document.activeElement;
+      if (!text || !target || !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable)) {
+        throw new Error("Focus a visible text field first. SIA will not read existing field values.");
+      }
+      const prototype = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      if (setter && target instanceof HTMLInputElement || setter && target instanceof HTMLTextAreaElement) setter.call(target, text);
+      else target.textContent = text;
+      target.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+      return { typed: true, characterCount: text.length };
+    }
+    if (action === "ui_press_key") {
+      const key = String(params.key || "").trim();
+      if (!["Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) {
+        throw new Error("This browser action supports Enter, Escape, Tab, and arrow keys only.");
+      }
+      const target = document.activeElement || document.body;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+      return { pressed: key, synthetic: true, note: "The page received synthetic keyboard events, not physical key input." };
+    }
+    throw new Error("This browser action is not supported by SIA Companion.");
+  }
+
+  api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== "SIA_PAGE_ACTION") return false;
+    Promise.resolve(run(message.action, message.params || {}))
+      .then((result) => sendResponse({ ok: true, ...result }))
+      .catch((error) => sendResponse({ ok: false, error: error.message || "The browser action failed." }));
+    return true;
+  });
+})();

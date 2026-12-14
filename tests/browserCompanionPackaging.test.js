@@ -15,6 +15,7 @@ function loadManifest(browser) {
     ...(manifest.background?.scripts || []),
     manifest.action?.default_popup,
     ...(manifest.content_scripts || []).flatMap((script) => script.js || []),
+    "page-actions.js",
   ].filter(Boolean);
 
   for (const file of referencedFiles) {
@@ -29,8 +30,16 @@ test("Chromium companion manifest points only to files present in its package", 
   const { folder, manifest } = loadManifest("edge");
   assert.equal(manifest.background.service_worker, "background.js");
   assert.ok(manifest.host_permissions.includes("https://web.whatsapp.com/*"));
+  assert.ok(manifest.permissions.includes("scripting"));
+  assert.deepEqual(manifest.optional_host_permissions, ["http://*/*", "https://*/*"]);
+  assert.ok(!manifest.host_permissions.some((permission) => /https?:\/\/\*\//.test(permission)), "site access must not be granted by default");
   assert.ok(!fs.readFileSync(path.join(folder, "popup.js"), "utf8").includes("Open SIA in Edge"));
+  assert.match(fs.readFileSync(path.join(folder, "popup.html"), "utf8"), /Allow this site for SIA/);
   const pairingScript = fs.readFileSync(path.join(folder, "sia-content.js"), "utf8");
+  const backgroundScript = fs.readFileSync(path.join(folder, "background.js"), "utf8");
+  assert.match(backgroundScript, /api\.permissions\.contains/);
+  assert.match(backgroundScript, /SIA_DEVICE_ACTION/);
+  assert.match(backgroundScript, /SIA_PAGE_ACTION/);
   assert.match(pairingScript, /scheduleRetry\(\)/);
   assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
   assert.match(pairingScript, /message\.type === "SIA_REPAIR"/);
@@ -45,6 +54,9 @@ test("Firefox companion is self-contained and uses Firefox Manifest V3 backgroun
     assert.doesNotThrow(() => new vm.Script(fs.readFileSync(path.join(folder, filename), "utf8")), filename);
   }
   const pairingScript = fs.readFileSync(path.join(folder, "sia-content.js"), "utf8");
+  const backgroundScript = fs.readFileSync(path.join(folder, "background.js"), "utf8");
+  assert.match(backgroundScript, /api\.permissions\.contains/);
+  assert.match(backgroundScript, /SIA_DEVICE_ACTION/);
   assert.match(pairingScript, /scheduleRetry\(\)/);
   assert.match(pairingScript, /retryDelay = Math\.min\(retryDelay \* 2, 30_000\)/);
 });

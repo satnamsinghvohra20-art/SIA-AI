@@ -46,6 +46,9 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   }
   assert.equal(ready, true, "SIA test server should become available");
 
+  const publicBrowserStatus = await fetch(`${base}/api/browser-companion/status`);
+  assert.equal(publicBrowserStatus.status, 401, "browser companion status must remain session-protected");
+
   const login = await fetch(`${base}/api/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -79,6 +82,34 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const disconnectedBrowserEvents = await disconnectedBrowserResponse.text();
   assert.match(disconnectedBrowserEvents, /browser companion is not connected to this chat/);
   assert.doesNotMatch(disconnectedBrowserEvents, /SIA could not get an AI response/);
+
+  const disconnectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
+  assert.deepEqual(await disconnectedBrowserStatus.json(), { ok: true, connected: false });
+  const browserPairResponse = await fetch(`${base}/api/browser-companion/pair`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(browserPairResponse.status, 200);
+  const browserPair = await browserPairResponse.json();
+  assert.ok(browserPair.sessionId && browserPair.pairToken);
+  const browserUrl = new URL("/ws/browser", base.replace(/^http/, "ws"));
+  browserUrl.searchParams.set("sessionId", browserPair.sessionId);
+  browserUrl.searchParams.set("pairToken", browserPair.pairToken);
+  const browserWs = new WebSocket(browserUrl);
+  await new Promise((resolve, reject) => {
+    browserWs.once("open", resolve);
+    browserWs.once("error", reject);
+  });
+  t.after(() => { if (browserWs.readyState === WebSocket.OPEN) browserWs.close(); });
+  const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
+  assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
+  await new Promise((resolve) => {
+    browserWs.once("close", resolve);
+    browserWs.close();
+  });
+  const disconnectedAgainStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
+  assert.deepEqual(await disconnectedAgainStatus.json(), { ok: true, connected: false });
 
   const pairingResponse = await fetch(`${base}/api/desktop-companion/pair`, {
     method: "POST",

@@ -352,6 +352,19 @@ test("lowest-price shopping matches storage variants when retailer labels insert
   assert.ok(task.log.some((entry) => entry.type === "action" && entry.action === "add_to_cart" && entry.result.ok));
 });
 
+test("new-product price comparison ignores renewed offers and condition words in query matching", () => {
+  const { productIdentityTerms, productLinkedPriceRows } = require("../server/deviceControl/agentLoop");
+  const instruction = "Find the lowest price for a new iPhone 15 Pro Max 256GB";
+  const terms = productIdentityTerms(instruction);
+  assert.deepEqual(terms, ["iphone", "15", "pro", "max", "256gb"]);
+  const rows = productLinkedPriceRows({ result: { visibleElements: [
+    { name: "Apple iPhone 15 Pro Max 256GB Renewed ₹45,000" },
+    { name: "Apple iPhone 15 Pro Max 256GB ₹75,000" },
+  ] } }, terms, instruction);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].amount, 75000);
+});
+
 test("lowest-price comparison chooses the cheapest visible delivered total", async () => {
   const task = taskStore.createTask("shopping-delivery-fee-test", "Find the lowest price for Nova headphones and add them to my cart");
   const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });

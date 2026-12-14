@@ -72,7 +72,7 @@ function sendCommand(sessionId, type, params = {}) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       pending.delete(id);
-      reject(new Error("Edge companion timed out while working with WhatsApp."));
+      reject(new Error("SIA Companion timed out while performing the browser action."));
     }, COMMAND_TIMEOUT_MS);
     pending.set(id, { sessionId, resolve, reject, timeout });
     ws.send(JSON.stringify({ id, type, params }));

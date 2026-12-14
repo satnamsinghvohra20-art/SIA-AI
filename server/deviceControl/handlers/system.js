@@ -237,6 +237,15 @@ function run(cmd, args = [], opts = {}) {
   });
 }
 
+function runRaw(cmd, args = [], opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 3000, windowsHide: true, ...opts }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr?.toString() || err.message));
+      resolve(stdout?.toString() || "");
+    });
+  });
+}
+
 async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null } = {}) {
   const fullUrl = normalizeUrl(url);
   const b = String(browser || "default").toLowerCase();
@@ -624,15 +633,24 @@ if ($p) {
   return { opened: app, mode: "web_search_fallback", url: searchUrl };
 }
 
-async function closeApp({ app }) {
+async function closeApp({ app }, { runImpl = run, platform = PLATFORM } = {}) {
+  if (!String(app || "").trim()) throw new Error("An application name is required.");
   const target = resolveApp(app) || app;
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     const image = target.toLowerCase().endsWith(".exe") ? target : `${target}.exe`;
-    await run("taskkill", ["/IM", image, "/F"]).catch(() => {
-      // taskkill exits non-zero if the process wasn't running — not fatal
-    });
+    try {
+      await runImpl("taskkill", ["/IM", image, "/F"], { timeout: 10_000 });
+    } catch (error) {
+      throw new Error(`SIA could not close ${app}: ${error.message}`);
+    }
+  } else if (platform === "darwin" || platform === "linux") {
+    try {
+      await runImpl("pkill", ["-if", target], { timeout: 10_000 });
+    } catch (error) {
+      throw new Error(`SIA could not close ${app}: ${error.message}`);
+    }
   } else {
-    await run("pkill", ["-if", target]).catch(() => { });
+    throw new Error(`Closing applications is not supported on ${platform}.`);
   }
   return { closed: app };
 }
@@ -750,11 +768,14 @@ async function getSystemInfo() {
  * Advanced Device Capabilities
  */
 
-async function mediaControl({ action = "play_pause" } = {}) {
+async function mediaControl({ action = "play_pause" } = {}, { runImpl = run, platform = PLATFORM } = {}) {
   const act = String(action || "play_pause").toLowerCase().trim();
-  if (PLATFORM === "win32") {
+  if (!["play_pause", "next", "previous", "prev", "stop"].includes(act)) {
+    throw new Error("action must be one of: play_pause, next, previous, stop");
+  }
+  if (platform === "win32") {
     let vkCode = "0xB3"; // VK_MEDIA_PLAY_PAUSE
-    if (act === "next" || act.includes("skip")) vkCode = "0xB0";
+    if (act === "next") vkCode = "0xB0";
     else if (act === "previous" || act === "prev") vkCode = "0xB1";
     else if (act === "stop") vkCode = "0xB2";
 
@@ -766,117 +787,148 @@ public class MediaKey {
 }';
 [MediaKey]::keybd_event(${vkCode}, 0, 0, 0);
 [MediaKey]::keybd_event(${vkCode}, 0, 2, 0);
+'OK'
 `;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")]).catch(() => { });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 });
     return { success: true, action: act, key: vkCode };
-  } else if (PLATFORM === "darwin") {
+  } else if (platform === "darwin") {
+    if (act === "stop") throw new Error("Stop playback is not supported by the macOS media controller.");
     const cmd = act === "next" ? "next track" : (act === "previous" || act === "prev" ? "previous track" : "playpause");
-    await run("osascript", ["-e", `tell application "Spotify" to ${cmd}`]).catch(() => { });
+    await runImpl("osascript", ["-e", `tell application "Spotify" to ${cmd}`], { timeout: 10_000 });
     return { success: true, action: act };
-  } else {
-    const cmd = act === "next" ? "next" : (act === "previous" || act === "prev" ? "previous" : "play-pause");
-    await run("playerctl", [cmd]).catch(() => { });
+  } else if (platform === "linux") {
+    const cmd = act === "next" ? "next" : (act === "previous" || act === "prev" ? "previous" : act === "stop" ? "stop" : "play-pause");
+    await runImpl("playerctl", [cmd], { timeout: 10_000 });
     return { success: true, action: act };
   }
+  throw new Error(`Media controls are not supported on ${platform}.`);
 }
 
-async function windowControl({ action = "minimize", title = null } = {}) {
+async function windowControl({ action = "minimize", title = null } = {}, { runImpl = run, platform = PLATFORM } = {}) {
   const act = String(action || "minimize").toLowerCase().trim();
-  if (PLATFORM === "win32") {
+  if (!["show_desktop", "minimize_all", "minimize", "maximize", "restore", "close"].includes(act)) {
+    throw new Error("action must be one of: show_desktop, minimize_all, minimize, maximize, restore, close");
+  }
+  if (platform === "win32") {
     if (act === "show_desktop" || act === "minimize_all") {
-      const script = `(New-Object -ComObject Shell.Application).MinimizeAll()`;
-      await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]).catch(() => { });
+      const script = "$ErrorActionPreference='Stop'; (New-Object -ComObject Shell.Application).MinimizeAll(); 'OK'";
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
       return { success: true, action: "show_desktop" };
     }
 
     const t = title ? String(title).trim() : "";
+    const titleLiteral = t.replace(/'/g, "''");
     let cmdShow = 6; // SW_MINIMIZE
     if (act === "maximize") cmdShow = 3;
     else if (act === "restore") cmdShow = 9;
 
+    const selectTargetScript = t
+      ? `
+$title = '${titleLiteral}'
+$p = Get-Process | Where-Object { ((([string]$_.MainWindowTitle).IndexOf($title, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or (([string]$_.ProcessName).IndexOf($title, [StringComparison]::OrdinalIgnoreCase) -ge 0)) -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+if (-not $p) { throw "No open window matched '$title'." }
+$hwnd = $p.MainWindowHandle
+`
+      : `
+$hwnd = [WinUtil]::GetForegroundWindow()
+if ($hwnd -eq [IntPtr]::Zero) { throw 'No active window was found.' }
+`;
+    const actionScript = act === "close"
+      ? `
+$targetProcess = Get-Process | Where-Object { $_.MainWindowHandle -eq $hwnd } | Select-Object -First 1
+if (-not $targetProcess) { throw 'No process owns the target window.' }
+if (-not $targetProcess.CloseMainWindow()) { throw 'The target window did not accept a close request.' }
+`
+      : `
+[WinUtil]::ShowWindowAsync($hwnd, ${cmdShow}) | Out-Null
+Start-Sleep -Milliseconds 120
+${act === "minimize"
+  ? "if (-not [WinUtil]::IsIconic($hwnd)) { throw 'Windows did not minimize the target window.' }"
+  : act === "maximize"
+    ? "if (-not [WinUtil]::IsZoomed($hwnd)) { throw 'Windows did not maximize the target window.' }"
+    : "if ([WinUtil]::IsIconic($hwnd)) { throw 'Windows did not restore the target window.' }"}
+`;
     const script = `
+$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition '
 using System;
 using System.Runtime.InteropServices;
 public class WinUtil {
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }';
-${t ? `
-$p = Get-Process | Where-Object { ($_.MainWindowTitle -match '${t.replace(/'/g, "''")}' -or $_.ProcessName -match '${t.replace(/'/g, "''")}') -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
-if ($p) {
-  ${act === "close" ? "$p.CloseMainWindow() | Out-Null" : `[WinUtil]::ShowWindowAsync($p.MainWindowHandle, ${cmdShow}); [WinUtil]::SetForegroundWindow($p.MainWindowHandle);`}
-}
-` : `
-$hwnd = [WinUtil]::GetForegroundWindow();
-if ($hwnd -ne [IntPtr]::Zero) {
-  [WinUtil]::ShowWindowAsync($hwnd, ${cmdShow});
-}
-`}
+${selectTargetScript}
+${actionScript}
+'OK'
 `;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")]).catch(() => { });
-    return { success: true, action: act, target: title || "active_window" };
-  } else if (PLATFORM === "darwin") {
-    if (act === "minimize" || act === "show_desktop") {
-      await run("osascript", ["-e", `tell application "System Events" to set visible of every process whose visible is true to false`]).catch(() => { });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
+    return { success: true, action: act === "close" ? "close_requested" : act, target: title || "active_window" };
+  } else if (platform === "darwin") {
+    if (act === "show_desktop" || act === "minimize_all") {
+      await runImpl("osascript", ["-e", `tell application "System Events" to set visible of every process whose visible is true to false`], { timeout: 10_000 });
+      return { success: true, action: "show_desktop" };
     }
-    return { success: true, action: act };
+    return { success: false, error: `The ${act} window action is not supported on macOS.` };
   }
-  return { success: false, error: "Unsupported platform" };
+  return { success: false, error: `Window controls are not supported on ${platform}.` };
 }
 
-async function clipboardControl({ action = "get", text = "" } = {}) {
+function writeClipboard(command, value, spawnImpl = spawn) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawnImpl(command, [], { windowsHide: true });
+      child.once("error", reject);
+      child.once("close", (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`${command} exited with code ${code}.`));
+      });
+      child.stdin.end(Buffer.from(String(value ?? ""), "utf8"));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+async function clipboardControl({ action = "get", text = "" } = {}, { runImpl = run, runRawImpl = runRaw, spawnImpl = spawn, platform = PLATFORM } = {}) {
   const act = String(action || "get").toLowerCase().trim();
-  if (PLATFORM === "win32") {
+  if (!["get", "read", "set", "copy", "clear"].includes(act)) {
+    throw new Error("action must be one of: get, set, clear");
+  }
+  if (platform === "win32") {
     if (act === "get" || act === "read") {
-      const script = `powershell.exe -NoProfile -NonInteractive -Command "Get-Clipboard"`;
-      const out = await new Promise((resolve) => {
-        execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard"], { timeout: 6000, windowsHide: true }, (err, stdout) => {
-          resolve(stdout ? stdout.trim() : "");
-        });
-      });
-      return { success: true, action: "get", text: out };
+      const script = "$clip = [string](Get-Clipboard -Raw); [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($clip)))";
+      const encoded = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 6000 });
+      return { success: true, action: "get", text: Buffer.from(String(encoded || ""), "base64").toString("utf8") };
     } else if (act === "set" || act === "copy") {
-      const success = await new Promise((resolve) => {
-        try {
-          const child = spawn("clip.exe", [], { windowsHide: true });
-          child.stdin.end(Buffer.from(String(text || ""), "utf8"));
-          child.on("close", (code) => resolve(code === 0));
-          child.on("error", () => resolve(false));
-        } catch (_) {
-          resolve(false);
-        }
-      });
-      return { success, action: "set", text };
+      await writeClipboard("clip.exe", text, spawnImpl);
+      return { success: true, action: "set", text };
     } else if (act === "clear") {
-      await new Promise((resolve) => {
-        try {
-          const child = spawn("clip.exe", [], { windowsHide: true });
-          child.stdin.end("");
-          child.on("close", () => resolve());
-          child.on("error", () => resolve());
-        } catch (_) {
-          resolve();
-        }
-      });
+      await writeClipboard("clip.exe", "", spawnImpl);
       return { success: true, action: "clear" };
     }
-  } else if (PLATFORM === "darwin") {
+  } else if (platform === "darwin") {
     if (act === "get" || act === "read") {
-      const out = await run("pbpaste").catch(() => "");
-      return { success: true, action: "get", text: out.trim() };
+      const out = await runRawImpl("pbpaste", [], { timeout: 6000 });
+      return { success: true, action: "get", text: out };
+    } else if (act === "clear") {
+      await writeClipboard("pbcopy", "", spawnImpl);
+      return { success: true, action: "clear" };
     } else {
-      await run("pbcopy", [], { input: text }).catch(() => { });
+      await writeClipboard("pbcopy", text, spawnImpl);
       return { success: true, action: "set", text };
     }
   }
-  return { success: false, error: "Unsupported platform" };
+  return { success: false, error: `Clipboard controls are not supported on ${platform}.` };
 }
 
-async function setBrightness({ percent = 50 } = {}) {
-  const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 50)));
-  if (PLATFORM === "win32") {
+async function setBrightness({ percent = 50 } = {}, { runImpl = run, platform = PLATFORM } = {}) {
+  const requested = Number(percent);
+  if (!Number.isFinite(requested)) throw new Error("percent must be a number from 0 to 100");
+  const pct = Math.max(0, Math.min(100, Math.round(requested)));
+  if (platform === "win32") {
     const script = `
 try {
   Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout = 1; Brightness = ${pct}} | Out-Null
@@ -885,24 +937,22 @@ try {
   Write-Output "FAILED"
 }
 `;
-    const res = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")]).catch(() => "");
+    const res = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 }).catch(() => "");
     return { success: res.includes("OK"), brightness: pct };
   }
-  return { success: false, error: "Brightness control requires Windows WMI supported monitor" };
+  return { success: false, error: `Brightness control is not supported on ${platform}; a compatible Windows WMI display is required.` };
 }
 
-async function lockWorkstation() {
-  if (PLATFORM === "win32") {
-    const script = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Lock { [DllImport("user32.dll")] public static extern bool LockWorkStation(); }'; [Lock]::LockWorkStation();`;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")]).catch(() => { });
+async function lockWorkstation(_params = {}, { runImpl = run, platform = PLATFORM } = {}) {
+  if (platform === "win32") {
+    const script = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Lock { [DllImport("user32.dll")] public static extern bool LockWorkStation(); }'; if (-not [Lock]::LockWorkStation()) { throw 'Windows refused the lock request.' }; 'OK'`;
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 });
     return { success: true, locked: true };
-  } else if (PLATFORM === "darwin") {
-    await run("pmset", ["displaysleepnow"]).catch(() => { });
-    return { success: true, locked: true };
-  } else {
-    await run("loginctl", ["lock-session"]).catch(() => { });
+  } else if (platform === "linux") {
+    await runImpl("loginctl", ["lock-session"], { timeout: 10_000 });
     return { success: true, locked: true };
   }
+  throw new Error(`Lock workstation is not supported on ${platform}.`);
 }
 
 async function listRunningApps(_params = {}, { runImpl = run } = {}) {

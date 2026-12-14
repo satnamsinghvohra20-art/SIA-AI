@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { resolveDataDirectory } = require("../server/dataDirectory");
-const { memoryKeyForPath } = require("../server/memoryPersistence");
+const { memoryKeyForPath, localFilesMissingFromRemote, synchronizeMemoryFiles } = require("../server/memoryPersistence");
 const { toMemoryRecords } = require("../server/memoryImport");
 
 const dataDirectory = resolveDataDirectory();
@@ -22,6 +22,49 @@ test("Neon persistence excludes device data, generated files, and traversal path
   assert.equal(memoryKeyForPath(path.join(dataDirectory, "device", "paired", "trusted.json")), null);
   assert.equal(memoryKeyForPath(path.resolve(dataDirectory, "sessions", "..", "..", "outside.json")), null);
   assert.equal(memoryKeyForPath(path.join(dataDirectory, "sessions", "owner_session", "nested", "knowledge.json")), null);
+});
+
+test("partial Neon databases preserve local-only chat files during startup", () => {
+  const existingKey = "sessions/owner_session/chat-history.jsonl";
+  const localOnlyKey = "sessions/owner_session_12345678123442348234123456789abc/brain-state.json";
+  const localFiles = [
+    { key: existingKey, content: "local older transcript" },
+    { key: localOnlyKey, content: "new local conversation state" },
+    { key: "device/paired/trusted.json", content: "outside the memory allowlist" },
+  ];
+  const missing = localFilesMissingFromRemote([
+    { file_key: existingKey, content: "remote transcript" },
+    { file_key: "../../outside.json", content: "invalid remote key" },
+  ], localFiles);
+
+  assert.deepEqual(missing, [localFiles[1]]);
+  assert.deepEqual(localFilesMissingFromRemote([], localFiles), [localFiles[0], localFiles[1]]);
+});
+
+test("Neon startup restores valid rows and seeds allowlisted files missing from a partial database", async () => {
+  const restored = [];
+  const inserted = [];
+  const events = [];
+  const existingKey = "sessions/owner_session/chat-history.jsonl";
+  const localOnlyKey = "sessions/owner_session_12345678123442348234123456789abc/brain-state.json";
+  const result = await synchronizeMemoryFiles([
+    { file_key: existingKey, content: "remote is authoritative for this key" },
+    { file_key: "../../outside.json", content: "reject this row" },
+  ], [
+    { key: existingKey, content: "old local copy" },
+    { key: localOnlyKey, content: "new local conversation" },
+    { key: "device/paired/trusted.json", content: "not memory" },
+  ], {
+    writeLocal: async (key, content) => restored.push({ key, content }),
+    insertRemote: async (file) => inserted.push(file),
+    logEvent: (...event) => events.push(event),
+  });
+
+  assert.deepEqual(result, { restored: 1, seeded: 1 });
+  assert.deepEqual(restored, [{ key: existingKey, content: "remote is authoritative for this key" }]);
+  assert.deepEqual(inserted, [{ key: localOnlyKey, content: "new local conversation" }]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0][1].code, "INVALID_MEMORY_ROW");
 });
 
 test("private SIA backup migration rebuilds only allowlisted chat and memory records", () => {

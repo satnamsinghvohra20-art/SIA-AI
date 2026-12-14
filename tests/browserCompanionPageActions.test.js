@@ -1,0 +1,86 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const script = fs.readFileSync(path.join(__dirname, "..", "browser-companion", "edge", "page-actions.js"), "utf8");
+
+function createPage(buttonText = "Add to Cart") {
+  let listener;
+  let clickCount = 0;
+  class Element {
+    constructor(text) { this.innerText = text; this.textContent = text; }
+    getAttribute(name) { return name === "aria-label" || name === "title" ? "" : null; }
+    getBoundingClientRect() { return { left: 10, top: 10, width: 100, height: 30, right: 110, bottom: 40 }; }
+    closest() { return this; }
+    matches(selector) { return selector === "a[href]" && false; }
+    click() { clickCount += 1; }
+  }
+  const button = new Element(buttonText);
+  const document = {
+    title: "Product page",
+    activeElement: null,
+    body: {},
+    querySelectorAll: () => [],
+    elementFromPoint: () => button,
+  };
+  const api = { runtime: { onMessage: { addListener(callback) { listener = callback; } } } };
+  const context = {
+    browser: api,
+    chrome: api,
+    document,
+    location: { href: "https://shop.example/product" },
+    innerWidth: 800,
+    innerHeight: 600,
+    Element,
+    HTMLInputElement: class HTMLInputElement extends Element {},
+    HTMLTextAreaElement: class HTMLTextAreaElement extends Element {},
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    window: { scrollBy() {} },
+    InputEvent: class InputEvent {},
+    Event: class Event {},
+    KeyboardEvent: class KeyboardEvent {},
+    setTimeout,
+    clearTimeout,
+  };
+  context.globalThis = context;
+  vm.runInNewContext(script, context);
+  return {
+    async send(action, params = {}) {
+      return new Promise((resolve) => {
+        listener({ type: "SIA_PAGE_ACTION", action, params }, {}, resolve);
+      });
+    },
+    clickCount: () => clickCount,
+  };
+}
+
+test("browser companion clicks only an exactly labeled Add to Cart control", async () => {
+  const page = createPage();
+  const result = await page.send("add_to_cart", {
+    item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.clicked, true);
+  assert.equal(result.item, "iPhone 15 Pro Max 256GB");
+  assert.equal(page.clickCount(), 1);
+});
+
+test("browser companion refuses a coordinate whose visible label does not match", async () => {
+  const page = createPage("Buy Now");
+  const result = await page.send("add_to_cart", {
+    item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /does not match the visible button label/i);
+  assert.equal(page.clickCount(), 0);
+});
+
+test("generic browser clicks refuse final purchase and send controls", async () => {
+  const page = createPage("Pay Now");
+  const result = await page.send("ui_click", { buttonText: "Pay Now", x: 20, y: 20 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /protected action/i);
+  assert.equal(page.clickCount(), 0);
+});

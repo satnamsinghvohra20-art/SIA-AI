@@ -92,6 +92,47 @@ async function persistFileKey(key) {
   ));
 }
 
+function localFilesMissingFromRemote(remoteRows, localFiles) {
+  const remoteKeys = new Set();
+  for (const row of Array.isArray(remoteRows) ? remoteRows : []) {
+    const key = String(row?.file_key || "");
+    if (memoryKeyForPath(path.resolve(DATA_DIR, ...key.split("/"))) === key) remoteKeys.add(key);
+  }
+  return (Array.isArray(localFiles) ? localFiles : []).filter((file) =>
+    typeof file?.key === "string"
+    && memoryKeyForPath(path.resolve(DATA_DIR, ...file.key.split("/"))) === file.key
+    && !remoteKeys.has(file.key)
+  );
+}
+
+async function synchronizeMemoryFiles(remoteRows, localFiles, {
+  writeLocal = writeLocalMemoryFile,
+  insertRemote = (file) => retry(() => sql.query(
+    "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO NOTHING",
+    [file.key, file.content],
+  )),
+  logEvent = logStructuredEvent,
+} = {}) {
+  const validRemoteRows = [];
+  for (const row of Array.isArray(remoteRows) ? remoteRows : []) {
+    const key = String(row?.file_key || "");
+    if (memoryKeyForPath(path.resolve(DATA_DIR, ...key.split("/"))) !== key || typeof row?.content !== "string") {
+      logEvent("memory.persistence", { action: "restore", status: "rejected", code: "INVALID_MEMORY_ROW" });
+      continue;
+    }
+    validRemoteRows.push({ key, content: row.content });
+  }
+
+  for (const file of validRemoteRows) await writeLocal(file.key, file.content);
+
+  const missingLocalFiles = localFilesMissingFromRemote(
+    validRemoteRows.map((row) => ({ file_key: row.key })),
+    localFiles,
+  );
+  for (const file of missingLocalFiles) await insertRemote(file);
+  return { restored: validRemoteRows.length, seeded: missingLocalFiles.length };
+}
+
 function trackFile(filePath) {
   if (!sql) return;
   const key = memoryKeyForPath(filePath);
@@ -136,22 +177,7 @@ async function initialize() {
     )`);
     const remoteRows = await sql`SELECT file_key, content FROM sia_memory_files ORDER BY file_key`;
     const localFiles = await readLocalMemoryFiles();
-    if (!remoteRows.length) {
-      for (const file of localFiles) {
-        await sql.query(
-          "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO NOTHING",
-          [file.key, file.content],
-        );
-      }
-    } else {
-      for (const row of remoteRows) {
-        if (memoryKeyForPath(path.resolve(DATA_DIR, ...String(row.file_key).split("/"))) !== row.file_key) {
-          logStructuredEvent("memory.persistence", { action: "restore", status: "rejected", code: "INVALID_MEMORY_KEY" });
-          continue;
-        }
-        await writeLocalMemoryFile(row.file_key, row.content);
-      }
-    }
+    await synchronizeMemoryFiles(remoteRows, localFiles);
     persistenceState = "connected";
   })().catch((error) => {
     persistenceState = "degraded";
@@ -167,4 +193,4 @@ function getStatus() {
   return persistenceState;
 }
 
-module.exports = { initialize, flush, trackFile, getStatus, memoryKeyForPath };
+module.exports = { initialize, flush, trackFile, getStatus, memoryKeyForPath, localFilesMissingFromRemote, synchronizeMemoryFiles };

@@ -1,5 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 
 const system = require("../server/deviceControl/handlers/system");
 
@@ -30,4 +36,154 @@ test("running-app query rejects malformed output instead of reporting zero windo
     system.listRunningApps({}, { runImpl: async () => "not json" }),
     /returned unreadable data/,
   );
+});
+
+test("closing an application reports process-control failures", async () => {
+  let received;
+  const result = await system.closeApp({ app: "Notepad" }, {
+    platform: "win32",
+    runImpl: async (command, args) => { received = { command, args }; return ""; },
+  });
+  assert.deepEqual(result, { closed: "Notepad" });
+  assert.equal(received.command, "taskkill");
+  assert.deepEqual(received.args, ["/IM", "notepad.exe", "/F"]);
+  await assert.rejects(system.closeApp({ app: "Notepad" }, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("The app wasn't running"); },
+  }), /could not close Notepad/);
+});
+
+test("media controls surface command failure and reject actions that cannot be performed", async () => {
+  let script;
+  const result = await system.mediaControl({ action: "next" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.key, "0xB0");
+  assert.match(script, /keybd_event\(0xB0/);
+
+  await assert.rejects(system.mediaControl({ action: "play_pause" }, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("PowerShell failed"); },
+  }), /PowerShell failed/);
+  await assert.rejects(system.mediaControl({ action: "rewind" }, { platform: "win32" }), /action must be one of/);
+  await assert.rejects(system.mediaControl({ action: "stop" }, { platform: "darwin", runImpl: async () => "" }), /not supported/);
+});
+
+test("window controls verify the target and report native command failures", async () => {
+  let script;
+  const result = await system.windowControl({ action: "maximize", title: "Satnam's SIA" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+  });
+  assert.equal(result.success, true);
+  assert.match(script, /\$title = 'Satnam''s SIA'/);
+  assert.match(script, /No open window matched/);
+  assert.match(script, /ShowWindowAsync/);
+  assert.match(script, /IsZoomed/);
+
+  if (process.platform === "win32") {
+    const tempScript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sia-window-script-")), "window.ps1");
+    try {
+      fs.writeFileSync(tempScript, script, "utf8");
+      const parseCommand = `$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('${tempScript.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }`;
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parseCommand], { stdio: "pipe" });
+    } finally {
+      fs.rmSync(path.dirname(tempScript), { recursive: true, force: true });
+    }
+  }
+
+  await assert.rejects(system.windowControl({ action: "minimize" }, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("No active window"); },
+  }), /No active window/);
+  await assert.rejects(system.windowControl({ action: "teleport" }, { platform: "win32" }), /action must be one of/);
+
+  const unsupported = await system.windowControl({ action: "maximize" }, { platform: "darwin" });
+  assert.equal(unsupported.success, false);
+  assert.match(unsupported.error, /not supported/);
+  const macMinimize = await system.windowControl({ action: "minimize" }, { platform: "darwin" });
+  assert.equal(macMinimize.success, false, "macOS hide-all must not be reported as minimizing one window");
+});
+
+test("workstation lock returns failure instead of reporting a silent lock", async () => {
+  let script;
+  const result = await system.lockWorkstation({}, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+  });
+  assert.equal(result.locked, true);
+  assert.match(script, /LockWorkStation\(\)/);
+  assert.match(script, /Windows refused the lock request/);
+
+  await assert.rejects(system.lockWorkstation({}, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("Access denied"); },
+  }), /Access denied/);
+  await assert.rejects(system.lockWorkstation({}, { platform: "darwin" }), /not supported/);
+});
+
+test("brightness accepts zero and does not call failed commands successful", async () => {
+  let script;
+  const result = await system.setBrightness({ percent: 0 }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.brightness, 0);
+  assert.match(script, /Brightness = 0/);
+  await assert.rejects(system.setBrightness({ percent: Number.NaN }, { platform: "win32" }), /percent must be a number/);
+
+  const failed = await system.setBrightness({ percent: 45 }, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("Monitor command failed"); },
+  });
+  assert.equal(failed.success, false);
+  assert.equal(failed.brightness, 45);
+});
+
+function fakeChild(exitCode = 0) {
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  const received = [];
+  child.stdin.on("data", (chunk) => received.push(chunk));
+  process.nextTick(() => child.emit("close", exitCode));
+  child.received = received;
+  return child;
+}
+
+test("clipboard controls verify reads, writes, and clears", async () => {
+  const expectedText = "  copied text\n";
+  const read = await system.clipboardControl({ action: "read" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => {
+      assert.match(args.at(-1), /ToBase64String/);
+      return Buffer.from(expectedText, "utf8").toString("base64");
+    },
+  });
+  assert.deepEqual(read, { success: true, action: "get", text: expectedText });
+
+  let child;
+  const copied = await system.clipboardControl({ action: "copy", text: "safe text" }, {
+    platform: "win32",
+    spawnImpl: () => { child = fakeChild(0); return child; },
+  });
+  assert.equal(copied.success, true);
+  assert.equal(Buffer.concat(child.received).toString("utf8"), "safe text");
+
+  await assert.rejects(system.clipboardControl({ action: "clear" }, {
+    platform: "win32",
+    spawnImpl: () => fakeChild(1),
+  }), /clip.exe exited with code 1/);
+  await assert.rejects(system.clipboardControl({ action: "get" }, {
+    platform: "win32",
+    runImpl: async () => { throw new Error("Clipboard unavailable"); },
+  }), /Clipboard unavailable/);
+  const macRead = await system.clipboardControl({ action: "get" }, {
+    platform: "darwin",
+    runRawImpl: async () => expectedText,
+  });
+  assert.equal(macRead.text, expectedText);
+  await assert.rejects(system.clipboardControl({ action: "paste" }, { platform: "win32" }), /action must be one of/);
 });

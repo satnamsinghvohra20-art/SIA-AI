@@ -3184,6 +3184,7 @@ composer.addEventListener("submit", async (e) => {
 const deviceControlBtn = document.getElementById("device-control-btn");
 const desktopPairBtn = document.getElementById("desktop-pair-btn");
 const desktopPairStatus = document.getElementById("desktop-pair-status");
+const browserPairStatus = document.getElementById("browser-pair-status");
 const deviceOverlay = document.getElementById("device-overlay");
 const deviceCloseBtn = document.getElementById("device-close-btn");
 const deviceForm = document.getElementById("device-form");
@@ -3198,6 +3199,30 @@ const deviceDenyBtn = document.getElementById("device-deny-btn");
 let deviceCurrentTask = null; // { taskId, pendingConfirmation }
 let desktopPairPollTimer = null;
 let desktopPairStartedAt = 0;
+
+async function refreshBrowserPairStatus() {
+  if (!browserPairStatus) return false;
+  try {
+    const response = await fetch("/api/browser-companion/status", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Browser connection status is unavailable.");
+    const payload = await response.json();
+    if (payload.connected) {
+      browserPairStatus.className = "device-companion-status is-connected";
+      browserPairStatus.textContent = "Browser companion connected. SIA can reuse your open browser tabs for website tasks.";
+      return true;
+    }
+    browserPairStatus.className = "device-companion-status is-disconnected";
+    browserPairStatus.textContent = "Browser companion disconnected. Reload SIA Companion in Edge or Chrome, then refresh this SIA tab.";
+    return false;
+  } catch {
+    browserPairStatus.className = "device-companion-status is-unavailable";
+    browserPairStatus.textContent = "Could not check the browser companion connection.";
+    return false;
+  }
+}
 
 async function refreshDesktopPairStatus() {
   if (!desktopPairStatus || !desktopPairBtn) return false;
@@ -3232,8 +3257,9 @@ async function refreshDesktopPairStatus() {
 function startDesktopPairStatusPolling() {
   if (desktopPairPollTimer) return;
   refreshDesktopPairStatus();
+  refreshBrowserPairStatus();
   desktopPairPollTimer = setInterval(async () => {
-    await refreshDesktopPairStatus();
+    await Promise.all([refreshDesktopPairStatus(), refreshBrowserPairStatus()]);
     if (desktopPairStatus?.dataset.pairCommandActive === "true" && Date.now() - desktopPairStartedAt >= 5 * 60_000) {
       desktopPairStatus.textContent = "Pairing code expired. Click Pair this PC to generate a fresh code.";
       desktopPairStatus.dataset.pairCommandActive = "false";

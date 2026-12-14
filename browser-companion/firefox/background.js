@@ -54,6 +54,8 @@ function connect(data) {
           result = await openOrReuseSiteTab(command.params || {});
         } else if (command.type === "send_whatsapp") {
           result = await sendViaWhatsApp(command.params || {});
+        } else if (command.type === "SIA_DEVICE_ACTION") {
+          result = await runPageAction(command.params || {});
         } else {
           throw new Error("Unsupported SIA browser command.");
         }
@@ -67,6 +69,29 @@ function connect(data) {
       repair(data.sessionId);
     });
   });
+}
+
+async function runPageAction({ action, params = {} }) {
+  const allowed = new Set(["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "add_to_cart"]);
+  if (!allowed.has(action)) throw new Error("This browser action is not supported by SIA Companion.");
+  const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab || !Number.isInteger(tab.id)) throw new Error("No active browser tab is available for SIA.");
+  let page;
+  try { page = new URL(String(tab.url || "")); }
+  catch (_) { throw new Error("SIA can only inspect a regular http or https page."); }
+  if (!["http:", "https:"].includes(page.protocol)) {
+    throw new Error("SIA can only inspect a regular http or https page.");
+  }
+  const originPattern = `${page.origin}/*`;
+  const allowedForSite = await api.permissions.contains({ origins: [originPattern] });
+  if (!allowedForSite) {
+    throw new Error(`SIA does not have access to ${page.hostname} yet. Open the SIA Companion popup on this page and choose “Allow this site for SIA”. The permission is limited to this site.`);
+  }
+  await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["page-actions.js"] });
+  const response = await api.tabs.sendMessage(tab.id, { type: "SIA_PAGE_ACTION", action, params });
+  if (!response?.ok) throw new Error(response?.error || "The browser page action did not complete.");
+  const { ok, ...result } = response;
+  return result;
 }
 
 async function repair(sessionId) {

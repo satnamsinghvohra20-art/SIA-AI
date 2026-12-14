@@ -1,6 +1,7 @@
 const { randomUUID } = require("crypto");
 const { ACTIONS } = require("./actionRegistry");
 const desktopBridge = require("./desktopBridge");
+const browserBridge = require("./browserBridge");
 
 // A hosted SIA process runs inside a container, not on the owner's computer.
 // Browser and Android companions have their own session-bound bridges; direct
@@ -11,6 +12,9 @@ const HOSTED_DEVICE_ACTIONS = new Set([
   "lock_workstation", "list_running_apps", "add_to_cart", "submit_order", "run_command", "run_script",
   "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
   "list_dir", "read_file", "create_folder", "write_file", "move_file", "delete_file",
+]);
+const BROWSER_COMPANION_ACTIONS = new Set([
+  "add_to_cart", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
 ]);
 
 function isHostedRuntime() {
@@ -24,6 +28,26 @@ function isHostedRuntime() {
 async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null } = {}) {
   const action = ACTIONS[name];
   if (!action) return { ok: false, error: `Unknown action "${name}"` };
+
+  if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
+    try {
+      const result = await browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", {
+        action: name,
+        params: params || {},
+      });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name)
+    && !browserBridge.isConnected(sessionId) && !desktopBridge.isConnected(sessionId, ownerId)) {
+    return {
+      ok: false,
+      error: "SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled. Desktop actions require the local desktop companion.",
+    };
+  }
 
   if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name) && !desktopBridge.isConnected(sessionId, ownerId)) {
     return {
@@ -67,4 +91,4 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   }
 }
 
-module.exports = { executeAction, HOSTED_DEVICE_ACTIONS };
+module.exports = { executeAction, HOSTED_DEVICE_ACTIONS, BROWSER_COMPANION_ACTIONS };
