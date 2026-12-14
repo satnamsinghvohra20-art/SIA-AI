@@ -19,7 +19,24 @@ function validateCoordinates(params) {
 }
 
 async function clickVisibleButton(params, buttonText, outcome) {
-  const { x, y } = validateCoordinates(params);
+  const requested = validateCoordinates(params);
+  const screen = await ui.readScreen();
+  const expected = String(buttonText).replace(/\s+/g, " ").trim().toLowerCase();
+  const candidates = (Array.isArray(screen?.visibleElements) ? screen.visibleElements : [])
+    .filter((element) => String(element?.name || "").replace(/\s+/g, " ").trim().toLowerCase() === expected)
+    .filter((element) => /^(?:button|hyperlink)$/i.test(String(element?.role || "")))
+    .map((element) => ({
+      x: Number(element.x),
+      y: Number(element.y),
+      distanceSquared: (Number(element.x) - requested.x) ** 2 + (Number(element.y) - requested.y) ** 2,
+    }))
+    .filter((element) => Number.isFinite(element.x) && Number.isFinite(element.y)
+      && Math.abs(element.x - requested.x) <= 72 && Math.abs(element.y - requested.y) <= 72)
+    .sort((left, right) => left.distanceSquared - right.distanceSquared);
+  if (!candidates.length) {
+    throw new Error(`Could not verify the visible “${buttonText}” control at the requested position. Read the screen again before retrying.`);
+  }
+  const { x, y } = candidates[0];
   const clickResult = await ui.click({ x, y });
   return {
     success: true,

@@ -9,6 +9,70 @@ const { execFileSync } = require("node:child_process");
 
 const system = require("../server/deviceControl/handlers/system");
 
+test("URL normalization permits only valid http(s) web addresses", () => {
+  assert.equal(system.normalizeUrl("example.com/path"), "https://example.com/path");
+  assert.equal(system.normalizeUrl("http://localhost:3000/health"), "http://localhost:3000/health");
+  for (const url of ["javascript:alert(1)", "file:///C:/Windows", "ftp://example.com", "https://user:pass@example.com", "https://example.com/has space"]) {
+    assert.throws(() => system.normalizeUrl(url), /Only http|credentials|whitespace/);
+  }
+});
+
+test("Windows URL launch waits for a quoted PowerShell success and reports failures", async () => {
+  const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID", "RENDER"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    const target = "https://example.com/path?q=O'Reilly&x=$env:PATH&y=`$(calc)";
+    let captured;
+    const result = await system.openUrl({ url: target }, {
+      platform: "win32",
+      runImpl: async (command, args, options) => {
+        captured = { command, args, options };
+        return "URL_LAUNCH_REQUESTED";
+      },
+    });
+    assert.equal(result.openedUrl, new URL(target).href);
+    assert.equal(captured.command, "powershell.exe");
+    assert.equal(captured.options.timeout, 15_000);
+    const script = captured.args.at(-1);
+    assert.match(script, /Start-Process -FilePath 'https:\/\/example\.com\/path/);
+    assert.match(script, /O%27Reilly/);
+    assert.match(script, /\$env:PATH/);
+    assert.match(script, /`\$\(calc\)/);
+
+    await assert.rejects(system.openUrl({ url: target }, {
+      platform: "win32",
+      runImpl: async () => { throw new Error("PowerShell launch failed"); },
+    }), /PowerShell launch failed/);
+    await assert.rejects(system.openUrl({ url: target }, {
+      platform: "win32",
+      runImpl: async () => "",
+    }), /did not confirm/);
+  } finally {
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
+test("browser launch failure is not reported as an opened URL", async () => {
+  const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    await assert.rejects(system.openUrl({ url: "https://example.com" }, {
+      platform: "linux",
+      launchImpl: async () => false,
+    }), /Linux browser launcher could not start/);
+  } finally {
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
 test("running-app query allows slow Windows PowerShell startup and parses one result", async () => {
   let options;
   const result = await system.listRunningApps({}, {

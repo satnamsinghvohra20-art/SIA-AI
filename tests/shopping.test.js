@@ -6,9 +6,11 @@ const shopping = require("../server/deviceControl/handlers/shopping");
 
 test("add_to_cart clicks only a recognized visible cart button and does not claim verification", async (t) => {
   const originalClick = ui.click;
+  const originalReadScreen = ui.readScreen;
   const clicks = [];
   ui.click = async (position) => { clicks.push(position); return { clicked: position }; };
-  t.after(() => { ui.click = originalClick; });
+  ui.readScreen = async () => ({ visibleElements: [{ name: "Add to Cart", role: "Button", x: 420, y: 740 }] });
+  t.after(() => { ui.click = originalClick; ui.readScreen = originalReadScreen; });
 
   const result = await shopping.addToCart({
     store: "Example Store",
@@ -23,6 +25,19 @@ test("add_to_cart clicks only a recognized visible cart button and does not clai
   assert.deepEqual(clicks, [{ x: 420, y: 740 }]);
 });
 
+test("add_to_cart refuses to click if the live screen no longer has the exact button", async (t) => {
+  const originalClick = ui.click;
+  const originalReadScreen = ui.readScreen;
+  let clicked = false;
+  ui.click = async () => { clicked = true; return { clicked: true }; };
+  ui.readScreen = async () => ({ visibleElements: [{ name: "Buy Now", role: "Button", x: 420, y: 740 }] });
+  t.after(() => { ui.click = originalClick; ui.readScreen = originalReadScreen; });
+  await assert.rejects(shopping.addToCart({
+    store: "Example Store", item: "Headphones", buttonText: "Add to Cart", x: 420, y: 740,
+  }), /Could not verify the visible/);
+  assert.equal(clicked, false);
+});
+
 test("add_to_cart rejects unrelated button text", async () => {
   await assert.rejects(
     shopping.addToCart({ store: "Example Store", item: "Headphones", buttonText: "Buy Now", x: 1, y: 2 }),
@@ -34,6 +49,7 @@ test("submit_order is approval-gated and accepts only masked payment summaries",
   const { ACTIONS } = require("../server/deviceControl/actionRegistry");
   const { executeAction } = require("../server/deviceControl/executor");
   const originalClick = ui.click;
+  const originalReadScreen = ui.readScreen;
   const originalRiskyHandler = ACTIONS.submit_order.handler;
   const originalHostEnv = {
     RAILWAY_SERVICE_ID: process.env.RAILWAY_SERVICE_ID,
@@ -45,8 +61,10 @@ test("submit_order is approval-gated and accepts only masked payment summaries",
   delete process.env.RENDER;
   const clicks = [];
   ui.click = async (position) => { clicks.push(position); return { clicked: position }; };
+  ui.readScreen = async () => ({ visibleElements: [{ name: "Place order", role: "Button", x: 500, y: 800 }] });
   t.after(() => {
     ui.click = originalClick;
+    ui.readScreen = originalReadScreen;
     ACTIONS.submit_order.handler = originalRiskyHandler;
     for (const [key, value] of Object.entries(originalHostEnv)) {
       if (value === undefined) delete process.env[key];

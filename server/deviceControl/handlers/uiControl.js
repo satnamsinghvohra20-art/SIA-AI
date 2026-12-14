@@ -1,24 +1,8 @@
-const { execFile, spawn } = require("child_process");
+const { execFile } = require("child_process");
 const os = require("os");
 const system = require("./system");
 
 const PLATFORM = os.platform();
-
-function launchDetached(cmd, args = []) {
-  return new Promise((resolve) => {
-    try {
-      const child = spawn(cmd, args, {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      child.unref();
-      setTimeout(resolve, 60);
-    } catch (_) {
-      resolve();
-    }
-  });
-}
 
 function run(cmd, args = [], { timeout = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
@@ -53,56 +37,74 @@ async function click({ x, y, button = "left", double = false }, { runImpl = run,
   return { clicked: { x, y, button, double } };
 }
 
-async function typeText({ text }) {
+async function typeText({ text }, { runImpl = run, platform = PLATFORM } = {}) {
   if (typeof text !== "string" || !text.length) throw new Error("text is required");
 
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     const b64 = Buffer.from(text, "utf8").toString("base64");
     const script = `Add-Type -AssemblyName System.Windows.Forms; $bytes = [Convert]::FromBase64String('${b64}'); $decoded = [System.Text.Encoding]::UTF8.GetString($bytes); Set-Clipboard -Value $decoded; Start-Sleep -Milliseconds 60; [System.Windows.Forms.SendKeys]::SendWait('^v');`;
-    await launchDetached("powershell.exe", ["-Sta", "-NoProfile", "-NonInteractive", "-Command", script]);
-  } else if (PLATFORM === "darwin") {
-    const escaped = text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const script = `set the clipboard to "${escaped}"\ntell application "System Events" to keystroke "v" using {command down}`;
-    await run("osascript", ["-e", script]).catch(async () => {
-      await run("osascript", ["-e", `tell application "System Events" to keystroke "${escaped}"`]);
-    });
+    await runImpl("powershell.exe", ["-Sta", "-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+  } else if (platform === "darwin") {
+    const b64 = Buffer.from(text, "utf8").toString("base64");
+    const script = `do shell script "printf '%s' '${b64}' | /usr/bin/base64 -D | /usr/bin/pbcopy"\ntell application "System Events" to keystroke "v" using {command down}`;
+    await runImpl("osascript", ["-e", script], { timeout: 15_000 });
   } else {
-    await run("xdotool", ["type", "--clearmodifiers", "--", text]);
+    await runImpl("xdotool", ["type", "--clearmodifiers", "--", text], { timeout: 15_000 });
   }
   return { typed: text };
 }
 
-// Named keys -> platform key syntax, e.g. "enter", "tab", "escape", "cmd+c"
-async function pressKey({ key }) {
-  if (typeof key !== "string" || !key.length) throw new Error("key is required");
+const KEY_ALIASES = Object.freeze({ esc: "escape", return: "enter", control: "ctrl", command: "cmd", option: "alt" });
+const NAMED_KEYS = new Set(["enter", "tab", "escape", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "up", "down", "left", "right", "space"]);
 
-  if (PLATFORM === "win32") {
-    const map = { enter: "{ENTER}", tab: "{TAB}", escape: "{ESC}", backspace: "{BACKSPACE}", up: "{UP}", down: "{DOWN}", left: "{LEFT}", right: "{RIGHT}" };
-    const seq = map[key.toLowerCase()] || `{${key}}`;
-    await launchDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("${seq}")`]);
-  } else if (PLATFORM === "darwin") {
-    const map = { enter: "return", escape: "escape", backspace: "delete", tab: "tab", up: "up arrow", down: "down arrow", left: "left arrow", right: "right arrow" };
-    const named = map[key.toLowerCase()];
-    if (named) {
-      await run("osascript", ["-e", `tell application "System Events" to key code (key code of "${named}")`]).catch(async () => {
-        await run("osascript", ["-e", `tell application "System Events" to keystroke ${named === "return" ? "return" : `"${key}"`}`]);
-      });
-    } else {
-      // combo like "cmd+c"
-      const parts = key.split("+");
-      const baseKey = parts[parts.length - 1];
-      const modifiers = parts.slice(0, -1).map((m) => {
-        if (m === "cmd" || m === "command") return "command down";
-        if (m === "ctrl" || m === "control") return "control down";
-        if (m === "alt" || m === "option") return "option down";
-        if (m === "shift") return "shift down";
-        return "";
-      }).filter(Boolean);
-      const modStr = modifiers.length ? ` using {${modifiers.join(", ")}}` : "";
-      await run("osascript", ["-e", `tell application "System Events" to keystroke "${baseKey}"${modStr}`]);
-    }
+function parseKeyCombo(key) {
+  if (typeof key !== "string" || !key.trim()) throw new Error("key is required");
+  const parts = key.toLowerCase().split("+").map((part) => part.trim()).map((part) => KEY_ALIASES[part] || part);
+  if (parts.some((part) => !part)) throw new Error("key must be a supported key name or modifier combo");
+  const modifiers = parts.slice(0, -1);
+  const base = parts.at(-1);
+  const supportedModifiers = new Set(["ctrl", "cmd", "alt", "shift"]);
+  if (modifiers.some((modifier) => !supportedModifiers.has(modifier)) || new Set(modifiers).size !== modifiers.length) {
+    throw new Error("key must use supported modifiers: ctrl, cmd, alt, or shift");
+  }
+  if (!(NAMED_KEYS.has(base) || /^f(?:[1-9]|1[0-2])$/.test(base) || /^[a-z0-9]$/.test(base))) {
+    throw new Error("key must be a supported key name, F1-F12, or a single letter or number");
+  }
+  return { modifiers, base };
+}
+
+function windowsSendKeys({ modifiers, base }) {
+  const prefix = modifiers.map((modifier) => ({ ctrl: "^", cmd: "^", alt: "%", shift: "+" })[modifier]).join("");
+  const named = {
+    enter: "{ENTER}", tab: "{TAB}", escape: "{ESC}", backspace: "{BACKSPACE}", delete: "{DELETE}",
+    insert: "{INSERT}", home: "{HOME}", end: "{END}", pageup: "{PGUP}", pagedown: "{PGDN}",
+    up: "{UP}", down: "{DOWN}", left: "{LEFT}", right: "{RIGHT}", space: " ",
+  };
+  return prefix + (named[base] || (base.startsWith("f") ? `{${base.toUpperCase()}}` : base));
+}
+
+// Accept only single keys and explicit modifier combos; callers should use ui_type for text.
+async function pressKey({ key }, { runImpl = run, platform = PLATFORM } = {}) {
+  if (typeof key !== "string" || !key.length) throw new Error("key is required");
+  const parsed = parseKeyCombo(key);
+
+  if (platform === "win32") {
+    const sequence = windowsSendKeys(parsed);
+    const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${sequence.replace(/'/g, "''")}')`;
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+  } else if (platform === "darwin") {
+    const keyCodes = { enter: 36, tab: 48, escape: 53, backspace: 51, delete: 117, insert: 114, home: 115, end: 119, pageup: 116, pagedown: 121, up: 126, down: 125, left: 123, right: 124, space: 49 };
+    const modifiers = parsed.modifiers.map((modifier) => ({ cmd: "command down", ctrl: "control down", alt: "option down", shift: "shift down" })[modifier]);
+    const using = modifiers.length ? ` using {${modifiers.join(", ")}}` : "";
+    const script = Object.hasOwn(keyCodes, parsed.base)
+      ? `tell application "System Events" to key code ${keyCodes[parsed.base]}${using}`
+      : `tell application "System Events" to keystroke "${parsed.base}"${using}`;
+    await runImpl("osascript", ["-e", script]);
   } else {
-    await run("xdotool", ["key", "--clearmodifiers", key]);
+    const keyNames = { enter: "Return", tab: "Tab", escape: "Escape", backspace: "BackSpace", delete: "Delete", insert: "Insert", home: "Home", end: "End", pageup: "Prior", pagedown: "Next", up: "Up", down: "Down", left: "Left", right: "Right", space: "space" };
+    const modifierNames = { ctrl: "ctrl", cmd: "Super", alt: "alt", shift: "shift" };
+    const sequence = [...parsed.modifiers.map((modifier) => modifierNames[modifier]), keyNames[parsed.base] || parsed.base.toUpperCase()].join("+");
+    await runImpl("xdotool", ["key", "--clearmodifiers", sequence]);
   }
   return { pressed: key };
 }
@@ -190,4 +192,4 @@ async function readScreen(_params = {}, { screenshotImpl = system.takeScreenshot
   return { screenshot: shot.screenshot, visibleElements, ...(accessibilityError ? { accessibilityError } : {}), note };
 }
 
-module.exports = { click, typeText, pressKey, scroll, readScreen, readAccessibleElements, parseVisibleElements };
+module.exports = { click, typeText, pressKey, scroll, readScreen, readAccessibleElements, parseVisibleElements, parseKeyCombo };

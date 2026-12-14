@@ -5,26 +5,19 @@ const system = require("../server/deviceControl/handlers/system");
 const uiPath = require.resolve("../server/deviceControl/handlers/uiControl");
 
 const original = {
-  spawn: childProcess.spawn,
   execFile: childProcess.execFile,
   takeScreenshot: system.takeScreenshot,
 };
 
 function restore() {
-  childProcess.spawn = original.spawn;
   childProcess.execFile = original.execFile;
   system.takeScreenshot = original.takeScreenshot;
   delete require.cache[uiPath];
 }
 
 test("UI controls validate inputs and dispatch desktop actions through mocked processes", async (t) => {
-  const spawned = [];
   const executed = [];
   t.after(restore);
-  childProcess.spawn = (command, args, options) => {
-    spawned.push({ command, args, options });
-    return { unref() {} };
-  };
   childProcess.execFile = (command, args, options, callback) => {
     executed.push({ command, args, options });
     callback(null, "", "");
@@ -38,14 +31,78 @@ test("UI controls validate inputs and dispatch desktop actions through mocked pr
     platform: "win32",
     runImpl: async (command, args) => { executed.push({ command, args }); return ""; },
   }), { clicked: { x: 15, y: 25, button: "left", double: true } });
-  assert.deepEqual(await ui.typeText({ text: "safe test text" }), { typed: "safe test text" });
-  assert.deepEqual(await ui.pressKey({ key: "enter" }), { pressed: "enter" });
+  let typedCommand;
+  assert.deepEqual(await ui.typeText({ text: "safe test text" }, {
+    platform: "win32",
+    runImpl: async (command, args, options) => { typedCommand = { command, args, options }; return ""; },
+  }), { typed: "safe test text" });
+  assert.equal(typedCommand.command, "powershell.exe");
+  assert.equal(typedCommand.options.timeout, 15_000);
+  assert.match(typedCommand.args.at(-1), /FromBase64String/);
+  let pressedCommand;
+  assert.deepEqual(await ui.pressKey({ key: "ctrl+shift+n" }, {
+    platform: "win32",
+    runImpl: async (command, args, options) => { pressedCommand = { command, args, options }; return ""; },
+  }), { pressed: "ctrl+shift+n" });
+  assert.match(pressedCommand.args.at(-1), /SendWait\('\^\+n'\)/);
   assert.deepEqual(await ui.scroll({ direction: "up", amount: 2 }), { scrolled: { direction: "up", amount: 2 } });
-  assert.equal(spawned.length, 2);
-  assert.ok(spawned.every((item) => item.command === "powershell.exe"));
   assert.equal(executed.length, 2);
   assert.equal(executed[0].command, "powershell.exe");
   assert.equal(executed[0].args[0], "-NoProfile");
+});
+
+test("Windows typing and key presses wait for PowerShell and surface failures", async () => {
+  const ui = require(uiPath);
+  for (const action of [
+    () => ui.typeText({ text: "hello" }, { platform: "win32", runImpl: async () => { throw new Error("paste failed"); } }),
+    () => ui.pressKey({ key: "enter" }, { platform: "win32", runImpl: async () => { throw new Error("key failed"); } }),
+  ]) {
+    await assert.rejects(action(), /failed/);
+  }
+
+  let release;
+  let completed = false;
+  const pending = ui.typeText({ text: "wait for paste" }, {
+    platform: "win32",
+    runImpl: () => new Promise((resolve) => { release = resolve; }),
+  }).then((result) => { completed = true; return result; });
+  await Promise.resolve();
+  assert.equal(completed, false, "typing must not report success while PowerShell is still running");
+  release("");
+  assert.deepEqual(await pending, { typed: "wait for paste" });
+  assert.equal(completed, true);
+});
+
+test("typing uses awaited OS commands and safely encodes macOS clipboard text", async () => {
+  const ui = require(uiPath);
+  const text = "Satnam's note\nwith emoji 😊";
+  let macCall;
+  assert.deepEqual(await ui.typeText({ text }, {
+    platform: "darwin",
+    runImpl: async (command, args, options) => { macCall = { command, args, options }; return ""; },
+  }), { typed: text });
+  assert.equal(macCall.command, "osascript");
+  assert.equal(macCall.options.timeout, 15_000);
+  assert.match(macCall.args.at(-1), /base64 -D/);
+  assert.ok(!macCall.args.at(-1).includes(text), "untrusted text must not be inserted into AppleScript source");
+
+  let linuxCall;
+  await ui.typeText({ text: "paste this" }, {
+    platform: "linux",
+    runImpl: async (command, args, options) => { linuxCall = { command, args, options }; return ""; },
+  });
+  assert.equal(linuxCall.command, "xdotool");
+  assert.deepEqual(linuxCall.args, ["type", "--clearmodifiers", "--", "paste this"]);
+  assert.equal(linuxCall.options.timeout, 15_000);
+});
+
+test("key presses accept named keys and safe modifier combos, and reject injected text", async () => {
+  const ui = require(uiPath);
+  assert.deepEqual(ui.parseKeyCombo("CTRL+Shift+N"), { modifiers: ["ctrl", "shift"], base: "n" });
+  assert.deepEqual(ui.parseKeyCombo("cmd+c"), { modifiers: ["cmd"], base: "c" });
+  for (const key of ["enter; Start-Process calc", "ctrl+", "ctrl+ctrl+c", "'"]) {
+    assert.throws(() => ui.parseKeyCombo(key), /supported/);
+  }
 });
 
 test("Windows UI click reports PowerShell failures instead of claiming a click", async () => {

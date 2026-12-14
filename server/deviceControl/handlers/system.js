@@ -196,10 +196,27 @@ const SERVICE_TITLE_MAP = {
 function normalizeUrl(targetUrl) {
   let u = String(targetUrl || "").trim();
   if (!u) return "https://www.google.com";
+  if (/[\u0000-\u0020\u007f]/.test(u)) throw new Error("URL must not contain whitespace or control characters.");
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(u) && !/^https?:\/\//i.test(u)) {
+    throw new Error("Only http and https URLs can be opened.");
+  }
+  if (/^(?:javascript|data|file|vbscript|mailto):/i.test(u)) {
+    throw new Error("Only http and https URLs can be opened.");
+  }
   if (!/^https?:\/\//i.test(u)) {
     u = `https://${u}`;
   }
-  return u;
+  let parsed;
+  try { parsed = new URL(u); }
+  catch { throw new Error("URL is invalid."); }
+  if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) {
+    throw new Error("Only public http and https URLs without embedded credentials can be opened.");
+  }
+  return parsed.href;
+}
+
+function quotePowerShellLiteral(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 function launchDetached(cmd, args = []) {
@@ -246,7 +263,7 @@ function runRaw(cmd, args = [], opts = {}) {
   });
 }
 
-async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null } = {}) {
+async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow } = {}) {
   const fullUrl = normalizeUrl(url);
   const b = String(browser || "default").toLowerCase();
 
@@ -256,36 +273,34 @@ async function openUrl({ url, browser = "default", reuseOnly = false }, { sessio
   if (sessionId && browserBridge.isConnected(sessionId)) {
     return browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", { url: fullUrl, reuseOnly });
   }
-  if (process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RAILWAY_SERVICE_ID) {
+  if (isHostedRuntime()) {
     throw new Error("SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled.");
   }
 
   // If opening WhatsApp base URL and WhatsApp is already open, just focus the existing window
   if (fullUrl.includes("web.whatsapp.com") && !fullUrl.includes("/send?")) {
-    const alreadyFocused = await focusExistingWindow("whatsapp");
+    const alreadyFocused = platform === PLATFORM && await focusImpl("whatsapp");
     if (alreadyFocused) {
       return { openedUrl: fullUrl, browser: "Existing Browser Window", reused: true };
     }
   }
 
-  if (PLATFORM === "win32") {
-    // Single clean launch using Start-Process
-    await launchDetached("powershell.exe", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      `Start-Process "${fullUrl.replace(/"/g, '`"')}"`,
-    ]);
-  } else if (PLATFORM === "darwin") {
+  if (platform === "win32") {
+    const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${quotePowerShellLiteral(fullUrl)} -ErrorAction Stop; Write-Output 'URL_LAUNCH_REQUESTED'`;
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+    if (!String(output || "").includes("URL_LAUNCH_REQUESTED")) throw new Error("Windows did not confirm the URL launch request.");
+  } else if (platform === "darwin") {
+    let started;
     if (b.includes("chrome")) {
-      await launchDetached("open", ["-a", "Google Chrome", fullUrl]);
+      started = await launchImpl("open", ["-a", "Google Chrome", fullUrl]);
     } else if (b.includes("safari")) {
-      await launchDetached("open", ["-a", "Safari", fullUrl]);
+      started = await launchImpl("open", ["-a", "Safari", fullUrl]);
     } else {
-      await launchDetached("open", [fullUrl]);
+      started = await launchImpl("open", [fullUrl]);
     }
-  } else {
-    await launchDetached("xdg-open", [fullUrl]);
+    if (!started) throw new Error("The macOS browser launcher could not start.");
+  } else if (!await launchImpl("xdg-open", [fullUrl])) {
+    throw new Error("The Linux browser launcher could not start.");
   }
   return { openedUrl: fullUrl, browser: "Browser" };
 }
@@ -1008,6 +1023,7 @@ module.exports = {
   listRunningApps,
   resolveApp,
   normalizeAppName,
+  normalizeUrl,
   WEB_SERVICES,
   KNOWN_APPS: [...Object.keys(APP_MAP[PLATFORM] || {}), ...Object.keys(WEB_SERVICES)],
 };

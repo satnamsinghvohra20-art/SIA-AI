@@ -219,7 +219,7 @@ test("polite calendar requests reuse the browser companion and fail clearly when
     const calendar = await tryFastDispatch("Sia, can you open calendar for me?", { sessionId: "calendar-session" });
     assert.equal(calendar.matched, true);
     assert.equal(calendar.ok, true);
-    assert.deepEqual(sent[0], ["calendar-session", "SIA_OPEN_URL", { url: "https://calendar.google.com", reuseOnly: true }]);
+    assert.deepEqual(sent[0], ["calendar-session", "SIA_OPEN_URL", { url: "https://calendar.google.com/", reuseOnly: true }]);
 
     const outlook = await tryFastDispatch("Could you please open outlook calendar for me?", { sessionId: "unpaired-calendar-session" });
     assert.equal(outlook.matched, true);
