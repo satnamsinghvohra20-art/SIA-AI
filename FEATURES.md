@@ -44,6 +44,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
       including symlink-resolved path checks.
 - [x] **Session-scoped response cache** — cached answers never cross browser
       sessions.
+- [x] **Live-query cache bypass** — prompts about current or changing
+      information (such as prices, messages, reminders, and device actions)
+      skip semantic answer caching; stable facts can still use the cache.
 - [x] **Iteration-limit accuracy** — the agent reports an incomplete task
       when it reaches its step cap instead of claiming success.
 - [x] **Error messages sanitized for the client** — `/api/chat` no longer
@@ -61,6 +64,10 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ## Tier 1 — Needed for a real launch (not just a demo)
 
 ### Reliability
+- [x] Concurrent OpenRouter account-tier checks are coalesced into one
+      refresh. In default free-only mode, stale tier metadata refreshes in the
+      background so it does not delay chat; explicit paid mode waits for fresh
+      status before continuing.
 - [x] Retry with backoff on transient OpenRouter errors (5xx, timeouts)
 - [x] Automatic model failover when a primary route is down or rate-limited;
       mocked provider tests verify both streamed and non-streamed requests.
