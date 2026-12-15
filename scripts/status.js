@@ -1,11 +1,14 @@
 const fs = require("fs");
 const path = require("path");
-const http = require("http");
 
-const STATUS_FILE = path.join(__dirname, "..", "data", "live-status.json");
+const STATUS_FILE = process.env.SIA_STATUS_FILE
+  ? path.resolve(process.env.SIA_STATUS_FILE)
+  : path.join(__dirname, "..", "data", "live-status.json");
 
 if (!fs.existsSync(STATUS_FILE)) {
-  console.log("⚠️  Sia 24/7 daemon is not running. Start it with: npm run daemon");
+  console.log("Local SIA 24/7 supervisor is not running.");
+  console.log("This checks only this PC; it does not check a hosted SIA deployment.");
+  console.log("To start the local server and its Ngrok tunnel, run: npm run daemon");
   process.exit(0);
 }
 
