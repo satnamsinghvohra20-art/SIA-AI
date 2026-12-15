@@ -31,7 +31,9 @@ test("free quota exhaustion is explicit without implying that paid requests are 
   assert.equal(result.status, 503);
   assert.equal(result.code, "AI_FREE_QUOTA_EXHAUSTED");
   assert.match(result.message, /daily free AI request limit is exhausted/i);
-  assert.match(result.message, /no available local Ollama model could answer/i);
+  assert.match(result.message, /no local model could answer/i);
+  assert.match(result.message, /Desktop Companion to the same signed-in SIA account/i);
+  assert.match(result.message, /Ollama is running with an installed model/i);
   assert.match(result.message, /Paid model requests remain disabled/);
 });
 

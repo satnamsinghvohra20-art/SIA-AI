@@ -3,7 +3,7 @@ const AI_NOT_CONFIGURED = "SIA's AI provider is not configured. Add a provider k
 const PAID_MODELS_DISABLED = "Paid OpenRouter models are disabled in SIA's free-only mode. Choose a free model or enable paid model routing in the server configuration.";
 const INTERNAL_ERROR = "SIA couldn't complete this request because of an internal error. Please retry.";
 const AI_RATE_LIMITED = "SIA's AI provider is temporarily rate-limiting requests. Wait a little, then retry.";
-const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted, and no available local Ollama model could answer this request. Wait for free requests to reset or check that a local model is installed and reachable. Paid model requests remain disabled.";
+const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted, and no local model could answer this request. For hosted SIA, connect the Desktop Companion to the same signed-in SIA account and make sure Ollama is running with an installed model on that PC. For a local SIA server, make sure Ollama is reachable by the server. You can also retry after the free quota resets. Paid model requests remain disabled.";
 
 function getChatError(error) {
   const message = String(error?.message || error || "");
