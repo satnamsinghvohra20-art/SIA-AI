@@ -203,6 +203,8 @@ test("standalone voice agent uses the direct continuous capture service", () => 
   assert.doesNotMatch(capture, /Porcupine|PICOVOICE|wake.?word/i);
 
   const server = fs.readFileSync(path.join(__dirname, "..", "server", "index.js"), "utf8");
-  assert.match(server, /const voiceClassification = !forceModel \? await classify\(text\) : null/);
+  assert.match(server, /const whatsAppRequest = parseWhatsAppMessageRequest\(text\)/);
+  assert.match(server, /const fastResult = await tryFastDispatch\(text, \{ sessionId: sid, ownerId \}\)/);
+  assert.match(server, /const voiceClassification = fastResult\.deferredForApproval[\s\S]*?: await classify\(text\)/);
   assert.doesNotMatch(server, /const DEVICE_VERBS =/);
 });

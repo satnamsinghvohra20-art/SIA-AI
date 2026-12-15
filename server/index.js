@@ -300,40 +300,83 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   const ownerId = auth.getOwnerId();
 
   try {
-    // 1. Try deterministic dispatch before model inference.
-    if (!forceModel) {
-      const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
-      if (fastResult.matched) {
-        await brain.appendMessage(sid, "user", text);
-        await brain.appendMessage(sid, "assistant", fastResult.answer);
-        return res.json({
-          reply: fastResult.answer,
-          answer: fastResult.answer,
-          steps: fastResult.steps,
-          routing: {
-            category: "fast_dispatch",
-            modelLabel: "⚡ Direct Dispatcher",
-            why: "Matched a deterministic command and dispatched it directly; elapsed time varies by action and device.",
-          },
-        });
-      }
-    }
-
-    const voiceClassification = !forceModel ? await classify(text) : null;
-    const isDeviceCommand = voiceClassification?.category === "device_control";
-
-    if (isDeviceCommand) {
+    // Device actions and external messages keep their execution and approval
+    // routes even when a chat model is selected for ordinary replies.
+    const whatsAppRequest = parseWhatsAppMessageRequest(text);
+    if (whatsAppRequest.recognized) {
       const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId });
-      const answer = snapshot.finalAnswer || (snapshot.status === "done"
-        ? "The device action completed successfully."
-        : "The device task ended without confirmed completion.");
+      const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+      const answer = awaitingConfirmation
+        ? "Review the WhatsApp recipient and message, then approve to send it."
+        : snapshot.finalAnswer || (snapshot.status === "done"
+          ? "The WhatsApp message was sent and verified."
+          : "The WhatsApp message was not confirmed as sent.");
+      await brain.appendMessage(sid, "user", text);
+      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
       return res.json({
         ok: snapshot.status === "done",
-        awaitingConfirmation: snapshot.status === "awaiting_confirmation",
+        awaitingConfirmation: Boolean(awaitingConfirmation),
         reply: answer,
         answer,
         steps: snapshot.log,
         taskId: snapshot.taskId,
+        pendingConfirmation: snapshot.pendingConfirmation || null,
+        routing: {
+          category: "device_control",
+          classifiedBy: "whatsapp_intent",
+          modelLabel: "WhatsApp Action · approval required",
+          why: "Parsed the contact and message directly; the companion must verify the send after approval.",
+        },
+      });
+    }
+
+    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
+    if (fastResult.matched) {
+      await brain.appendMessage(sid, "user", text);
+      await brain.appendMessage(sid, "assistant", fastResult.answer);
+      return res.json({
+        ok: fastResult.ok !== false,
+        reply: fastResult.answer,
+        answer: fastResult.answer,
+        steps: fastResult.steps,
+        routing: {
+          category: "device_control",
+          classifiedBy: "fast_dispatcher",
+          modelLabel: "⚡ Direct Dispatcher",
+          why: "Matched a supported device action and dispatched it through the connected companion.",
+        },
+      });
+    }
+
+    const voiceClassification = fastResult.deferredForApproval
+      ? { category: "device_control", method: "approval_guard" }
+      : await classify(text);
+    const isDeviceCommand = voiceClassification.category === "device_control";
+
+    if (isDeviceCommand) {
+      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId });
+      const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+      const answer = awaitingConfirmation
+        ? "Review the requested action and its details, then approve to continue."
+        : snapshot.finalAnswer || (snapshot.status === "done"
+          ? "The device action completed successfully."
+          : "The device action was not confirmed as complete.");
+      await brain.appendMessage(sid, "user", text);
+      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
+      return res.json({
+        ok: snapshot.status === "done",
+        awaitingConfirmation: Boolean(awaitingConfirmation),
+        reply: answer,
+        answer,
+        steps: snapshot.log,
+        taskId: snapshot.taskId,
+        pendingConfirmation: snapshot.pendingConfirmation || null,
+        routing: {
+          category: "device_control",
+          classifiedBy: voiceClassification.method,
+          modelLabel: "Device Control · SIA agent",
+          why: "Recognized a device task and routed it to the approval-aware device agent.",
+        },
       });
     }
     const persistedHistory = brain.getContextForModel(sid, text);

@@ -136,6 +136,39 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }));
   });
 
+  const voiceWhatsAppResponse = await fetch(`${base}/api/voice-command`, {
+    method: "POST",
+    headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: "Send WhatsApp message Anuj hello.",
+      sessionId: browserPair.sessionId,
+      forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    }),
+  });
+  assert.equal(voiceWhatsAppResponse.status, 200);
+  const voiceWhatsApp = await voiceWhatsAppResponse.json();
+  assert.equal(voiceWhatsApp.awaitingConfirmation, true);
+  assert.match(voiceWhatsApp.reply, /review the WhatsApp recipient and message/i);
+  assert.equal(voiceWhatsApp.pendingConfirmation.action, "send_whatsapp_message");
+  assert.deepEqual(voiceWhatsApp.pendingConfirmation.params, { to: "Anuj", message: "hello." });
+  assert.equal(browserActions.length, 0, "voice must not send before approval");
+
+  const voiceWhatsAppConfirmation = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: voiceWhatsApp.taskId,
+      confirmationId: voiceWhatsApp.pendingConfirmation.confirmationId,
+      approved: true,
+    }),
+  });
+  assert.equal(voiceWhatsAppConfirmation.status, 200);
+  const voiceWhatsAppSent = await voiceWhatsAppConfirmation.json();
+  assert.equal(voiceWhatsAppSent.status, "done");
+  assert.match(voiceWhatsAppSent.finalAnswer, /Confirmed the WhatsApp message to Anuj was sent/);
+  assert.equal(browserActions.length, 1);
+  assert.deepEqual(browserActions[0].params, { to: "Anuj", message: "hello." });
+
   const legacyWhatsAppResponse = await fetch(`${base}/api/chat`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -153,7 +186,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     message: "hello from live voice.",
   });
   assert.match(legacyWhatsApp.answer, /review the WhatsApp recipient and message/i);
-  assert.equal(browserActions.length, 0, "the live voice path must not send before approval");
+  assert.equal(browserActions.length, 1, "the live voice path must not send before approval");
 
   const legacyConfirmation = await fetch(`${base}/api/device/confirm`, {
     method: "POST",
@@ -168,8 +201,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const legacySentTask = await legacyConfirmation.json();
   assert.equal(legacySentTask.status, "done");
   assert.match(legacySentTask.finalAnswer, /Confirmed the WhatsApp message to Anuj was sent/);
-  assert.equal(browserActions.length, 1);
-  assert.deepEqual(browserActions[0].params, { to: "Anuj", message: "hello from live voice." });
+  assert.equal(browserActions.length, 2);
+  assert.deepEqual(browserActions[1].params, { to: "Anuj", message: "hello from live voice." });
 
   const whatsappResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
@@ -183,7 +216,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const approvalPayload = JSON.parse(stepsBlock.split("\n").find((line) => line.startsWith("data: ")).slice(6));
   assert.equal(approvalPayload.pendingConfirmation.action, "send_whatsapp_message");
   assert.deepEqual(approvalPayload.pendingConfirmation.params, { to: "anuj", message: "hello." });
-  assert.equal(browserActions.length, 1, "the new message must wait for its own approval");
+  assert.equal(browserActions.length, 2, "the new message must wait for its own approval");
 
   const whatsappConfirmation = await fetch(`${base}/api/device/confirm`, {
     method: "POST",
@@ -198,8 +231,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const sentTask = await whatsappConfirmation.json();
   assert.equal(sentTask.status, "done");
   assert.match(sentTask.finalAnswer, /Confirmed the WhatsApp message to anuj was sent/);
-  assert.equal(browserActions.length, 2);
-  assert.deepEqual(browserActions[1].params, { to: "anuj", message: "hello." });
+  assert.equal(browserActions.length, 3);
+  assert.deepEqual(browserActions[2].params, { to: "anuj", message: "hello." });
 
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
@@ -274,6 +307,36 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await status.json(), { ok: true, connected: true });
+
+  const localRequestsBeforeVoiceForcedDeviceCommand = localInferenceRequests;
+  const voiceCalculatorCommandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("forced-model voice calculator command did not reach the paired companion")), 3000);
+    const onMessage = (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "open_app") return;
+      ws.off("message", onMessage);
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: message.params.app } }));
+      resolve();
+    };
+    ws.on("message", onMessage);
+  });
+  const voiceCalculatorResponse = await fetch(`${base}/api/voice-command`, {
+    method: "POST",
+    headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: "open calculator",
+      sessionId: pairing.sessionId,
+      forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    }),
+  });
+  await voiceCalculatorCommandPromise;
+  assert.equal(voiceCalculatorResponse.status, 200);
+  const voiceCalculator = await voiceCalculatorResponse.json();
+  assert.equal(voiceCalculator.ok, true);
+  assert.equal(voiceCalculator.routing.classifiedBy, "fast_dispatcher");
+  assert.match(voiceCalculator.answer, /opened calculator/i);
+  assert.equal(localInferenceRequests, localRequestsBeforeVoiceForcedDeviceCommand, "forced-model device commands must not be routed to model inference");
 
   const commandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("screenshot command did not reach the companion")), 3000);
