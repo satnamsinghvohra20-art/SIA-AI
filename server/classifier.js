@@ -187,6 +187,17 @@ const CATEGORY_KEYWORDS = {
   ],
 };
 
+// Compile the word-boundary matchers once at startup. Rebuilding one RegExp
+// per keyword for every incoming prompt adds avoidable CPU and allocation work
+// to the hottest part of automatic routing.
+const CATEGORY_KEYWORD_PATTERNS = Object.entries(CATEGORY_KEYWORDS).map(([category, keywords]) => ({
+  category,
+  patterns: keywords.map((keyword) => {
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${escaped}\\b`, "i");
+  }),
+}));
+
 const DEVICE_APP_TARGETS = [
   "google calendar", "outlook calendar", "visual studio code", "file explorer", "task manager",
   "calculator", "notepad", "calendar", "firefox", "browser", "chrome", "edge", "terminal",
@@ -272,12 +283,9 @@ function heuristicClassify(text) {
   let bestCategory = null;
   let bestScore = 0;
 
-  for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
+  for (const { category, patterns } of CATEGORY_KEYWORD_PATTERNS) {
     if (category === "device_control" && !canRouteDevice) continue;
-    const score = keywords.filter((kw) => {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`\\b${escaped}\\b`, "i").test(lower);
-    }).length;
+    const score = patterns.filter((pattern) => pattern.test(lower)).length;
     if (score > bestScore) {
       bestScore = score;
       bestCategory = category;

@@ -15,8 +15,25 @@ const { randomUUID } = require("crypto");
  */
 
 const tasks = new Map();
+const TASK_RETENTION_MS = 1000 * 60 * 60;
+const TASK_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+
+function pruneOldTasks(maxAgeMs = TASK_RETENTION_MS) {
+  const cutoff = Date.now() - maxAgeMs;
+  for (const [id, task] of tasks) {
+    if (task.createdAt < cutoff && task.status !== "running") tasks.delete(id);
+  }
+}
+
+// Device tasks retain their tool conversation for progress and approval
+// recovery. Expire old completed/approval-waiting records during long-running
+// sessions, and sweep before insertion so old task transcripts do not remain
+// in memory indefinitely.
+const taskSweep = setInterval(pruneOldTasks, TASK_SWEEP_INTERVAL_MS);
+taskSweep.unref?.();
 
 function createTask(sessionId, instruction, ownerId = null) {
+  pruneOldTasks();
   const id = randomUUID();
   const task = {
     id,
@@ -37,13 +54,6 @@ function getTask(id, sessionId) {
   const task = tasks.get(id);
   if (!task || task.sessionId !== sessionId) return null;
   return task;
-}
-
-function pruneOldTasks(maxAgeMs = 1000 * 60 * 60) {
-  const cutoff = Date.now() - maxAgeMs;
-  for (const [id, task] of tasks) {
-    if (task.createdAt < cutoff && task.status !== "running") tasks.delete(id);
-  }
 }
 
 module.exports = { createTask, getTask, pruneOldTasks };

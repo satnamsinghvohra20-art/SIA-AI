@@ -15,6 +15,14 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ## Tier 0 — Fix before you show this to anyone else (launch blockers)
 
 **Shipped:**
+- [x] Automatic routing compiles category keyword matchers once at startup
+      instead of rebuilding every regular expression for every incoming chat.
+      A local warmed benchmark on seven common prompts measured 21,000
+      classifications at a 2.46 s median before and 0.184 s after this change;
+      model/provider latency is not included.
+- [x] Device-task storage periodically removes completed or abandoned
+      confirmation records older than one hour, including when no new task is
+      submitted, so their retained tool transcripts do not live forever.
 - [x] **Per-user/session state** — `data/sessions/<id>/` isolates each
       browser's chat/task history via a signed `sia_session` cookie.
       Verified: two separate cookie jars produce completely separate
