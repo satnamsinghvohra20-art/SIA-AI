@@ -2109,6 +2109,13 @@ function stopMicVisualizer() {
 
 function setLiveState(state, message = "") {
   liveState = state;
+  // The audio-transcription fallback records directly from the shared mic
+  // stream. Stop and discard any open segment while SIA thinks or speaks so
+  // it cannot keep the recorder lock and prevent the next listening turn.
+  if (state !== "LISTENING") {
+    stopLiveSpeechSegment(true);
+    liveSegmentVoiceFrames = 0;
+  }
   liveVoiceOverlay.classList.remove("state-listening", "state-thinking", "state-speaking");
 
   if (state === "LISTENING") {

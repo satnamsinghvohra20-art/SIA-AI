@@ -151,6 +151,7 @@ test("Live Voice captures user audio only while listening, never during Sia play
   assert.match(app, /if \(isSiaSpeaking\(\)\) \{\s*showVoiceCaptureError/);
   assert.match(app, /const LIVE_POST_SPEECH_GUARD_MS = 900/);
   assert.match(app, /function scheduleLiveListening\([\s\S]*?Getting ready to listen/);
+  assert.match(app, /function setLiveState\(state, message = ""\) \{\s*liveState = state;[\s\S]*?if \(state !== "LISTENING"\) \{\s*stopLiveSpeechSegment\(true\);\s*liveSegmentVoiceFrames = 0;/);
   assert.match(app, /Date\.now\(\) <= lastSiaReplyEchoUntil && SiaVoiceActivity\.isLikelySpeechEcho\(text, lastSiaReplyForEcho\)/);
   assert.match(fs.readFileSync(path.join(__dirname, "..", "client", "voiceActivity.js"), "utf8"), /function isLikelySpeechEcho\([\s\S]*?return matches >= 4/);
   assert.doesNotMatch(app, /Instant Barge-In: if user speaks loudly while assistant is speaking/);
