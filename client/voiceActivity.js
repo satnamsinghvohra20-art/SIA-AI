@@ -1,5 +1,5 @@
 (function attachVoiceActivity(root) {
-  const SPEECH_END_SILENCE_MS = 4_000;
+  const SPEECH_END_SILENCE_MS = 6_000;
   function getThreshold(noiseFloor, options = {}) {
     const minimum = Number.isFinite(options.minimum) ? Math.max(0, options.minimum) : 0.003;
     const maximum = Number.isFinite(options.maximum) ? Math.max(minimum, options.maximum) : 0.03;
