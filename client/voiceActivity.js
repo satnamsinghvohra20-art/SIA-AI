@@ -12,13 +12,19 @@
     return Number.isFinite(rms) && rms >= getThreshold(noiseFloor, options);
   }
 
-  function updateNoiseFloor(noiseFloor, rms, elapsedMs) {
+  function updateNoiseFloor(noiseFloor, rms, elapsedMs, options = {}) {
     const floor = Number.isFinite(noiseFloor) ? Math.max(0, noiseFloor) : 0.003;
     if (!Number.isFinite(rms) || !Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs >= 600) return floor;
     // Learn only from frames already below the speech threshold. If speech
     // starts as soon as capture opens, don't turn that speech into "noise".
-    if (rms >= getThreshold(floor)) return floor;
-    return Math.min(0.015, floor * 0.85 + Math.max(0, rms) * 0.15);
+    if (rms >= getThreshold(floor, options)) return floor;
+    const adaptationRate = Number.isFinite(options.adaptationRate)
+      ? Math.min(1, Math.max(0, options.adaptationRate))
+      : 0.15;
+    const maximumNoiseFloor = Number.isFinite(options.maximumNoiseFloor)
+      ? Math.max(0, options.maximumNoiseFloor)
+      : 0.015;
+    return Math.min(maximumNoiseFloor, floor * (1 - adaptationRate) + Math.max(0, rms) * adaptationRate);
   }
 
   function updateCaptureFrame(capture, rms, elapsedMs, now = Date.now()) {

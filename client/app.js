@@ -1817,6 +1817,7 @@ let liveSegmentVoiceFrames = 0;
 let liveSegmentHadError = false;
 let liveSegmentHadVoice = false;
 let liveNoiseFloor = 0.003;
+let liveNoiseCalibrationStartedAt = 0;
 let liveMicReadyAt = 0;
 let liveMicSignalSeen = false;
 let liveMicNoVoiceNoticeShown = false;
@@ -2023,8 +2024,11 @@ async function startMicVisualizer() {
     liveAnalyser.fftSize = 1024;
     source.connect(liveAnalyser);
 
-    const dataArray = new Uint8Array(liveAnalyser.fftSize);
+    const dataArray = new Float32Array(liveAnalyser.fftSize);
+    const byteDataArray = new Uint8Array(liveAnalyser.fftSize);
     liveMicReadyAt = Date.now();
+    liveNoiseCalibrationStartedAt = liveMicReadyAt;
+    liveNoiseFloor = 0.003;
     liveMicSignalSeen = false;
     liveMicNoVoiceNoticeShown = false;
     setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
@@ -2032,16 +2036,31 @@ async function startMicVisualizer() {
 
     function checkEnergy() {
       if (!isLiveModeActive) return;
-      liveAnalyser.getByteTimeDomainData(dataArray);
       let squareSum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        const sample = (dataArray[i] - 128) / 128;
-        squareSum += sample * sample;
+      if (typeof liveAnalyser.getFloatTimeDomainData === "function") {
+        liveAnalyser.getFloatTimeDomainData(dataArray);
+        for (let i = 0; i < dataArray.length; i++) {
+          squareSum += dataArray[i] * dataArray[i];
+        }
+      } else {
+        liveAnalyser.getByteTimeDomainData(byteDataArray);
+        for (let i = 0; i < byteDataArray.length; i++) {
+          const sample = (byteDataArray[i] - 128) / 128;
+          squareSum += sample * sample;
+        }
       }
       const rms = Math.sqrt(squareSum / dataArray.length);
       const canCapture = SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState });
-      const speakingNow = canCapture && SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor);
-      if (canCapture && !speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
+      const liveVoiceThreshold = { minimum: 0.002, maximum: 0.012, multiplier: 1.5 };
+      const speakingNow = canCapture && SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor, liveVoiceThreshold);
+      const calibrationElapsed = Date.now() - liveNoiseCalibrationStartedAt;
+      if (canCapture && !speakingNow && calibrationElapsed < 600) {
+        liveNoiseFloor = SiaVoiceActivity.updateNoiseFloor(liveNoiseFloor, rms, calibrationElapsed, {
+          ...liveVoiceThreshold,
+          maximumNoiseFloor: 0.006,
+          adaptationRate: 0.1,
+        });
+      }
 
       const meterLevel = canCapture ? Math.min(1, rms * 20) : 0;
       liveAudioBars.forEach((bar, index) => {

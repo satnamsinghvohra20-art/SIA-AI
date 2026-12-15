@@ -9,7 +9,7 @@ const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
 const { logModelCompletion } = require("../modelTelemetry");
 const { logStructuredEvent } = require("../structuredLogger");
 const desktopBridge = require("./desktopBridge");
-const { formatUptime } = require("./handlers/system");
+const { formatUptime, normalizeAppName, resolveApp, WEB_SERVICES } = require("./handlers/system");
 
 const MAX_ITERATIONS = 50;
 
@@ -273,9 +273,14 @@ function isLowestPriceCartRequest(instruction = "") {
 }
 
 function localToolsForInstruction(instruction, tools) {
-  if (!isLowestPriceCartRequest(instruction)) return tools;
-  const needed = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
-  return tools.filter((tool) => needed.has(tool?.function?.name));
+  if (isLowestPriceCartRequest(instruction)) {
+    const needed = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
+    return tools.filter((tool) => needed.has(tool?.function?.name));
+  }
+  if (supportedSimpleOpenAppTarget(instruction)) {
+    return tools.filter((tool) => tool?.function?.name === "open_app");
+  }
+  return tools;
 }
 
 // Reads the FULL set of tool calls the model requested this turn — not just
@@ -393,6 +398,99 @@ function knownActionOutcomes(task) {
     .filter((entry) => entry.type === "action")
     .map(knownActionOutcome)
     .filter(Boolean);
+}
+
+function normalizeAppIntentName(value) {
+  const normalized = String(value || "")
+    .toLowerCase()
+    .replace(/\s+(?:app|application)\s*$/i, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (["calc", "calculater", "calculator"].includes(normalized)) return "calculator";
+  return normalized;
+}
+
+function getSimpleOpenAppTarget(instruction) {
+  const match = String(instruction || "").trim().match(
+    /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:open|launch|start|bring up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
+  );
+  if (!match || /\b(?:and|then|after|before|to|with|because|while|but|also)\b/i.test(match[1])) return "";
+  return normalizeAppIntentName(match[1]);
+}
+
+function isSimpleOpenAppRequest(instruction, app) {
+  const requestedApp = getSimpleOpenAppTarget(instruction);
+  const executedApp = normalizeAppIntentName(app);
+  return Boolean(requestedApp && executedApp && requestedApp === executedApp);
+}
+
+function supportedSimpleOpenAppTarget(instruction) {
+  const target = getSimpleOpenAppTarget(instruction);
+  if (!target) return "";
+  const app = normalizeAppName(target);
+  return resolveApp(app) || WEB_SERVICES[app] ? app : "";
+}
+
+async function runSimpleOpenApp(task, { onStep = null, executeActionImpl = executeAction } = {}) {
+  const app = supportedSimpleOpenAppTarget(task.instruction);
+  if (!app) return null;
+
+  const params = { app };
+  let result;
+  try {
+    result = await executeActionImpl("open_app", params, {
+      confirmed: false,
+      sessionId: task.sessionId,
+      ownerId: task.ownerId,
+    });
+  } catch (error) {
+    result = { ok: false, error: error?.message || "The app could not be opened." };
+  }
+
+  if (result?.needsConfirmation) {
+    const toolCallId = `direct_${randomUUID()}`;
+    task.messages.push({
+      role: "assistant",
+      content: null,
+      tool_calls: [{
+        id: toolCallId,
+        type: "function",
+        function: { name: "open_app", arguments: JSON.stringify(params) },
+      }],
+    });
+    task.status = "awaiting_confirmation";
+    task.pendingConfirmation = {
+      confirmationId: result.confirmationId,
+      toolCallId,
+      action: "open_app",
+      params,
+    };
+    task.finalAnswer = result.note || "I need your approval before opening that app.";
+    const entry = { type: "confirmation_needed", action: "open_app", params, note: task.finalAnswer };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return snapshot(task);
+  }
+
+  task.hasExecutedAction = true;
+  task.lastToolBatchSucceeded = Boolean(result) && actionResultSucceeded(result);
+  task.status = task.lastToolBatchSucceeded ? "done" : "error";
+  const actionEntry = { type: "action", action: "open_app", params, result };
+  task.log.push(actionEntry);
+  task.finalAnswer = task.lastToolBatchSucceeded
+    ? (knownActionOutcome(actionEntry) || `Opened ${app}.`)
+    : (result?.error || `I couldn't open ${app}.`);
+  logStructuredEvent("device_agent.direct_app", {
+    requestId: task.requestId,
+    action: "open_app",
+    status: task.lastToolBatchSucceeded ? "completed" : "failed",
+  });
+  if (onStep) onStep(actionEntry);
+  const finalEntry = { type: task.lastToolBatchSucceeded ? "final" : "error", content: task.finalAnswer };
+  task.log.push(finalEntry);
+  if (onStep) onStep(finalEntry);
+  return snapshot(task);
 }
 
 async function runOfflineHeuristic(task, {
@@ -536,6 +634,9 @@ async function stepLoop(task, {
   invokeModel = null,
   executeActionImpl = executeAction,
 } = {}) {
+  const directOpenResult = await runSimpleOpenApp(task, { onStep, executeActionImpl });
+  if (directOpenResult) return directOpenResult;
+
   const model = getModelForCategory("device_control", { freeTier: isFreeTierAccount() }).model;
   const tools = await toToolDefinitions();
   let steps = 0;
@@ -872,6 +973,24 @@ async function stepLoop(task, {
     }
 
     task.lastToolBatchSucceeded = batchSucceeded;
+
+    // A plain app-launch request is complete as soon as the local action
+    // confirms which app it opened. Avoid a second model round-trip that can
+    // turn a successful action into a timeout error or leave voice users
+    // waiting for a reply. Compound requests still continue through the agent.
+    if (calls.length === 1 && calls[0].name === "open_app" && batchSucceeded
+      && isSimpleOpenAppRequest(task.instruction, calls[0].args?.app)) {
+      const actionEntry = task.log.filter((entry) => entry.type === "action").at(-1);
+      const confirmedOutcome = knownActionOutcome(actionEntry);
+      if (confirmedOutcome) {
+        task.status = "done";
+        task.finalAnswer = confirmedOutcome;
+        const entry = { type: "final", content: task.finalAnswer };
+        task.log.push(entry);
+        if (onStep) onStep(entry);
+        break;
+      }
+    }
   }
 
   if (task.status === "running" && steps >= maxIterations) {

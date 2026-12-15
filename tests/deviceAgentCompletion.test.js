@@ -29,7 +29,7 @@ test("device agent uses the paired local Ollama model after cloud model failure"
     desktopBridge.sendCommand = originalSend;
   });
 
-  const task = taskStore.createTask("local-ollama-fallback-test", "open calculator", "owner-local-test");
+  const task = taskStore.createTask("local-ollama-fallback-test", "Open Calculator and tell me the launch succeeded", "owner-local-test");
   const result = await stepLoop(task, {
     invokeModel: async () => { throw new Error("Cloud provider returned 429"); },
     executeActionImpl: async (name, args) => ({ ok: name === "open_app" && args.app === "calculator" }),
@@ -41,6 +41,71 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   assert.ok(requests.every(([sessionId, action, params, ownerId]) => sessionId === task.sessionId
     && action === "local_model_infer" && Array.isArray(params.messages) && Array.isArray(params.tools)
     && ownerId === "owner-local-test"));
+});
+
+test("device agent directly handles a supported simple app launch", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  const originalSend = desktopBridge.sendCommand;
+  let localRequests = 0;
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async (_sessionId, action) => {
+    assert.equal(action, "local_model_infer");
+    localRequests += 1;
+    return {
+      tool_calls: [{ id: "open-calc", type: "function", function: {
+        name: "open_app",
+        arguments: JSON.stringify({ app: "calc" }),
+      } }],
+    };
+  };
+  t.after(() => {
+    desktopBridge.isConnected = originalConnected;
+    desktopBridge.sendCommand = originalSend;
+  });
+
+  const task = taskStore.createTask("simple-open-app-fallback", "Sia, could you please open the calculator for me?");
+  const result = await stepLoop(task, {
+    invokeModel: async () => { throw new Error("The direct app route should not request a model."); },
+    executeActionImpl: async (name, args) => ({
+      ok: name === "open_app" && args.app === "calculator",
+      result: { opened: "Calculator", verifiedWindow: true },
+    }),
+  });
+
+  assert.equal(result.status, "done");
+  assert.equal(result.finalAnswer, "Opened Calculator.");
+  assert.equal(localRequests, 0, "a simple known app launch does not need model inference");
+});
+
+test("simple-launch completion does not swallow compound app requests", async (t) => {
+  const originalConnected = desktopBridge.isConnected;
+  const originalSend = desktopBridge.sendCommand;
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async () => ({
+    tool_calls: [{ id: "open-calc", type: "function", function: {
+      name: "open_app",
+      arguments: JSON.stringify({ app: "calculator" }),
+    } }],
+  });
+  t.after(() => {
+    desktopBridge.isConnected = originalConnected;
+    desktopBridge.sendCommand = originalSend;
+  });
+
+  const task = taskStore.createTask("compound-open-app-fallback", "Open Calculator and tell me a joke");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) throw new Error("Cloud provider unavailable");
+      return { content: "Calculator is open. Here is a short joke.", tool_calls: [] };
+    },
+    executeActionImpl: async () => ({ ok: true, result: { opened: "Calculator" } }),
+  });
+
+  assert.equal(result.status, "done", "the compound request still receives its answer step");
+  assert.match(result.finalAnswer, /Here is a short joke/i);
+  assert.equal(modelCalls, 2);
 });
 
 test("model failure after a verified message reports what already succeeded", async (t) => {
@@ -77,7 +142,7 @@ test("device agent identifies free quota exhaustion and a disconnected local fal
   desktopBridge.isConnected = () => false;
   t.after(() => { desktopBridge.isConnected = originalConnected; });
 
-  const task = taskStore.createTask("quota-model-failure", "open Calculator");
+  const task = taskStore.createTask("quota-model-failure", "Open Calculator and tell me a joke");
   let modelCalls = 0;
   const result = await stepLoop(task, {
     invokeModel: async () => {
@@ -184,10 +249,11 @@ test("device agent cannot claim success without a completed action", async () =>
   const task = taskStore.createTask("no-action-test", "open calculator");
   const result = await stepLoop(task, {
     invokeModel: async () => ({ content: "Done, sir.", tool_calls: [] }),
+    executeActionImpl: async () => ({ ok: false, error: "Blocked by the test stub." }),
   });
 
   assert.equal(result.status, "error");
-  assert.match(result.finalAnswer, /couldn't verify that action/i);
+  assert.match(result.finalAnswer, /Blocked by the test stub/i);
 });
 
 test("device agent relays a useful clarification when no tool call is needed", async () => {
@@ -235,10 +301,11 @@ test("device agent suppresses model claims of success without a confirming tool 
   const task = taskStore.createTask("false-success-test", "open calculator");
   const result = await stepLoop(task, {
     invokeModel: async () => ({ content: "Done, sir. Calculator is open.", tool_calls: [] }),
+    executeActionImpl: async () => ({ ok: false, error: "Blocked by the test stub." }),
   });
 
   assert.equal(result.status, "error");
-  assert.match(result.finalAnswer, /couldn't verify/i);
+  assert.match(result.finalAnswer, /Blocked by the test stub/i);
 });
 
 test("device agent rejects local-model claims after a failed read action", async () => {
@@ -339,7 +406,14 @@ test("local shopping fallback gets only the tools needed for compare and cart", 
     .map((name) => ({ type: "function", function: { name } }));
   const selected = localToolsForInstruction("place an iPhone 15 Pro Max in my cart for the less price", tools);
   assert.deepEqual(selected.map((tool) => tool.function.name), ["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
-  assert.strictEqual(localToolsForInstruction("open calculator", tools), tools);
+});
+
+test("local simple app requests use only the app-opening tool", () => {
+  const tools = ["open_app", "open_url", "search_web", "ui_read_screen", "submit_order"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const selected = localToolsForInstruction("Sia, could you please open the calculator for me?", tools);
+  assert.deepEqual(selected.map((tool) => tool.function.name), ["open_app"]);
+  assert.strictEqual(localToolsForInstruction("open calculator and tell me a joke", tools), tools);
 });
 
 test("shopping agent compares listings, announces the lowest offer, adds it, and checks the cart", async () => {

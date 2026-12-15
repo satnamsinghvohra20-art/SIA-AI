@@ -21,6 +21,16 @@ test("initial speech is not learned as background noise", () => {
   assert.equal(voiceActivity.updateNoiseFloor(afterRoomNoise, 0.001, 700), afterRoomNoise, "noise-floor learning ends after startup calibration");
 });
 
+test("live voice calibration is bounded and does not learn louder speech", () => {
+  const options = { minimum: 0.002, maximum: 0.012, multiplier: 1.5, maximumNoiseFloor: 0.006, adaptationRate: 0.1 };
+  let floor = voiceActivity.updateNoiseFloor(0.003, 0.0035, 100, options);
+  assert.ok(floor > 0.003 && floor < 0.004);
+  assert.equal(voiceActivity.updateNoiseFloor(floor, 0.02, 200, options), floor);
+  assert.equal(voiceActivity.updateNoiseFloor(0.0058, 0.008, 300, options), 0.006);
+  assert.equal(voiceActivity.isVoiceActive(0.01, 0.006, options), true);
+  assert.equal(voiceActivity.isVoiceActive(0.008, 0.006, options), false);
+});
+
 test("automatic capture stop waits for two speech frames and four seconds of silence", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
   assert.equal(voiceActivity.SPEECH_END_SILENCE_MS, 4_000);
@@ -61,7 +71,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.12") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.13") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -107,6 +117,17 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /const LIVE_SILENCE_END_MS = SiaVoiceActivity\.SPEECH_END_SILENCE_MS/);
   assert.match(app, /const LIVE_FINAL_PAUSE_MS = 3_600/);
   assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 6_000/);
+});
+
+test("Live Voice uses float audio samples and calibrates background noise only at startup", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
+  assert.match(app, /const dataArray = new Float32Array\(liveAnalyser\.fftSize\)/);
+  assert.match(app, /typeof liveAnalyser\.getFloatTimeDomainData === "function"/);
+  assert.match(app, /liveAnalyser\.getFloatTimeDomainData\(dataArray\)/);
+  assert.match(app, /liveAnalyser\.getByteTimeDomainData\(byteDataArray\)/);
+  assert.match(app, /calibrationElapsed < 600/);
+  assert.match(app, /maximumNoiseFloor: 0\.006/);
+  assert.doesNotMatch(app, /liveNoiseFloor = liveNoiseFloor \* 0\.96 \+ rms \* 0\.04/);
 });
 
 test("Live Voice filters recent SIA playback without suppressing unrelated user requests", () => {
