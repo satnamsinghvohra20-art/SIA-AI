@@ -1644,13 +1644,13 @@ async function toggleVoiceCapture(button, onTranscript) {
 }
 
 if (micBtn) {
-  micBtn.title = "Record one voice instruction; Sia submits it when you pause. For hands-free wake-word use, start Sia Live and say ‘Sia’.";
+  micBtn.title = "Record one voice instruction; Sia submits it when you pause. For continuous voice requests, start Sia Live and speak naturally.";
   micBtn.addEventListener("click", () => toggleVoiceCapture(micBtn, async (transcript) => {
     const spokenTask = SiaVoiceActivity.stripWakePrefix(transcript);
     if (!spokenTask) {
-      input.placeholder = "I heard ‘Sia’. Start Sia Live for hands-free listening, or record your task now.";
+      input.placeholder = "I didn’t hear a task. Start Sia Live or record your request again.";
       window.setTimeout(() => {
-        if (input && input.placeholder.startsWith("I heard ‘Sia’")) input.placeholder = defaultMicPlaceholder;
+        if (input && input.placeholder.startsWith("I didn’t hear a task")) input.placeholder = defaultMicPlaceholder;
       }, 7000);
       return;
     }
@@ -1668,12 +1668,7 @@ let shouldBeListening = false;
 let accumulatedTranscript = "";
 let silenceTimer = null;
 let lastSpokenText = "";
-let liveWakeWordHeard = false;
-let liveFollowUpUntil = 0;
 let liveSpeechFallbackActive = !SpeechRecognition;
-let wakeCommandTimeout = null;
-const LIVE_WAKE_WORD_TIMEOUT_MS = 12_000;
-const LIVE_FOLLOWUP_WINDOW_MS = 90_000;
 const LIVE_SPEECH_LANGUAGES = new Set(["en-IN", "en-US", "hi-IN"]);
 const LIVE_SPEECH_LANGUAGE_KEY = "siaLiveSpeechLanguage";
 
@@ -1707,9 +1702,7 @@ if (SpeechRecognition) {
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
       const candidates = Array.from({ length: result.length }, (_, index) => result[index]?.transcript || "");
-      const transcript = liveWakeWordHeard
-        ? (candidates[0] || "")
-        : SiaVoiceActivity.chooseWakeAlternative(candidates);
+      const transcript = SiaVoiceActivity.chooseWakeAlternative(candidates);
       if (result.isFinal) final += transcript;
       else interim += transcript;
     }
@@ -1717,12 +1710,9 @@ if (SpeechRecognition) {
     const currentText = (accumulatedTranscript + (interim ? " " + interim : "")).trim();
     lastSpokenText = currentText;
     if (isLiveModeActive) handleLiveSpeechResult(currentText, Boolean(final));
-    // Do not let unrelated speech from earlier turns stay in front of the
-    // wake word forever. Keep buffered recognition only after Sia wakes.
-    if (final && !liveWakeWordHeard && isLiveModeActive && liveState === "LISTENING") {
-      accumulatedTranscript = "";
-      lastSpokenText = "";
-    }
+    // Keep each utterance separate while retaining its latest text for the
+    // optional keyboard send shortcut.
+    if (final) accumulatedTranscript = "";
   };
   recognition.onerror = (event) => {
     if (event.error === "no-speech") return;
@@ -1771,7 +1761,7 @@ function startListening() {
   if (!recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-        liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+        liveAssistantCaption.textContent = "Listening for your request…";
       } else {
         setLiveState("ERROR", "Voice input unavailable");
         liveAssistantCaption.textContent = "This browser cannot record audio for Live Voice. Use the chat microphone instead.";
@@ -1794,7 +1784,7 @@ function stopListening() {
   if (recognition) { try { recognition.stop(); } catch (_) {} }
 }
 // -------------------------------------------------------------
-// Live Voice: wake-word listening pauses during processing and Sia playback.
+// Live Voice listens while open, then pauses capture during processing and Sia playback.
 // -------------------------------------------------------------
 let isLiveModeActive = false;
 let liveState = "IDLE"; // "IDLE" | "LISTENING" | "THINKING" | "SPEAKING" | "MUTED"
@@ -1883,7 +1873,7 @@ function startLiveSpeechSegment() {
           handleLiveSpeechResult(transcript, true);
         } else if (isLiveModeActive && !isLiveMuted && liveState === "LISTENING") {
           liveUserCaption.textContent = "";
-          liveAssistantCaption.textContent = "I didn’t catch that. Say ‘Sia’ followed by your request.";
+          liveAssistantCaption.textContent = "I didn’t catch that. Please try your request again.";
         }
       } catch (error) {
         liveSegmentHadError = true;
@@ -2064,42 +2054,16 @@ function detectAndLaunchImmediate() { return null; }
 function handleLiveSpeechResult(text, isFinal = false) {
   if (!text || text.trim().length === 0) return;
 
-  // Live Voice starts after the wake word, then allows natural follow-up
-  // turns for a short window after Sia replies. This avoids repeated wake
-  // words without sending idle room conversation as an instruction.
-  if (!liveWakeWordHeard) {
-    const followUpActive = Date.now() < liveFollowUpUntil;
-    const wakeCommand = SiaVoiceActivity.parseLiveCommand(text, followUpActive);
-    if (wakeCommand === null) {
-      liveUserCaption.textContent = "";
-      liveAssistantCaption.textContent = `I heard “${text.trim()}”. Say ‘Sia’ followed by your request.`;
-      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
-      return;
-    }
-
-    liveWakeWordHeard = true;
-    text = wakeCommand;
-    playChime("ready");
-    if (!text) {
-      accumulatedTranscript = "";
-      lastSpokenText = "";
-      liveUserCaption.textContent = "‘Sia’";
-      liveAssistantCaption.textContent = "I’m listening. What can I do for you?";
-      if (wakeCommandTimeout) clearTimeout(wakeCommandTimeout);
-      wakeCommandTimeout = window.setTimeout(() => {
-        wakeCommandTimeout = null;
-        liveWakeWordHeard = false;
-        if (isLiveModeActive && liveState === "LISTENING") {
-          liveAssistantCaption.textContent = "Listening for ‘Sia’…";
-        }
-      }, LIVE_WAKE_WORD_TIMEOUT_MS);
-      return;
-    }
+  // Live Voice accepts direct speech. A Sia prefix is optional and removed
+  // when present; saying only the name is not sent as an empty task.
+  const command = SiaVoiceActivity.parseLiveCommand(text);
+  if (command === null) return;
+  text = command;
+  if (!text) {
+    liveAssistantCaption.textContent = "I heard you. Tell me what you need.";
+    if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+    return;
   }
-
-  // Ignore a final recognition result that only repeats the wake word.
-  if (/^(?:(?:hey|hi|okay|ok)\s+)?sia[\s,.:;!?—-]*$/i.test(text.trim())) return;
-  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
   liveUserCaption.textContent = `"${text}"`;
 
   // Natural voice interruption: if assistant is currently speaking when user starts talking, stop audio immediately
@@ -2134,10 +2098,6 @@ function cleanWakePrefix(raw) {
 
 async function dispatchLiveConversation(spokenText) {
   if (!spokenText || spokenText.trim().length === 0) return;
-
-  liveWakeWordHeard = false;
-  liveFollowUpUntil = 0;
-  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
 
   if (silenceTimer) {
     clearTimeout(silenceTimer);
@@ -2192,7 +2152,6 @@ async function dispatchLiveConversation(spokenText) {
       addErrorMessage(err);
       if (isLiveModeActive && !isLiveMuted) {
         setTimeout(() => {
-          liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
           setLiveState("LISTENING");
           startListening();
         }, 1200);
@@ -2218,10 +2177,9 @@ async function dispatchLiveConversation(spokenText) {
     // Speak response out loud, then IMMEDIATELY resume listening for next turn without any buttons!
     speakText(data.answer, null, () => {
       if (isLiveModeActive && !isLiveMuted) {
-        liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
         playChime("ready");
         liveUserCaption.textContent = "";
-        liveAssistantCaption.textContent = "I’m here. Go ahead with your next thought; say Sia again if you pause for a while.";
+        liveAssistantCaption.textContent = "I’m here. Go ahead with your next request.";
         setLiveState("LISTENING");
         startListening();
       }
@@ -2231,7 +2189,6 @@ async function dispatchLiveConversation(spokenText) {
     addErrorMessage("Network error: " + err.message);
     if (isLiveModeActive && !isLiveMuted) {
       setTimeout(() => {
-        liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
         setLiveState("LISTENING");
         startListening();
       }, 1500);
@@ -2244,13 +2201,11 @@ function openLiveMode() {
   playChime("start");
   isLiveModeActive = true;
   isLiveMuted = false;
-  liveWakeWordHeard = false;
-  liveFollowUpUntil = 0;
   liveMuteBtn.classList.remove("muted");
   liveMuteLabel.textContent = "Mute";
   liveVoiceOverlay.hidden = false;
   liveUserCaption.textContent = "";
-  liveAssistantCaption.textContent = "Listening for ‘Sia’…";
+  liveAssistantCaption.textContent = "Listening for your request…";
   stopSpeaking(false);
   setLiveState("LISTENING");
   startListening();
@@ -2260,9 +2215,6 @@ function openLiveMode() {
 function closeLiveMode() {
   playChime("interrupt");
   isLiveModeActive = false;
-  liveWakeWordHeard = false;
-  liveFollowUpUntil = 0;
-  if (wakeCommandTimeout) { clearTimeout(wakeCommandTimeout); wakeCommandTimeout = null; }
   liveVoiceOverlay.hidden = true;
   stopSpeaking(false);
   stopListening();

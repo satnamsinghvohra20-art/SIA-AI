@@ -60,17 +60,19 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.6") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.7") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
   assert.match(html, /id="mic-btn"[^>]*title="[^"]*one voice instruction[^\"]*Sia Live/i);
   assert.doesNotMatch(html, /id="mic-btn"[^>]*title="[^"]*click again to transcribe/i);
-  assert.match(html, /id="live-voice-btn"[^>]*title="[^"]*say ‘Sia’[^\"]*then give your request/i);
+  assert.match(html, /id="live-voice-btn"[^>]*title="[^"]*speak naturally[^\"]*mute or close it to stop/i);
+  assert.match(html, /Sia listens while Live Voice is open/i);
+  assert.doesNotMatch(html, /live-voice-btn[^>]*say ‘Sia’[^>]*then give your request/i);
 });
 
-test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
+test("optional Sia prefix parser accepts common transcription variants", () => {
   assert.equal(voiceActivity.parseWakeCommand("Hey Sia, open calculator"), "open calculator");
   assert.equal(voiceActivity.parseWakeCommand("Sia"), "");
   assert.equal(voiceActivity.parseLiveCommand("Sia"), "");
@@ -83,10 +85,12 @@ test("live wake-word parser accepts common Sia transcription variants without wa
   assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Bring up the calculator"]), "Open calculator");
 });
 
-test("Live Voice accepts natural follow-up turns after the wake word is used", () => {
+test("Live Voice accepts direct requests with an optional Sia prefix", () => {
   assert.equal(voiceActivity.parseLiveCommand("Sia, open the meeting notes"), "open the meeting notes");
-  assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", true), "Also summarize the action items");
-  assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", false), null);
+  assert.equal(voiceActivity.parseLiveCommand("open the meeting notes"), "open the meeting notes");
+  assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items"), "Also summarize the action items");
+  assert.equal(voiceActivity.parseLiveCommand("Sia"), "");
+  assert.equal(voiceActivity.parseLiveCommand("   "), null);
 });
 
 test("Live Voice captures user audio only while listening, never during Sia playback or processing", () => {
@@ -101,6 +105,8 @@ test("Live Voice captures user audio only while listening, never during Sia play
   assert.match(app, /recognition\.onstart = \(\) => \{\s*isListening = true;[\s\S]*?if \(!SiaVoiceActivity\.canCaptureLiveInput[\s\S]*?shouldBeListening = false;/);
   assert.match(app, /recognition\.onerror = \(event\) => \{[\s\S]*?if \(!SiaVoiceActivity\.canCaptureLiveInput[\s\S]*?shouldBeListening = false;/);
   assert.match(app, /recognition\.onend = \(\) => \{[\s\S]*?if \(shouldBeListening && SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.ok(app.includes("SiaVoiceActivity.parseLiveCommand(text)"));
+  assert.doesNotMatch(app, /liveWakeWordHeard|LIVE_WAKE_WORD_TIMEOUT_MS|Say ‘Sia’ followed by your request/);
   assert.match(app, /function startLiveSpeechSegment\(\) \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
   assert.match(app, /function startListening\(\) \{\s*if \(!isLiveModeActive \|\| isLiveMuted \|\| liveState === "THINKING" \|\| liveState === "SPEAKING"\) return;/);
   assert.match(app, /function startListening\(\)[\s\S]*?startLiveSpeechSegment\(\);\s*return;/);
@@ -115,7 +121,6 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes(': true;'));
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
-  assert.ok(app.includes("const LIVE_FOLLOWUP_WINDOW_MS = 90_000"));
   assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 450"));
   assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 1_000"));
   assert.ok(app.includes("const LIVE_SILENCE_END_MS = 850"));

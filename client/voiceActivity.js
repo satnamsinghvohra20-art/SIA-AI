@@ -60,12 +60,12 @@
     return candidates.find((candidate) => parseWakeCommand(candidate) !== null) || candidates[0] || "";
   }
 
-  function parseLiveCommand(value, followUpActive = false) {
+  function parseLiveCommand(value) {
     const text = String(value || "").trim();
     if (!text) return null;
     const wakeCommand = parseWakeCommand(text);
     if (wakeCommand !== null) return wakeCommand;
-    return followUpActive ? text : null;
+    return text;
   }
 
   const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, chooseWakeAlternative, parseLiveCommand });

@@ -141,7 +141,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [x] Excel workbook (`.xlsx`) upload → data category, with multiple-sheet
       extraction and bounded rows, columns, text, and archive decompression.
       Legacy `.xls` files are not supported.
-- [x] Voice input (browser recordings are transcribed server-side with ElevenLabs and an OpenRouter fallback; provider handoff is covered by mocked tests, but a real browser microphone test is still pending)
+- [x] Voice input (Sia Live accepts direct speech without a wake word while open and pauses capture during replies; browser recording transcription uses ElevenLabs with an OpenRouter fallback. A live microphone and device-specific recognition test is still pending.)
 - [x] Generated file download — assistant responses save as Markdown and fenced
       code saves in a language-appropriate file extension.
 

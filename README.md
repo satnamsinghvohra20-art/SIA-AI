@@ -295,9 +295,10 @@ The service waits for the configured wake word and then captures a request. It:
 This process calls the local router and agent loop directly. It therefore
 needs the server and voice service configured on the same machine.
 
-**Browser voice:** click **Sia Live** and allow microphone access. If the
-browser provides speech recognition, SIA can listen for the wake word and a
-request while the tab remains open. Browser support, recognition accuracy,
+**Browser voice:** click **Sia Live** and allow microphone access. SIA listens
+for requests directly while Live Voice is open; you do not need to say a wake
+word. It pauses capture while SIA thinks or speaks, and you can mute or close
+Live Voice to stop listening. Browser support, recognition accuracy,
 microphone permissions, and background-tab behavior vary; this does not wake a
 closed browser.
 
