@@ -857,30 +857,32 @@ async function adjustVolume({ delta }, { runImpl = run, platform = PLATFORM } = 
   throw new Error(`Volume controls are not supported on ${platform}.`);
 }
 
-async function systemPower({ action }) {
+async function systemPower({ action }, { runImpl = run, platform = PLATFORM } = {}) {
   const a = String(action || "").toLowerCase();
   if (!["shutdown", "restart", "sleep"].includes(a)) {
     throw new Error("action must be one of: shutdown, restart, sleep");
   }
 
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     const map = { shutdown: ["/s", "/t", "5"], restart: ["/r", "/t", "5"], sleep: null };
     if (a === "sleep") {
-      await run("rundll32.exe", ["powrprof.dll,SetSuspendState", "0,1,0"]);
+      await runImpl("rundll32.exe", ["powrprof.dll,SetSuspendState", "0,1,0"]);
     } else {
-      await run("shutdown", map[a]);
+      await runImpl("shutdown", map[a]);
     }
-  } else if (PLATFORM === "darwin") {
+  } else if (platform === "darwin") {
     const map = {
       shutdown: ["-e", 'tell app "System Events" to shut down'],
       restart: ["-e", 'tell app "System Events" to restart'],
       sleep: ["-e", 'tell app "System Events" to sleep'],
     };
-    await run("osascript", map[a]);
-  } else {
+    await runImpl("osascript", map[a]);
+  } else if (platform === "linux") {
     const map = { shutdown: ["poweroff"], restart: ["reboot"], sleep: ["systemctl", "suspend"] };
     const [bin, ...rest] = map[a];
-    await run(bin, rest);
+    await runImpl(bin, rest);
+  } else {
+    throw new Error(`System power controls are not supported on ${platform}.`);
   }
   return { power: a };
 }

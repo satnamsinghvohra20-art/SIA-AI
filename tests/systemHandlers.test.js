@@ -207,6 +207,42 @@ test("Unix app close targets an exact process name and does not claim the exit w
   assert.equal(received.options.timeout, 10_000);
 });
 
+test("system power dispatches only the matching platform command and rejects unsupported systems", async () => {
+  const calls = [];
+  const runImpl = async (command, args) => {
+    calls.push({ command, args });
+    return "accepted";
+  };
+
+  for (const [action, args] of [
+    ["shutdown", ["/s", "/t", "5"]],
+    ["restart", ["/r", "/t", "5"]],
+  ]) {
+    assert.deepEqual(await system.systemPower({ action }, { platform: "win32", runImpl }), { power: action });
+    assert.deepEqual(calls.at(-1), { command: "shutdown", args });
+  }
+  assert.deepEqual(await system.systemPower({ action: "sleep" }, { platform: "win32", runImpl }), { power: "sleep" });
+  assert.deepEqual(calls.at(-1), {
+    command: "rundll32.exe",
+    args: ["powrprof.dll,SetSuspendState", "0,1,0"],
+  });
+
+  assert.deepEqual(await system.systemPower({ action: "restart" }, { platform: "darwin", runImpl }), { power: "restart" });
+  assert.deepEqual(calls.at(-1), { command: "osascript", args: ["-e", 'tell app "System Events" to restart'] });
+  assert.deepEqual(await system.systemPower({ action: "sleep" }, { platform: "linux", runImpl }), { power: "sleep" });
+  assert.deepEqual(calls.at(-1), { command: "systemctl", args: ["suspend"] });
+
+  const callCount = calls.length;
+  await assert.rejects(system.systemPower({ action: "shutdown" }, { platform: "freebsd", runImpl }), /not supported on freebsd/);
+  await assert.rejects(system.systemPower({ action: "hibernate" }, { platform: "linux", runImpl }), /action must be one of/);
+  assert.equal(calls.length, callCount, "invalid or unsupported requests must not reach an OS command");
+
+  await assert.rejects(system.systemPower({ action: "shutdown" }, {
+    platform: "linux",
+    runImpl: async () => { throw new Error("permission denied"); },
+  }), /permission denied/);
+});
+
 test("volume control rejects unsupported platforms and non-finite values", async () => {
   let received;
   const result = await system.setVolume({ level: 45 }, {
