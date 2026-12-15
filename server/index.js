@@ -1450,7 +1450,7 @@ app.get("/api/device/actions", (req, res) => {
 
 // Starts a new device-control loop task from a natural-language instruction.
 app.post("/api/device/command", deviceLimiter, async (req, res) => {
-  const { instruction } = req.body || {};
+  const { instruction, background = false } = req.body || {};
   if (!instruction || typeof instruction !== "string") {
     return res.status(400).json({ error: "instruction (string) is required" });
   }
@@ -1546,7 +1546,13 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     // 3. Fall back to LLM Tool Loop (with offline sovereign fallback)
-    const snapshot = await deviceAgent.startTask({ sessionId: req.sessionId, ownerId: req.ownerId, instruction, requestId: req.requestId });
+    const snapshot = await deviceAgent.startTask({
+      sessionId: req.sessionId,
+      ownerId: req.ownerId,
+      instruction,
+      requestId: req.requestId,
+      background: background === true,
+    });
     res.json(snapshot);
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "device_command", status: "failed", code: err?.code || "DEVICE_COMMAND_FAILED" });
@@ -1608,6 +1614,7 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
 app.get("/api/device/task/:taskId", (req, res) => {
   const snapshot = deviceAgent.getTaskSnapshot(req.sessionId, req.params.taskId);
   if (!snapshot) return res.status(404).json({ error: "Task not found." });
+  res.set("Cache-Control", "no-store");
   res.json(snapshot);
 });
 

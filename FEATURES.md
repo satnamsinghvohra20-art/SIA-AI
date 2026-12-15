@@ -64,6 +64,9 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ## Tier 1 — Needed for a real launch (not just a demo)
 
 ### Reliability
+- [x] Device Control agent tasks requested by the panel return a session-bound
+      task id immediately; the panel polls uncached snapshots, shows completed
+      steps, and retries temporary status failures without repeating actions.
 - [x] Concurrent OpenRouter account-tier checks are coalesced into one
       refresh. In default free-only mode, stale tier metadata refreshes in the
       background so it does not delay chat; explicit paid mode waits for fresh

@@ -1059,7 +1059,16 @@ async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
   return snapshot(task);
 }
 
-async function startTask({ sessionId, ownerId = null, instruction, onStep = null, requestId = null }) {
+async function startTask({
+  sessionId,
+  ownerId = null,
+  instruction,
+  onStep = null,
+  requestId = null,
+  background = false,
+  invokeModel = null,
+  executeActionImpl = executeAction,
+} = {}) {
   const task = taskStore.createTask(sessionId, instruction, ownerId);
   task.requestId = requestId;
   task.messages = [
@@ -1078,7 +1087,27 @@ async function startTask({ sessionId, ownerId = null, instruction, onStep = null
     }
     return startWhatsAppTask(task, whatsAppRequest, { onStep });
   }
-  return stepLoop(task, { onStep });
+  if (!background) return stepLoop(task, { onStep, invokeModel, executeActionImpl });
+
+  // Return the task id immediately so the Device Control panel can poll this
+  // session-scoped task and render progress while model/device calls continue.
+  // Keep the same task record for approval and final-result verification.
+  stepLoop(task, { onStep, invokeModel, executeActionImpl }).catch((error) => {
+    task.status = "error";
+    task.finalAnswer = task.hasExecutedAction
+      ? "A device action ran, but SIA could not confirm whether the full task completed. Check the device before retrying."
+      : "SIA could not complete this device task. Check the companion connection, then try again.";
+    const entry = { type: "error", content: task.finalAnswer };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    logStructuredEvent("device_agent.task", {
+      requestId: task.requestId,
+      action: "run_background_task",
+      status: "failed",
+      code: error?.code || "DEVICE_TASK_FAILED",
+    });
+  });
+  return snapshot(task);
 }
 
 async function confirmPending({ sessionId, taskId, confirmationId, approved, onStep = null, requestId = null }) {

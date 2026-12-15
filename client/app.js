@@ -3366,6 +3366,7 @@ const deviceApproveBtn = document.getElementById("device-approve-btn");
 const deviceDenyBtn = document.getElementById("device-deny-btn");
 
 let deviceCurrentTask = null; // { taskId, pendingConfirmation }
+let deviceWorkingLine = null;
 let desktopPairPollTimer = null;
 let desktopPairStartedAt = 0;
 
@@ -3477,6 +3478,13 @@ function deviceLogLine(text, kind = "info") {
   line.textContent = text;
   deviceLog.appendChild(line);
   deviceLog.scrollTop = deviceLog.scrollHeight;
+  return line;
+}
+
+function clearDeviceWorkingLine() {
+  if (!deviceWorkingLine) return;
+  deviceWorkingLine.remove();
+  deviceWorkingLine = null;
 }
 
 function describeStep(step) {
@@ -3565,6 +3573,12 @@ function hideConfirmCard() {
 function applyTaskSnapshot(snapshot) {
   deviceCurrentTask = snapshot;
   renderNewLogEntries(snapshot.log || []);
+  const stillRunning = snapshot.status === "running";
+  if (stillRunning && !deviceWorkingLine) {
+    deviceWorkingLine = deviceLogLine("SIA is working on this task…", "pending");
+  } else if (!stillRunning && deviceWorkingLine) {
+    clearDeviceWorkingLine();
+  }
 
   if (snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation) {
     showConfirmCard(snapshot.pendingConfirmation);
@@ -3599,6 +3613,48 @@ function speakDeviceReply(text) {
   }
 }
 
+const DEVICE_TASK_POLL_INTERVAL_MS = 650;
+async function pollDeviceTask(taskId) {
+  let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
+  let waitingNoticeShown = false;
+
+  while (deviceCurrentTask?.taskId === taskId && deviceCurrentTask.status === "running") {
+    await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    try {
+      const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        showLogin();
+        return;
+      }
+      if (response.status === 404) {
+        const finalAnswer = "SIA lost the task status. Check the device before retrying so an action is not repeated.";
+        applyTaskSnapshot({
+          taskId,
+          status: "error",
+          finalAnswer,
+          pendingConfirmation: null,
+          log: [{ type: "error", content: finalAnswer }],
+        });
+        return;
+      }
+      if (!response.ok) throw new Error("Task status is temporarily unavailable.");
+
+      retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
+      waitingNoticeShown = false;
+      applyTaskSnapshot(await response.json());
+    } catch {
+      retryDelay = Math.min(Math.round(retryDelay * 1.7), 5000);
+      if (!waitingNoticeShown) {
+        deviceLogLine("SIA is still checking this task and will reconnect automatically.", "info");
+        waitingNoticeShown = true;
+      }
+    }
+  }
+}
+
 if (deviceControlBtn) {
   deviceControlBtn.addEventListener("click", openDevicePanel);
 }
@@ -3627,10 +3683,12 @@ if (deviceCloseBtn) {
 async function executeDeviceInstruction(instruction) {
   if (!instruction) return;
 
+  clearDeviceWorkingLine();
   deviceLog.innerHTML = "";
   deviceLog.dataset.shown = "0";
   hideConfirmCard();
   deviceLogLine(`> ${instruction}`, "user");
+  deviceWorkingLine = deviceLogLine("SIA is starting this task…", "pending");
   deviceRunBtn.disabled = true;
   deviceInstruction.disabled = true;
 
@@ -3639,15 +3697,17 @@ async function executeDeviceInstruction(instruction) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction }),
+      body: JSON.stringify({ instruction, background: true }),
     });
     const data = await res.json();
 
     if (res.status === 401) {
+      clearDeviceWorkingLine();
       showLogin();
       return;
     }
     if (!res.ok) {
+      clearDeviceWorkingLine();
       deviceLogLine(data.error || "Something went wrong.", "error");
       deviceRunBtn.disabled = false;
       deviceInstruction.disabled = false;
@@ -3655,10 +3715,14 @@ async function executeDeviceInstruction(instruction) {
     }
 
     applyTaskSnapshot(data);
+    if (data.status === "running" && data.taskId) {
+      await pollDeviceTask(data.taskId);
+    }
     if (data.status !== "awaiting_confirmation") {
       deviceInstruction.value = "";
     }
   } catch (err) {
+    clearDeviceWorkingLine();
     deviceLogLine("Network error: " + err.message, "error");
     deviceRunBtn.disabled = false;
     deviceInstruction.disabled = false;
@@ -3690,6 +3754,8 @@ async function respondToConfirmation(approved) {
   if (!deviceCurrentTask || !deviceCurrentTask.pendingConfirmation) return;
   deviceApproveBtn.disabled = true;
   deviceDenyBtn.disabled = true;
+  clearDeviceWorkingLine();
+  deviceWorkingLine = deviceLogLine(approved ? "Continuing the approved task…" : "Stopping the task…", "pending");
 
   try {
     const res = await fetch("/api/device/confirm", {
@@ -3705,19 +3771,25 @@ async function respondToConfirmation(approved) {
     const data = await res.json();
 
     if (res.status === 401) {
+      clearDeviceWorkingLine();
       showLogin();
       return;
     }
     if (!res.ok) {
+      clearDeviceWorkingLine();
       deviceLogLine(data.error || "Couldn't resume that task.", "error");
       return;
     }
 
     applyTaskSnapshot(data);
+    if (data.status === "running" && data.taskId) {
+      await pollDeviceTask(data.taskId);
+    }
     if (data.status !== "awaiting_confirmation") {
       deviceInstruction.value = "";
     }
   } catch (err) {
+    clearDeviceWorkingLine();
     deviceLogLine("Network error: " + err.message, "error");
   } finally {
     deviceApproveBtn.disabled = false;

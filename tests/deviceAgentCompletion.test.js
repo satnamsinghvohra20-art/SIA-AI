@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
+const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 
@@ -10,6 +10,49 @@ function productPageElements(details, x = 700, y = 500) {
     { name: "Add to Cart", role: "Button", enabled: true, x, y: y + 40 },
   ];
 }
+
+test("background device tasks return promptly and expose the verified final snapshot", async () => {
+  let releaseFirstModelTurn;
+  const firstModelTurn = new Promise((resolve) => { releaseFirstModelTurn = resolve; });
+  let modelCalls = 0;
+  const sessionId = "background-device-progress";
+
+  const initial = await startTask({
+    sessionId,
+    instruction: "Check this PC and report its operating system.",
+    background: true,
+    invokeModel: async () => {
+      modelCalls += 1;
+      if (modelCalls === 1) return firstModelTurn;
+      return { content: "This PC is running Windows (x64).", tool_calls: [] };
+    },
+    executeActionImpl: async (name) => ({
+      ok: name === "get_system_info",
+      result: { platform: "Windows", architecture: "x64" },
+    }),
+  });
+
+  assert.equal(initial.status, "running");
+  assert.ok(initial.taskId);
+  assert.equal(getTaskSnapshot(sessionId, initial.taskId).status, "running");
+  assert.equal(getTaskSnapshot("different-session", initial.taskId), null);
+
+  releaseFirstModelTurn({
+    tool_calls: [{ id: "background-system-info", type: "function", function: {
+      name: "get_system_info",
+      arguments: "{}",
+    } }],
+  });
+
+  let finalSnapshot = initial;
+  for (let attempt = 0; attempt < 50 && finalSnapshot.status === "running"; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    finalSnapshot = getTaskSnapshot(sessionId, initial.taskId);
+  }
+  assert.equal(finalSnapshot.status, "done");
+  assert.equal(finalSnapshot.finalAnswer, "This PC is running Windows (x64).");
+  assert.ok(finalSnapshot.log.some((entry) => entry.type === "action" && entry.action === "get_system_info"));
+});
 
 test("device agent uses the paired local Ollama model after cloud model failure", async (t) => {
   const originalConnected = desktopBridge.isConnected;
