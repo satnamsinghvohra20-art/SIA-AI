@@ -292,7 +292,13 @@ capture limit, then:
 2. decides if it's a device task or a plain question,
 3. for supported device tasks, runs actions through the same permissioned
    agent loop as the Device Control panel,
-4. returns a final result and can speak it when text-to-speech is configured.
+4. saves the recognized request and result in `VOICE_SESSION_ID` chat history,
+   syncing it to the configured memory database when available, and
+5. returns a final result and can speak it when text-to-speech is configured.
+
+Actions that need owner approval pause and are announced as waiting; review
+and approve them in the SIA chat before they continue. A failed speech or model
+request is reported as a failure instead of being presented as a completed task.
 
 This process calls the local router and agent loop directly. It therefore
 needs the server and voice service configured on the same machine. Keep the
