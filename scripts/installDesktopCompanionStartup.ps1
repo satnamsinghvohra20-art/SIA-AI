@@ -14,7 +14,7 @@ New-Item -ItemType Directory -Path $startupDirectory -Force | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $node
-$shortcut.Arguments = "`"--use-system-ca`" `"$launcher`""
+$shortcut.Arguments = "`"$launcher`""
 $shortcut.WorkingDirectory = $repoRoot
 $shortcut.WindowStyle = 7
 $shortcut.Description = "Reconnect the paired SIA Desktop Companion after Windows sign-in."

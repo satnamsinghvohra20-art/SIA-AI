@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { launchDesktopCompanion } = require("../scripts/startDesktopCompanion");
+const { buildAgentArguments } = require("../scripts/runDesktopCompanion");
+const { getSystemCaArgs, supportsSystemCa } = require("../scripts/desktopCompanionNodeArgs");
 
 test("desktop companion startup uses the saved local pairing and system certificates", () => {
   let call;
@@ -25,6 +27,34 @@ test("desktop companion startup uses the saved local pairing and system certific
   assert.equal(detachedChild, true);
 });
 
+test("system CA option is selected only on supported Node versions", () => {
+  assert.equal(supportsSystemCa("22.15.0"), false);
+  assert.equal(supportsSystemCa("23.7.0"), false);
+  assert.equal(supportsSystemCa("23.8.0"), true);
+  assert.equal(supportsSystemCa("24.0.0"), true);
+  assert.deepEqual(getSystemCaArgs("22.15.0"), []);
+  assert.deepEqual(getSystemCaArgs("24.16.0"), ["--use-system-ca"]);
+});
+
+test("foreground pairing command remains compatible with Node 22 and uses system CA on newer Node", () => {
+  const repoRoot = path.resolve("test-sia-root");
+  const pairingArgs = ["https://sia.example", "session-id", "pair-token", "owner-id"];
+  const agentPath = path.join(repoRoot, "desktop-companion", "agent.js");
+  assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "22.15.0" }), [agentPath, ...pairingArgs]);
+  assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "24.16.0" }), ["--use-system-ca", agentPath, ...pairingArgs]);
+});
+
+test("auto-start does not pass an unsupported Node option", () => {
+  let call;
+  launchDesktopCompanion({
+    repoRoot: path.resolve("test-sia-root"),
+    nodePath: "node-test",
+    nodeVersion: "22.15.0",
+    spawnProcess: (...args) => { call = args; return { unref() {} }; },
+  });
+  assert.deepEqual(call[1], [path.join(path.resolve("test-sia-root"), "desktop-companion", "agent.js")]);
+});
+
 test("second-PC instructions include setup prerequisites and separate browser access", () => {
   const guide = fs.readFileSync(path.join(__dirname, "../docs/SECOND_PC_SETUP.md"), "utf8");
   const installer = fs.readFileSync(path.join(__dirname, "../scripts/installSecondPc.ps1"), "utf8");
@@ -41,4 +71,7 @@ test("second-PC instructions include setup prerequisites and separate browser ac
   assert.match(installer, /Pair this PC/);
   assert.match(installer, /https:\/\/sia-production-b745073e\.up\.railway\.app/);
   assert.match(client, /computer you want SIA to control/);
+  const startupScript = fs.readFileSync(path.join(__dirname, "../scripts/installDesktopCompanionStartup.ps1"), "utf8");
+  assert.match(startupScript, /startDesktopCompanion\.js/);
+  assert.doesNotMatch(startupScript, /--use-system-ca/);
 });

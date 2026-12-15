@@ -1,9 +1,10 @@
 const { spawn } = require("child_process");
 const path = require("path");
+const { getSystemCaArgs } = require("./desktopCompanionNodeArgs");
 
-function launchDesktopCompanion({ repoRoot = path.join(__dirname, ".."), spawnProcess = spawn, nodePath = process.execPath } = {}) {
+function launchDesktopCompanion({ repoRoot = path.join(__dirname, ".."), spawnProcess = spawn, nodePath = process.execPath, nodeVersion = process.versions.node } = {}) {
   const agentPath = path.join(repoRoot, "desktop-companion", "agent.js");
-  const child = spawnProcess(nodePath, ["--use-system-ca", agentPath], {
+  const child = spawnProcess(nodePath, [...getSystemCaArgs(nodeVersion), agentPath], {
     cwd: repoRoot,
     detached: true,
     stdio: "ignore",
