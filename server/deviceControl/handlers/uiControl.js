@@ -1,16 +1,11 @@
-const { execFile } = require("child_process");
 const os = require("os");
 const system = require("./system");
+const { run: runCommand } = require("../powershellRunner");
 
 const PLATFORM = os.platform();
 
 function run(cmd, args = [], { timeout = 10_000 } = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(stderr?.toString() || err.message));
-      resolve(stdout?.toString().trim() || "");
-    });
-  });
+  return runCommand(cmd, args, { timeout });
 }
 
 async function click({ x, y, button = "left", double = false }, { runImpl = run, platform = PLATFORM } = {}) {

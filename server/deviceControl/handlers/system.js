@@ -5,6 +5,7 @@ const fs = require("fs/promises");
 const browserBridge = require("../browserBridge");
 const desktopBridge = require("../desktopBridge");
 const { logStructuredEvent } = require("../../structuredLogger");
+const { run: runCommand } = require("../powershellRunner");
 
 /**
  * SYSTEM HANDLERS
@@ -280,12 +281,7 @@ function launchDetached(cmd, args = []) {
 }
 
 function run(cmd, args = [], opts = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 3000, windowsHide: true, ...opts }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(stderr?.toString() || err.message));
-      resolve(stdout?.toString().trim() || "");
-    });
-  });
+  return runCommand(cmd, args, opts);
 }
 
 function runRaw(cmd, args = [], opts = {}) {

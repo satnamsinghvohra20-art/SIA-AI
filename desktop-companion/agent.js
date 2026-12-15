@@ -4,9 +4,12 @@ const os = require("os");
 const path = require("path");
 const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+const { warm: warmWindowsControls } = require("../server/deviceControl/powershellRunner");
 const allowed = require("./actionPolicy");
 const { createLocalOllamaInference } = require("./localModel");
 const invokeLocalModel = createLocalOllamaInference();
+
+if (process.platform === "win32") warmWindowsControls().catch(() => {});
 
 const [argOrigin, argSessionId, pairToken, argOwnerId] = process.argv.slice(2);
 const stateDirectory = process.env.LOCALAPPDATA
