@@ -60,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.7") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.8") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -81,8 +81,20 @@ test("optional Sia prefix parser accepts common transcription variants", () => {
   assert.equal(voiceActivity.stripWakePrefix("Please ask Sia to open calculator"), "Please ask Sia to open calculator");
   assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
   assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
-  assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Sia, open calculator"]), "Sia, open calculator");
-  assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Bring up the calculator"]), "Open calculator");
+  assert.equal(voiceActivity.chooseSpeechAlternative(["Sia", "open calculator"]), "open calculator");
+  assert.equal(voiceActivity.chooseSpeechAlternative([
+    { transcript: "Sia", confidence: 0.92 },
+    { transcript: "open calculator", confidence: 0.81 },
+  ]), "open calculator");
+  assert.equal(voiceActivity.chooseSpeechAlternative(["Sia", "Sia, open calculator"]), "Sia, open calculator");
+  assert.equal(voiceActivity.chooseSpeechAlternative(["open calculator", "bring up the calculator"]), "open calculator");
+});
+
+test("Live Voice filters recent SIA playback without suppressing unrelated user requests", () => {
+  assert.equal(voiceActivity.isLikelySpeechEcho("Go ahead with your next request", "I’m here. Go ahead with your next request."), true);
+  assert.equal(voiceActivity.isLikelySpeechEcho("Done sir", "Done, sir. I opened Calculator."), true);
+  assert.equal(voiceActivity.isLikelySpeechEcho("Open Calculator", "I’m here. Go ahead with your next request."), false);
+  assert.equal(voiceActivity.isLikelySpeechEcho("Sia, remind me tomorrow", "I’m here. Go ahead with your next request."), false);
 });
 
 test("Live Voice accepts direct requests with an optional Sia prefix", () => {
@@ -108,9 +120,13 @@ test("Live Voice captures user audio only while listening, never during Sia play
   assert.ok(app.includes("SiaVoiceActivity.parseLiveCommand(text)"));
   assert.doesNotMatch(app, /liveWakeWordHeard|LIVE_WAKE_WORD_TIMEOUT_MS|Say ‘Sia’ followed by your request/);
   assert.match(app, /function startLiveSpeechSegment\(\) \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
-  assert.match(app, /function startListening\(\) \{\s*if \(!isLiveModeActive \|\| isLiveMuted \|\| liveState === "THINKING" \|\| liveState === "SPEAKING"\) return;/);
+  assert.match(app, /function startListening\(\) \{\s*if \(liveListenResumeTimer\)[\s\S]*?if \(!isLiveModeActive \|\| isLiveMuted \|\| liveState === "THINKING" \|\| liveState === "SPEAKING"\) return;/);
   assert.match(app, /function startListening\(\)[\s\S]*?startLiveSpeechSegment\(\);\s*return;/);
   assert.match(app, /if \(isSiaSpeaking\(\)\) \{\s*showVoiceCaptureError/);
+  assert.match(app, /const LIVE_POST_SPEECH_GUARD_MS = 900/);
+  assert.match(app, /function scheduleLiveListening\([\s\S]*?Getting ready to listen/);
+  assert.match(app, /Date\.now\(\) <= lastSiaReplyEchoUntil && SiaVoiceActivity\.isLikelySpeechEcho\(text, lastSiaReplyForEcho\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "client", "voiceActivity.js"), "utf8"), /function isLikelySpeechEcho\([\s\S]*?return matches >= 4/);
   assert.doesNotMatch(app, /Instant Barge-In: if user speaks loudly while assistant is speaking/);
 });
 

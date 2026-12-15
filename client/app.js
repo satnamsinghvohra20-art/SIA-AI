@@ -1701,8 +1701,8 @@ if (SpeechRecognition) {
     let final = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
-      const candidates = Array.from({ length: result.length }, (_, index) => result[index]?.transcript || "");
-      const transcript = SiaVoiceActivity.chooseWakeAlternative(candidates);
+      const candidates = Array.from({ length: result.length }, (_, index) => result[index] || null);
+      const transcript = SiaVoiceActivity.chooseSpeechAlternative(candidates);
       if (result.isFinal) final += transcript;
       else interim += transcript;
     }
@@ -1756,6 +1756,7 @@ if (liveRecognitionLanguageSelect) {
 }
 
 function startListening() {
+  if (liveListenResumeTimer) { window.clearTimeout(liveListenResumeTimer); liveListenResumeTimer = null; }
   if (!isLiveModeActive || isLiveMuted || liveState === "THINKING" || liveState === "SPEAKING") return;
   if (liveState !== "LISTENING") setLiveState("LISTENING");
   if (!recognition || liveSpeechFallbackActive) {
@@ -1774,10 +1775,20 @@ function startListening() {
   accumulatedTranscript = "";
   lastSpokenText = "";
   if (isListening) return;
-  try { recognition.start(); } catch (_) {}
+  try {
+    recognition.start();
+  } catch (error) {
+    if (error?.name === "InvalidStateError") return;
+    console.warn("Live speech recognition could not start; switching to audio transcription:", error?.message || error);
+    liveSpeechFallbackActive = true;
+    shouldBeListening = false;
+    liveAssistantCaption.textContent = "Switching to SIA audio transcription…";
+    startLiveSpeechSegment();
+  }
 }
 
 function stopListening() {
+  if (liveListenResumeTimer) { window.clearTimeout(liveListenResumeTimer); liveListenResumeTimer = null; }
   shouldBeListening = false;
   isListening = false;
   if (silenceTimer) { window.clearTimeout(silenceTimer); silenceTimer = null; }
@@ -1804,9 +1815,33 @@ let liveSegmentVoiceFrames = 0;
 let liveSegmentHadError = false;
 let liveSegmentHadVoice = false;
 let liveNoiseFloor = 0.003;
+let liveListenResumeTimer = null;
+let lastSiaReplyForEcho = "";
+let lastSiaReplyEchoUntil = 0;
 const LIVE_SILENCE_END_MS = 850;
 const LIVE_FINAL_PAUSE_MS = 450;
 const LIVE_INTERIM_PAUSE_MS = 1_000;
+const LIVE_POST_SPEECH_GUARD_MS = 900;
+const LIVE_ECHO_FILTER_MS = 8_000;
+
+function scheduleLiveListening(delayMs = LIVE_POST_SPEECH_GUARD_MS, readyText = "I’m here. Go ahead with your next request.") {
+  if (liveListenResumeTimer) window.clearTimeout(liveListenResumeTimer);
+  if (!isLiveModeActive || isLiveMuted) return;
+  setLiveState("THINKING");
+  liveStatusText.textContent = "Getting ready to listen…";
+  liveListenResumeTimer = window.setTimeout(() => {
+    liveListenResumeTimer = null;
+    if (!isLiveModeActive || isLiveMuted) return;
+    if (isSiaSpeaking()) {
+      scheduleLiveListening(250, readyText);
+      return;
+    }
+    liveUserCaption.textContent = "";
+    liveAssistantCaption.textContent = readyText;
+    setLiveState("LISTENING");
+    startListening();
+  }, Math.max(0, delayMs));
+}
 
 function stopLiveSpeechSegment(discard = false) {
   if (discard) liveSegmentDiscard = true;
@@ -2053,6 +2088,13 @@ function detectAndLaunchImmediate() { return null; }
 
 function handleLiveSpeechResult(text, isFinal = false) {
   if (!text || text.trim().length === 0) return;
+  // A few browser engines can deliver buffered playback audio just after the
+  // microphone is re-armed. Drop text that substantially repeats Sia's last
+  // spoken answer instead of showing it as a new user command.
+  if (Date.now() <= lastSiaReplyEchoUntil && SiaVoiceActivity.isLikelySpeechEcho(text, lastSiaReplyForEcho)) {
+    if (silenceTimer) { window.clearTimeout(silenceTimer); silenceTimer = null; }
+    return;
+  }
 
   // Live Voice accepts direct speech. A Sia prefix is optional and removed
   // when present; saying only the name is not sent as an empty task.
@@ -2150,12 +2192,7 @@ async function dispatchLiveConversation(spokenText) {
       const err = data.error || "An error occurred.";
       liveAssistantCaption.textContent = err;
       addErrorMessage(err);
-      if (isLiveModeActive && !isLiveMuted) {
-        setTimeout(() => {
-          setLiveState("LISTENING");
-          startListening();
-        }, 1200);
-      }
+      if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1200, err);
       return;
     }
 
@@ -2172,27 +2209,22 @@ async function dispatchLiveConversation(spokenText) {
 
     // Show response in live subtitle
     liveAssistantCaption.textContent = data.answer;
+    lastSiaReplyForEcho = String(data.answer || "");
+    lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
     setLiveState("SPEAKING", `Sia Speaking (${data.routing ? data.routing.modelLabel : "AI"})`);
 
-    // Speak response out loud, then IMMEDIATELY resume listening for next turn without any buttons!
+    // Speak the response, leave a short echo guard, then resume listening automatically.
     speakText(data.answer, null, () => {
       if (isLiveModeActive && !isLiveMuted) {
         playChime("ready");
-        liveUserCaption.textContent = "";
-        liveAssistantCaption.textContent = "I’m here. Go ahead with your next request.";
-        setLiveState("LISTENING");
-        startListening();
+        lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
+        scheduleLiveListening(LIVE_POST_SPEECH_GUARD_MS);
       }
     });
   } catch (err) {
     liveAssistantCaption.textContent = "Network error: " + err.message;
     addErrorMessage("Network error: " + err.message);
-    if (isLiveModeActive && !isLiveMuted) {
-      setTimeout(() => {
-        setLiveState("LISTENING");
-        startListening();
-      }, 1500);
-    }
+    if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, "I’m here. Please try your request again.");
   }
 }
 

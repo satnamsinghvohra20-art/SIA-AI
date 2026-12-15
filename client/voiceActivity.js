@@ -53,11 +53,39 @@
     return active === true && muted !== true && state === "LISTENING";
   }
 
-  function chooseWakeAlternative(alternatives) {
+  function chooseSpeechAlternative(alternatives) {
     const candidates = Array.isArray(alternatives)
-      ? alternatives.map((value) => String(value || "").trim()).filter(Boolean)
+      ? alternatives.map((value) => {
+        if (value && typeof value === "object") {
+          return String(value.transcript || "").trim();
+        }
+        return String(value || "").trim();
+      }).filter(Boolean)
       : [];
-    return candidates.find((candidate) => parseWakeCommand(candidate) !== null) || candidates[0] || "";
+    // Wake words are optional. When the browser returns "Sia" as one
+    // alternative and the actual task as another, prefer the task-bearing
+    // alternative instead of making a wake word mandatory.
+    const actionable = candidates.filter((candidate) => {
+      const command = parseLiveCommand(candidate);
+      return typeof command === "string" && command.trim().length > 0;
+    });
+    const pool = actionable.length ? actionable : candidates;
+    // SpeechRecognition normally orders alternatives by confidence; retain
+    // that order after removing alternatives that contain only the name.
+    return pool[0] || "";
+  }
+
+  function isLikelySpeechEcho(transcript, assistantReply) {
+    const normalize = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const incoming = normalize(transcript);
+    const reply = normalize(assistantReply);
+    if (!incoming || !reply) return false;
+    if (incoming.length >= 8 && reply.includes(incoming)) return true;
+    const incomingWords = incoming.split(/\s+/).filter((word) => word.length > 2);
+    if (incomingWords.length < 4) return false;
+    const replyWords = new Set(reply.split(/\s+/).filter((word) => word.length > 2));
+    const matches = incomingWords.filter((word) => replyWords.has(word)).length;
+    return matches >= 4 && matches / incomingWords.length >= 0.8;
   }
 
   function parseLiveCommand(value) {
@@ -68,7 +96,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, chooseWakeAlternative, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, chooseSpeechAlternative, isLikelySpeechEcho, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
