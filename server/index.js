@@ -398,6 +398,53 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   }
 });
 
+// Remote voice clients don't have the browser's signed session cookie, so
+// approval resumes against the explicit voice session protected by the same
+// SIA password. The caller must ask the user before posting approved: true.
+app.post("/api/voice-command/confirm", chatLimiter, async (req, res) => {
+  if (!auth.checkPassword(req.headers["x-sia-password"])) {
+    return res.status(401).json({ error: "Missing/incorrect X-Sia-Password header" });
+  }
+
+  const { taskId, confirmationId, approved, sessionId } = req.body || {};
+  if (!taskId || typeof taskId !== "string" || !confirmationId || typeof confirmationId !== "string" || typeof approved !== "boolean") {
+    return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
+  }
+  const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
+  if (typeof sid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(sid)) {
+    return res.status(400).json({ error: "sessionId contains unsupported characters" });
+  }
+
+  try {
+    const snapshot = await deviceAgent.confirmPending({
+      sessionId: sid,
+      taskId,
+      confirmationId,
+      approved,
+      requestId: req.requestId,
+    });
+    if (snapshot.error) return res.status(400).json(snapshot);
+
+    const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+    const reply = awaitingConfirmation
+      ? "Review the next requested action and its details, then approve to continue."
+      : snapshot.finalAnswer || (snapshot.status === "done"
+        ? "The device action completed successfully."
+        : "The device action was not confirmed as complete.");
+    if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", reply);
+    return res.json({
+      ...snapshot,
+      ok: snapshot.status === "done",
+      reply,
+      awaitingConfirmation: Boolean(awaitingConfirmation),
+      pendingConfirmation: snapshot.pendingConfirmation || null,
+    });
+  } catch (err) {
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_command_confirm", status: "failed", code: err?.code || "VOICE_CONFIRM_FAILED" });
+    return res.status(500).json({ error: "Something went wrong resuming that voice task." });
+  }
+});
+
 // Protected Endpoints (Requires auth cookie if SIA_PASSWORD is set)
 app.use("/api", auth.requireAuth, (req, _res, next) => {
   req.ownerId = auth.getOwnerId();

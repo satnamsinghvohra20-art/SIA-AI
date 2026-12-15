@@ -30,9 +30,16 @@ devices that allow it.
    name > Add to Siri), or add it to your Home Screen / Action Button for
    one tap instead of a wake word.
 
-That's the whole thing — no app to build, no App Store review, and it
-reuses the exact same `/api/voice-command` route the Android app and the
-desktop voice loop hit. Same server, three front doors.
+For tasks that need approval, the voice response includes `awaitingConfirmation`,
+`taskId`, and `pendingConfirmation`. Show the action details and ask before
+resuming it. Only after the user approves, send a second POST to
+`/api/voice-command/confirm` with the same `X-Sia-Password` header and JSON
+fields `sessionId`, `taskId`, `confirmationId`, and `approved: true`. To deny
+the action, send `approved: false`. Never approve automatically.
+
+There's no app to build or App Store review. The Shortcut sends text through
+`/api/voice-command`; the Android companion connects separately over the
+device-control WebSocket.
 
 ## Why not a native iOS app instead?
 

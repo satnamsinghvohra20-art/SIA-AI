@@ -153,14 +153,32 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.deepEqual(voiceWhatsApp.pendingConfirmation.params, { to: "Anuj", message: "hello." });
   assert.equal(browserActions.length, 0, "voice must not send before approval");
 
-  const voiceWhatsAppConfirmation = await fetch(`${base}/api/device/confirm`, {
+  const voiceConfirmationPayload = {
+    sessionId: browserPair.sessionId,
+    taskId: voiceWhatsApp.taskId,
+    confirmationId: voiceWhatsApp.pendingConfirmation.confirmationId,
+    approved: true,
+  };
+  const unauthorizedVoiceConfirmation = await fetch(`${base}/api/voice-command/confirm`, {
     method: "POST",
-    headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      taskId: voiceWhatsApp.taskId,
-      confirmationId: voiceWhatsApp.pendingConfirmation.confirmationId,
-      approved: true,
-    }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(voiceConfirmationPayload),
+  });
+  assert.equal(unauthorizedVoiceConfirmation.status, 401);
+  assert.equal(browserActions.length, 0, "an unauthenticated remote caller must not send the message");
+
+  const wrongVoiceConfirmation = await fetch(`${base}/api/voice-command/confirm`, {
+    method: "POST",
+    headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+    body: JSON.stringify({ ...voiceConfirmationPayload, confirmationId: "wrong-confirmation-id" }),
+  });
+  assert.equal(wrongVoiceConfirmation.status, 400);
+  assert.equal(browserActions.length, 0, "a mismatched approval id must not send the message");
+
+  const voiceWhatsAppConfirmation = await fetch(`${base}/api/voice-command/confirm`, {
+    method: "POST",
+    headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+    body: JSON.stringify(voiceConfirmationPayload),
   });
   assert.equal(voiceWhatsAppConfirmation.status, 200);
   const voiceWhatsAppSent = await voiceWhatsAppConfirmation.json();
@@ -168,6 +186,12 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(voiceWhatsAppSent.finalAnswer, /Confirmed the WhatsApp message to Anuj was sent/);
   assert.equal(browserActions.length, 1);
   assert.deepEqual(browserActions[0].params, { to: "Anuj", message: "hello." });
+
+  const voiceHistoryResponse = await fetch(`${base}/api/history`, { headers: { Cookie: cookie } });
+  assert.equal(voiceHistoryResponse.status, 200);
+  const voiceHistory = await voiceHistoryResponse.json();
+  assert.ok(voiceHistory.messages.some((message) => message.role === "user" && message.content === "Send WhatsApp message Anuj hello."));
+  assert.ok(voiceHistory.messages.some((message) => message.role === "assistant" && /Confirmed the WhatsApp message to Anuj was sent/.test(message.content)));
 
   const legacyWhatsAppResponse = await fetch(`${base}/api/chat`, {
     method: "POST",
