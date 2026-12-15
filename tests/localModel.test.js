@@ -18,7 +18,7 @@ test("local Ollama inference selects an installed model and normalizes tool call
         model: "qwen3:4b",
         message: {
           role: "assistant",
-          content: "<think>private reasoning</think>Calculator action selected.",
+          content: "private reasoning</think>Calculator action selected.",
           tool_calls: [{ function: { name: "open_app", arguments: { app: "calculator" } } }],
         },
         prompt_eval_count: 28,
@@ -33,6 +33,7 @@ test("local Ollama inference selects an installed model and normalizes tool call
   const body = JSON.parse(requests[1].options.body);
   assert.equal(body.model, "qwen3:4b");
   assert.equal(body.stream, false);
+  assert.equal(body.think, false);
   assert.equal(result.model, "ollama/qwen3:4b");
   assert.equal(result.content, "Calculator action selected.");
   assert.equal(result.tool_calls[0].function.name, "open_app");
@@ -67,6 +68,7 @@ test("local inference prefers Qwen3 4B for free local reasoning and tool use", a
   });
   await infer({ messages: [{ role: "user", content: "hello" }] });
   assert.equal(requestBody.model, "qwen3:4b");
+  assert.equal(requestBody.think, false, "local requests should not spend the answer budget on reasoning-only output");
 });
 
 test("local inference keeps tool arguments and tool-result names in Ollama's chat format", async () => {

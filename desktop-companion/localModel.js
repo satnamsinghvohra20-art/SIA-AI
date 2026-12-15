@@ -6,6 +6,10 @@ const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 
 function cleanModelText(text) {
   return String(text || "")
+    // Some local Qwen builds return the reasoning block without the opening
+    // <think> marker, but still terminate it with </think>. Drop that leading
+    // reasoning instead of showing it as Sia's user-facing answer.
+    .replace(/^[\s\S]*?<\/think>\s*/i, "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<think>[\s\S]*$/gi, "")
     .trim();
@@ -128,6 +132,7 @@ function createLocalOllamaInference({
           messages: normalizedMessages,
           ...(normalizedTools?.length ? { tools: normalizedTools } : {}),
           stream: false,
+          think: false,
           keep_alive: "5m",
           options: { num_predict: maxTokens, num_ctx: 8192, temperature: temp },
         }),
