@@ -76,7 +76,7 @@
   }
 
   function isLikelySpeechEcho(transcript, assistantReply) {
-    const normalize = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const normalize = (value) => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const incoming = normalize(transcript);
     const reply = normalize(assistantReply);
     if (!incoming || !reply) return false;

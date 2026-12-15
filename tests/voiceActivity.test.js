@@ -60,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.8") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.9") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -93,7 +93,9 @@ test("optional Sia prefix parser accepts common transcription variants", () => {
 test("Live Voice filters recent SIA playback without suppressing unrelated user requests", () => {
   assert.equal(voiceActivity.isLikelySpeechEcho("Go ahead with your next request", "I’m here. Go ahead with your next request."), true);
   assert.equal(voiceActivity.isLikelySpeechEcho("Done sir", "Done, sir. I opened Calculator."), true);
+  assert.equal(voiceActivity.isLikelySpeechEcho("सिया आपकी मदद के लिए तैयार है", "सिया आपकी मदद के लिए तैयार है"), true);
   assert.equal(voiceActivity.isLikelySpeechEcho("Open Calculator", "I’m here. Go ahead with your next request."), false);
+  assert.equal(voiceActivity.isLikelySpeechEcho("कैलकुलेटर खोलो", "सिया आपकी मदद के लिए तैयार है"), false);
   assert.equal(voiceActivity.isLikelySpeechEcho("Sia, remind me tomorrow", "I’m here. Go ahead with your next request."), false);
 });
 
