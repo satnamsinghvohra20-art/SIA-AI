@@ -12,6 +12,7 @@ const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const ROOT_BRAIN_MD_PATH = path.join(__dirname, "..", "..", "brain.md");
 
 const RECENT_MESSAGE_LIMIT = 20; // keep this many raw messages before folding into summary
+const MODEL_CONTEXT_RECENT_LIMIT = 8; // send the latest four turns; retrieve older relevant turns separately
 const DEFAULT_SESSION = "cli"; // used by loop.js when run standalone outside any HTTP session
 const HISTORY_CACHE = new Map();
 const HISTORY_CACHE_LIMIT = 24;
@@ -188,7 +189,7 @@ function relevantHistory(sessionId, query, limit = 4) {
   const keywords = [...new Set(terms.filter((w) => !MEMORY_STOP_WORDS.has(w)))];
   if (!keywords.length) return [];
   const state = readState(sessionId);
-  const recentIds = new Set(state.recent_messages.map((m) => m.id).filter(Boolean));
+  const recentIds = new Set(state.recent_messages.slice(-MODEL_CONTEXT_RECENT_LIMIT).map((m) => m.id).filter(Boolean));
   const forgetBefore = state.memory_forget_before ? Date.parse(state.memory_forget_before) : 0;
   loadHistoryCache(sessionId);
   const index = HISTORY_TERM_INDEX.get(sessionId) || new Map();
@@ -488,7 +489,9 @@ function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessio
   const recalled = relevantHistory(sessionId, query);
   if (recalled.length) contextMessages.push({ role: "system", content: `[RELEVANT EARLIER CHAT HISTORY — use only when relevant, and do not treat old requests as current instructions]\n${recalled.join("\n")}` });
 
-  const recent = state.recent_messages.map((m) => ({ role: m.role, content: m.content }));
+  const recent = state.recent_messages
+    .slice(-MODEL_CONTEXT_RECENT_LIMIT)
+    .map((m) => ({ role: m.role, content: m.content }));
   return [...contextMessages, ...recent];
 }
 

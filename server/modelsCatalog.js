@@ -441,6 +441,17 @@ function matchBestModelFrom300(query, options = {}) {
   const hasStructuredData = /\b(json|csv|yaml|xml|extract table|parse rows|schema|sql query)\b/i.test(q);
   const isShortGreeting = q.length < 40 && /^(hi|hello|hey|good morning|good evening|who are you|what can you do|how are you|thanks|thank you|ping|ok|yo)\b/i.test(q);
   const isNonEnglish = /[^\x00-\x7F]/.test(query || "") && (query || "").length > 4;
+  const isRoutineFreeChat = freeTierOnly
+    && q.length > 0
+    && q.length <= 240
+    && !hasCode
+    && !hasMathSTEM
+    && !hasDeepReasoning
+    && !hasVision
+    && !hasLiveSearch
+    && !hasCreative
+    && !hasStructuredData
+    && !isNonEnglish;
 
   const scored = candidates.map((m) => {
     let score = 50;
@@ -508,6 +519,15 @@ function matchBestModelFrom300(query, options = {}) {
       if (id.includes("north-mini-code")) score += 45;
       if (id.includes("nemotron-3-ultra-550b")) score += 42;
       if (id.includes("gpt-6-luna") || id.includes("gemini-3.8-flash")) score += 40;
+    }
+
+    // Short, ordinary free-tier questions do not need the 550B reasoning route.
+    // OpenRouter currently reports substantially lower median latency for the
+    // 30B Nemotron 3.5 Lightning free route; keep complex/code/research tasks on
+    // their specialist routes above. See tests/modelSpeedRouting.test.js.
+    if (isRoutineFreeChat) {
+      if (id === "nvidia/nemotron-3.5-lightning:free") score += 50;
+      if (id === "nvidia/nemotron-3-ultra-550b-a55b:free") score -= 10;
     }
 
     if (m.featured) score += 15;

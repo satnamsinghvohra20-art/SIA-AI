@@ -43,7 +43,9 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
   const older = brain.readHistory("memory-test-a", { before: newest.nextBefore, limit: 10 });
   assert.equal(older.messages.length, 10);
   assert.ok(older.messages[0].at <= newest.messages[0].at);
-  assert.match(brain.getContextForModel("memory-test-a", "What database does the blue orchid project use?").map((m) => m.content).join("\n"), /PostgreSQL archive/);
+  const context = brain.getContextForModel("memory-test-a", "What database does the blue orchid project use?");
+  assert.equal(context.filter((message) => message.role === "user").length, 8, "model context caps raw history at eight messages");
+  assert.match(context.map((m) => m.content).join("\n"), /PostgreSQL archive/, "older relevant facts are retrieved from the full archive");
 
   graph.addFact("memory-test-a", "user_preference", "tone", "concise");
   assert.match(graph.formatKnowledgeForPrompt("memory-test-a"), /concise/);

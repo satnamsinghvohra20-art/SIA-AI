@@ -120,7 +120,7 @@ const MODEL_REGISTRY = {
   // 14. High-speed general everyday knowledge & conversation
   fast_general: {
     model: "openai/gpt-6-luna",
-    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    freeModel: "nvidia/nemotron-3.5-lightning:free",
     label: "General questions",
     why: "Routes everyday questions and conversation to the configured general model.",
   },
@@ -128,7 +128,7 @@ const MODEL_REGISTRY = {
   // 15. Lowest latency instant conversational chat
   ultra_fast_chat: {
     model: "openai/gpt-6-luna",
-    freeModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    freeModel: "nvidia/nemotron-3.5-lightning:free",
     label: "Short conversations",
     why: "Routes short conversational requests to the configured model; response time varies.",
   },
