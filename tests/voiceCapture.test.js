@@ -2,7 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { runContinuousCapture } = require("../server/voice/voiceCapture");
+const os = require("node:os");
+const { PassThrough } = require("node:stream");
+const { startListening, recordUntilSilence, runContinuousCapture, rms } = require("../server/voice/voiceCapture");
 
 test("continuous voice capture forwards speech directly without a wake phrase", async () => {
   let loop;
@@ -45,6 +47,149 @@ test("continuous voice capture retries microphone failures and reports them", as
   assert.deepEqual(errors, ["temporary microphone failure"]);
   assert.deepEqual(waits, [4000]);
   assert.equal(captureCount, 2);
+});
+
+test("continuous voice capture rejects invalid dependencies", () => {
+  assert.throws(() => runContinuousCapture({ captureAudio: null, onUtterance: () => {} }), /requires captureAudio and onUtterance/);
+  assert.throws(() => runContinuousCapture({ captureAudio: () => "file.wav", onUtterance: null }), /requires captureAudio and onUtterance/);
+});
+
+test("PCM level calculation handles empty and partial sample buffers", () => {
+  assert.equal(rms(Buffer.alloc(0)), 0);
+  assert.equal(rms(Buffer.from([0xff])), 0);
+  const speech = Buffer.alloc(8);
+  speech.writeInt16LE(1200, 0);
+  speech.writeInt16LE(-1200, 2);
+  speech.writeInt16LE(1200, 4);
+  speech.writeInt16LE(-1200, 6);
+  assert.equal(rms(speech), 1200);
+});
+
+test("microphone recorder stops after speech is followed by the configured silence", async (t) => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-test-${Date.now()}-${Math.random()}.wav`);
+  const input = new PassThrough();
+  const time = [0, 100, 200, 1401];
+  let stopCount = 0;
+  const task = recordUntilSilence({
+    outputFile,
+    now: () => time.shift(),
+    recorderFactory: () => ({
+      record: (options) => {
+        assert.deepEqual(options, { sampleRate: 16000, channels: 1, audioType: "wav" });
+        return { stream: () => input, stop: () => { stopCount += 1; input.end(); } };
+      },
+    }),
+  });
+  t.after(async () => { await fs.promises.rm(outputFile, { force: true }); });
+
+  const speech = Buffer.alloc(320);
+  for (let i = 0; i < speech.length; i += 2) speech.writeInt16LE(1800, i);
+  const silence = Buffer.alloc(320);
+  setImmediate(() => {
+    input.write(speech);
+    input.write(silence);
+    input.write(silence);
+  });
+
+  assert.equal(await task, outputFile);
+  assert.equal(stopCount, 1);
+  assert.ok((await fs.promises.stat(outputFile)).size > 0);
+});
+
+test("microphone recorder stops at the maximum duration and removes empty recordings", async () => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-empty-${Date.now()}-${Math.random()}.wav`);
+  const input = new PassThrough();
+  const time = [0, 180001];
+  let stopCount = 0;
+  const task = recordUntilSilence({
+    outputFile,
+    now: () => time.shift(),
+    recorderFactory: () => ({
+      record: () => ({ stream: () => input, stop: () => { stopCount += 1; input.end(); } }),
+    }),
+  });
+  setImmediate(() => input.write(Buffer.alloc(320)));
+
+  assert.equal(await task, null);
+  assert.equal(stopCount, 1);
+  await assert.rejects(fs.promises.stat(outputFile), { code: "ENOENT" });
+});
+
+test("recorder stream errors reject, stop capture, and remove partial audio", async () => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-error-${Date.now()}-${Math.random()}.wav`);
+  const input = new PassThrough();
+  let stopCount = 0;
+  const task = recordUntilSilence({
+    outputFile,
+    recorderFactory: () => ({
+      record: () => ({ stream: () => input, stop: () => { stopCount += 1; input.destroy(); } }),
+    }),
+  });
+  setImmediate(() => input.emit("error", new Error("microphone stream failed")));
+
+  await assert.rejects(task, /microphone stream failed/);
+  assert.equal(stopCount, 1);
+  await assert.rejects(fs.promises.stat(outputFile), { code: "ENOENT" });
+});
+
+test("recorder initialization failures clean up the audio destination", async () => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-init-error-${Date.now()}-${Math.random()}.wav`);
+  const task = recordUntilSilence({
+    outputFile,
+    recorderFactory: () => { throw new Error("audio recorder is missing"); },
+  });
+  await assert.rejects(task, /audio recorder is missing/);
+  await assert.rejects(fs.promises.stat(outputFile), { code: "ENOENT" });
+});
+
+test("an already-closed output stream is cleaned up when recorder initialization fails", async () => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-closed-${Date.now()}-${Math.random()}.wav`);
+  const destination = new PassThrough();
+  destination.destroy();
+  const task = recordUntilSilence({
+    outputFile,
+    createWriteStream: () => destination,
+    recorderFactory: () => { throw new Error("recorder setup failed"); },
+  });
+  await assert.rejects(task, /recorder setup failed/);
+  await assert.rejects(fs.promises.stat(outputFile), { code: "ENOENT" });
+});
+
+test("startListening sends each captured utterance directly to its command handler", async () => {
+  assert.throws(() => startListening(), /requires an onCommand function/);
+  let loop;
+  const utterances = [];
+  const commands = [];
+  loop = startListening({
+    captureAudio: async () => "mic-command.wav",
+    onUtterance: () => utterances.push("detected"),
+    onCommand: async (file) => { commands.push(file); loop.stop(); },
+    wait: async () => {},
+  });
+
+  await loop.done;
+  assert.deepEqual(utterances, ["detected"]);
+  assert.deepEqual(commands, ["mic-command.wav"]);
+});
+
+test("startListening forwards capture errors and retries", async () => {
+  let loop;
+  let attempts = 0;
+  const errors = [];
+  loop = startListening({
+    captureAudio: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("microphone unavailable");
+      return "next-utterance.wav";
+    },
+    onError: (error) => errors.push(error.message),
+    onCommand: async () => loop.stop(),
+    wait: async (delay) => assert.equal(delay, 4000),
+  });
+
+  await loop.done;
+  assert.equal(attempts, 2);
+  assert.deepEqual(errors, ["microphone unavailable"]);
 });
 
 test("standalone voice agent uses the direct continuous capture service", () => {

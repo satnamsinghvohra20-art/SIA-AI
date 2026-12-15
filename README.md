@@ -285,7 +285,8 @@ node server/voice/voiceAgent.js
 ```
 
 Once started locally, the service listens for speech directly, without a wake
-word. It records an utterance until a pause, then:
+word. It records an utterance until 1.2 seconds of silence or a three-minute
+capture limit, then:
 
 1. transcribes what you said,
 2. decides if it's a device task or a plain question,
