@@ -51,7 +51,7 @@
             <span class="live-orb-mini"></span>
             <span>Device Control</span>
           </button>
-          <button id="live-voice-btn" class="live-voice-btn jarvis-hud-btn" type="button" title="Start Sia Live. Allow microphone access, then say Sia followed by your request.">
+          <button id="live-voice-btn" class="live-voice-btn jarvis-hud-btn" type="button" title="Start hands-free Sia Live. Allow microphone access, say ‘Sia’, then give your request.">
             <span class="live-orb-mini jarvis-orb-glow"></span>
             <span>⚡ Sia Live</span>
           </button>
@@ -260,7 +260,7 @@
       </div>
     </div>
 
-    <!-- Live Voice Fullscreen Experience with Barge-In -->
+    <!-- Live Voice Fullscreen Experience with manual interruption -->
     <div class="live-voice-overlay" id="live-voice-overlay" hidden>
       <div class="live-ambient-glow"></div>
       
@@ -325,7 +325,7 @@
 
         <div class="live-subtitles" id="live-subtitles">
           <p class="live-user-caption" id="live-user-caption"></p>
-          <p class="live-assistant-caption" id="live-assistant-caption">Sia voice protocol active. Speak freely, or interrupt anytime, sir...</p>
+          <p class="live-assistant-caption" id="live-assistant-caption">Listening for ‘Sia’. Sia pauses microphone capture while she speaks; click the orb to interrupt.</p>
         </div>
       </div>
 
@@ -468,7 +468,7 @@
             placeholder="Type or speak your task... (or drag & drop files)"
             autocomplete="off"
           />
-          <button type="button" id="mic-btn" class="mic-btn" title="Record a voice instruction; SIA will transcribe and submit it automatically after you finish speaking.">
+          <button type="button" id="mic-btn" class="mic-btn" title="Record one voice instruction; for hands-free wake-word use, start Sia Live and say Sia.">
             <svg class="mic-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -508,7 +508,7 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
-  <script src="voiceActivity.js?v=1.0.5"></script>
-  <script src="app.js?v=2.7.35"></script>
+  <script src="voiceActivity.js?v=1.0.6"></script>
+  <script src="app.js?v=2.7.36"></script>
 </body>
 </html>

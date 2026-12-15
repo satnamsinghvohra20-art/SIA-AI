@@ -1499,6 +1499,13 @@ function showVoiceCaptureError(button, error) {
   }
 }
 
+function isSiaSpeaking() {
+  const browserSpeech = "speechSynthesis" in window && window.speechSynthesis.speaking;
+  const neuralSpeech = currentAudioElement && !currentAudioElement.paused && !currentAudioElement.ended;
+  const liveSpeech = isLiveModeActive && liveState === "SPEAKING";
+  return Boolean(browserSpeech || neuralSpeech || liveSpeech);
+}
+
 function stopVoiceCapture(capture, reason) {
   if (!capture || capture.recorder.state === "inactive") return;
   capture.stopReason = reason || "manual";
@@ -1563,6 +1570,10 @@ async function toggleVoiceCapture(button, onTranscript) {
       return;
     }
     stopVoiceCapture(activeVoiceCapture, "manual");
+    return;
+  }
+  if (isSiaSpeaking()) {
+    showVoiceCaptureError(button, new Error("Sia is speaking. Wait for her to finish or interrupt Live Voice before recording."));
     return;
   }
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -1633,10 +1644,18 @@ async function toggleVoiceCapture(button, onTranscript) {
 }
 
 if (micBtn) {
-  micBtn.title = "Record a voice instruction; SIA will transcribe automatically when you finish speaking.";
+  micBtn.title = "Record one voice instruction; Sia submits it when you pause. For hands-free wake-word use, start Sia Live and say ‘Sia’.";
   micBtn.addEventListener("click", () => toggleVoiceCapture(micBtn, async (transcript) => {
+    const spokenTask = SiaVoiceActivity.stripWakePrefix(transcript);
+    if (!spokenTask) {
+      input.placeholder = "I heard ‘Sia’. Start Sia Live for hands-free listening, or record your task now.";
+      window.setTimeout(() => {
+        if (input && input.placeholder.startsWith("I heard ‘Sia’")) input.placeholder = defaultMicPlaceholder;
+      }, 7000);
+      return;
+    }
     const existing = input.value.trim();
-    input.value = existing ? existing + " " + transcript : transcript;
+    input.value = existing ? existing + " " + spokenTask : spokenTask;
     if (composer) composer.requestSubmit();
   }));
 }
@@ -1676,6 +1695,7 @@ if (SpeechRecognition) {
     if (isLiveModeActive) setLiveState("LISTENING");
   };
   recognition.onresult = (event) => {
+    if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) return;
     let interim = "";
     let final = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -1757,7 +1777,7 @@ function stopListening() {
   if (recognition) { try { recognition.stop(); } catch (_) {} }
 }
 // -------------------------------------------------------------
-// Live Voice Mode (Full-Duplex Interactive Conversational Engine)
+// Live Voice: wake-word listening pauses during processing and Sia playback.
 // -------------------------------------------------------------
 let isLiveModeActive = false;
 let liveState = "IDLE"; // "IDLE" | "LISTENING" | "THINKING" | "SPEAKING" | "MUTED"
@@ -1766,7 +1786,6 @@ let liveAudioCtx = null;
 let liveAnalyser = null;
 let liveMicStream = null;
 let liveAnimFrame = null;
-let isUserActivelySpeaking = false;
 let liveSegmentRecorder = null;
 let liveSegmentChunks = [];
 let liveSegmentSilenceTimer = null;
@@ -1792,8 +1811,9 @@ function stopLiveSpeechSegment(discard = false) {
 }
 
 function startLiveSpeechSegment() {
-  if (!liveSpeechFallbackActive || liveSegmentRecorder || liveSegmentTranscribing || !liveMicStream ||
-      typeof MediaRecorder === "undefined" || !isLiveModeActive || isLiveMuted || liveState === "THINKING") return;
+  if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState }) ||
+      !liveSpeechFallbackActive || liveSegmentRecorder || liveSegmentTranscribing || !liveMicStream ||
+      typeof MediaRecorder === "undefined") return;
   try {
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
@@ -1949,11 +1969,11 @@ async function startMicVisualizer() {
         squareSum += sample * sample;
       }
       const rms = Math.sqrt(squareSum / dataArray.length);
-      const speakingNow = SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor);
-      isUserActivelySpeaking = speakingNow;
-      if (!speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
+      const canCapture = SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState });
+      const speakingNow = canCapture && SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor);
+      if (canCapture && !speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
 
-      if (liveSpeechFallbackActive && isLiveModeActive && !isLiveMuted && liveState !== "THINKING") {
+      if (liveSpeechFallbackActive && canCapture) {
         if (speakingNow) {
           liveSegmentVoiceFrames += 1;
           if (liveSegmentVoiceFrames >= 2) {
@@ -1969,14 +1989,6 @@ async function startMicVisualizer() {
           liveSegmentVoiceFrames = 0;
           if (liveSegmentRecorder && liveSegmentHadVoice && Date.now() - liveSegmentLastVoiceAt >= LIVE_SILENCE_END_MS) stopLiveSpeechSegment();
         }
-      }
-
-      // Instant Barge-In: if user speaks loudly while assistant is speaking, cut audio immediately
-      if (isUserActivelySpeaking && liveState === "SPEAKING") {
-        playChime("interrupt");
-        stopSpeaking(false);
-        setLiveState("LISTENING");
-        liveAssistantCaption.textContent = "Listening to you, sir...";
       }
 
       liveAnimFrame = requestAnimationFrame(checkEnergy);

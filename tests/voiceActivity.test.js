@@ -60,17 +60,23 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.5") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.6") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.match(html, /id="mic-btn"[^>]*title="[^"]*automatically after you finish speaking/i);
+  assert.match(html, /id="mic-btn"[^>]*title="[^"]*one voice instruction[^\"]*Sia Live/i);
   assert.doesNotMatch(html, /id="mic-btn"[^>]*title="[^"]*click again to transcribe/i);
+  assert.match(html, /id="live-voice-btn"[^>]*title="[^"]*say ‘Sia’[^\"]*then give your request/i);
 });
 
 test("live wake-word parser accepts common Sia transcription variants without waking on unrelated speech", () => {
   assert.equal(voiceActivity.parseWakeCommand("Hey Sia, open calculator"), "open calculator");
+  assert.equal(voiceActivity.parseWakeCommand("Sia"), "");
+  assert.equal(voiceActivity.parseLiveCommand("Sia"), "");
+  assert.equal(voiceActivity.stripWakePrefix("Hey Sia, open calculator"), "open calculator");
+  assert.equal(voiceActivity.stripWakePrefix("Sierra, remind me about the meeting"), "remind me about the meeting");
+  assert.equal(voiceActivity.stripWakePrefix("Please ask Sia to open calculator"), "Please ask Sia to open calculator");
   assert.equal(voiceActivity.parseWakeCommand("Voice text OK Hello. Hello, hello."), "OK Hello. Hello, hello.");
   assert.equal(voiceActivity.parseWakeCommand("Hello, please open calculator"), null);
   assert.equal(voiceActivity.chooseWakeAlternative(["Open calculator", "Sia, open calculator"]), "Sia, open calculator");
@@ -81,6 +87,20 @@ test("Live Voice accepts natural follow-up turns after the wake word is used", (
   assert.equal(voiceActivity.parseLiveCommand("Sia, open the meeting notes"), "open the meeting notes");
   assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", true), "Also summarize the action items");
   assert.equal(voiceActivity.parseLiveCommand("Also summarize the action items", false), null);
+});
+
+test("Live Voice captures user audio only while listening, never during Sia playback or processing", () => {
+  assert.equal(voiceActivity.canCaptureLiveInput({ active: true, muted: false, state: "LISTENING" }), true);
+  assert.equal(voiceActivity.canCaptureLiveInput({ active: true, muted: false, state: "SPEAKING" }), false);
+  assert.equal(voiceActivity.canCaptureLiveInput({ active: true, muted: false, state: "THINKING" }), false);
+  assert.equal(voiceActivity.canCaptureLiveInput({ active: true, muted: true, state: "LISTENING" }), false);
+  assert.equal(voiceActivity.canCaptureLiveInput({ active: false, muted: false, state: "LISTENING" }), false);
+
+  const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
+  assert.match(app, /recognition\.onresult = \(event\) => \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.match(app, /function startLiveSpeechSegment\(\) \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.match(app, /if \(isSiaSpeaking\(\)\) \{\s*showVoiceCaptureError/);
+  assert.doesNotMatch(app, /Instant Barge-In: if user speaks loudly while assistant is speaking/);
 });
 
 test("voice replies default to natural TTS and request microphone echo cancellation", () => {

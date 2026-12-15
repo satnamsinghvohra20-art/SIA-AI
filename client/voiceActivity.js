@@ -43,6 +43,16 @@
     return match ? match[1].trim() : null;
   }
 
+  function stripWakePrefix(value) {
+    const text = String(value || "").trim();
+    const match = text.match(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia|see\s+ya|seeya|shia|sierra|सिया)(?=$|[\s,.:;!?—-])[\s,.:;!?—-]*(.*)$/i);
+    return match ? match[1].trim() : text;
+  }
+
+  function canCaptureLiveInput({ active, muted, state } = {}) {
+    return active === true && muted !== true && state === "LISTENING";
+  }
+
   function chooseWakeAlternative(alternatives) {
     const candidates = Array.isArray(alternatives)
       ? alternatives.map((value) => String(value || "").trim()).filter(Boolean)
@@ -58,7 +68,7 @@
     return followUpActive ? text : null;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, chooseWakeAlternative, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, chooseWakeAlternative, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
