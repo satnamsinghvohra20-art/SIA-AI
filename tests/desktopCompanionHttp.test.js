@@ -92,6 +92,16 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(disconnectedWhatsAppEvents, /no browser or Android companion is connected/i);
   assert.doesNotMatch(disconnectedWhatsAppEvents, /Autonomous Goal Planner completed/);
 
+  const disconnectedOpenAndMessageResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Open WhatsApp and send a message to anuj. Hello." }),
+  });
+  const disconnectedOpenAndMessageEvents = await disconnectedOpenAndMessageResponse.text();
+  assert.match(disconnectedOpenAndMessageEvents, /no browser or Android companion is connected/i);
+  assert.doesNotMatch(disconnectedOpenAndMessageEvents, /Autonomous Goal Planner completed/);
+  assert.doesNotMatch(disconnectedOpenAndMessageEvents, /SIA could not get an AI response/i);
+
   const forcedModelWhatsAppResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -139,13 +149,13 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const deviceWhatsAppResponse = await fetch(`${base}/api/device/command`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ instruction: "Send WhatsApp message anuj hello." }),
+    body: JSON.stringify({ instruction: "Open WhatsApp and send a message to anuj. Hello." }),
   });
   assert.equal(deviceWhatsAppResponse.status, 200);
   const deviceWhatsApp = await deviceWhatsAppResponse.json();
   assert.equal(deviceWhatsApp.status, "awaiting_confirmation");
   assert.equal(deviceWhatsApp.pendingConfirmation.action, "send_whatsapp_message");
-  assert.deepEqual(deviceWhatsApp.pendingConfirmation.params, { to: "anuj", message: "hello." });
+  assert.deepEqual(deviceWhatsApp.pendingConfirmation.params, { to: "anuj", message: "Hello." });
   assert.equal(deviceWhatsApp.log.filter((entry) => entry.type === "action").length, 0);
   const deniedDeviceWhatsApp = await fetch(`${base}/api/device/confirm`, {
     method: "POST",

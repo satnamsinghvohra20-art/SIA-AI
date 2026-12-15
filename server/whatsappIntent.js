@@ -1,12 +1,15 @@
 "use strict";
 
 const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+message\b\s*(.*)$/i;
+const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?(.+)$/i;
 
 function parseWhatsAppMessageRequest(instruction) {
-  const match = String(instruction || "").trim().match(MESSAGE_REQUEST);
-  if (!match) return { recognized: false };
+  const text = String(instruction || "").trim();
+  const match = text.match(MESSAGE_REQUEST);
+  const openAndMessageMatch = text.match(OPEN_WHATSAPP_MESSAGE_REQUEST);
+  if (!match && !openAndMessageMatch) return { recognized: false };
 
-  let remainder = match[1].trim();
+  let remainder = (match?.[1] || openAndMessageMatch?.[1] || "").trim();
   remainder = remainder.replace(/^to\s+/i, "");
   if (!remainder) {
     return { recognized: true, error: "Tell me the WhatsApp contact and the message to send." };
@@ -19,7 +22,7 @@ function parseWhatsAppMessageRequest(instruction) {
   let recipient = "";
   let message = "";
   const quotedName = remainder.match(/^(?:"([^"]+)"|'([^']+)')\s*(?::|,)?\s+(.+)$/);
-  const separated = remainder.match(/^(.+?)\s*(?::|,|\s+(?:saying|that)\s+)\s*(.+)$/i);
+  const separated = remainder.match(/^(.+?)\s*(?::|,|\.\s+|\s+(?:saying|that)\s+)\s*(.+)$/i);
 
   if (quotedName) {
     recipient = (quotedName[1] || quotedName[2]).trim();

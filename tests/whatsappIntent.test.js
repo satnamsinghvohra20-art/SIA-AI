@@ -16,6 +16,16 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
     to: "Anuj Singh",
     message: "Hey bro.",
   });
+  assert.deepEqual(parseWhatsAppMessageRequest("Open WhatsApp and send a message to anuj. Hello."), {
+    recognized: true,
+    to: "anuj",
+    message: "Hello.",
+  });
+  assert.deepEqual(parseWhatsAppMessageRequest('Open WhatsApp and message "Anuj Singh": Hey bro.'), {
+    recognized: true,
+    to: "Anuj Singh",
+    message: "Hey bro.",
+  });
   assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj").recognized, true);
   assert.match(parseWhatsAppMessageRequest("send whatsapp message anuj").error, /contact and message/i);
   assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj hello and open calculator").recognized, false);
