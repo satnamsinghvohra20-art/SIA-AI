@@ -60,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.9") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.10") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -153,4 +153,9 @@ test("Live Voice defaults to English (India) and offers explicit speech language
   assert.ok(app.includes('recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN"'));
   assert.ok(app.includes("recognition.maxAlternatives = 3"));
   assert.ok(app.includes('localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language)'));
+  assert.match(app, /"X-SIA-Transcription-Language": SiaVoiceActivity\.getTranscriptionLanguageCode\([\s\S]*?liveRecognitionLanguageSelect\?\.value,[\s\S]*?recognition\?\.lang,[\s\S]*?navigator\.language/);
+  assert.equal(voiceActivity.getTranscriptionLanguageCode("hi-IN", "en-IN", "en-US"), "hi", "the selected Hindi locale must win in audio-transcription fallback mode");
+  assert.equal(voiceActivity.getTranscriptionLanguageCode("", "hi-IN", "en-US"), "hi");
+  assert.equal(voiceActivity.getTranscriptionLanguageCode("not-a-locale", "", "en-IN"), "en");
+  assert.equal(voiceActivity.getTranscriptionLanguageCode("invalid", "", ""), "");
 });

@@ -53,6 +53,13 @@
     return active === true && muted !== true && state === "LISTENING";
   }
 
+  function getTranscriptionLanguageCode(...locales) {
+    const locale = locales
+      .map((value) => String(value || "").trim())
+      .find((value) => /^[a-z]{2}(?:[-_][a-z0-9]{2,8})*$/i.test(value));
+    return locale ? locale.slice(0, 2).toLowerCase() : "";
+  }
+
   function chooseSpeechAlternative(alternatives) {
     const candidates = Array.isArray(alternatives)
       ? alternatives.map((value) => {
@@ -96,7 +103,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, chooseSpeechAlternative, isLikelySpeechEcho, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, isLikelySpeechEcho, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

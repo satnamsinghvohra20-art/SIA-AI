@@ -1894,7 +1894,11 @@ function startLiveSpeechSegment() {
           credentials: "same-origin",
           headers: {
             "Content-Type": audio.type || "audio/webm",
-            "X-SIA-Transcription-Language": (recognition?.lang || navigator.language || "").slice(0, 2).toLowerCase(),
+            "X-SIA-Transcription-Language": SiaVoiceActivity.getTranscriptionLanguageCode(
+              liveRecognitionLanguageSelect?.value,
+              recognition?.lang,
+              navigator.language,
+            ),
           },
           body: audio,
         });
