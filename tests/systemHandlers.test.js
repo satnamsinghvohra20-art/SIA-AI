@@ -25,31 +25,38 @@ test("system uptime formatting preserves days, hours, minutes, and seconds", () 
   assert.equal(system.formatUptime(0), "0s");
 });
 
-test("Windows Calculator uses its installed app ID and requires visible-window confirmation", async () => {
+test("Windows Calculator uses its installed app ID and verifies only its window quickly", async () => {
   const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID", "RENDER"];
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
   envNames.forEach((name) => delete process.env[name]);
   try {
     let launchCall;
-    let listCall;
+    const verificationCalls = [];
     const result = await system.openApp({ app: "calculater" }, {
       platform: "win32",
       launchImpl: async (...args) => { launchCall = args; return true; },
       runImpl: async (command, args, options) => {
-        listCall = { command, args, options };
-        return JSON.stringify({ Id: 42, ProcessName: "ApplicationFrameHost", MainWindowTitle: "Calculator" });
+        verificationCalls.push({ command, args, options });
+        if (args.at(-1).includes("ApplicationFrameHost.exe")) {
+          return '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"ApplicationFrameHost.exe","42","Console","1","10,000 K","Running","Satnam","0:00:01","Calculator"';
+        }
+        return '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\nINFO: No tasks are running which match the specified criteria.';
       },
     });
 
     assert.deepEqual(launchCall, ["explorer.exe", ["shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"]]);
-    assert.equal(listCall.command, "powershell.exe");
-    assert.equal(listCall.options.timeout, 45_000);
+    assert.equal(verificationCalls.length, 2);
+    assert.ok(verificationCalls.every((call) => call.command === "tasklist.exe" && call.options.timeout === 5_000));
+    assert.ok(verificationCalls.some((call) => call.args.at(-1) === "imagename eq ApplicationFrameHost.exe"));
+    assert.ok(verificationCalls.some((call) => call.args.at(-1) === "imagename eq CalculatorApp.exe"));
     assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: "Calculator" });
 
     await assert.rejects(system.openApp({ app: "calculator" }, {
       platform: "win32",
       launchImpl: async () => true,
-      runImpl: async () => "[]",
+      runImpl: async (_command, args) => args.at(-1).includes("CalculatorApp.exe")
+        ? '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"CalculatorApp.exe","43","Console","1","10,000 K","Running","Satnam","0:00:01","CicMarshalWnd"'
+        : '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\nINFO: No tasks are running which match the specified criteria.',
     }), /could not verify a visible Calculator window/i);
   } finally {
     for (const name of envNames) {
@@ -332,12 +339,15 @@ test("window controls verify the target and report native command failures", asy
   if (process.platform === "win32") {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-window-script-"));
     try {
+      const scriptPaths = [];
       for (const [name, content] of [["maximize", script], ["close", closeScript], ["minimize", minimizeScript]]) {
         const tempScript = path.join(tempDir, `${name}.ps1`);
         fs.writeFileSync(tempScript, content, "utf8");
-        const parseCommand = `$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('${tempScript.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }`;
-        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parseCommand], { stdio: "pipe" });
+        scriptPaths.push(tempScript);
       }
+      const pathsLiteral = scriptPaths.map((file) => `'${file.replace(/'/g, "''")}'`).join(",");
+      const parseCommand = `$scriptFiles = @(${pathsLiteral}); foreach ($scriptFile in $scriptFiles) { $tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 } }`;
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parseCommand], { stdio: "pipe" });
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

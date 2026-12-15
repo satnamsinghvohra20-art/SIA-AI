@@ -99,6 +99,39 @@ function normalizeAppName(appName) {
   return APP_NAME_ALIASES[key] || key;
 }
 
+function parseCsvRow(line) {
+  const fields = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === "," && !quoted) {
+      fields.push(field);
+      field = "";
+    } else {
+      field += char;
+    }
+  }
+  fields.push(field);
+  return fields;
+}
+
+function calculatorWindowsFromTasklist(output) {
+  return String(output || "")
+    .split(/\r?\n/)
+    .slice(1)
+    .map(parseCsvRow)
+    .filter((row) => /calculator/i.test(row.at(-1) || ""))
+    .map((row) => ({ name: row[0] || "", title: row.at(-1) || "" }));
+}
+
 const WEB_SERVICES = {
   whatsapp: "https://web.whatsapp.com",
   "whatsapp web": "https://web.whatsapp.com",
@@ -533,9 +566,21 @@ async function openApp({ app, query }, {
     if (!await launchImpl("explorer.exe", [appTarget])) {
       throw new Error("Windows could not start the Calculator app activation.");
     }
-    const appState = await listRunningApps({}, { runImpl, platform });
-    const calculatorWindow = appState.windows.find((window) =>
-      /calculator/i.test(window.title || "") || /CalculatorApp/i.test(window.name || ""));
+    // A PowerShell process scan is needlessly expensive for this one
+    // confirmation. Ask tasklist for the two packaged-app host processes in
+    // parallel and only accept a window whose title identifies Calculator.
+    const processNames = ["ApplicationFrameHost.exe", "CalculatorApp.exe"];
+    let outputs;
+    try {
+      outputs = await Promise.all(processNames.map((processName) =>
+        runImpl("tasklist.exe", ["/v", "/fo", "csv", "/fi", `imagename eq ${processName}`], { timeout: 5_000 })
+      ));
+    } catch {
+      throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
+    }
+    const calculatorWindow = outputs
+      .flatMap(calculatorWindowsFromTasklist)
+      .find((window) => /calculator/i.test(window.title));
     if (!calculatorWindow) {
       throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
     }
