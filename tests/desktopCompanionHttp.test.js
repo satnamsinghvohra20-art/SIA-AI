@@ -145,9 +145,11 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   // A paired desktop with Ollama can answer hosted inference requests too.
   // Keep this integration test independent of external AI providers while
   // still exercising the new server-to-companion inference path.
+  let localInferenceRequests = 0;
   ws.on("message", (raw) => {
     const message = JSON.parse(raw.toString());
     if (message.action !== "local_model_infer") return;
+    localInferenceRequests += 1;
     const instruction = [...(message.params?.messages || [])]
       .reverse()
       .find((item) => item.role === "user")?.content || "";
@@ -246,21 +248,22 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(calculatorResult.ok, true);
   assert.match(calculatorResult.answer, /Opened Calculator/);
 
+  const localRequestsBeforeForcedDeviceCommand = localInferenceRequests;
   const forcedDeviceCommandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("explicit Device Control selection did not reach the paired companion")), 3000);
     ws.on("message", function onMessage(raw) {
       const message = JSON.parse(raw.toString());
-      if (message.action !== "open_app") return;
+      if (message.action !== "take_screenshot") return;
       ws.off("message", onMessage);
       clearTimeout(timeout);
-      ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: "Calculator" } }));
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\forced-device-capture.png" } }));
       resolve();
     });
   });
   const forcedDeviceResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "open calculator", forceCategory: "device_control" }),
+    body: JSON.stringify({ message: "take screenshot", forceCategory: "device_control" }),
   });
   const forcedDeviceEvents = await forcedDeviceResponse.text();
   await forcedDeviceCommandPromise;
@@ -268,5 +271,32 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.ok(forcedDeviceDone, "explicit Device Control selection should return a final result");
   const forcedDeviceResult = JSON.parse(forcedDeviceDone.split("data: ")[1]);
   assert.equal(forcedDeviceResult.ok, true);
-  assert.match(forcedDeviceResult.answer, /Opened Calculator/);
+  assert.match(forcedDeviceResult.answer, /Captured screenshot/);
+  const forcedDeviceRouting = JSON.parse(forcedDeviceEvents.split("\n\n").find((block) => block.startsWith("event: routing\n")).split("data: ")[1]);
+  assert.equal(forcedDeviceRouting.classifiedBy, "fast_dispatcher");
+  assert.equal(localInferenceRequests, localRequestsBeforeForcedDeviceCommand, "supported direct actions should not wait on a local model response");
+
+  const localRequestsBeforeForcedRestCommand = localInferenceRequests;
+  const forcedRestCommandPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("legacy chat Device Control selection did not reach the paired companion")), 3000);
+    ws.on("message", function onMessage(raw) {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "take_screenshot") return;
+      ws.off("message", onMessage);
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { screenshot: "C:\\test\\forced-rest-capture.png" } }));
+      resolve();
+    });
+  });
+  const forcedRestResponse = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "take screenshot", forceCategory: "device_control" }),
+  });
+  await forcedRestCommandPromise;
+  assert.equal(forcedRestResponse.status, 200);
+  const forcedRestResult = await forcedRestResponse.json();
+  assert.match(forcedRestResult.answer, /Captured screenshot/);
+  assert.equal(forcedRestResult.routing.classifiedBy, "fast_dispatcher");
+  assert.equal(localInferenceRequests, localRequestsBeforeForcedRestCommand, "the legacy chat route should also avoid unnecessary model inference");
 });

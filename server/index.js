@@ -44,7 +44,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
-const { isAutomaticRoutingRequest } = require("./routingPolicy");
+const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
@@ -636,8 +636,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     }
 
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
-    if (files.length === 0 && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
-      if (goalPlanner.isCompoundGoal(userText)) {
+    const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
+    if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
+      if (automaticRoutingRequest && goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
           category: "autonomous_dag",
@@ -682,23 +683,25 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         return res.end();
       }
 
-      // 1C. Semantic LRU cache
-      const cached = semanticCache.get(userText, { scope: memorySessionId });
-      if (cached) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+      // Never let an old cached answer shadow a real device action.
+      if (automaticRoutingRequest) {
+        const cached = semanticCache.get(userText, { scope: memorySessionId });
+        if (cached) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
 
-        sendEvent("routing", cached.routing || {
-          category: "cached",
-          classifiedBy: "semantic_lru_cache",
-          model: "in-memory-lru",
-          modelLabel: "⚡ In-Memory Semantic Cache",
-          why: `Reused a prior answer (${cached.matchType} match); no model-provider request was made for this reply.`,
-        });
-        sendEvent("token", { content: cached.answer });
-        sendEvent("steps", { steps: cached.steps || [] });
-        sendEvent("done", { ok: true, answer: cached.answer, fromCache: true });
-        return res.end();
+          sendEvent("routing", cached.routing || {
+            category: "cached",
+            classifiedBy: "semantic_lru_cache",
+            model: "in-memory-lru",
+            modelLabel: "⚡ In-Memory Semantic Cache",
+            why: `Reused a prior answer (${cached.matchType} match); no model-provider request was made for this reply.`,
+          });
+          sendEvent("token", { content: cached.answer });
+          sendEvent("steps", { steps: cached.steps || [] });
+          sendEvent("done", { ok: true, answer: cached.answer, fromCache: true });
+          return res.end();
+        }
       }
     }
 
@@ -1083,8 +1086,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 // ... [rest of the document unchanged until the legacy REST fallback]
 
     // 1. Try goal planning and deterministic dispatch before model inference.
-    if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
-      if (goalPlanner.isCompoundGoal(message)) {
+    const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
+    if (automaticRoutingRequest && goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
@@ -1100,15 +1103,9 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
           },
           dag: executionReport,
         });
-      }
+    }
 
-      const cached = semanticCache.get(message, { scope: memorySessionId });
-      if (cached) {
-         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
-         return res.json({ ...cached, cached: true });
-      }
-
+    if (shouldAttemptFastDispatch({ forceModel, forceCategory })) {
       const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
@@ -1124,6 +1121,15 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
           },
           steps: fastResult.steps,
         });
+      }
+    }
+
+    if (automaticRoutingRequest) {
+      const cached = semanticCache.get(message, { scope: memorySessionId });
+      if (cached) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+        return res.json({ ...cached, cached: true });
       }
     }
 
