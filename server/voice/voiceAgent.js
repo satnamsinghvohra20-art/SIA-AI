@@ -144,24 +144,25 @@ function createVoiceCommandHandler({
 async function startVoiceAgent({
   initializeMemory = memoryPersistence.initialize,
   listen = startListening,
+  logEvent = logStructuredEvent,
 } = {}) {
   try {
     await initializeMemory();
   } catch (error) {
-    logStructuredEvent("memory.persistence", {
+    logEvent("memory.persistence", {
       action: "voice_startup",
       status: "failed",
       code: error?.code || "MEMORY_STARTUP_FAILED",
     });
   }
 
-  logStructuredEvent("voice.agent", { action: "startup", status: "online" });
+  logEvent("voice.agent", { action: "startup", status: "online" });
   return listen({
     onUtterance: () => {
-      logStructuredEvent("voice.agent", { action: "capture", status: "utterance_detected" });
+      logEvent("voice.agent", { action: "capture", status: "utterance_detected" });
     },
     onCommand: createVoiceCommandHandler(),
-    onError: (error) => logStructuredEvent("voice.agent", {
+    onError: (error) => logEvent("voice.agent", {
       action: "listen",
       status: "failed",
       code: error?.code || "VOICE_LISTEN_FAILED",
