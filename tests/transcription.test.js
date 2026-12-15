@@ -57,6 +57,24 @@ test("successful ElevenLabs transcription avoids a second provider request", asy
   assert.equal(requestCount, 1);
 });
 
+test("Hindi language selection reaches OpenRouter transcription fallback", async () => {
+  let language = null;
+  const result = await transcribeAudio({
+    buffer: audioBuffer,
+    languageCode: "hi",
+    elevenLabsKey: "",
+    openRouterKey: "test-openrouter-key",
+    fetchImpl: async (_url, options) => {
+      language = options.body.get("language");
+      return Response.json({ text: "कैलकुलेटर खोलो" });
+    },
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.text, "कैलकुलेटर खोलो");
+  assert.equal(language, "hi");
+});
+
 test("transcription reports missing providers and hides upstream error details", async () => {
   const missing = await transcribeAudio({ buffer: audioBuffer, elevenLabsKey: "", openRouterKey: "" });
   assert.equal(missing.status, 503);
