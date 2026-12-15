@@ -150,19 +150,27 @@ function assertModelAllowed(model, strictModel) {
   }
 }
 
-async function refreshAccountTier(force = false) {
+async function refreshAccountTier(force = false, { waitForRefresh = false } = {}) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return accountTierState;
 
   const now = Date.now();
-  if (!force && accountTierState.checkedAt > 0 && now - accountTierState.checkedAt < TIER_CACHE_TTL_MS) {
+  const cacheAge = accountTierState.checkedAt > 0 ? now - accountTierState.checkedAt : Infinity;
+  if (!force && cacheAge < TIER_CACHE_TTL_MS) {
     return accountTierState;
   }
+  // In the default free-only mode, stale account metadata cannot enable paid
+  // inference. Let chat proceed with the last snapshot while refreshing it in
+  // the background; explicit paid mode still waits for a fresh safety check.
+  const useStaleSnapshot = !force
+    && !waitForRefresh
+    && cacheAge >= TIER_CACHE_TTL_MS
+    && process.env.SIA_FREE_ONLY !== "false";
   // Concurrent chats should share one tier lookup instead of each waiting on
   // a separate provider request when the cache expires.
-  if (accountTierRefreshPromise) return accountTierRefreshPromise;
+  if (accountTierRefreshPromise) return useStaleSnapshot ? accountTierState : accountTierRefreshPromise;
 
-  accountTierRefreshPromise = (async () => {
+  const refreshPromise = (async () => {
     try {
       const res = await fetchWithTimeout(
         OPENROUTER_KEY_URL,
@@ -181,6 +189,9 @@ async function refreshAccountTier(force = false) {
           neverPurchasedCredits: Boolean(d.is_free_tier),
         };
         logStructuredEvent("openrouter.account_tier", { action: "refresh", status: accountTierState.isFreeTier ? "free" : "paid" });
+      } else {
+        accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000);
+        logStructuredEvent("openrouter.account_tier", { action: "refresh", status: "failed", code: `HTTP_${res.status}` });
       }
     } catch (err) {
       accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000); // Retry after 60s instead of every call
@@ -188,12 +199,12 @@ async function refreshAccountTier(force = false) {
     }
     return accountTierState;
   })();
+  accountTierRefreshPromise = refreshPromise;
+  refreshPromise.finally(() => {
+    if (accountTierRefreshPromise === refreshPromise) accountTierRefreshPromise = null;
+  }).catch(() => {});
 
-  try {
-    return await accountTierRefreshPromise;
-  } finally {
-    accountTierRefreshPromise = null;
-  }
+  return useStaleSnapshot ? accountTierState : refreshPromise;
 }
 
 function isModelQuarantined(model) {

@@ -575,3 +575,67 @@ test("concurrent account-tier refreshes share a single provider lookup", async (
     else process.env.OPENROUTER_API_KEY = originalKey;
   }
 });
+
+test("free-only chat refreshes a stale tier snapshot in background but paid mode waits", async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const originalFreeOnly = process.env.SIA_FREE_ONLY;
+  const originalNow = Date.now;
+  let lookups = 0;
+  let freeRefreshStarted;
+  let paidRefreshStarted;
+  let releaseFreeRefresh;
+  let releasePaidRefresh;
+  const freeStarted = new Promise((resolve) => { freeRefreshStarted = resolve; });
+  const paidStarted = new Promise((resolve) => { paidRefreshStarted = resolve; });
+
+  process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
+  process.env.SIA_FREE_ONLY = "true";
+  global.fetch = async (url) => {
+    if (!String(url).endsWith("/auth/key")) throw new Error("Unexpected provider request during account-tier refresh");
+    lookups += 1;
+    if (lookups === 1) return Response.json({ data: { is_free_tier: false, limit_remaining: 100 } });
+    if (lookups === 2) {
+      freeRefreshStarted();
+      return new Promise((resolve) => { releaseFreeRefresh = resolve; });
+    }
+    paidRefreshStarted();
+    return new Promise((resolve) => { releasePaidRefresh = resolve; });
+  };
+
+  try {
+    await require("../server/openrouterClient").refreshAccountTier(true);
+    const currentTime = originalNow();
+    Date.now = () => currentTime + 2 * 60 * 1000 + 1;
+
+    const startedAt = process.hrtime.bigint();
+    const staleSnapshot = await require("../server/openrouterClient").refreshAccountTier();
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    assert.ok(elapsedMs < 100, `free-only request waited ${elapsedMs}ms for a background refresh`);
+    assert.equal(staleSnapshot.isFreeTier, false);
+    await freeStarted;
+
+    releaseFreeRefresh(Response.json({ data: { is_free_tier: true, limit_remaining: 0 } }));
+    const refreshedFreeState = await require("../server/openrouterClient").refreshAccountTier(true);
+    assert.equal(refreshedFreeState.isFreeTier, true);
+
+    process.env.SIA_FREE_ONLY = "false";
+    Date.now = () => currentTime + 4 * 60 * 1000 + 2;
+    let paidRefreshSettled = false;
+    const paidRefresh = require("../server/openrouterClient").refreshAccountTier().then(() => { paidRefreshSettled = true; });
+    await paidStarted;
+    assert.equal(paidRefreshSettled, false, "paid mode must wait for the refreshed account state");
+    releasePaidRefresh(Response.json({ data: { is_free_tier: false, limit_remaining: 100 } }));
+    await paidRefresh;
+    assert.equal(paidRefreshSettled, true);
+  } finally {
+    releaseFreeRefresh?.(Response.json({ data: { is_free_tier: true, limit_remaining: 0 } }));
+    releasePaidRefresh?.(Response.json({ data: { is_free_tier: false, limit_remaining: 100 } }));
+    Date.now = originalNow;
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+    if (originalFreeOnly === undefined) delete process.env.SIA_FREE_ONLY;
+    else process.env.SIA_FREE_ONLY = originalFreeOnly;
+  }
+});

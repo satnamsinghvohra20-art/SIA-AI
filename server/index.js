@@ -264,7 +264,7 @@ app.get("/api/models", async (req, res) => {
 
 // Live model health, latency telemetry & account tier status
 app.get("/api/models/health", auth.requireAuth, async (req, res) => {
-  await refreshAccountTier();
+  await refreshAccountTier(false, { waitForRefresh: true });
   let liveModels = null;
   try { liveModels = await getLiveModelIds(); } catch (_) { /* Availability is unknown when the public catalog cannot be checked. */ }
   const modelAvailability = getModelRegistryAvailability(liveModels?.ids, liveModels?.checkedAt || null);
