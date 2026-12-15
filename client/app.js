@@ -1692,7 +1692,13 @@ if (SpeechRecognition) {
   recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN";
   recognition.onstart = () => {
     isListening = true;
-    if (isLiveModeActive) setLiveState("LISTENING");
+    // Some browsers deliver `start` or `error` after stop() has already been
+    // requested. Never let that stale event reopen capture while Sia thinks
+    // or speaks.
+    if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) {
+      shouldBeListening = false;
+      try { recognition.stop(); } catch (_) { }
+    }
   };
   recognition.onresult = (event) => {
     if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) return;
@@ -1720,19 +1726,28 @@ if (SpeechRecognition) {
   };
   recognition.onerror = (event) => {
     if (event.error === "no-speech") return;
+    isListening = false;
+    if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) {
+      shouldBeListening = false;
+      return;
+    }
     console.warn("Live speech recognition error:", event.error);
     shouldBeListening = false;
     isListening = false;
     if (isLiveModeActive) {
       liveSpeechFallbackActive = true;
-      setLiveState("LISTENING");
       if (liveAssistantCaption) liveAssistantCaption.textContent = "Switching to SIA audio transcription…";
+      startLiveSpeechSegment();
     }
   };
   recognition.onend = () => {
     isListening = false;
-    if (shouldBeListening) {
-      window.setTimeout(() => { if (shouldBeListening && !isListening) { try { recognition.start(); } catch (_) {} } }, 150);
+    if (shouldBeListening && SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) {
+      window.setTimeout(() => {
+        if (shouldBeListening && !isListening && SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) {
+          try { recognition.start(); } catch (_) { }
+        }
+      }, 150);
     }
   };
 }
@@ -1751,16 +1766,18 @@ if (liveRecognitionLanguageSelect) {
 }
 
 function startListening() {
+  if (!isLiveModeActive || isLiveMuted || liveState === "THINKING" || liveState === "SPEAKING") return;
+  if (liveState !== "LISTENING") setLiveState("LISTENING");
   if (!recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-        setLiveState("LISTENING");
         liveAssistantCaption.textContent = "Listening for ‘Sia’…";
       } else {
         setLiveState("ERROR", "Voice input unavailable");
         liveAssistantCaption.textContent = "This browser cannot record audio for Live Voice. Use the chat microphone instead.";
       }
     }
+    startLiveSpeechSegment();
     return;
   }
   shouldBeListening = true;
@@ -2176,6 +2193,7 @@ async function dispatchLiveConversation(spokenText) {
       if (isLiveModeActive && !isLiveMuted) {
         setTimeout(() => {
           liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
+          setLiveState("LISTENING");
           startListening();
         }, 1200);
       }
@@ -2204,6 +2222,7 @@ async function dispatchLiveConversation(spokenText) {
         playChime("ready");
         liveUserCaption.textContent = "";
         liveAssistantCaption.textContent = "I’m here. Go ahead with your next thought; say Sia again if you pause for a while.";
+        setLiveState("LISTENING");
         startListening();
       }
     });
@@ -2213,6 +2232,7 @@ async function dispatchLiveConversation(spokenText) {
     if (isLiveModeActive && !isLiveMuted) {
       setTimeout(() => {
         liveFollowUpUntil = Date.now() + LIVE_FOLLOWUP_WINDOW_MS;
+        setLiveState("LISTENING");
         startListening();
       }, 1500);
     }
@@ -2232,6 +2252,7 @@ function openLiveMode() {
   liveUserCaption.textContent = "";
   liveAssistantCaption.textContent = "Listening for ‘Sia’…";
   stopSpeaking(false);
+  setLiveState("LISTENING");
   startListening();
   startMicVisualizer();
 }
@@ -2265,9 +2286,11 @@ if (liveOrb) {
       playChime("interrupt");
       stopSpeaking(false);
       liveAssistantCaption.textContent = "Listening to you...";
+      setLiveState("LISTENING");
       startListening();
     } else if (liveState !== "LISTENING" && !isLiveMuted) {
       playChime("start");
+      setLiveState("LISTENING");
       startListening();
     }
   });
@@ -2278,6 +2301,7 @@ if (liveInterruptBtn) {
     playChime("interrupt");
     stopSpeaking(false);
     liveAssistantCaption.textContent = "Interrupted. Listening...";
+    setLiveState("LISTENING");
     startListening();
   });
 }
@@ -2296,6 +2320,7 @@ if (liveMuteBtn) {
       playChime("start");
       liveMuteBtn.classList.remove("muted");
       liveMuteLabel.textContent = "Mute";
+      setLiveState("LISTENING");
       startListening();
     }
   });
@@ -2310,6 +2335,7 @@ window.addEventListener("keydown", (e) => {
       playChime("interrupt");
       stopSpeaking(false);
       liveAssistantCaption.textContent = "Interrupted. Listening...";
+      setLiveState("LISTENING");
       startListening();
     } else if (lastSpokenText && lastSpokenText.trim().length > 0) {
       dispatchLiveConversation(lastSpokenText.trim());

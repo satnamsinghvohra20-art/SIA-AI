@@ -98,7 +98,12 @@ test("Live Voice captures user audio only while listening, never during Sia play
 
   const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
   assert.match(app, /recognition\.onresult = \(event\) => \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.match(app, /recognition\.onstart = \(\) => \{\s*isListening = true;[\s\S]*?if \(!SiaVoiceActivity\.canCaptureLiveInput[\s\S]*?shouldBeListening = false;/);
+  assert.match(app, /recognition\.onerror = \(event\) => \{[\s\S]*?if \(!SiaVoiceActivity\.canCaptureLiveInput[\s\S]*?shouldBeListening = false;/);
+  assert.match(app, /recognition\.onend = \(\) => \{[\s\S]*?if \(shouldBeListening && SiaVoiceActivity\.canCaptureLiveInput/);
   assert.match(app, /function startLiveSpeechSegment\(\) \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.match(app, /function startListening\(\) \{\s*if \(!isLiveModeActive \|\| isLiveMuted \|\| liveState === "THINKING" \|\| liveState === "SPEAKING"\) return;/);
+  assert.match(app, /function startListening\(\)[\s\S]*?startLiveSpeechSegment\(\);\s*return;/);
   assert.match(app, /if \(isSiaSpeaking\(\)\) \{\s*showVoiceCaptureError/);
   assert.doesNotMatch(app, /Instant Barge-In: if user speaks loudly while assistant is speaking/);
 });
