@@ -446,6 +446,8 @@ test("fast dispatcher defers risky file, shell, clipboard, messaging, and call t
     "check git status",
     "read clipboard",
     "send a WhatsApp message to Anuj: Hello",
+    "Send WhatsApp message anuj hello",
+    "Sia, send WhatsApp message anuj hello",
     "call +15551234567",
     "close notepad",
     "close active window",

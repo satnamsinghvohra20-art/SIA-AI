@@ -9,6 +9,9 @@ const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
 const { logModelCompletion } = require("../modelTelemetry");
 const { logStructuredEvent } = require("../structuredLogger");
 const desktopBridge = require("./desktopBridge");
+const browserBridge = require("./browserBridge");
+const mobileBridge = require("./mobileBridge");
+const { parseWhatsAppMessageRequest } = require("../whatsappIntent");
 const { formatUptime, normalizeAppName, resolveApp, WEB_SERVICES } = require("./handlers/system");
 
 const MAX_ITERATIONS = 50;
@@ -1002,6 +1005,60 @@ async function stepLoop(task, {
   return snapshot(task);
 }
 
+async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
+  const params = { to: parsed.to, message: parsed.message };
+  const connected = browserBridge.isConnected(task.sessionId) || mobileBridge.isDeviceConnected(task.sessionId);
+  if (!connected) {
+    task.status = "error";
+    task.finalAnswer = "I couldn't send the WhatsApp message because no browser or Android companion is connected to this SIA chat. Connect the companion, then try again.";
+    const entry = { type: "error", content: task.finalAnswer };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return snapshot(task);
+  }
+
+  const toolCallId = `whatsapp-${randomUUID()}`;
+  task.messages.push({
+    role: "assistant",
+    tool_calls: [{
+      id: toolCallId,
+      type: "function",
+      function: { name: "send_whatsapp_message", arguments: JSON.stringify(params) },
+    }],
+  });
+  const approval = await executeAction("send_whatsapp_message", params, {
+    confirmed: false,
+    sessionId: task.sessionId,
+    ownerId: task.ownerId,
+  });
+  if (!approval?.needsConfirmation) {
+    const error = approval?.error || "SIA could not create a safe approval request for the WhatsApp message; nothing was sent.";
+    task.status = "error";
+    task.finalAnswer = error;
+    const entry = { type: "error", content: error };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return snapshot(task);
+  }
+
+  task.status = "awaiting_confirmation";
+  task.pendingConfirmation = {
+    confirmationId: approval.confirmationId,
+    toolCallId,
+    action: "send_whatsapp_message",
+    params,
+  };
+  const entry = {
+    type: "confirmation_needed",
+    action: "send_whatsapp_message",
+    params,
+    note: approval.note,
+  };
+  task.log.push(entry);
+  if (onStep) onStep(entry);
+  return snapshot(task);
+}
+
 async function startTask({ sessionId, ownerId = null, instruction, onStep = null, requestId = null }) {
   const task = taskStore.createTask(sessionId, instruction, ownerId);
   task.requestId = requestId;
@@ -1009,6 +1066,18 @@ async function startTask({ sessionId, ownerId = null, instruction, onStep = null
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${PRICE_COMPARISON_PROMPT}` },
     { role: "user", content: instruction },
   ];
+  const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
+  if (whatsAppRequest.recognized) {
+    if (whatsAppRequest.error) {
+      task.status = "error";
+      task.finalAnswer = whatsAppRequest.error;
+      const entry = { type: "error", content: task.finalAnswer };
+      task.log.push(entry);
+      if (onStep) onStep(entry);
+      return snapshot(task);
+    }
+    return startWhatsAppTask(task, whatsAppRequest, { onStep });
+  }
   return stepLoop(task, { onStep });
 }
 
@@ -1041,6 +1110,29 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
     logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: "denied" });
   }
   task.pendingConfirmation = null;
+
+  if (action === "send_whatsapp_message") {
+    if (approved) {
+      const actionEntry = task.log.at(-1);
+      const confirmedOutcome = knownActionOutcome(actionEntry);
+      if (confirmedOutcome) {
+        task.status = "done";
+        task.finalAnswer = confirmedOutcome;
+      } else {
+        task.status = "error";
+        task.finalAnswer = actionEntry?.result?.error
+          || "WhatsApp did not provide a verified sent result. Check the chat before retrying so a duplicate is not sent.";
+      }
+    } else {
+      task.status = "error";
+      task.finalAnswer = `I did not send the WhatsApp message to ${params?.to || "the selected contact"} because you denied the approval.`;
+    }
+    const entry = { type: task.status === "done" ? "final" : "error", content: task.finalAnswer };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return snapshot(task);
+  }
+
   task.status = "running";
   return stepLoop(task, { onStep });
 }

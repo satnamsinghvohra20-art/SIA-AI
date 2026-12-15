@@ -43,6 +43,7 @@ const { getChatError } = require("./chatErrors");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { tryFastDispatch } = require("./fastDispatcher");
+const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio } = require("./voice/transcription");
@@ -638,6 +639,43 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
+      const whatsAppRequest = parseWhatsAppMessageRequest(userText);
+      if (whatsAppRequest.recognized) {
+        sendEvent("routing", {
+          category: "device_control",
+          classifiedBy: "whatsapp_intent",
+          model: "approval-gated-whatsapp",
+          modelLabel: "WhatsApp Action · approval required",
+          why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
+        });
+        const snapshot = await deviceAgent.startTask({
+          sessionId,
+          ownerId: req.ownerId,
+          instruction: userText,
+          requestId: req.requestId,
+        });
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+        const answer = awaitingApproval
+          ? `Review the WhatsApp recipient and message below, then approve to send it.`
+          : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
+        if (!awaitingApproval) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+        }
+        sendEvent("token", { content: answer });
+        sendEvent("steps", {
+          steps: snapshot.log,
+          taskId: snapshot.taskId,
+          pendingConfirmation: snapshot.pendingConfirmation,
+        });
+        sendEvent("done", {
+          ok: snapshot.status === "done",
+          answer,
+          awaitingConfirmation: Boolean(awaitingApproval),
+        });
+        return res.end();
+      }
+
       if (automaticRoutingRequest && goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
@@ -1087,6 +1125,36 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
+    const whatsAppRequest = parseWhatsAppMessageRequest(message);
+    if (shouldAttemptFastDispatch({ forceModel, forceCategory }) && whatsAppRequest.recognized) {
+      const snapshot = await deviceAgent.startTask({
+        sessionId,
+        ownerId: req.ownerId,
+        instruction: message,
+        requestId: req.requestId,
+      });
+      const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+      const answer = awaitingApproval
+        ? "Review the WhatsApp recipient and message below, then approve to send it."
+        : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+      if (!awaitingApproval) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      }
+      return res.json({
+        answer,
+        routing: {
+          category: "device_control",
+          classifiedBy: "whatsapp_intent",
+          model: "approval-gated-whatsapp",
+          modelLabel: "WhatsApp Action · approval required",
+          why: "Recipient and message were parsed directly; SIA checks the companion and requires approval before sending.",
+        },
+        steps: snapshot.log,
+        taskId: snapshot.taskId,
+        pendingConfirmation: snapshot.pendingConfirmation,
+      });
+    }
     if (automaticRoutingRequest && goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });

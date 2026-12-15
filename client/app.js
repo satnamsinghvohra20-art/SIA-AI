@@ -2325,6 +2325,10 @@ async function dispatchLiveConversation(spokenText) {
 
     // Add to chat history in background
     addAssistantMessage(data.answer, data.routing, false, data.steps);
+    if (data.pendingConfirmation && data.taskId) {
+      const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
+      renderChatApprovalCard(assistantBubble, data.taskId, data.pendingConfirmation);
+    }
     refreshConversationList().catch(() => {});
 
     // Show response in live subtitle
@@ -3494,6 +3498,9 @@ function renderNewLogEntries(log) {
 
 function confirmationDescription(pending) {
   const p = pending?.params || {};
+  if (pending?.action === "send_whatsapp_message") {
+    return `Send this WhatsApp message to ${p.to || "the selected contact"}?\n\n“${p.message || ""}”`;
+  }
   if (pending?.action === "submit_order") {
     const quantity = Number.isInteger(Number(p.quantity)) ? Number(p.quantity) : 1;
     return [

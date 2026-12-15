@@ -1,0 +1,82 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { parseWhatsAppMessageRequest } = require("../server/whatsappIntent");
+const { startTask, confirmPending } = require("../server/deviceControl/agentLoop");
+const browserBridge = require("../server/deviceControl/browserBridge");
+const mobileBridge = require("../server/deviceControl/mobileBridge");
+
+test("WhatsApp intent parser understands the compact request and clear multi-word names", () => {
+  assert.deepEqual(parseWhatsAppMessageRequest("Send WhatsApp message anuj hello."), {
+    recognized: true,
+    to: "anuj",
+    message: "hello.",
+  });
+  assert.deepEqual(parseWhatsAppMessageRequest('Sia, send WhatsApp message "Anuj Singh": Hey bro.'), {
+    recognized: true,
+    to: "Anuj Singh",
+    message: "Hey bro.",
+  });
+  assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj").recognized, true);
+  assert.match(parseWhatsAppMessageRequest("send whatsapp message anuj").error, /contact and message/i);
+  assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj hello and open calculator").recognized, false);
+  assert.equal(parseWhatsAppMessageRequest("tell me a short joke").recognized, false);
+});
+
+test("compact WhatsApp request pauses for approval, then reports only the verified send", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalBrowserSend = browserBridge.sendCommand;
+  const originalMobileConnected = mobileBridge.isDeviceConnected;
+  const browserCommands = [];
+  browserBridge.isConnected = (sessionId) => sessionId === "whatsapp-intent-test";
+  browserBridge.sendCommand = async (...args) => {
+    browserCommands.push(args);
+    return { sent: true, verified: true, reusedTab: true };
+  };
+  mobileBridge.isDeviceConnected = () => false;
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalBrowserSend;
+    mobileBridge.isDeviceConnected = originalMobileConnected;
+  });
+
+  const first = await startTask({
+    sessionId: "whatsapp-intent-test",
+    instruction: "Send WhatsApp message anuj hello.",
+  });
+  assert.equal(first.status, "awaiting_confirmation");
+  assert.equal(first.pendingConfirmation.action, "send_whatsapp_message");
+  assert.deepEqual(first.pendingConfirmation.params, { to: "anuj", message: "hello." });
+  assert.equal(browserCommands.length, 0, "the message must not send before approval");
+
+  const completed = await confirmPending({
+    sessionId: "whatsapp-intent-test",
+    taskId: first.taskId,
+    confirmationId: first.pendingConfirmation.confirmationId,
+    approved: true,
+  });
+  assert.equal(completed.status, "done");
+  assert.equal(completed.finalAnswer, "Confirmed the WhatsApp message to anuj was sent.");
+  assert.deepEqual(browserCommands, [[
+    "whatsapp-intent-test",
+    "send_whatsapp",
+    { to: "anuj", message: "hello." },
+  ]]);
+});
+
+test("WhatsApp intent reports disconnected companion without invoking a model", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalMobileConnected = mobileBridge.isDeviceConnected;
+  browserBridge.isConnected = () => false;
+  mobileBridge.isDeviceConnected = () => false;
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    mobileBridge.isDeviceConnected = originalMobileConnected;
+  });
+
+  const result = await startTask({
+    sessionId: "whatsapp-intent-disconnected",
+    instruction: "Send WhatsApp message anuj hello.",
+  });
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /no browser or Android companion is connected/i);
+});
