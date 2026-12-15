@@ -94,6 +94,11 @@ const APP_MAP = {
 
 const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator" });
 const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+const calculatorWindowPollIntervalMs = 200;
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function normalizeAppName(appName) {
   const key = String(appName || "").trim().toLowerCase();
@@ -538,6 +543,8 @@ async function openApp({ app, query }, {
   platform = PLATFORM,
   launchImpl = launchDetached,
   runImpl = run,
+  waitImpl = wait,
+  calculatorWindowTimeoutMs = 5_000,
 } = {}) {
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
@@ -562,21 +569,27 @@ async function openApp({ app, query }, {
     if (!await launchImpl("explorer.exe", [appTarget])) {
       throw new Error("Windows could not start the Calculator app activation.");
     }
-    // A PowerShell process scan is needlessly expensive for this one
-    // confirmation. Ask tasklist for the two packaged-app host processes in
-    // parallel and only accept a window whose title identifies Calculator.
-    const processNames = ["ApplicationFrameHost.exe", "CalculatorApp.exe"];
-    let outputs;
-    try {
-      outputs = await Promise.all(processNames.map((processName) =>
-        runImpl("tasklist.exe", ["/v", "/fo", "csv", "/fi", `imagename eq ${processName}`], { timeout: 5_000 })
-      ));
-    } catch {
-      throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
-    }
-    const calculatorWindow = outputs
-      .flatMap(calculatorWindowsFromTasklist)
-      .find((window) => /calculator/i.test(window.title));
+    // Packaged Calculator can take a moment to publish its ApplicationFrameHost
+    // window title. Poll briefly so a successful launch is not reported as a
+    // failure just because the first process snapshot arrived too early.
+    const deadline = Date.now() + Math.max(0, calculatorWindowTimeoutMs);
+    let calculatorWindow = null;
+    do {
+      try {
+        const processNames = ["ApplicationFrameHost.exe", "CalculatorApp.exe"];
+        const outputs = await Promise.all(processNames.map((processName) =>
+          runImpl("tasklist.exe", ["/v", "/fo", "csv", "/fi", `imagename eq ${processName}`], { timeout: 5_000 })
+        ));
+        calculatorWindow = outputs
+          .flatMap(calculatorWindowsFromTasklist)
+          .find((window) => /calculator/i.test(window.title));
+      } catch {
+        if (Date.now() >= deadline) break;
+      }
+      if (calculatorWindow || Date.now() >= deadline) break;
+      await waitImpl(Math.min(calculatorWindowPollIntervalMs, deadline - Date.now()));
+    } while (Date.now() <= deadline);
+
     if (!calculatorWindow) {
       throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
     }
