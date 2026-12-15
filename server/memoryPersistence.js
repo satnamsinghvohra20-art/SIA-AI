@@ -38,8 +38,11 @@ async function readLocalMemoryFiles() {
     const key = memoryKeyForPath(filePath);
     if (!key) return;
     try {
-      const content = await fs.promises.readFile(filePath, "utf8");
-      files.push({ key, content });
+      const [content, stat] = await Promise.all([
+        fs.promises.readFile(filePath, "utf8"),
+        fs.promises.stat(filePath),
+      ]);
+      files.push({ key, content, updatedAt: stat.mtimeMs });
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -107,12 +110,30 @@ function localFilesMissingFromRemote(remoteRows, localFiles) {
   );
 }
 
+function timestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 async function synchronizeMemoryFiles(remoteRows, localFiles, {
   writeLocal = writeLocalMemoryFile,
   insertRemote = (file) => retry(() => sql.query(
     "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO NOTHING",
     [file.key, file.content],
   )),
+  updateRemote = (file) => retry(() => sql.query(
+    "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, $3::timestamptz) ON CONFLICT (file_key) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at WHERE sia_memory_files.updated_at <= EXCLUDED.updated_at RETURNING file_key",
+    [file.key, file.content, new Date(file.updatedAt).toISOString()],
+  )),
+  readRemote = async (key) => {
+    const rows = await sql.query(
+      "SELECT file_key, content, updated_at FROM sia_memory_files WHERE file_key = $1",
+      [key],
+    );
+    return Array.isArray(rows) ? rows[0] || null : null;
+  },
   logEvent = logStructuredEvent,
 } = {}) {
   const validRemoteRows = [];
@@ -122,17 +143,50 @@ async function synchronizeMemoryFiles(remoteRows, localFiles, {
       logEvent("memory.persistence", { action: "restore", status: "rejected", code: "INVALID_MEMORY_ROW" });
       continue;
     }
-    validRemoteRows.push({ key, content: row.content });
+    validRemoteRows.push({ key, content: row.content, updatedAt: row.updated_at });
   }
 
-  for (const file of validRemoteRows) await writeLocal(file.key, file.content);
+  const localByKey = new Map();
+  for (const file of Array.isArray(localFiles) ? localFiles : []) {
+    if (typeof file?.key !== "string"
+      || memoryKeyForPath(path.resolve(DATA_DIR, ...file.key.split("/"))) !== file.key
+      || typeof file.content !== "string") continue;
+    localByKey.set(file.key, file);
+  }
+
+  let restored = 0;
+  let localWins = 0;
+  for (const remoteFile of validRemoteRows) {
+    const localFile = localByKey.get(remoteFile.key);
+    if (localFile && localFile.content !== remoteFile.content
+      && timestampMs(localFile.updatedAt) > timestampMs(remoteFile.updatedAt)) {
+      const rows = await updateRemote(localFile);
+      if (Array.isArray(rows) && rows.length === 0) {
+        // A different SIA instance updated this key while startup reconciliation
+        // was in progress. Prefer that newer database copy over a stale local read.
+        const latestRemote = await readRemote(remoteFile.key);
+        if (latestRemote && typeof latestRemote.content === "string") {
+          await writeLocal(remoteFile.key, latestRemote.content);
+          restored += 1;
+        }
+        continue;
+      }
+      localWins += 1;
+      continue;
+    }
+
+    if (!localFile || localFile.content !== remoteFile.content) {
+      await writeLocal(remoteFile.key, remoteFile.content);
+      restored += 1;
+    }
+  }
 
   const missingLocalFiles = localFilesMissingFromRemote(
     validRemoteRows.map((row) => ({ file_key: row.key })),
     localFiles,
   );
   for (const file of missingLocalFiles) await insertRemote(file);
-  return { restored: validRemoteRows.length, seeded: missingLocalFiles.length };
+  return { restored, seeded: missingLocalFiles.length, localWins };
 }
 
 function trackFile(filePath) {
@@ -186,7 +240,7 @@ async function initialize() {
       content TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
-    const remoteRows = await sql`SELECT file_key, content FROM sia_memory_files ORDER BY file_key`;
+    const remoteRows = await sql`SELECT file_key, content, updated_at FROM sia_memory_files ORDER BY file_key`;
     const localFiles = await readLocalMemoryFiles();
     await synchronizeMemoryFiles(remoteRows, localFiles);
     await flush();

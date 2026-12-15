@@ -995,7 +995,9 @@ do {
 if ($remainingProcess) { throw 'The target window is still open; it may have unsaved changes or a confirmation prompt.' }
 `
       : `
-[WinUtil]::ShowWindowAsync($hwnd, ${cmdShow}) | Out-Null
+if (-not [WinUtil]::IsWindow($hwnd)) { throw 'The target window is no longer available.' }
+$requestStarted = [WinUtil]::ShowWindowAsync($hwnd, ${cmdShow})
+if (-not $requestStarted) { throw 'Windows did not accept the window state request.' }
 ${act === "minimize"
   ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $minimized = [WinUtil]::IsIconic($hwnd) } while (-not $minimized -and [DateTime]::UtcNow -lt $deadline); if (-not $minimized) { throw 'Windows did not minimize the target window.' }"
   : act === "maximize"
@@ -1009,6 +1011,7 @@ using System;
 using System.Runtime.InteropServices;
 public class WinUtil {
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -1099,7 +1102,7 @@ try {
 
 async function lockWorkstation(_params = {}, { runImpl = run, platform = PLATFORM } = {}) {
   if (platform === "win32") {
-    const script = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Lock { [DllImport("user32.dll")] public static extern bool LockWorkStation(); }'; if (-not [Lock]::LockWorkStation()) { throw 'Windows refused the lock request.' }; 'OK'`;
+    const script = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Lock { [DllImport("user32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool LockWorkStation(); }'; if ([System.Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { throw 'The SIA Desktop Companion is running outside the signed-in Windows desktop. Start it as the logged-in user to lock this PC.' }; if (-not [Lock]::LockWorkStation()) { $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); throw "Windows refused the lock request (error $code)." }; 'OK'`;
     await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 30_000 });
     return { success: true, requestAccepted: true, verified: false };
   } else if (platform === "linux") {

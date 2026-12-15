@@ -48,10 +48,10 @@ test("Neon startup restores valid rows and seeds allowlisted files missing from 
   const existingKey = "sessions/owner_session/chat-history.jsonl";
   const localOnlyKey = "sessions/owner_session_12345678123442348234123456789abc/brain-state.json";
   const result = await synchronizeMemoryFiles([
-    { file_key: existingKey, content: "remote is authoritative for this key" },
+    { file_key: existingKey, content: "remote is authoritative for this key", updated_at: "2026-12-15T10:00:00.000Z" },
     { file_key: "../../outside.json", content: "reject this row" },
   ], [
-    { key: existingKey, content: "old local copy" },
+    { key: existingKey, content: "old local copy", updatedAt: Date.parse("2026-12-15T09:00:00.000Z") },
     { key: localOnlyKey, content: "new local conversation" },
     { key: "device/paired/trusted.json", content: "not memory" },
   ], {
@@ -60,11 +60,33 @@ test("Neon startup restores valid rows and seeds allowlisted files missing from 
     logEvent: (...event) => events.push(event),
   });
 
-  assert.deepEqual(result, { restored: 1, seeded: 1 });
+  assert.deepEqual(result, { restored: 1, seeded: 1, localWins: 0 });
   assert.deepEqual(restored, [{ key: existingKey, content: "remote is authoritative for this key" }]);
   assert.deepEqual(inserted, [{ key: localOnlyKey, content: "new local conversation" }]);
   assert.equal(events.length, 1);
   assert.equal(events[0][1].code, "INVALID_MEMORY_ROW");
+});
+
+test("Neon startup preserves and re-uploads a newer local conversation after a failed save", async () => {
+  const key = "sessions/owner_session/chat-history.jsonl";
+  const localTime = Date.parse("2026-12-15T11:00:00.000Z");
+  const remoteTime = "2026-12-15T10:00:00.000Z";
+  const restored = [];
+  const uploaded = [];
+  const result = await synchronizeMemoryFiles([
+    { file_key: key, content: "stale cloud transcript", updated_at: remoteTime },
+  ], [
+    { key, content: "latest local transcript", updatedAt: localTime },
+  ], {
+    writeLocal: async (...args) => restored.push(args),
+    updateRemote: async (file) => uploaded.push(file),
+    insertRemote: async () => assert.fail("A conflicting row must be updated, not inserted."),
+    logEvent: () => {},
+  });
+
+  assert.deepEqual(result, { restored: 0, seeded: 0, localWins: 1 });
+  assert.deepEqual(restored, [], "startup must not overwrite the newer local transcript");
+  assert.deepEqual(uploaded, [{ key, content: "latest local transcript", updatedAt: localTime }]);
 });
 
 test("private SIA backup migration rebuilds only allowlisted chat and memory records", () => {

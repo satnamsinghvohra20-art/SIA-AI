@@ -372,6 +372,8 @@ test("Windows minimize waits for a verified state and allows slow PowerShell sta
   assert.equal(options.timeout, 30_000);
   assert.match(script, /GetForegroundWindow\(\)/);
   assert.match(script, /ShowWindowAsync\(\$hwnd, 6\)/);
+  assert.match(script, /IsWindow\(\$hwnd\)/);
+  assert.match(script, /Windows did not accept the window state request/);
   assert.match(script, /AddSeconds\(3\)/);
   assert.match(script, /IsIconic\(\$hwnd\)/);
   assert.match(script, /Windows did not minimize the target window/);
@@ -388,6 +390,8 @@ test("workstation lock returns failure instead of reporting a silent lock", asyn
   assert.equal(options.timeout, 30_000);
   assert.match(script, /LockWorkStation\(\)/);
   assert.match(script, /Windows refused the lock request/);
+  assert.match(script, /GetCurrentProcess\(\)\.SessionId -eq 0/);
+  assert.match(script, /outside the signed-in Windows desktop/);
 
   await assert.rejects(system.lockWorkstation({}, {
     platform: "win32",

@@ -95,7 +95,7 @@ function hostedDeviceTaskError(text) {
     /^(?:mute|unmute|set\s+volume|turn\s+(?:the\s+)?volume|volume\s+(?:up|down|to)|increase\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume|raise\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume)/i,
     /^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause|next track|next song|skip song|skip track|previous track|previous song|stop music|stop playback)$/i,
     /^(?:take\s+)?screenshot$|^capture\s+screen$/i,
-    /^(?:show\s+desktop|minimize|maximize|restore|close\s+active\s+window|lock\s+(?:the\s+)?(?:screen|pc|computer|workstation))/i,
+    /^(?:show\s+desktop|minimi[sz]e|maximi[sz]e|restore|close\s+active\s+window|lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation))/i,
     /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
     /^(?:list|show)\s+(?:running\s+apps|open\s+windows|running\s+applications)|^what\s+apps\s+are\s+open$/i,
     /^(?:system\s+(?:diagnostic|info|status)|hardware\s+diagnostic)$/i,
@@ -601,25 +601,25 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 16. Window & Desktop Management
-  if (/^(?:show desktop|minimize all(?: windows)?|hide all windows|go to desktop)$/i.test(text)) {
+  if (/^(?:show desktop|minimi[sz]e all(?: (?:the )?(?:windows|apps))?|hide all windows|go to desktop)$/i.test(text)) {
     const res = await dispatchDeviceAction("window_control", { action: "show_desktop" }, context);
     return { action: "window_control", params: { action: "show_desktop" }, summary: "Showed desktop", result: res };
   }
-  if (/^(?:minimize|minimize window|minimize this window|minimize the (?:current|active) window|minimize (?:my|the) window|minimize active window)$/i.test(text)) {
+  if (/^(?:minimi[sz]e|minimi[sz]e (?:(?:the|my) )?(?:this|that|active|current) (?:window|app|application)|minimi[sz]e (?:(?:the|my|this|active) )?window)$/i.test(text)) {
     const res = await dispatchDeviceAction("window_control", { action: "minimize" }, context);
     return { action: "window_control", params: { action: "minimize" }, summary: "Minimized active window", result: res };
   }
-  if (/^(?:maximize window|maximize this window|maximize active window)$/i.test(text)) {
+  if (/^(?:maximi[sz]e (?:this |the |active |current )?(?:window|app|application))$/i.test(text)) {
     const res = await dispatchDeviceAction("window_control", { action: "maximize" }, context);
     return { action: "window_control", params: { action: "maximize" }, summary: "Maximized active window", result: res };
   }
-  if (/^(?:restore window|restore active window)$/i.test(text)) {
+  if (/^(?:restore (?:this |the |active |current )?(?:window|app|application))$/i.test(text)) {
     const res = await dispatchDeviceAction("window_control", { action: "restore" }, context);
     return { action: "window_control", params: { action: "restore" }, summary: "Restored window", result: res };
   }
 
   // 17. Workstation Lock
-  if (/^(?:lock screen|lock the screen|lock workstation|lock the workstation|lock computer|lock the computer|lock pc|lock my pc|lock this pc|lock this machine)$/i.test(text)) {
+  if (/^(?:lock screen|lock (?:my|the|this) screen|lock workstation|lock (?:the|my|this) workstation|lock computer|lock (?:the|my|this) computer|lock pc|lock my pc|lock this pc|lock this machine)$/i.test(text)) {
     const res = await dispatchDeviceAction("lock_workstation", {}, context);
     return { action: "lock_workstation", params: {}, summary: "Sent the computer lock request", result: res };
   }

@@ -4,6 +4,7 @@ const { ACTIONS } = require("../server/deviceControl/actionRegistry");
 const files = require("../server/deviceControl/handlers/files");
 const scripts = require("../server/deviceControl/handlers/scripts");
 const system = require("../server/deviceControl/handlers/system");
+const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { needsApprovalBeforeFastDispatch, tryFastDispatch } = require("../server/fastDispatcher");
 
 test("deterministic safe PC tasks route to the requested action with truthful results", async () => {
@@ -73,10 +74,12 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       ["minimize active window", "window_control"],
       ["minimize", "window_control"],
       ["minimize the current window", "window_control"],
+      ["minimise active window", "window_control"],
       ["maximize active window", "window_control"],
       ["restore active window", "window_control"],
       ["lock pc", "lock_workstation"],
       ["lock the screen", "lock_workstation"],
+      ["lock my screen", "lock_workstation"],
       ["brightness 45", "set_brightness"],
       ["dim screen", "set_brightness"],
       ["brighten screen", "set_brightness"],
@@ -111,6 +114,49 @@ test("deterministic safe PC tasks route to the requested action with truthful re
     assert.ok(calls.some(([action, params]) => action === "open_url" && params.url.includes("blue%20orchid")));
   } finally {
     for (const restore of restores.reverse()) restore();
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
+test("hosted minimize and lock commands reach the paired PC and surface connection failures", async () => {
+  const envNames = ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-hosted-window-service";
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "hosted-window-session" && ownerId === "hosted-window-owner";
+  desktopBridge.sendCommand = async (sessionId, action, params, ownerId) => {
+    sent.push({ sessionId, action, params, ownerId });
+    return action === "window_control"
+      ? { success: true, action: "minimize", verified: true }
+      : { success: true, requestAccepted: true, verified: false };
+  };
+
+  try {
+    const context = { sessionId: "hosted-window-session", ownerId: "hosted-window-owner" };
+    const minimized = await tryFastDispatch("minimise active window", context);
+    const locked = await tryFastDispatch("lock my screen", context);
+    assert.equal(minimized.ok, true);
+    assert.equal(minimized.steps[0].action, "window_control");
+    assert.equal(locked.ok, true);
+    assert.equal(locked.steps[0].action, "lock_workstation");
+    assert.deepEqual(sent, [
+      { ...context, action: "window_control", params: { action: "minimize" } },
+      { ...context, action: "lock_workstation", params: {} },
+    ]);
+
+    desktopBridge.isConnected = () => false;
+    const disconnected = await tryFastDispatch("minimize active window", context);
+    assert.equal(disconnected.ok, false);
+    assert.match(disconnected.answer, /local SIA desktop companion/i);
+    assert.equal(disconnected.steps[0].action, "device_control");
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
     for (const name of envNames) {
       if (originalEnv[name] === undefined) delete process.env[name];
       else process.env[name] = originalEnv[name];
