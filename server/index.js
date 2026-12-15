@@ -1228,7 +1228,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 
-    const classification = (isDevice && !forceModel)
+    const classification = isDevice
       ? autoClassification
       : (forceCategory && forceCategory !== "auto" && forceCategory !== "auto_300")
         ? { category: forceCategory, method: "manual" }
@@ -1236,7 +1236,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     let result;
 
-    if (classification.category === "device_control" && !forceModel) {
+    if (classification.category === "device_control") {
       // Direct device-control task execution
       const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message, requestId: req.requestId });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });

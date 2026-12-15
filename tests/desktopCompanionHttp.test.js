@@ -398,4 +398,32 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(forcedRestResult.answer, /Captured screenshot/);
   assert.equal(forcedRestResult.routing.classifiedBy, "fast_dispatcher");
   assert.equal(localInferenceRequests, localRequestsBeforeForcedRestCommand, "the legacy chat route should also avoid unnecessary model inference");
+
+  const localRequestsBeforeSelectedModelDeviceTask = localInferenceRequests;
+  const selectedModelOpenPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("selected-model voice task did not reach the paired companion")), 3000);
+    ws.on("message", function onMessage(raw) {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "open_app") return;
+      ws.off("message", onMessage);
+      clearTimeout(timeout);
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { opened: "Calculator" } }));
+      resolve(message);
+    });
+  });
+  const selectedModelVoiceResponse = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: "open calculator",
+      forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    }),
+  });
+  const selectedModelVoiceResult = await selectedModelVoiceResponse.json();
+  const selectedModelOpenAction = await selectedModelOpenPromise;
+  assert.equal(selectedModelVoiceResponse.status, 200);
+  assert.equal(selectedModelOpenAction.params.app.toLowerCase(), "calculator");
+  assert.match(selectedModelVoiceResult.answer, /Opened Calculator/);
+  assert.equal(selectedModelVoiceResult.routing.category, "device_control");
+  assert.equal(localInferenceRequests, localRequestsBeforeSelectedModelDeviceTask, "a deterministic selected-model device request should not wait on model inference");
 });
