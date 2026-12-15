@@ -636,46 +636,48 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       return res.end();
     }
 
+    // WhatsApp is an external action, so its structured approval path must win
+    // even when a model/category override is selected in the UI.
+    const whatsAppRequest = parseWhatsAppMessageRequest(userText);
+    if (files.length === 0 && whatsAppRequest.recognized) {
+      sendEvent("routing", {
+        category: "device_control",
+        classifiedBy: "whatsapp_intent",
+        model: "approval-gated-whatsapp",
+        modelLabel: "WhatsApp Action · approval required",
+        why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
+      });
+      const snapshot = await deviceAgent.startTask({
+        sessionId,
+        ownerId: req.ownerId,
+        instruction: userText,
+        requestId: req.requestId,
+      });
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+      const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
+      const answer = awaitingApproval
+        ? `Review the WhatsApp recipient and message below, then approve to send it.`
+        : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
+      if (!awaitingApproval) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      }
+      sendEvent("token", { content: answer });
+      sendEvent("steps", {
+        steps: snapshot.log,
+        taskId: snapshot.taskId,
+        pendingConfirmation: snapshot.pendingConfirmation,
+      });
+      sendEvent("done", {
+        ok: snapshot.status === "done",
+        answer,
+        awaitingConfirmation: Boolean(awaitingApproval),
+      });
+      return res.end();
+    }
+
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
-      const whatsAppRequest = parseWhatsAppMessageRequest(userText);
-      if (whatsAppRequest.recognized) {
-        sendEvent("routing", {
-          category: "device_control",
-          classifiedBy: "whatsapp_intent",
-          model: "approval-gated-whatsapp",
-          modelLabel: "WhatsApp Action · approval required",
-          why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
-        });
-        const snapshot = await deviceAgent.startTask({
-          sessionId,
-          ownerId: req.ownerId,
-          instruction: userText,
-          requestId: req.requestId,
-        });
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
-        const answer = awaitingApproval
-          ? `Review the WhatsApp recipient and message below, then approve to send it.`
-          : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
-        if (!awaitingApproval) {
-          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
-        }
-        sendEvent("token", { content: answer });
-        sendEvent("steps", {
-          steps: snapshot.log,
-          taskId: snapshot.taskId,
-          pendingConfirmation: snapshot.pendingConfirmation,
-        });
-        sendEvent("done", {
-          ok: snapshot.status === "done",
-          answer,
-          awaitingConfirmation: Boolean(awaitingApproval),
-        });
-        return res.end();
-      }
-
       if (automaticRoutingRequest && goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
@@ -1142,7 +1144,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     const whatsAppRequest = parseWhatsAppMessageRequest(message);
-    if (shouldAttemptFastDispatch({ forceModel, forceCategory }) && whatsAppRequest.recognized) {
+    if (whatsAppRequest.recognized) {
       const snapshot = await deviceAgent.startTask({
         sessionId,
         ownerId: req.ownerId,
@@ -1159,6 +1161,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
       return res.json({
         answer,
+        awaitingConfirmation: Boolean(awaitingApproval),
         routing: {
           category: "device_control",
           classifiedBy: "whatsapp_intent",
@@ -1237,10 +1240,13 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       // Direct device-control task execution
       const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message, requestId: req.requestId });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });
+      const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       result = {
         ok: snapshot.status === "done",
-        awaitingConfirmation: snapshot.status === "awaiting_confirmation",
-        answer: snapshot.finalAnswer || (snapshot.status === "done"
+        awaitingConfirmation: Boolean(awaitingConfirmation),
+        answer: awaitingConfirmation
+          ? `I need your approval to ${snapshot.pendingConfirmation.action.replace(/_/g, " ")} before I continue.`
+          : snapshot.finalAnswer || (snapshot.status === "done"
           ? "The device action completed successfully."
           : "The device task ended without confirmed completion."),
         routing: {
@@ -1252,6 +1258,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         },
         steps: snapshot.log,
         taskId: snapshot.taskId,
+        pendingConfirmation: snapshot.pendingConfirmation || null,
       };
     } else {
       result = await route({
@@ -1266,10 +1273,12 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     }
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
+    if (!result.awaitingConfirmation) {
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
+    }
 
     // Save to Semantic LRU Cache for future repeat recall
-    if (isAutomaticRoutingRequest({ forceModel, forceCategory })) {
+    if (isAutomaticRoutingRequest({ forceModel, forceCategory }) && !result.awaitingConfirmation) {
       semanticCache.set(message, result, { scope: memorySessionId });
     }
 

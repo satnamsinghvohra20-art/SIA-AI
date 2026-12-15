@@ -92,6 +92,18 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(disconnectedWhatsAppEvents, /no browser or Android companion is connected/i);
   assert.doesNotMatch(disconnectedWhatsAppEvents, /Autonomous Goal Planner completed/);
 
+  const forcedModelWhatsAppResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: "Send WhatsApp message anuj hello.",
+      forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    }),
+  });
+  const forcedModelWhatsAppEvents = await forcedModelWhatsAppResponse.text();
+  assert.match(forcedModelWhatsAppEvents, /no browser or Android companion is connected/i);
+  assert.doesNotMatch(forcedModelWhatsAppEvents, /Autonomous Goal Planner completed/);
+
   const disconnectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await disconnectedBrowserStatus.json(), { ok: true, connected: false });
   const browserPairResponse = await fetch(`${base}/api/browser-companion/pair`, {
@@ -124,6 +136,41 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }));
   });
 
+  const legacyWhatsAppResponse = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: "Send WhatsApp message Anuj hello from live voice.",
+      forceCategory: "device_control",
+    }),
+  });
+  assert.equal(legacyWhatsAppResponse.status, 200);
+  const legacyWhatsApp = await legacyWhatsAppResponse.json();
+  assert.equal(legacyWhatsApp.awaitingConfirmation, true);
+  assert.equal(legacyWhatsApp.pendingConfirmation.action, "send_whatsapp_message");
+  assert.deepEqual(legacyWhatsApp.pendingConfirmation.params, {
+    to: "Anuj",
+    message: "hello from live voice.",
+  });
+  assert.match(legacyWhatsApp.answer, /review the WhatsApp recipient and message/i);
+  assert.equal(browserActions.length, 0, "the live voice path must not send before approval");
+
+  const legacyConfirmation = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: legacyWhatsApp.taskId,
+      confirmationId: legacyWhatsApp.pendingConfirmation.confirmationId,
+      approved: true,
+    }),
+  });
+  assert.equal(legacyConfirmation.status, 200);
+  const legacySentTask = await legacyConfirmation.json();
+  assert.equal(legacySentTask.status, "done");
+  assert.match(legacySentTask.finalAnswer, /Confirmed the WhatsApp message to Anuj was sent/);
+  assert.equal(browserActions.length, 1);
+  assert.deepEqual(browserActions[0].params, { to: "Anuj", message: "hello from live voice." });
+
   const whatsappResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -136,7 +183,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const approvalPayload = JSON.parse(stepsBlock.split("\n").find((line) => line.startsWith("data: ")).slice(6));
   assert.equal(approvalPayload.pendingConfirmation.action, "send_whatsapp_message");
   assert.deepEqual(approvalPayload.pendingConfirmation.params, { to: "anuj", message: "hello." });
-  assert.equal(browserActions.length, 0, "no message should be sent before approval");
+  assert.equal(browserActions.length, 1, "the new message must wait for its own approval");
 
   const whatsappConfirmation = await fetch(`${base}/api/device/confirm`, {
     method: "POST",
@@ -151,8 +198,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const sentTask = await whatsappConfirmation.json();
   assert.equal(sentTask.status, "done");
   assert.match(sentTask.finalAnswer, /Confirmed the WhatsApp message to anuj was sent/);
-  assert.equal(browserActions.length, 1);
-  assert.deepEqual(browserActions[0].params, { to: "anuj", message: "hello." });
+  assert.equal(browserActions.length, 2);
+  assert.deepEqual(browserActions[1].params, { to: "anuj", message: "hello." });
 
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
