@@ -996,8 +996,10 @@ if ($remainingProcess) { throw 'The target window is still open; it may have uns
 `
       : `
 if (-not [WinUtil]::IsWindow($hwnd)) { throw 'The target window is no longer available.' }
-$requestStarted = [WinUtil]::ShowWindowAsync($hwnd, ${cmdShow})
-if (-not $requestStarted) { throw 'Windows did not accept the window state request.' }
+# ShowWindowAsync returns the window's *previous visibility*, not whether the
+# request was accepted. A zero return is valid for a hidden/minimized window;
+# verify the resulting state below instead of treating that return as failure.
+[WinUtil]::ShowWindowAsync($hwnd, ${cmdShow}) | Out-Null
 ${act === "minimize"
   ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $minimized = [WinUtil]::IsIconic($hwnd) } while (-not $minimized -and [DateTime]::UtcNow -lt $deadline); if (-not $minimized) { throw 'Windows did not minimize the target window.' }"
   : act === "maximize"

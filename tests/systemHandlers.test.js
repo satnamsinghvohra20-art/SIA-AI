@@ -373,7 +373,8 @@ test("Windows minimize waits for a verified state and allows slow PowerShell sta
   assert.match(script, /GetForegroundWindow\(\)/);
   assert.match(script, /ShowWindowAsync\(\$hwnd, 6\)/);
   assert.match(script, /IsWindow\(\$hwnd\)/);
-  assert.match(script, /Windows did not accept the window state request/);
+  assert.match(script, /ShowWindowAsync returns the window's \*previous visibility\*/);
+  assert.doesNotMatch(script, /if \(-not \$requestStarted\)/);
   assert.match(script, /AddSeconds\(3\)/);
   assert.match(script, /IsIconic\(\$hwnd\)/);
   assert.match(script, /Windows did not minimize the target window/);
