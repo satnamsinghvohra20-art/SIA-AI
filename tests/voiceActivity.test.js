@@ -60,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.11") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.12") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
