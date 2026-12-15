@@ -605,7 +605,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     const res = await dispatchDeviceAction("window_control", { action: "show_desktop" }, context);
     return { action: "window_control", params: { action: "show_desktop" }, summary: "Showed desktop", result: res };
   }
-  if (/^(?:minimize window|minimize this window|minimize active window)$/i.test(text)) {
+  if (/^(?:minimize|minimize window|minimize this window|minimize the (?:current|active) window|minimize (?:my|the) window|minimize active window)$/i.test(text)) {
     const res = await dispatchDeviceAction("window_control", { action: "minimize" }, context);
     return { action: "window_control", params: { action: "minimize" }, summary: "Minimized active window", result: res };
   }
@@ -619,9 +619,9 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 17. Workstation Lock
-  if (/^(?:lock screen|lock workstation|lock computer|lock pc|lock this pc|lock this machine)$/i.test(text)) {
+  if (/^(?:lock screen|lock the screen|lock workstation|lock the workstation|lock computer|lock the computer|lock pc|lock my pc|lock this pc|lock this machine)$/i.test(text)) {
     const res = await dispatchDeviceAction("lock_workstation", {}, context);
-    return { action: "lock_workstation", params: {}, summary: "Locked computer workstation", result: res };
+    return { action: "lock_workstation", params: {}, summary: "Sent the computer lock request", result: res };
   }
 
   // 18. Brightness Controls

@@ -110,6 +110,7 @@ function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId
 function commandTimeoutMs(action) {
   if (action === "local_model_infer") return 125_000;
   if (action === "open_app" || action === "list_running_apps") return 60_000;
+  if (action === "window_control" || action === "lock_workstation") return 45_000;
   if (action === "ui_read_screen") return 40_000;
   if (action === "set_volume" || action === "adjust_volume") return 60_000;
   return 20_000;

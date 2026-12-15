@@ -323,10 +323,16 @@ test("window controls verify the target and report native command failures", asy
   assert.match(closeScript, /target window is still open/);
   assert.doesNotMatch(closeScript, /Stop-Process -Force|taskkill/);
 
+  let minimizeScript;
+  await system.windowControl({ action: "minimize" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { minimizeScript = args.at(-1); return "OK"; },
+  });
+
   if (process.platform === "win32") {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-window-script-"));
     try {
-      for (const [name, content] of [["maximize", script], ["close", closeScript]]) {
+      for (const [name, content] of [["maximize", script], ["close", closeScript], ["minimize", minimizeScript]]) {
         const tempScript = path.join(tempDir, `${name}.ps1`);
         fs.writeFileSync(tempScript, content, "utf8");
         const parseCommand = `$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('${tempScript.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; exit 1 }`;
@@ -350,13 +356,36 @@ test("window controls verify the target and report native command failures", asy
   assert.equal(macMinimize.success, false, "macOS hide-all must not be reported as minimizing one window");
 });
 
+test("Windows minimize waits for a verified state and allows slow PowerShell startup", async () => {
+  let script;
+  let options;
+  const result = await system.windowControl({ action: "minimize" }, {
+    platform: "win32",
+    runImpl: async (_command, args, runOptions) => {
+      script = args.at(-1);
+      options = runOptions;
+      return "OK";
+    },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.verified, true);
+  assert.equal(options.timeout, 30_000);
+  assert.match(script, /GetForegroundWindow\(\)/);
+  assert.match(script, /ShowWindowAsync\(\$hwnd, 6\)/);
+  assert.match(script, /AddSeconds\(3\)/);
+  assert.match(script, /IsIconic\(\$hwnd\)/);
+  assert.match(script, /Windows did not minimize the target window/);
+});
+
 test("workstation lock returns failure instead of reporting a silent lock", async () => {
   let script;
+  let options;
   const result = await system.lockWorkstation({}, {
     platform: "win32",
-    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+    runImpl: async (_command, args, runOptions) => { script = args.at(-1); options = runOptions; return "OK"; },
   });
-  assert.equal(result.locked, true);
+  assert.deepEqual(result, { success: true, requestAccepted: true, verified: false });
+  assert.equal(options.timeout, 30_000);
   assert.match(script, /LockWorkStation\(\)/);
   assert.match(script, /Windows refused the lock request/);
 

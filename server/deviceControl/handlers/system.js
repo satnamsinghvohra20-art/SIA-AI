@@ -960,7 +960,7 @@ async function windowControl({ action = "minimize", title = null } = {}, { runIm
   if (platform === "win32") {
     if (act === "show_desktop" || act === "minimize_all") {
       const script = "$ErrorActionPreference='Stop'; (New-Object -ComObject Shell.Application).MinimizeAll(); 'OK'";
-      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 30_000 });
       return { success: true, action: "show_desktop" };
     }
 
@@ -996,12 +996,11 @@ if ($remainingProcess) { throw 'The target window is still open; it may have uns
 `
       : `
 [WinUtil]::ShowWindowAsync($hwnd, ${cmdShow}) | Out-Null
-Start-Sleep -Milliseconds 120
 ${act === "minimize"
-  ? "if (-not [WinUtil]::IsIconic($hwnd)) { throw 'Windows did not minimize the target window.' }"
+  ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $minimized = [WinUtil]::IsIconic($hwnd) } while (-not $minimized -and [DateTime]::UtcNow -lt $deadline); if (-not $minimized) { throw 'Windows did not minimize the target window.' }"
   : act === "maximize"
-    ? "if (-not [WinUtil]::IsZoomed($hwnd)) { throw 'Windows did not maximize the target window.' }"
-    : "if ([WinUtil]::IsIconic($hwnd)) { throw 'Windows did not restore the target window.' }"}
+    ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $maximized = [WinUtil]::IsZoomed($hwnd) } while (-not $maximized -and [DateTime]::UtcNow -lt $deadline); if (-not $maximized) { throw 'Windows did not maximize the target window.' }"
+    : "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $restored = -not [WinUtil]::IsIconic($hwnd) } while (-not $restored -and [DateTime]::UtcNow -lt $deadline); if (-not $restored) { throw 'Windows did not restore the target window.' }"}
 `;
     const script = `
 $ErrorActionPreference = 'Stop'
@@ -1018,7 +1017,7 @@ ${selectTargetScript}
 ${actionScript}
 'OK'
 `;
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 10_000 });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 30_000 });
     return { success: true, action: act, target: title || "active_window", verified: true };
   } else if (platform === "darwin") {
     if (act === "show_desktop" || act === "minimize_all") {
@@ -1101,11 +1100,11 @@ try {
 async function lockWorkstation(_params = {}, { runImpl = run, platform = PLATFORM } = {}) {
   if (platform === "win32") {
     const script = `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Lock { [DllImport("user32.dll")] public static extern bool LockWorkStation(); }'; if (-not [Lock]::LockWorkStation()) { throw 'Windows refused the lock request.' }; 'OK'`;
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 });
-    return { success: true, locked: true };
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 30_000 });
+    return { success: true, requestAccepted: true, verified: false };
   } else if (platform === "linux") {
-    await runImpl("loginctl", ["lock-session"], { timeout: 10_000 });
-    return { success: true, locked: true };
+    await runImpl("loginctl", ["lock-session"], { timeout: 30_000 });
+    return { success: true, requestAccepted: true, verified: false };
   }
   throw new Error(`Lock workstation is not supported on ${platform}.`);
 }

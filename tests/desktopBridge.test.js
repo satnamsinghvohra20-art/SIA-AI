@@ -21,6 +21,49 @@ test("desktop audio commands get enough time for the Windows audio helper to sta
   assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 20_000);
 });
 
+test("hosted window and workstation lock actions allow slow Windows startup", () => {
+  assert.equal(desktopBridge.commandTimeoutMs("window_control"), 45_000);
+  assert.equal(desktopBridge.commandTimeoutMs("lock_workstation"), 45_000);
+});
+
+test("hosted minimize and lock requests reach the paired PC with their result", async () => {
+  const { executeAction } = require("../server/deviceControl/executor");
+  const originalServiceId = process.env.RAILWAY_SERVICE_ID;
+  const originalIsConnected = desktopBridge.isConnected;
+  const originalSendCommand = desktopBridge.sendCommand;
+  const sent = [];
+  process.env.RAILWAY_SERVICE_ID = "test-window-service";
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "window-session" && ownerId === "window-owner";
+  desktopBridge.sendCommand = async (sessionId, action, params, ownerId) => {
+    sent.push({ sessionId, action, params, ownerId });
+    return action === "window_control"
+      ? { success: true, action: "minimize", verified: true }
+      : { success: true, requestAccepted: true, verified: false };
+  };
+
+  try {
+    const minimized = await executeAction("window_control", { action: "minimize" }, {
+      sessionId: "window-session",
+      ownerId: "window-owner",
+    });
+    const locked = await executeAction("lock_workstation", {}, {
+      sessionId: "window-session",
+      ownerId: "window-owner",
+    });
+    assert.deepEqual(minimized, { ok: true, result: { success: true, action: "minimize", verified: true } });
+    assert.deepEqual(locked, { ok: true, result: { success: true, requestAccepted: true, verified: false } });
+    assert.deepEqual(sent, [
+      { sessionId: "window-session", action: "window_control", params: { action: "minimize" }, ownerId: "window-owner" },
+      { sessionId: "window-session", action: "lock_workstation", params: {}, ownerId: "window-owner" },
+    ]);
+  } finally {
+    desktopBridge.isConnected = originalIsConnected;
+    desktopBridge.sendCommand = originalSendCommand;
+    if (originalServiceId === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = originalServiceId;
+  }
+});
+
 test("hosted relative volume changes are routed to the paired desktop owner", async () => {
   const { executeAction } = require("../server/deviceControl/executor");
   const originalServiceId = process.env.RAILWAY_SERVICE_ID;
