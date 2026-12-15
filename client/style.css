@@ -2552,6 +2552,12 @@ body {
   animation: pulseBg 1.5s infinite alternate;
 }
 
+.dag-step-item.dag-step-awaiting_confirmation {
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.09);
+  border-left: 2px solid #facc15;
+}
+
 .dag-step-item.dag-step-failed {
   color: #f87171;
   background: rgba(248, 113, 113, 0.08);

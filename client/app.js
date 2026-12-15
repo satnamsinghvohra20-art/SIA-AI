@@ -430,6 +430,7 @@ async function selectConversation(conversationId) {
 
 function renderChatApprovalCard(bubble, taskId, pending) {
   if (!bubble || !pending?.confirmationId || !taskId) return;
+  let activeTaskId = taskId;
   bubble.querySelector(".chat-approval-card")?.remove();
 
   const card = document.createElement("section");
@@ -454,7 +455,7 @@ function renderChatApprovalCard(bubble, taskId, pending) {
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            taskId,
+            taskId: activeTaskId,
             confirmationId: pending.confirmationId,
             approved,
             conversationId: activeConversationId,
@@ -467,8 +468,23 @@ function renderChatApprovalCard(bubble, taskId, pending) {
         }
         if (!response.ok) throw new Error(result.error || "SIA could not continue this task.");
         if (result.status === "awaiting_confirmation" && result.pendingConfirmation) {
-          renderChatApprovalCard(bubble, taskId, result.pendingConfirmation);
+          activeTaskId = result.taskId || activeTaskId;
+          renderChatApprovalCard(bubble, activeTaskId, result.pendingConfirmation);
           return;
+        }
+
+        if (Array.isArray(result.dag?.steps)) {
+          for (const step of result.dag.steps) {
+            const stepElement = [...bubble.querySelectorAll(".dag-step-item")]
+              .find((item) => item.id === `dag-step-${step.id}`);
+            if (!stepElement) continue;
+            const status = ["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(step.status)
+              ? step.status
+              : "pending";
+            stepElement.className = `dag-step-item dag-step-${status}`;
+            const icon = stepElement.querySelector(".dag-step-icon");
+            if (icon) icon.textContent = status === "completed" ? "✅" : status === "failed" ? "❌" : status === "awaiting_confirmation" ? "⏸" : status === "pending" ? "⏳" : "⚡";
+          }
         }
 
         const message = bubble.querySelector(".bubble-text");
@@ -2896,8 +2912,8 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
       </div>
       <div class="dag-steps-list">
         ${dag.steps.map(s => `
-          <div class="dag-step-item dag-step-${["running", "completed", "failed", "pending"].includes(s.status) ? s.status : "completed"}">
-            <span class="dag-step-icon">${s.status === 'failed' ? '❌' : '✅'}</span>
+          <div class="dag-step-item dag-step-${["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(s.status) ? s.status : "completed"}">
+            <span class="dag-step-icon">${s.status === 'failed' ? '❌' : s.status === 'awaiting_confirmation' ? '⏸' : s.status === 'pending' ? '⏳' : '✅'}</span>
             <span class="dag-step-title">${escapeHtml(s.title || s.task || "Task")}</span>
           </div>
         `).join("")}
@@ -3214,9 +3230,9 @@ composer.addEventListener("submit", async (e) => {
         } else if (eventName === "dag_step") {
           const stepEl = document.getElementById(`dag-step-${eventData.id}`);
           if (stepEl) {
-            const icon = eventData.status === "completed" ? "✅" : (eventData.status === "failed" ? "❌" : "⚡");
+            const icon = eventData.status === "completed" ? "✅" : (eventData.status === "failed" ? "❌" : eventData.status === "awaiting_confirmation" ? "⏸" : "⚡");
             stepEl.querySelector(".dag-step-icon").textContent = icon;
-            const status = ["running", "completed", "failed", "pending"].includes(eventData.status) ? eventData.status : "running";
+            const status = ["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(eventData.status) ? eventData.status : "running";
             stepEl.className = `dag-step-item dag-step-${status}`;
           }
           scrollToBottom();

@@ -694,11 +694,27 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         });
 
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        if (!executionReport.awaitingConfirmation) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        }
 
         sendEvent("token", { content: executionReport.summary });
+        if (executionReport.awaitingConfirmation) {
+          sendEvent("steps", {
+            steps: executionReport.awaitingConfirmation.pendingConfirmation ? [
+              { type: "confirmation_needed", action: executionReport.awaitingConfirmation.pendingConfirmation.action, params: executionReport.awaitingConfirmation.pendingConfirmation.params },
+            ] : [],
+            taskId: executionReport.awaitingConfirmation.taskId,
+            pendingConfirmation: executionReport.awaitingConfirmation.pendingConfirmation,
+          });
+        }
         sendEvent("dag_complete", executionReport);
-        sendEvent("done", { ok: true, answer: executionReport.summary, dag: executionReport });
+        sendEvent("done", {
+          ok: executionReport.completed,
+          awaitingConfirmation: Boolean(executionReport.awaitingConfirmation),
+          answer: executionReport.summary,
+          dag: executionReport,
+        });
         return res.end();
       }
 
@@ -1159,7 +1175,9 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        if (!executionReport.awaitingConfirmation) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        }
         return res.json({
           answer: executionReport.summary,
           routing: {
@@ -1170,6 +1188,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
             why: `Decomposed multi-step goal into ${dag.totalSteps} sequential sub-tasks.`,
           },
           dag: executionReport,
+          taskId: executionReport.awaitingConfirmation?.taskId || null,
+          pendingConfirmation: executionReport.awaitingConfirmation?.pendingConfirmation || null,
         });
     }
 
@@ -1375,6 +1395,14 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId });
       const steps = (planResult.executedNodes || []).map((n) => {
         const rawRes = typeof n.result === "object" && n.result !== null ? n.result : { value: n.result };
+        if (rawRes.awaitingConfirmation && planResult.awaitingConfirmation?.pendingConfirmation) {
+          return {
+            type: "confirmation_needed",
+            action: planResult.awaitingConfirmation.pendingConfirmation.action,
+            params: planResult.awaitingConfirmation.pendingConfirmation.params,
+            note: "This plan is paused until you approve the action.",
+          };
+        }
         const stepOk = actionResultSucceeded(rawRes);
         return {
           type: "action",
@@ -1384,14 +1412,23 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
         };
       });
       const snapshot = {
-        taskId: plan.id || `dag_${Date.now()}`,
-        status: planResult.completed ? "done" : "error",
+        taskId: planResult.awaitingConfirmation?.taskId || plan.id || `dag_${Date.now()}`,
+        status: planResult.awaitingConfirmation
+          ? "awaiting_confirmation"
+          : planResult.completed ? "done" : "error",
         finalAnswer: planResult.summary,
         log: [
           ...steps,
-          { type: planResult.completed ? "final" : "error", content: planResult.summary },
+          planResult.awaitingConfirmation
+            ? {
+              type: "confirmation_needed",
+              action: planResult.awaitingConfirmation.pendingConfirmation.action,
+              params: planResult.awaitingConfirmation.pendingConfirmation.params,
+              note: "This plan is paused until you approve the action.",
+            }
+            : { type: planResult.completed ? "final" : "error", content: planResult.summary },
         ],
-        pendingConfirmation: null,
+        pendingConfirmation: planResult.awaitingConfirmation?.pendingConfirmation || null,
       };
       return res.json(snapshot);
     }
@@ -1415,14 +1452,36 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
   try {
     const memorySessionId = conversationId ? getConversationScope(req, res, conversationId) : null;
     if (conversationId && !memorySessionId) return;
-    const result = await deviceAgent.confirmPending({
+    const confirmedTask = await deviceAgent.confirmPending({
       sessionId: req.sessionId,
       taskId,
       confirmationId,
       approved,
       requestId: req.requestId,
     });
-    if (result.error) return res.status(400).json(result);
+    if (confirmedTask.error) return res.status(400).json(confirmedTask);
+    const resumedPlan = await goalPlanner.resumeAfterApproval(taskId, confirmedTask);
+    const result = resumedPlan
+      ? {
+        ...confirmedTask,
+        taskId: resumedPlan.awaitingConfirmation?.taskId || taskId,
+        status: resumedPlan.awaitingConfirmation
+          ? "awaiting_confirmation"
+          : resumedPlan.completed ? "done" : "error",
+        finalAnswer: resumedPlan.summary,
+        pendingConfirmation: resumedPlan.awaitingConfirmation?.pendingConfirmation || null,
+        log: [
+          ...(confirmedTask.log || []),
+          ...(resumedPlan.awaitingConfirmation ? [{
+            type: "confirmation_needed",
+            action: resumedPlan.awaitingConfirmation.pendingConfirmation.action,
+            params: resumedPlan.awaitingConfirmation.pendingConfirmation.params,
+            note: "This plan is paused until you approve the next action.",
+          }] : [{ type: resumedPlan.completed ? "final" : "error", content: resumedPlan.summary }]),
+        ],
+        dag: resumedPlan,
+      }
+      : confirmedTask;
     if (conversationId && result.status !== "awaiting_confirmation") {
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
     }

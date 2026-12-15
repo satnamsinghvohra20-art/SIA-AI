@@ -83,6 +83,15 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(disconnectedBrowserEvents, /browser companion is not connected to this chat/);
   assert.doesNotMatch(disconnectedBrowserEvents, /SIA could not get an AI response/);
 
+  const disconnectedWhatsAppResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Send WhatsApp message anuj hello." }),
+  });
+  const disconnectedWhatsAppEvents = await disconnectedWhatsAppResponse.text();
+  assert.match(disconnectedWhatsAppEvents, /no browser or Android companion is connected/i);
+  assert.doesNotMatch(disconnectedWhatsAppEvents, /Autonomous Goal Planner completed/);
+
   const disconnectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await disconnectedBrowserStatus.json(), { ok: true, connected: false });
   const browserPairResponse = await fetch(`${base}/api/browser-companion/pair`, {
@@ -102,6 +111,49 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     browserWs.once("error", reject);
   });
   t.after(() => { if (browserWs.readyState === WebSocket.OPEN) browserWs.close(); });
+
+  const browserActions = [];
+  browserWs.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.type !== "send_whatsapp") return;
+    browserActions.push(message);
+    browserWs.send(JSON.stringify({
+      id: message.id,
+      ok: true,
+      result: { sent: true, verified: true, reusedTab: true },
+    }));
+  });
+
+  const whatsappResponse = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Send WhatsApp message anuj hello." }),
+  });
+  assert.equal(whatsappResponse.status, 200);
+  const whatsappEvents = await whatsappResponse.text();
+  const stepsBlock = whatsappEvents.split("\n\n").find((block) => block.startsWith("event: steps\n"));
+  assert.ok(stepsBlock, "the chat should return an approval card payload");
+  const approvalPayload = JSON.parse(stepsBlock.split("\n").find((line) => line.startsWith("data: ")).slice(6));
+  assert.equal(approvalPayload.pendingConfirmation.action, "send_whatsapp_message");
+  assert.deepEqual(approvalPayload.pendingConfirmation.params, { to: "anuj", message: "hello." });
+  assert.equal(browserActions.length, 0, "no message should be sent before approval");
+
+  const whatsappConfirmation = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: approvalPayload.taskId,
+      confirmationId: approvalPayload.pendingConfirmation.confirmationId,
+      approved: true,
+    }),
+  });
+  assert.equal(whatsappConfirmation.status, 200);
+  const sentTask = await whatsappConfirmation.json();
+  assert.equal(sentTask.status, "done");
+  assert.match(sentTask.finalAnswer, /Confirmed the WhatsApp message to anuj was sent/);
+  assert.equal(browserActions.length, 1);
+  assert.deepEqual(browserActions[0].params, { to: "anuj", message: "hello." });
+
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
   await new Promise((resolve) => {

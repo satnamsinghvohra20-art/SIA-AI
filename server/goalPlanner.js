@@ -9,6 +9,7 @@ const { tryFastDispatch } = require("./fastDispatcher");
 class GoalPlanner {
   constructor({ tryFastDispatchImpl = tryFastDispatch } = {}) {
     this.tryFastDispatch = tryFastDispatchImpl;
+    this.pendingPlans = new Map();
     this.compoundSplitters = [
       /\s+(?:and\s+then|then\s+also|then|after\s+that|and\s+also|and)\s+/i,
       /\s*;\s*/,
@@ -45,7 +46,7 @@ class GoalPlanner {
       id: index + 1,
       title: segment.charAt(0).toUpperCase() + segment.slice(1),
       command: segment,
-      status: "pending", // pending | running | completed | failed
+      status: "pending", // pending | running | awaiting_confirmation | completed | failed
       result: null,
       timestamp: null,
     }));
@@ -62,13 +63,25 @@ class GoalPlanner {
     return this.decompose(text);
   }
 
-  async executeDAG(dag, { onStepUpdate = null, sessionId = "default", ownerId = null } = {}) {
-    const deviceAgent = require("./deviceControl/agentLoop");
-    const executedSteps = [];
-    const executedNodes = [];
-    let allSuccess = true;
+  async executeDAG(dag, opts = {}) {
+    this.prunePendingPlans();
+    const state = { nextIndex: 0, executedNodes: [], allSuccess: true };
+    return this.executeFrom(dag, opts, state);
+  }
 
-    for (const step of dag.steps) {
+  prunePendingPlans(maxAgeMs = 60 * 60 * 1000) {
+    const cutoff = Date.now() - maxAgeMs;
+    for (const [taskId, pending] of this.pendingPlans) {
+      if (pending.createdAt < cutoff) this.pendingPlans.delete(taskId);
+    }
+  }
+
+  async executeFrom(dag, { onStepUpdate = null, sessionId = "default", ownerId = null } = {}, state) {
+    const deviceAgent = require("./deviceControl/agentLoop");
+    let awaitingConfirmation = null;
+
+    for (let index = state.nextIndex; index < dag.steps.length; index += 1) {
+      const step = dag.steps[index];
       step.status = "running";
       step.timestamp = Date.now();
       if (onStepUpdate) onStepUpdate(step);
@@ -79,11 +92,10 @@ class GoalPlanner {
         if (fastResult.matched) {
           const stepOk = fastResult.ok !== false;
           step.status = stepOk ? "completed" : "failed";
-          if (!stepOk) allSuccess = false;
+          if (!stepOk) state.allSuccess = false;
           step.result = { answer: fastResult.answer, steps: fastResult.steps, ok: stepOk };
-          executedSteps.push(step);
           for (const s of (fastResult.steps || [])) {
-            executedNodes.push(s);
+            state.executedNodes.push(s);
           }
           if (onStepUpdate) onStepUpdate(step);
           continue;
@@ -95,16 +107,36 @@ class GoalPlanner {
           ownerId,
           instruction: step.command,
         });
+
+        if (snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation) {
+          step.status = "awaiting_confirmation";
+          step.result = {
+            answer: `Waiting for your approval to ${snapshot.pendingConfirmation.action.replace(/_/g, " ")}.`,
+            steps: snapshot.log,
+            ok: false,
+            awaitingConfirmation: true,
+          };
+          state.executedNodes.push({
+            action: "device_agent",
+            params: { command: step.command },
+            result: { ok: false, answer: step.result.answer, awaitingConfirmation: true },
+            taskId: snapshot.taskId,
+          });
+          awaitingConfirmation = { taskId: snapshot.taskId, pendingConfirmation: snapshot.pendingConfirmation };
+          this.pendingPlans.set(snapshot.taskId, { dag, opts: { onStepUpdate, sessionId, ownerId }, state, index, createdAt: Date.now() });
+          if (onStepUpdate) onStepUpdate(step);
+          break;
+        }
+
         const agentOk = snapshot.status === "done";
         step.status = agentOk ? "completed" : "failed";
-        if (!agentOk) allSuccess = false;
+        if (!agentOk) state.allSuccess = false;
         step.result = {
           answer: snapshot.finalAnswer || (agentOk ? "Completed." : "Failed."),
           steps: snapshot.log,
           ok: agentOk,
         };
-        executedSteps.push(step);
-        executedNodes.push({
+        state.executedNodes.push({
           action: "device_agent",
           params: { command: step.command },
           result: { ok: agentOk, answer: step.result.answer },
@@ -113,9 +145,8 @@ class GoalPlanner {
       } catch (err) {
         step.status = "failed";
         step.result = { error: err.message, ok: false };
-        allSuccess = false;
-        executedSteps.push(step);
-        executedNodes.push({
+        state.allSuccess = false;
+        state.executedNodes.push({
           action: "error",
           params: { command: step.command },
           result: { ok: false, error: err.message },
@@ -124,19 +155,52 @@ class GoalPlanner {
       }
     }
 
-    const completedCount = executedSteps.filter((s) => s.status === "completed").length;
-    const failedCount = executedSteps.length - completedCount;
-    const summary = failedCount === 0
-      ? `Autonomous Goal Planner executed and verified ${completedCount} of ${dag.totalSteps} sub-tasks successfully.`
-      : `Autonomous Goal Planner completed ${completedCount}/${dag.totalSteps} sub-tasks (${failedCount} failed).`;
+    return this.report(dag, state, awaitingConfirmation);
+  }
+
+  async resumeAfterApproval(taskId, taskResult) {
+    this.prunePendingPlans();
+    const pending = this.pendingPlans.get(taskId);
+    if (!pending) return null;
+    this.pendingPlans.delete(taskId);
+
+    const { dag, opts, state, index } = pending;
+    const step = dag.steps[index];
+    const success = taskResult?.status === "done";
+    step.status = success ? "completed" : "failed";
+    step.result = {
+      answer: taskResult?.finalAnswer || (success ? "Completed." : "The approved action did not complete."),
+      steps: taskResult?.log || [],
+      ok: success,
+    };
+    state.allSuccess = state.allSuccess && success;
+    const node = state.executedNodes.findLast((item) => item.taskId === taskId);
+    if (node) node.result = { ok: success, answer: step.result.answer };
+    if (opts.onStepUpdate) opts.onStepUpdate(step);
+
+    if (!success) return this.report(dag, state);
+    state.nextIndex = index + 1;
+    return this.executeFrom(dag, opts, state);
+  }
+
+  report(dag, state, awaitingConfirmation = null) {
+    const completedCount = dag.steps.filter((step) => step.status === "completed").length;
+    const failedCount = dag.steps.filter((step) => step.status === "failed").length;
+    const notRunCount = dag.steps.filter((step) => step.status === "pending").length;
+    const summary = awaitingConfirmation
+      ? `Waiting for your approval to ${awaitingConfirmation.pendingConfirmation.action.replace(/_/g, " ")} before continuing. ${completedCount} of ${dag.totalSteps} sub-tasks are complete.`
+      : state.allSuccess
+        ? `Autonomous Goal Planner executed and verified ${completedCount} of ${dag.totalSteps} sub-tasks successfully.`
+        : `Autonomous Goal Planner completed ${completedCount}/${dag.totalSteps} sub-tasks (${failedCount} failed${notRunCount ? `, ${notRunCount} not run` : ""}).`;
 
     return {
       goal: dag.goal,
-      completed: allSuccess,
+      completed: state.allSuccess && !awaitingConfirmation,
       progress: `${completedCount}/${dag.totalSteps} steps completed`,
-      steps: executedSteps,
-      executedNodes,
+      steps: dag.steps,
+      executedNodes: state.executedNodes,
       summary,
+      awaitingConfirmation,
     };
   }
 
