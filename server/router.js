@@ -24,6 +24,7 @@ async function route({
   requestId = null,
   sessionId = null,
   ownerId = null,
+  classification: classificationOverride = null,
 }) {
   await refreshAccountTier();
   const freeTier = isFreeTierAccount();
@@ -64,7 +65,7 @@ async function route({
     classifiedBy = "category_override";
     why = entry.why;
   } else {
-    const classification = await classify(message);
+    const classification = classificationOverride || await classify(message);
     if (classification.category === "device_control") {
       const entry = getModelForCategory("device_control", { freeTier });
       targetModel = entry.model;

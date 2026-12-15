@@ -16,6 +16,35 @@ test("explicit device actions still enter device control", async () => {
   assert.equal(result.method, "heuristic");
 });
 
+test("ordinary explanations and questions that mention action words do not become device tasks", async () => {
+  const prompts = [
+    "How do I open a business bank account?",
+    "Explain how to open source AI models",
+    "What type of AI is SIA?",
+    "Start by explaining how to play a role in an AI team",
+    "How does a phone network work?",
+  ];
+
+  for (const prompt of prompts) {
+    const result = await classify(prompt);
+    assert.notEqual(result.category, "device_control", `${prompt} should stay a question, not execute a device task`);
+  }
+});
+
+test("polite voice commands normalize to the same device route as typed commands", async () => {
+  const prompts = [
+    "Sia, could you please open the calendar?",
+    "Can you play classical music on Spotify?",
+    "Please press the Enter key",
+    "Could you type hello into the search field?",
+  ];
+
+  for (const prompt of prompts) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should reach the device agent`);
+  }
+});
+
 test("relative volume commands route to device control", async () => {
   for (const prompt of ["increase the volume by 10%", "lower volume by 5", "turn the volume down", "set the volume to 42%"]) {
     const result = await classify(prompt);

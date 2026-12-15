@@ -21,26 +21,26 @@ test("initial speech is not learned as background noise", () => {
   assert.equal(voiceActivity.updateNoiseFloor(afterRoomNoise, 0.001, 700), afterRoomNoise, "noise-floor learning ends after startup calibration");
 });
 
-test("automatic capture stop waits for two speech frames and two seconds of silence", () => {
+test("automatic capture stop waits for two speech frames and 2.6 seconds of silence", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100), null);
   assert.equal(capture.speechStarted, false, "one loud frame is not enough to count as speech");
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200), null);
   assert.equal(capture.speechStarted, true);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_199, 2_199), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_200, 2_200), "silence");
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_799, 2_799), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_800, 2_800), "silence");
 });
 
 test("short pauses do not stop capture and renewed speech resets the silence timer", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
   voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100);
   voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 1_900, 1_900), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_000, 2_000), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_100, 2_100), null);
-  assert.equal(capture.lastVoiceAt, 2_100);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_099, 4_099), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_100, 4_100), "silence");
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_500, 2_500), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_600, 2_600), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_700, 2_700), null);
+  assert.equal(capture.lastVoiceAt, 2_700);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 5_299, 5_299), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 5_300, 5_300), "silence");
 });
 
 test("automatic capture reports no speech after its twenty-second listening timeout", () => {
@@ -103,8 +103,9 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
 
   const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
   assert.match(app, /const transcript = SiaVoiceActivity\.combineTranscriptParts\(accumulatedTranscript, final, interim\);[\s\S]*?accumulatedTranscript = transcript\.committed;/);
-  assert.match(app, /const LIVE_SILENCE_END_MS = 1_500/);
-  assert.match(app, /const LIVE_FINAL_PAUSE_MS = 1_400/);
+  assert.match(app, /const LIVE_SILENCE_END_MS = 2_600/);
+  assert.match(app, /const LIVE_FINAL_PAUSE_MS = 2_400/);
+  assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 4_500/);
 });
 
 test("Live Voice filters recent SIA playback without suppressing unrelated user requests", () => {
@@ -162,9 +163,9 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes(': true;'));
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
-  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_400"));
-  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 1_400"));
-  assert.ok(app.includes("const LIVE_SILENCE_END_MS = 1_500"));
+  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 2_400"));
+  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 4_500"));
+  assert.ok(app.includes("const LIVE_SILENCE_END_MS = 2_600"));
   assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 60_000\)/);
 });
 

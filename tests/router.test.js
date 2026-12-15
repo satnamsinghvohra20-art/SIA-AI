@@ -81,6 +81,23 @@ test("router supports category routing and includes identity and history", async
   assert.equal(calls[0].messages[2].content, "Explain this");
 });
 
+test("router reuses a supplied classification instead of classifying a voice task twice", async (t) => {
+  t.after(restoreRouterDeps);
+  let classifyCalls = 0;
+  const { route } = setupRouter({
+    classifier: { classify: async () => { classifyCalls += 1; return { category: "default", method: "unexpected" }; } },
+  });
+
+  const result = await route({
+    message: "Explain the calendar app",
+    classification: { category: "research", method: "voice_classifier" },
+  });
+
+  assert.equal(classifyCalls, 0);
+  assert.equal(result.routing.classifiedBy, "available_model_catalog");
+  assert.equal(result.routing.category, "general");
+});
+
 test("router keeps a manual model selection strict", async (t) => {
   t.after(restoreRouterDeps);
   const calls = [];

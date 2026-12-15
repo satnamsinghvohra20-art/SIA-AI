@@ -52,5 +52,11 @@ test("standalone voice agent uses the direct continuous capture service", () => 
   const capture = fs.readFileSync(path.join(__dirname, "..", "server", "voice", "voiceCapture.js"), "utf8");
   assert.match(agent, /require\("\.\/voiceCapture"\)/);
   assert.match(agent, /onUtterance:/);
+  assert.match(agent, /const classification = await classify\(cleanedText\)/);
+  assert.doesNotMatch(agent, /DEVICE_VERBS|looksLikeDeviceCommand/);
   assert.doesNotMatch(capture, /Porcupine|PICOVOICE|wake.?word/i);
+
+  const server = fs.readFileSync(path.join(__dirname, "..", "server", "index.js"), "utf8");
+  assert.match(server, /const voiceClassification = !forceModel \? await classify\(text\) : null/);
+  assert.doesNotMatch(server, /const DEVICE_VERBS =/);
 });

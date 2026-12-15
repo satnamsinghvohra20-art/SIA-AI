@@ -4,6 +4,7 @@ const { transcribe } = require("./stt");
 const { speak } = require("./speak");
 const deviceAgent = require("../deviceControl/agentLoop");
 const { route } = require("../router");
+const { classify } = require("../classifier");
 const brain = require("../memory/brainStore");
 const { logStructuredEvent } = require("../structuredLogger");
 
@@ -27,23 +28,6 @@ const { logStructuredEvent } = require("../structuredLogger");
 
 const VOICE_SESSION_ID = process.env.VOICE_SESSION_ID || "voice-loop";
 
-// Rough heuristic: does this sound like "do something on my device" or
-// "answer/tell me something"? Device-ish verbs win; ambiguous cases still
-// default to the device agent since it can reply in plain text too when an
-// instruction turns out not to need any tool call.
-const DEVICE_VERBS = [
-  "open", "close", "click", "tap", "swipe", "type", "send", "call", "message",
-  "whatsapp", "instagram", "screenshot", "volume", "shutdown", "restart",
-  "sleep", "scroll", "press", "delete", "move", "read screen", "run",
-  "browse", "search", "youtube", "spotify", "edge", "chrome", "website",
-  "web", "url", "play", "pause", "launch", "google", "find", "mute",
-];
-
-function looksLikeDeviceCommand(text) {
-  const lower = text.toLowerCase();
-  return DEVICE_VERBS.some((v) => lower.includes(v));
-}
-
 function cleanWakePrefix(raw) {
   if (!raw) return "";
   // Strip an optional assistant name if speech recognition includes it.
@@ -63,7 +47,8 @@ async function handleCommand(wavFile) {
   // Never write the microphone transcript or user command into server logs.
   logStructuredEvent("voice.command", { action: "transcription", status: "received" });
 
-  if (looksLikeDeviceCommand(cleanedText)) {
+  const classification = await classify(cleanedText);
+  if (classification.category === "device_control") {
     await speak("Right away, sir.");
     const snapshot = await deviceAgent.startTask({
       sessionId: VOICE_SESSION_ID,
@@ -87,7 +72,7 @@ async function handleCommand(wavFile) {
     if (snapshot.finalAnswer) await speak(snapshot.finalAnswer);
   } else {
     const persistedHistory = brain.getContextForModel(VOICE_SESSION_ID, cleanedText);
-    const result = await route({ message: cleanedText, history: persistedHistory });
+    const result = await route({ message: cleanedText, history: persistedHistory, classification });
     await brain.appendMessage(VOICE_SESSION_ID, "user", rawText);
     await brain.appendMessage(VOICE_SESSION_ID, "assistant", result.answer);
     await speak(result.answer);

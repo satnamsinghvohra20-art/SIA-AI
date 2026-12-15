@@ -318,15 +318,8 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       }
     }
 
-    const DEVICE_VERBS = [
-      "open", "close", "click", "tap", "swipe", "type", "send", "call", "message",
-      "whatsapp", "instagram", "screenshot", "volume", "shutdown", "restart",
-      "sleep", "scroll", "press", "delete", "move", "read screen", "run",
-      "browse", "search", "youtube", "spotify", "edge", "chrome", "website",
-      "order", "buy", "purchase", "cart", "checkout", "shop",
-      "web", "url", "play", "pause", "launch", "google", "find", "mute",
-    ];
-    const isDeviceCommand = !forceModel && DEVICE_VERBS.some((v) => text.toLowerCase().includes(v));
+    const voiceClassification = !forceModel ? await classify(text) : null;
+    const isDeviceCommand = voiceClassification?.category === "device_control";
 
     if (isDeviceCommand) {
       const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId });
@@ -350,6 +343,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       requestId: req.requestId,
       sessionId: sid,
       ownerId,
+      classification: voiceClassification,
     });
     await brain.appendMessage(sid, "user", text);
     await brain.appendMessage(sid, "assistant", result.answer);

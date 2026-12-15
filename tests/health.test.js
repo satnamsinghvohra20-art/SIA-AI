@@ -64,7 +64,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /id="media-studio-btn"/);
-  const mediaScript = await fetch(`${base}/app.js?v=2.7.43`);
+  const mediaScript = await fetch(`${base}/app.js?v=2.7.44`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);

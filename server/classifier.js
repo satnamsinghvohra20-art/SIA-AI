@@ -187,8 +187,27 @@ const CATEGORY_KEYWORDS = {
   ],
 };
 
+const DEVICE_APP_TARGETS = [
+  "google calendar", "outlook calendar", "visual studio code", "file explorer", "task manager",
+  "calculator", "notepad", "calendar", "firefox", "browser", "chrome", "edge", "terminal",
+  "powershell", "command prompt", "settings", "camera", "photos", "paint", "youtube",
+  "spotify", "whatsapp", "instagram", "flipkart", "amazon", "ebay", "netflix", "twitch",
+  "reddit", "twitter", "linkedin", "github", "stackoverflow", "maps", "wikipedia", "gmail",
+  "outlook", "telegram", "discord", "cricbuzz", "weather", "calc", "mail", "email",
+];
+const deviceAppTargetAlternation = DEVICE_APP_TARGETS
+  .sort((a, b) => b.length - a.length)
+  .map((target) => target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"))
+  .join("|");
+const DEVICE_APP_ACTION_PATTERN = new RegExp(
+  `\\b(?:open|launch|start|close|exit|quit|kill|switch\\s+to)\\s+(?:(?:the|my|a|an)\\s+)?(?:${deviceAppTargetAlternation})\\b`,
+  "i",
+);
+
 const DEVICE_CONTROL_PATTERNS = [
-  /\b(open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to)\s+([a-z0-9\.\s_-]+)/i,
+  DEVICE_APP_ACTION_PATTERN,
+  /\b(?:open|launch|start|close|switch\s+to)\s+(?:the|my|a|an)\s+.{1,48}\b(?:app|application|program|software|browser|website|webpage|tab|window|file|folder|directory|document)\b/i,
+  /\b(?:play|pause|stop|resume)\s+.+\s+(?:on|in)\s+(?:youtube|spotify|netflix)\b/i,
   /\b(order|buy|purchase|shop\s+for|add\s+to\s+cart|checkout)\b/i,
   /\b(run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|run\s+script)\b/i,
   /\b(?:run|execute|open)\s+(?:a\s+)?(?:powershell|cmd)(?:\.exe)?\b/i,
@@ -207,7 +226,10 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(maximize|minimize|restore)\s+(this\s+|active\s+|all\s+)?(window|windows)\b/i,
   /\b(show\s+desktop|go\s+to\s+desktop|lock\s+screen|lock\s+pc|lock\s+computer|lock\s+workstation)\b/i,
   /\b(shutdown|shut\s+down|restart\s+my|restart\s+computer|sleep\s+pc)\b/i,
-  /\b(type|press|click|scroll|tap|swipe|copy)\s+([a-z0-9\.\s_+'"-]+)/i,
+  /^(?:please\s+)?(?:click|tap)\s+(?:on\s+)?(?:the\s+)?[a-z0-9_.-]+/i,
+  /^(?:please\s+)?press\s+(?:the\s+)?(?:enter|return|escape|tab|space|backspace|delete|ctrl|control|alt|shift|win|windows|f(?:[1-9]|1[0-2]))\b/i,
+  /^(?:please\s+)?type\s+.+\s+(?:into|in|on)\s+(?:the\s+)?(?:input|field|box|address\s+bar|search|chat|message|document|email|whatsapp|instagram)\b/i,
+  /^(?:please\s+)?copy\s+.+\s+to\s+(?:the\s+)?clipboard\b/i,
   /\bscroll\s+(up|down)\b/i,
   /\b(search|find|google|browse|look\s+up)\s+(on|in|for)\s+(edge|chrome|google|youtube|spotify|amazon|flipkart|reddit|wikipedia|web|maps|internet)\b/i,
   /\b(search\s+web|search\s+the\s+web|browse\s+to)\b/i,
@@ -215,13 +237,35 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(whatsapp|youtube|instagram|spotify|flipkart|amazon|netflix)\s+(is\s+not|not|again|please|now)\b/i,
 ];
 
+const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|order|buy|purchase|shop|add\s+to\s+cart|checkout|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find)\b/i;
+
+function normalizeDeviceRequest(value) {
+  return String(value || "").trim()
+    .replace(/^(?:hey\s+)?(?:sia|see\s+ya|seeya|shia|sierra)[,:\s-]*/i, "")
+    .replace(/^(?:(?:please\s+)?(?:can|could|would|will)\s+you(?:\s+please)?\s+|please\s+|i\s+(?:want|need)\s+you\s+to\s+|i\s+(?:want|need)\s+to\s+)/i, "")
+    .trim();
+}
+
+function isInformationalQuestion(value) {
+  return /^(?:how\b|what\b|why\b|when\b|where\b|who\b|which\b|explain\b|describe\b|tell\s+me\s+how\b|show\s+me\s+how\b)/i.test(String(value || "").trim());
+}
+
+function isExplicitScreenRequest(value) {
+  return /\b(?:what\s+is\s+on\s+my\s+screen|what's\s+on\s+my\s+screen|what\s+is\s+on\s+the\s+screen|what\s+is\s+on\s+my\s+clipboard|(?:read|view|check|inspect|show|tell\s+me)\s+(?:my\s+)?(?:screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows))\b/i.test(String(value || ""));
+}
+
 function heuristicClassify(text) {
   const lower = text.toLowerCase().trim();
+  const normalizedRequest = normalizeDeviceRequest(lower);
+  const informational = isInformationalQuestion(lower) || isInformationalQuestion(normalizedRequest);
+  const canRouteDevice = !informational && DEVICE_COMMAND_PREFIX.test(normalizedRequest) || isExplicitScreenRequest(lower);
 
   // 1. Regex detection for explicit device-control requests
-  for (const pattern of DEVICE_CONTROL_PATTERNS) {
-    if (pattern.test(lower)) {
-      return "device_control";
+  if (canRouteDevice) {
+    for (const pattern of DEVICE_CONTROL_PATTERNS) {
+      if (pattern.test(normalizedRequest)) {
+        return "device_control";
+      }
     }
   }
 
@@ -229,6 +273,7 @@ function heuristicClassify(text) {
   let bestScore = 0;
 
   for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
+    if (category === "device_control" && !canRouteDevice) continue;
     const score = keywords.filter((kw) => {
       const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return new RegExp(`\\b${escaped}\\b`, "i").test(lower);
@@ -280,6 +325,11 @@ async function classify(text) {
     return { category: heuristicGuess, method: "heuristic" };
   }
 
+  const requestText = normalizeDeviceRequest(text);
+  if (isInformationalQuestion(text) || isInformationalQuestion(requestText)) {
+    return { category: "default", method: "heuristic" };
+  }
+
   // Only pay the latency of an LLM classification call if the prompt hints at
   // an implicit device/system/app action that regex didn't catch.
   const maybeDeviceAction = /\b(app|screen|window|tab|browser|phone|mobile|pc|computer|laptop|desktop|file|folder|whatsapp|instagram|youtube|spotify|volume|battery|brightness|wifi|bluetooth|notify|notification)\b/i.test(text);
@@ -291,4 +341,4 @@ async function classify(text) {
   return { category: llmGuess, method: "llm" };
 }
 
-module.exports = { classify };
+module.exports = { classify, heuristicClassify, normalizeDeviceRequest, isInformationalQuestion };

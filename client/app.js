@@ -1824,9 +1824,12 @@ let liveMicRequestId = 0;
 let liveListenResumeTimer = null;
 let lastSiaReplyForEcho = "";
 let lastSiaReplyEchoUntil = 0;
-const LIVE_SILENCE_END_MS = 1_500;
-const LIVE_FINAL_PAUSE_MS = 1_400;
-const LIVE_INTERIM_PAUSE_MS = 1_400;
+// Give natural speech pauses time so Live Voice does not send a sentence in
+// the middle of a longer request. Interim-only results wait longer because
+// some browsers revise them as recognition catches up.
+const LIVE_SILENCE_END_MS = 2_600;
+const LIVE_FINAL_PAUSE_MS = 2_400;
+const LIVE_INTERIM_PAUSE_MS = 4_500;
 const LIVE_POST_SPEECH_GUARD_MS = 900;
 const LIVE_ECHO_FILTER_MS = 8_000;
 

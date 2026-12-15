@@ -32,7 +32,7 @@
       capture.voiceFrames = 0;
     }
 
-    if (capture.speechStarted && now - capture.lastVoiceAt >= 2_000) return "silence";
+    if (capture.speechStarted && now - capture.lastVoiceAt >= 2_600) return "silence";
     if (!capture.speechStarted && elapsedMs >= 20_000) return "no-speech";
     return null;
   }
