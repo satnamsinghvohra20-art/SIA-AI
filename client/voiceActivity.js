@@ -1,4 +1,5 @@
 (function attachVoiceActivity(root) {
+  const SPEECH_END_SILENCE_MS = 4_000;
   function getThreshold(noiseFloor, options = {}) {
     const minimum = Number.isFinite(options.minimum) ? Math.max(0, options.minimum) : 0.003;
     const maximum = Number.isFinite(options.maximum) ? Math.max(minimum, options.maximum) : 0.03;
@@ -32,7 +33,7 @@
       capture.voiceFrames = 0;
     }
 
-    if (capture.speechStarted && now - capture.lastVoiceAt >= 2_600) return "silence";
+    if (capture.speechStarted && now - capture.lastVoiceAt >= SPEECH_END_SILENCE_MS) return "silence";
     if (!capture.speechStarted && elapsedMs >= 20_000) return "no-speech";
     return null;
   }
@@ -109,7 +110,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, parseLiveCommand });
+  const voiceActivity = Object.freeze({ SPEECH_END_SILENCE_MS, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
