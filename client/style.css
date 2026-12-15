@@ -1430,6 +1430,19 @@ body {
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
 }
 
+.live-mic-status {
+  margin: 0;
+  min-height: 16px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.live-mic-status[data-state="speech"] { color: var(--accent); }
+.live-mic-status[data-state="warning"],
+.live-mic-status[data-state="error"] { color: #ff9a9a; }
+
 .live-voice-overlay.state-listening .orb-audio-bars span {
   background: var(--accent);
   box-shadow: 0 0 8px var(--accent);

@@ -69,6 +69,7 @@ test("chat microphone explains automatic submission after speech", () => {
   assert.doesNotMatch(html, /id="mic-btn"[^>]*title="[^"]*click again to transcribe/i);
   assert.match(html, /id="live-voice-btn"[^>]*title="[^"]*speak naturally[^\"]*mute or close it to stop/i);
   assert.match(html, /Sia listens while Live Voice is open/i);
+  assert.match(html, /id="live-mic-status"[^>]*role="status"/);
   assert.doesNotMatch(html, /live-voice-btn[^>]*say ‘Sia’[^>]*then give your request/i);
 });
 
@@ -138,6 +139,12 @@ test("Live Voice captures user audio only while listening, never during Sia play
   assert.ok(app.includes("SiaVoiceActivity.parseLiveCommand(text)"));
   assert.doesNotMatch(app, /liveWakeWordHeard|LIVE_WAKE_WORD_TIMEOUT_MS|Say ‘Sia’ followed by your request/);
   assert.match(app, /function startLiveSpeechSegment\(\) \{\s*if \(!SiaVoiceActivity\.canCaptureLiveInput/);
+  assert.match(app, /liveAudioBars\.forEach\(\(bar, index\) => \{[\s\S]*?bar\.style\.height/);
+  assert.match(app, /Voice detected — finish your request, then pause to send/);
+  assert.match(app, /Mic is connected, but no voice level is detected/);
+  assert.match(app, /if \(!isLiveModeActive \|\| requestId !== liveMicRequestId\) \{\s*requestedStream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+  assert.match(app, /function stopMicVisualizer\(\) \{\s*liveMicRequestId \+= 1;/);
+  assert.match(app, /liveMicStream\?\.getAudioTracks\(\)\.forEach\(\(track\) => \{ track\.enabled = false; \}\)/);
   assert.match(app, /function startListening\(\) \{\s*if \(liveListenResumeTimer\)[\s\S]*?if \(!isLiveModeActive \|\| isLiveMuted \|\| liveState === "THINKING" \|\| liveState === "SPEAKING"\) return;/);
   assert.match(app, /function startListening\(\)[\s\S]*?startLiveSpeechSegment\(\);\s*return;/);
   assert.match(app, /if \(isSiaSpeaking\(\)\) \{\s*showVoiceCaptureError/);

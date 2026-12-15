@@ -20,7 +20,7 @@ test("small screens keep navigation scrollable and composer controls within the 
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.header-actions\s*\{[^}]*overflow-x:\s*auto;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?#message-input\s*\{[^}]*min-height:\s*42px;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.knowledge-content-grid\s*\{[^}]*grid-template-columns:\s*1fr;/);
-  assert.match(html, /style\.css\?v=2\.6\.12/);
+  assert.match(html, /style\.css\?v=2\.6\.13/);
 });
 
 test("server dashboard starts without invented telemetry and names its scope", () => {
@@ -32,8 +32,8 @@ test("server dashboard starts without invented telemetry and names its scope", (
   assert.match(serverSource, /process\.memoryUsage\(\)\.rss/);
   assert.match(appSource, /Number\.isFinite\(data\.processMemoryMB\)/);
   assert.match(appSource, /data\.catalogAvailable !== false/);
-  assert.match(html, /app\.js\?v=2\.7\.41/);
-  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.41"));
+  assert.match(html, /app\.js\?v=2\.7\.43/);
+  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.43"));
 });
 
 test("file picker exposes the tabular formats the server can parse", () => {

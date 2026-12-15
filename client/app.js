@@ -86,6 +86,8 @@ const liveOrb = document.getElementById("live-orb");
 const orbHint = document.getElementById("orb-hint");
 const liveUserCaption = document.getElementById("live-user-caption");
 const liveAssistantCaption = document.getElementById("live-assistant-caption");
+const liveMicStatus = document.getElementById("live-mic-status");
+const liveAudioBars = Array.from(document.querySelectorAll("#orb-audio-bars span"));
 const liveMuteBtn = document.getElementById("live-mute-btn");
 const liveMuteLabel = document.getElementById("live-mute-label");
 const liveInterruptBtn = document.getElementById("live-interrupt-btn");
@@ -1815,6 +1817,10 @@ let liveSegmentVoiceFrames = 0;
 let liveSegmentHadError = false;
 let liveSegmentHadVoice = false;
 let liveNoiseFloor = 0.003;
+let liveMicReadyAt = 0;
+let liveMicSignalSeen = false;
+let liveMicNoVoiceNoticeShown = false;
+let liveMicRequestId = 0;
 let liveListenResumeTimer = null;
 let lastSiaReplyForEcho = "";
 let lastSiaReplyEchoUntil = 0;
@@ -1987,23 +1993,35 @@ function playChime(type) {
 }
 
 async function startMicVisualizer() {
+  const requestId = ++liveMicRequestId;
   try {
+    setLiveMicStatus("Requesting microphone permission…");
     const ctx = getAudioContext();
     if (!ctx || !navigator.mediaDevices?.getUserMedia) {
+      setLiveMicStatus("Microphone level monitoring is unavailable in this browser.", "warning");
       if (!recognition && isLiveModeActive) liveAssistantCaption.textContent = "This browser cannot access microphone audio for Live Voice.";
       return;
     }
     if (liveMicStream) return;
 
-    liveMicStream = await navigator.mediaDevices.getUserMedia({
+    const requestedStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    if (!isLiveModeActive || requestId !== liveMicRequestId) {
+      requestedStream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    liveMicStream = requestedStream;
     const source = ctx.createMediaStreamSource(liveMicStream);
     liveAnalyser = ctx.createAnalyser();
     liveAnalyser.fftSize = 1024;
     source.connect(liveAnalyser);
 
     const dataArray = new Uint8Array(liveAnalyser.fftSize);
+    liveMicReadyAt = Date.now();
+    liveMicSignalSeen = false;
+    liveMicNoVoiceNoticeShown = false;
+    setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
     if (liveSpeechFallbackActive) startLiveSpeechSegment();
 
     function checkEnergy() {
@@ -2018,6 +2036,22 @@ async function startMicVisualizer() {
       const canCapture = SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState });
       const speakingNow = canCapture && SiaVoiceActivity.isVoiceActive(rms, liveNoiseFloor);
       if (canCapture && !speakingNow) liveNoiseFloor = liveNoiseFloor * 0.96 + rms * 0.04;
+
+      const meterLevel = canCapture ? Math.min(1, rms * 20) : 0;
+      liveAudioBars.forEach((bar, index) => {
+        const shape = 0.35 + 0.65 * (1 - Math.abs(index - 3) / 4);
+        bar.style.height = `${Math.round(3 + meterLevel * 18 * shape)}px`;
+      });
+      if (speakingNow) {
+        liveMicSignalSeen = true;
+        liveMicNoVoiceNoticeShown = false;
+        if (liveMicStatus?.dataset.state !== "speech") {
+          setLiveMicStatus("Voice detected — finish your request, then pause to send.", "speech");
+        }
+      } else if (canCapture && !liveMicSignalSeen && !liveMicNoVoiceNoticeShown && Date.now() - liveMicReadyAt >= 7_000) {
+        setLiveMicStatus("Mic is connected, but no voice level is detected. Check your selected input and mic permission.", "warning");
+        liveMicNoVoiceNoticeShown = true;
+      }
 
       if (liveSpeechFallbackActive && canCapture) {
         if (speakingNow) {
@@ -2041,17 +2075,23 @@ async function startMicVisualizer() {
     }
     checkEnergy();
   } catch (error) {
+    if (!isLiveModeActive || requestId !== liveMicRequestId) return;
     console.warn("[SIA Live Voice] Microphone access failed:", error.message);
     if (isLiveModeActive) {
+      shouldBeListening = false;
+      try { recognition?.stop(); } catch (_) { }
       setLiveState("ERROR", "Microphone unavailable");
-      liveAssistantCaption.textContent = error.name === "NotAllowedError"
+      const message = error.name === "NotAllowedError"
         ? "Allow microphone access for SIA in your browser settings, then restart Live Voice."
         : "SIA could not start the microphone. Check that it is connected and not in use by another app.";
+      liveAssistantCaption.textContent = message;
+      setLiveMicStatus(message, "error");
     }
   }
 }
 
 function stopMicVisualizer() {
+  liveMicRequestId += 1;
   stopLiveSpeechSegment(true);
   liveSegmentVoiceFrames = 0;
   if (liveAnimFrame) {
@@ -2072,17 +2112,33 @@ function setLiveState(state, message = "") {
     liveVoiceOverlay.classList.add("state-listening");
     liveStatusText.textContent = "Listening...";
     liveModelBadge.hidden = true;
+    if (liveMicStream) {
+      liveMicReadyAt = Date.now();
+      liveMicSignalSeen = false;
+      liveMicNoVoiceNoticeShown = false;
+      setLiveMicStatus("Microphone ready. Speak your full request without a wake phrase.");
+    }
   } else if (state === "THINKING") {
     liveVoiceOverlay.classList.add("state-thinking");
     liveStatusText.textContent = "Sia is thinking...";
+    setLiveMicStatus("Request captured — SIA is working.");
   } else if (state === "SPEAKING") {
     liveVoiceOverlay.classList.add("state-speaking");
     liveStatusText.textContent = message || "Sia is speaking...";
+    setLiveMicStatus("Microphone paused while SIA replies.");
   } else if (state === "MUTED") {
     liveStatusText.textContent = "Mic Muted";
+    setLiveMicStatus("Microphone muted.");
   } else if (state === "ERROR") {
     liveStatusText.textContent = message || "Microphone Error";
+    setLiveMicStatus(message || "Microphone unavailable.", "error");
   }
+}
+
+function setLiveMicStatus(message, state = "") {
+  if (!liveMicStatus) return;
+  liveMicStatus.textContent = message;
+  liveMicStatus.dataset.state = state;
 }
 
 // Device and browser actions must be executed by the server-side dispatcher
@@ -2242,6 +2298,7 @@ function openLiveMode() {
   liveVoiceOverlay.hidden = false;
   liveUserCaption.textContent = "";
   liveAssistantCaption.textContent = "Speak your full request; SIA will act after you pause.";
+  setLiveMicStatus("Requesting microphone permission…");
   stopSpeaking(false);
   setLiveState("LISTENING");
   startListening();
@@ -2301,11 +2358,13 @@ if (liveMuteBtn) {
       playChime("interrupt");
       stopListening();
       stopSpeaking(false);
+      liveMicStream?.getAudioTracks().forEach((track) => { track.enabled = false; });
       liveMuteBtn.classList.add("muted");
       liveMuteLabel.textContent = "Unmute";
       setLiveState("MUTED");
     } else {
       playChime("start");
+      liveMicStream?.getAudioTracks().forEach((track) => { track.enabled = true; });
       liveMuteBtn.classList.remove("muted");
       liveMuteLabel.textContent = "Mute";
       setLiveState("LISTENING");
