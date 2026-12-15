@@ -16,8 +16,7 @@ import java.util.concurrent.TimeUnit
  * Service, and sends the result back keyed by command id.
  *
  * Reconnects with backoff so this survives the phone locking, WiFi drops,
- * or the server restarting — it's meant to be "always on" the way the
- * server's own wake-word loop is.
+ * or the server restarting — it stays connected while the companion runs.
  */
 class CompanionConnection(private val context: Context, private val serverUrl: String, private val token: String, private val sessionId: String) {
 

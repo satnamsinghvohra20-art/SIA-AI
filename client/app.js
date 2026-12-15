@@ -1703,16 +1703,16 @@ if (SpeechRecognition) {
       const result = event.results[i];
       const candidates = Array.from({ length: result.length }, (_, index) => result[index] || null);
       const transcript = SiaVoiceActivity.chooseSpeechAlternative(candidates);
-      if (result.isFinal) final += transcript;
-      else interim += transcript;
+      if (result.isFinal) final = [final, transcript].filter(Boolean).join(" ");
+      else interim = [interim, transcript].filter(Boolean).join(" ");
     }
-    if (final) accumulatedTranscript = (accumulatedTranscript ? accumulatedTranscript + " " : "") + final.trim();
-    const currentText = (accumulatedTranscript + (interim ? " " + interim : "")).trim();
+    const transcript = SiaVoiceActivity.combineTranscriptParts(accumulatedTranscript, final, interim);
+    accumulatedTranscript = transcript.committed;
+    const currentText = transcript.current;
     lastSpokenText = currentText;
     if (isLiveModeActive) handleLiveSpeechResult(currentText, Boolean(final));
-    // Keep each utterance separate while retaining its latest text for the
-    // optional keyboard send shortcut.
-    if (final) accumulatedTranscript = "";
+    // Keep finalized chunks until the silence debounce dispatches the whole
+    // request; some browsers finalize a long task in several separate chunks.
   };
   recognition.onerror = (event) => {
     if (event.error === "no-speech") return;
@@ -1762,7 +1762,7 @@ function startListening() {
   if (!recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-        liveAssistantCaption.textContent = "Listening for your request…";
+        liveAssistantCaption.textContent = "Speak your full request; SIA will act after you pause.";
       } else {
         setLiveState("ERROR", "Voice input unavailable");
         liveAssistantCaption.textContent = "This browser cannot record audio for Live Voice. Use the chat microphone instead.";
@@ -1818,9 +1818,9 @@ let liveNoiseFloor = 0.003;
 let liveListenResumeTimer = null;
 let lastSiaReplyForEcho = "";
 let lastSiaReplyEchoUntil = 0;
-const LIVE_SILENCE_END_MS = 850;
-const LIVE_FINAL_PAUSE_MS = 450;
-const LIVE_INTERIM_PAUSE_MS = 1_000;
+const LIVE_SILENCE_END_MS = 1_500;
+const LIVE_FINAL_PAUSE_MS = 1_400;
+const LIVE_INTERIM_PAUSE_MS = 1_400;
 const LIVE_POST_SPEECH_GUARD_MS = 900;
 const LIVE_ECHO_FILTER_MS = 8_000;
 
@@ -2026,7 +2026,7 @@ async function startMicVisualizer() {
             liveSegmentLastVoiceAt = Date.now();
             if (liveSegmentRecorder && !liveSegmentHadVoice) {
               liveSegmentHadVoice = true;
-              liveSegmentMaxTimer = window.setTimeout(() => stopLiveSpeechSegment(), 15000);
+              liveSegmentMaxTimer = window.setTimeout(() => stopLiveSpeechSegment(), 60_000);
             } else if (!liveSegmentRecorder && !liveSegmentTranscribing) {
               startLiveSpeechSegment();
             }
@@ -2241,7 +2241,7 @@ function openLiveMode() {
   liveMuteLabel.textContent = "Mute";
   liveVoiceOverlay.hidden = false;
   liveUserCaption.textContent = "";
-  liveAssistantCaption.textContent = "Listening for your request…";
+  liveAssistantCaption.textContent = "Speak your full request; SIA will act after you pause.";
   stopSpeaking(false);
   setLiveState("LISTENING");
   startListening();

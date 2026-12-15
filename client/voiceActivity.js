@@ -69,9 +69,9 @@
         return String(value || "").trim();
       }).filter(Boolean)
       : [];
-    // Wake words are optional. When the browser returns "Sia" as one
+    // A name prefix is optional. When the browser returns "Sia" as one
     // alternative and the actual task as another, prefer the task-bearing
-    // alternative instead of making a wake word mandatory.
+    // alternative so the user can speak directly.
     const actionable = candidates.filter((candidate) => {
       const command = parseLiveCommand(candidate);
       return typeof command === "string" && command.trim().length > 0;
@@ -80,6 +80,12 @@
     // SpeechRecognition normally orders alternatives by confidence; retain
     // that order after removing alternatives that contain only the name.
     return pool[0] || "";
+  }
+
+  function combineTranscriptParts(committed, finalized, interim) {
+    const join = (...parts) => parts.map((part) => String(part || "").trim()).filter(Boolean).join(" ");
+    const stable = join(committed, finalized);
+    return Object.freeze({ committed: stable, current: join(stable, interim) });
   }
 
   function isLikelySpeechEcho(transcript, assistantReply) {
@@ -103,7 +109,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, isLikelySpeechEcho, parseLiveCommand });
+  const voiceActivity = Object.freeze({ getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

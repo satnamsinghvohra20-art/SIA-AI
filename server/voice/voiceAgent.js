@@ -1,5 +1,5 @@
 require("dotenv").config();
-const { startListening } = require("./wakeWord");
+const { startListening } = require("./voiceCapture");
 const { transcribe } = require("./stt");
 const { speak } = require("./speak");
 const deviceAgent = require("../deviceControl/agentLoop");
@@ -14,9 +14,9 @@ const { logStructuredEvent } = require("../structuredLogger");
  *
  *   node server/voice/voiceAgent.js
  *
- * Say the wake word, then your instruction. It picks whether that's a
- * device-control task (opens apps, taps your phone, sends messages...) or
- * a plain question, runs it, and speaks back BOTH progress as it works
+ * Speak naturally while the local voice service is running. It picks whether
+ * each utterance is a device-control task or a plain question, runs it, and
+ * speaks back BOTH progress as it works
  * through multi-step tasks and the final result — not just a silent
  * pause followed by one final reply.
  *
@@ -46,7 +46,7 @@ function looksLikeDeviceCommand(text) {
 
 function cleanWakePrefix(raw) {
   if (!raw) return "";
-  // Strip leading wake phrases like "Sia,", "Hey Sia,", "Hi Sia,", "Ok Sia,", "Jarvis,"
+  // Strip an optional assistant name if speech recognition includes it.
   return raw
     .replace(/^(hey\s+sia|hi\s+sia|ok\s+sia|sia|hey\s+jarvis|jarvis)[,\s:]*/i, "")
     .trim();
@@ -96,8 +96,8 @@ async function handleCommand(wavFile) {
 
 logStructuredEvent("voice.agent", { action: "startup", status: "online" });
 startListening({
-  onWake: async () => {
-    logStructuredEvent("voice.agent", { action: "wake", status: "listening" });
+  onUtterance: () => {
+    logStructuredEvent("voice.agent", { action: "capture", status: "utterance_detected" });
   },
   onCommand: handleCommand,
   onError: (err) => logStructuredEvent("voice.agent", { action: "listen", status: "failed", code: err?.code || "VOICE_LISTEN_FAILED" }),

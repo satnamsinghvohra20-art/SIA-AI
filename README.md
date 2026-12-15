@@ -276,15 +276,16 @@ every app or device controllable.
 | **Your Android phone** | `mobile_tap` / `mobile_type` / `mobile_open_app` / `mobile_read_screen` — forwarded to a companion app's Accessibility Service | Build & pair `/android-companion` — see its README |
 | **Your iPhone** | Voice remote only (`/api/voice-command`) — iOS doesn't allow cross-app automation for any app, including this one | Set up the Shortcut in `/ios-companion` |
 
-**Optional standalone wake-word service:**
+**Optional standalone continuous voice service:**
 
 ```bash
-npm install                      # ws is required; picovoice/node-record are optional
-cp .env.example .env             # fill in the wake-word and transcription provider settings
+npm install                      # node-record-lpcm16 is optional
+cp .env.example .env             # configure a speech-to-text provider
 node server/voice/voiceAgent.js
 ```
 
-The service waits for the configured wake word and then captures a request. It:
+Once started locally, the service listens for speech directly, without a wake
+word. It records an utterance until a pause, then:
 
 1. transcribes what you said,
 2. decides if it's a device task or a plain question,
@@ -293,7 +294,8 @@ The service waits for the configured wake word and then captures a request. It:
 4. returns a final result and can speak it when text-to-speech is configured.
 
 This process calls the local router and agent loop directly. It therefore
-needs the server and voice service configured on the same machine.
+needs the server and voice service configured on the same machine. Keep the
+process running only while you want continuous microphone listening.
 
 **Browser voice:** click **Sia Live** and allow microphone access. SIA listens
 for requests directly while Live Voice is open; you do not need to say a wake

@@ -60,7 +60,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.10") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.11") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -88,6 +88,22 @@ test("optional Sia prefix parser accepts common transcription variants", () => {
   ]), "open calculator");
   assert.equal(voiceActivity.chooseSpeechAlternative(["Sia", "Sia, open calculator"]), "Sia, open calculator");
   assert.equal(voiceActivity.chooseSpeechAlternative(["open calculator", "bring up the calculator"]), "open calculator");
+});
+
+test("Live Voice retains finalized speech chunks until the pause submits the full request", () => {
+  const first = voiceActivity.combineTranscriptParts("", "Open the calendar", "for");
+  assert.deepEqual(first, { committed: "Open the calendar", current: "Open the calendar for" });
+
+  const second = voiceActivity.combineTranscriptParts(first.committed, "for me and show next week", "");
+  assert.deepEqual(second, {
+    committed: "Open the calendar for me and show next week",
+    current: "Open the calendar for me and show next week",
+  });
+
+  const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
+  assert.match(app, /const transcript = SiaVoiceActivity\.combineTranscriptParts\(accumulatedTranscript, final, interim\);[\s\S]*?accumulatedTranscript = transcript\.committed;/);
+  assert.match(app, /const LIVE_SILENCE_END_MS = 1_500/);
+  assert.match(app, /const LIVE_FINAL_PAUSE_MS = 1_400/);
 });
 
 test("Live Voice filters recent SIA playback without suppressing unrelated user requests", () => {
@@ -139,9 +155,10 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes(': true;'));
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
-  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 450"));
-  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 1_000"));
-  assert.ok(app.includes("const LIVE_SILENCE_END_MS = 850"));
+  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_400"));
+  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 1_400"));
+  assert.ok(app.includes("const LIVE_SILENCE_END_MS = 1_500"));
+  assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 60_000\)/);
 });
 
 test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {
