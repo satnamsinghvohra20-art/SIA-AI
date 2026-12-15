@@ -1459,6 +1459,19 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
   }
 
   try {
+    // Messaging is one approval-gated action even when the request contains
+    // conjunctions that could otherwise make the goal planner split it.
+    const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
+    if (whatsAppRequest.recognized) {
+      const snapshot = await deviceAgent.startTask({
+        sessionId: req.sessionId,
+        ownerId: req.ownerId,
+        instruction,
+        requestId: req.requestId,
+      });
+      return res.json(snapshot);
+    }
+
     // 1. Try deterministic dispatch before starting the agent loop.
     const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {

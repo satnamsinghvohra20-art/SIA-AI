@@ -136,6 +136,30 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }));
   });
 
+  const deviceWhatsAppResponse = await fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction: "Send WhatsApp message anuj hello." }),
+  });
+  assert.equal(deviceWhatsAppResponse.status, 200);
+  const deviceWhatsApp = await deviceWhatsAppResponse.json();
+  assert.equal(deviceWhatsApp.status, "awaiting_confirmation");
+  assert.equal(deviceWhatsApp.pendingConfirmation.action, "send_whatsapp_message");
+  assert.deepEqual(deviceWhatsApp.pendingConfirmation.params, { to: "anuj", message: "hello." });
+  assert.equal(deviceWhatsApp.log.filter((entry) => entry.type === "action").length, 0);
+  const deniedDeviceWhatsApp = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: deviceWhatsApp.taskId,
+      confirmationId: deviceWhatsApp.pendingConfirmation.confirmationId,
+      approved: false,
+    }),
+  });
+  assert.equal(deniedDeviceWhatsApp.status, 200);
+  assert.equal((await deniedDeviceWhatsApp.json()).status, "error");
+  assert.equal(browserActions.length, 0, "the device panel must not send before approval");
+
   const voiceWhatsAppResponse = await fetch(`${base}/api/voice-command`, {
     method: "POST",
     headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
