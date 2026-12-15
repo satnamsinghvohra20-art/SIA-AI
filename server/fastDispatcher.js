@@ -160,6 +160,17 @@ async function executeSingleIntent(rawInput, context = {}) {
     const appName = openAndTypeMatch[1].trim();
     const toType = openAndTypeMatch[2].trim().replace(/^["']|["']$/g, "");
     const openRes = await system.openApp({ app: appName }, { sessionId: context.sessionId, ownerId: context.ownerId });
+    if (!stepSucceeded(openRes)) {
+      return {
+        action: "open_and_type",
+        params: { app: appName, text: toType },
+        summary: `Could not open ${appName}; typing was skipped.`,
+        result: {
+          open: openRes,
+          type: { ok: false, error: "Skipped because the requested app did not open." },
+        },
+      };
+    }
     await new Promise((r) => setTimeout(r, 550));
     const typeRes = await executeAction("ui_type", { text: toType }, { sessionId: context.sessionId, ownerId: context.ownerId });
     return {

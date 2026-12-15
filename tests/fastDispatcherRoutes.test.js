@@ -1,0 +1,130 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+const files = require("../server/deviceControl/handlers/files");
+const scripts = require("../server/deviceControl/handlers/scripts");
+const system = require("../server/deviceControl/handlers/system");
+const { needsApprovalBeforeFastDispatch, tryFastDispatch } = require("../server/fastDispatcher");
+
+test("deterministic safe PC tasks route to the requested action with truthful results", async () => {
+  const envNames = ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  const restores = [];
+  const calls = [];
+  const patch = (target, key, replacement) => {
+    const original = target[key];
+    target[key] = replacement;
+    restores.push(() => { target[key] = original; });
+  };
+  const patchAction = (name, handler) => patch(ACTIONS[name], "handler", handler);
+
+  for (const name of envNames) delete process.env[name];
+  patch(system, "normalizeAppName", (value) => String(value).trim().toLowerCase());
+  patch(system, "openApp", async (params) => {
+    calls.push(["open_app", params]);
+    return { success: true, opened: params.app };
+  });
+  patch(system, "openUrl", async (params) => {
+    calls.push(["open_url", params]);
+    return { success: true, url: params.url };
+  });
+  patch(files, "resolvePath", (value) => value);
+  patch(scripts, "runCommand", async ({ command }) => ({ success: true, stdout: `ran ${command}` }));
+
+  const actionStubs = {
+    set_volume: async (params) => ({ success: true, ...params }),
+    adjust_volume: async ({ delta }) => ({ adjustedBy: delta, volume: Math.max(0, Math.min(100, 50 + delta)) }),
+    ui_type: async (params) => {
+      calls.push(["ui_type", params]);
+      return { success: true, ...params };
+    },
+    ui_press_key: async (params) => ({ success: true, ...params }),
+    ui_scroll: async (params) => ({ success: true, ...params }),
+    take_screenshot: async () => ({ success: true, screenshot: "mock.png" }),
+    get_system_info: async () => ({ platform: "test", architecture: "x64", freeMemMB: 10, totalMemMB: 20, cpuCount: 2, uptimeSeconds: 60, uptimeFormatted: "1m" }),
+    media_control: async (params) => ({ success: true, ...params }),
+    window_control: async (params) => ({ success: true, ...params }),
+    lock_workstation: async () => ({ success: true, locked: true }),
+    set_brightness: async (params) => ({ success: true, ...params }),
+    list_running_apps: async () => ({ success: true, windows: [{ name: "Calculator" }] }),
+  };
+  for (const [name, handler] of Object.entries(actionStubs)) patchAction(name, handler);
+
+  try {
+    const cases = [
+      ["open calculator", "open_app"],
+      ["open https://example.com", "open_url"],
+      ["search for blue orchid on google", "open_url"],
+      ["play jazz on spotify", "open_app"],
+      ["open notepad and type hello", "open_and_type"],
+      ["type hello there", "ui_type"],
+      ["press escape", "ui_press_key"],
+      ["scroll down 3", "ui_scroll"],
+      ["set volume to 42", "set_volume"],
+      ["mute volume", "set_volume"],
+      ["increase volume by 12", "adjust_volume"],
+      ["take screenshot", "take_screenshot"],
+      ["system info", "get_system_info"],
+      ["play/pause", "media_control"],
+      ["next track", "media_control"],
+      ["previous track", "media_control"],
+      ["stop music", "media_control"],
+      ["show desktop", "window_control"],
+      ["minimize active window", "window_control"],
+      ["maximize active window", "window_control"],
+      ["restore active window", "window_control"],
+      ["lock pc", "lock_workstation"],
+      ["brightness 45", "set_brightness"],
+      ["dim screen", "set_brightness"],
+      ["brighten screen", "set_brightness"],
+      ["list running apps", "list_running_apps"],
+    ];
+
+    for (const [command, expectedAction] of cases) {
+      const result = await tryFastDispatch(command);
+      assert.equal(result.matched, true, `${command} should be handled deterministically`);
+      assert.equal(result.ok, true, `${command} should report the mocked action result`);
+      assert.equal(result.steps[0].action, expectedAction, `${command} should route to ${expectedAction}`);
+    }
+
+    const compound = await tryFastDispatch("volume up and then next track");
+    assert.equal(compound.matched, true);
+    assert.equal(compound.ok, true);
+    assert.deepEqual(compound.steps.map((step) => step.action), ["adjust_volume", "media_control"]);
+
+    const typedBeforeFailedOpen = calls.filter(([action]) => action === "ui_type").length;
+    patch(system, "openApp", async () => ({ ok: false, error: "application launch failed" }));
+    const failedOpenAndType = await tryFastDispatch("open notepad and type do not leak");
+    assert.equal(failedOpenAndType.ok, false);
+    assert.match(failedOpenAndType.answer, /typing was skipped/i);
+    assert.equal(calls.filter(([action]) => action === "ui_type").length, typedBeforeFailedOpen);
+
+    patchAction("set_volume", async () => ({ success: false, error: "device unavailable" }));
+    const failedAction = await tryFastDispatch("set volume to 31");
+    assert.equal(failedAction.ok, false);
+    assert.match(failedAction.answer, /device unavailable/);
+
+    assert.ok(calls.some(([action, params]) => action === "open_app" && params.app === "calculator"));
+    assert.ok(calls.some(([action, params]) => action === "open_url" && params.url.includes("blue%20orchid")));
+  } finally {
+    for (const restore of restores.reverse()) restore();
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
+test("commands with external or protected effects are held for the approval-capable agent", () => {
+  for (const command of [
+    "Send WhatsApp message Anuj hello",
+    "press enter",
+    "delete file notes.txt",
+    "run command whoami",
+    "place order for a phone",
+    "call Anuj",
+    "copy the password to clipboard",
+  ]) {
+    assert.equal(needsApprovalBeforeFastDispatch(command), true, `${command} needs the approval path`);
+  }
+});
