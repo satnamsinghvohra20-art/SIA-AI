@@ -53,6 +53,18 @@ const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
 
+// Large JSON uploads are parsed on their authenticated routes, after the
+// shared API auth middleware. The small global parser handles login and
+// ordinary metadata requests without buffering large anonymous request bodies.
+const LARGE_JSON_API_PATHS = new Set([
+  "/api/media/generate",
+  "/api/files/process",
+  "/api/chat",
+  "/api/chat/stream",
+  "/api/chat/consensus",
+]);
+const LARGE_JSON_BODY_LIMIT = "50mb";
+
 if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
 }
@@ -61,9 +73,12 @@ const app = express();
 // Railway places one trusted reverse proxy in front of the app.
 app.set("trust proxy", 1);
 app.use(createRequestLogger());
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
+app.use(express.json({
+  limit: "1mb",
+  type: (req) => !LARGE_JSON_API_PATHS.has(req.path),
+}));
+app.use(express.urlencoded({ limit: "100kb", extended: true }));
 app.use(express.static(path.join(__dirname, "..", "client")));
 
 // ElevenLabs Premade Free Tier Voices
@@ -365,7 +380,7 @@ app.get("/api/media/config", (req, res) => {
   });
 });
 
-app.post("/api/media/generate", mediaLimiter, async (req, res) => {
+app.post("/api/media/generate", mediaLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
   try {
     const task = await mediaProvider.submit(req.body || {}, req.ownerId);
     return res.status(202).json({ ok: true, ...task });
@@ -566,7 +581,7 @@ app.get("/api/desktop-companion/status", (req, res) => {
 });
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
-app.post("/api/chat/stream", chatLimiter, async (req, res) => {
+app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
   const requestStartedAt = Date.now();
   let targetModel = null;
   let categoryName = "general";
@@ -913,7 +928,7 @@ app.post("/api/chat/stream", chatLimiter, async (req, res) => {
 });
 
 // --- Council of AI Consensus Endpoint ---
-app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
+app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
   const { message, conversationId } = req.body || {};
   const messageError = validateChatMessage(message);
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
@@ -951,7 +966,7 @@ app.post("/api/chat/consensus", chatLimiter, async (req, res) => {
 });
 
 // --- Multimodal File Processing Endpoint ---
-app.post("/api/files/process", chatLimiter, async (req, res) => {
+app.post("/api/files/process", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
   const { name, type, dataUrl, textContent } = req.body || {};
   if (!name) {
     return res.status(400).json({ error: "File name is required" });
@@ -1061,7 +1076,7 @@ app.post("/api/mcp/servers", async (req, res) => {
 });
 
 // Main chat endpoint (Legacy REST fallback)
-app.post("/api/chat", chatLimiter, async (req, res) => {
+app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
   const { message, forceCategory, forceModel, conversationId } = req.body || {};
   const messageError = validateChatMessage(message);
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });

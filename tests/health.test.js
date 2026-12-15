@@ -83,6 +83,12 @@ test("health probe is public while private APIs remain authenticated", async (t)
     headers: { "Content-Type": "audio/webm" },
   });
   assert.equal(unauthenticatedTranscription.status, 401);
+  const largeAnonymousUpload = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "large.txt", type: "text/plain", textContent: "x".repeat(2 * 1024 * 1024) }),
+  });
+  assert.equal(largeAnonymousUpload.status, 401, "large protected request bodies should reach auth before the upload parser");
   const authStatus = await fetch(`${base}/api/auth-status`);
   assert.equal(authStatus.status, 200);
   assert.deepEqual(await authStatus.json(), { authRequired: true });
@@ -188,6 +194,15 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const tsvResult = await processedTsv.json();
   assert.equal(tsvResult.file.kind, "tabular");
   assert.match(tsvResult.file.summary, /latency \| 42ms/);
+
+  const largeAuthenticatedUpload = await fetch(`${base}/api/files/process`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "large.txt", type: "text/plain", textContent: "x".repeat(2 * 1024 * 1024) }),
+  });
+  assert.equal(largeAuthenticatedUpload.status, 200, "authenticated upload routes should retain their larger body limit");
+  assert.equal((await largeAuthenticatedUpload.json()).file.rawText.length, 100000);
+
   const tabularChat = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
