@@ -1843,12 +1843,11 @@ let liveMicRequestId = 0;
 let liveListenResumeTimer = null;
 let lastSiaReplyForEcho = "";
 let lastSiaReplyEchoUntil = 0;
-// Give natural speech pauses time so Live Voice does not send a sentence in
-// the middle of a longer request. Interim-only results wait longer because
-// some browsers revise them as recognition catches up.
+// Submit shortly after a final speech result. Interim-only results wait longer
+// because some browsers revise them as recognition catches up.
 const LIVE_SILENCE_END_MS = SiaVoiceActivity.SPEECH_END_SILENCE_MS;
-const LIVE_FINAL_PAUSE_MS = 8_000;
-const LIVE_INTERIM_PAUSE_MS = 10_000;
+const LIVE_FINAL_PAUSE_MS = 2_000;
+const LIVE_INTERIM_PAUSE_MS = 3_500;
 const LIVE_POST_SPEECH_GUARD_MS = 900;
 const LIVE_ECHO_FILTER_MS = 8_000;
 
@@ -1951,7 +1950,7 @@ function startLiveSpeechSegment() {
         if (transcript && isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
           accumulatedTranscript = transcript;
           lastSpokenText = transcript;
-          // The recorder already waits for a full six-second pause.
+          // The recorder waits for a short finishing pause.
           // Dispatch its complete transcript directly instead of adding another
           // debounce that can make voice tasks feel unresponsive.
           dispatchLiveConversation(transcript);

@@ -306,8 +306,10 @@ process running only while you want continuous microphone listening.
 
 **Browser voice:** click **Sia Live** and allow microphone access. SIA listens
 for requests directly while Live Voice is open; you do not need to say a wake
-word. It pauses capture while SIA thinks or speaks, and you can mute or close
-Live Voice to stop listening. Browser support, recognition accuracy,
+word. A finalized request is submitted after a short pause (about two seconds);
+interim-only recognition waits a little longer so it can finish updating. It
+pauses capture while SIA thinks or speaks, and you can mute or close Live Voice
+to stop listening. Browser support, recognition accuracy,
 microphone permissions, and background-tab behavior vary; this does not wake a
 closed browser.
 

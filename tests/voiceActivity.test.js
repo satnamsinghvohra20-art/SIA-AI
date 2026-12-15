@@ -31,27 +31,27 @@ test("live voice calibration is bounded and does not learn louder speech", () =>
   assert.equal(voiceActivity.isVoiceActive(0.008, 0.006, options), false);
 });
 
-test("automatic capture stop waits for two speech frames and six seconds of silence", () => {
+test("automatic capture stop waits for two speech frames and a short finishing pause", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
-  assert.equal(voiceActivity.SPEECH_END_SILENCE_MS, 6_000);
+  assert.equal(voiceActivity.SPEECH_END_SILENCE_MS, 2_200);
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100), null);
   assert.equal(capture.speechStarted, false, "one loud frame is not enough to count as speech");
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200), null);
   assert.equal(capture.speechStarted, true);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 6_199, 6_199), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 6_200, 6_200), "silence");
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_399, 2_399), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 2_400, 2_400), "silence");
 });
 
 test("short pauses do not stop capture and renewed speech resets the silence timer", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
   voiceActivity.updateCaptureFrame(capture, 0.01, 100, 100);
   voiceActivity.updateCaptureFrame(capture, 0.01, 200, 200);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 5_900, 5_900), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 6_000, 6_000), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 6_100, 6_100), null);
-  assert.equal(capture.lastVoiceAt, 6_100);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 12_099, 12_099), null);
-  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 12_100, 12_100), "silence");
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 1_900, 1_900), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_000, 2_000), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.01, 2_100, 2_100), null);
+  assert.equal(capture.lastVoiceAt, 2_100);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_299, 4_299), null);
+  assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_300, 4_300), "silence");
 });
 
 test("automatic capture reports no speech after its twenty-second listening timeout", () => {
@@ -71,7 +71,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.14") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.15") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -115,8 +115,8 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
   assert.match(app, /const transcript = SiaVoiceActivity\.combineTranscriptParts\(accumulatedTranscript, final, interim\);[\s\S]*?accumulatedTranscript = transcript\.committed;/);
   assert.match(app, /const LIVE_SILENCE_END_MS = SiaVoiceActivity\.SPEECH_END_SILENCE_MS/);
-  assert.match(app, /const LIVE_FINAL_PAUSE_MS = 8_000/);
-  assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 10_000/);
+  assert.match(app, /const LIVE_FINAL_PAUSE_MS = 2_000/);
+  assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 3_500/);
   assert.match(app, /if \(final\) liveSegmentNativeFinal = true/);
   assert.match(app, /if \(nativeFinal && SiaVoiceActivity\.parseLiveCommand\(nativeText\)\) \{\s*dispatchLiveConversation\(nativeText\)/);
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
@@ -191,8 +191,8 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes(': true;'));
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
-  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 8_000"));
-  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 10_000"));
+  assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 2_000"));
+  assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 3_500"));
   assert.ok(app.includes("const LIVE_SILENCE_END_MS = SiaVoiceActivity.SPEECH_END_SILENCE_MS"));
   assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 180_000\)/);
 });
