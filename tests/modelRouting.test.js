@@ -551,3 +551,27 @@ test("automatic chat skips free providers after the daily quota is exhausted", a
     else process.env.OLLAMA_PORT = originalOllamaPort;
   }
 });
+
+test("concurrent account-tier refreshes share a single provider lookup", async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  let keyLookups = 0;
+  process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
+  global.fetch = async (url) => {
+    if (String(url).endsWith("/auth/key")) {
+      keyLookups += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return Response.json({ data: { is_free_tier: false, limit_remaining: 100 } });
+    }
+    throw new Error("Unexpected provider request during account-tier refresh");
+  };
+
+  try {
+    await Promise.all(Array.from({ length: 8 }, () => require("../server/openrouterClient").refreshAccountTier(true)));
+    assert.equal(keyLookups, 1);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+  }
+});

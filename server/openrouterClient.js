@@ -74,6 +74,7 @@ let accountTierState = {
   neverPurchasedCredits: false,
   freeQuotaExhaustedUntil: 0,
 };
+let accountTierRefreshPromise = null;
 const TIER_CACHE_TTL_MS = 2 * 60 * 1000;
 
 // In-memory cache for quarantined / broken models: modelName -> { expiresAt, reason, status }
@@ -157,31 +158,42 @@ async function refreshAccountTier(force = false) {
   if (!force && accountTierState.checkedAt > 0 && now - accountTierState.checkedAt < TIER_CACHE_TTL_MS) {
     return accountTierState;
   }
+  // Concurrent chats should share one tier lookup instead of each waiting on
+  // a separate provider request when the cache expires.
+  if (accountTierRefreshPromise) return accountTierRefreshPromise;
+
+  accountTierRefreshPromise = (async () => {
+    try {
+      const res = await fetchWithTimeout(
+        OPENROUTER_KEY_URL,
+        { headers: { Authorization: `Bearer ${apiKey}` } },
+        5000
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const d = json?.data || {};
+        const isFree = Boolean(d.is_free_tier) && (d.limit_remaining === null || Number(d.limit_remaining) <= 0);
+        accountTierState = {
+          isFreeTier: isFree,
+          checkedAt: now,
+          creditsRemaining: d.limit_remaining ?? null,
+          freeDailyRemaining: d.free_model_daily_requests?.remaining ?? null,
+          neverPurchasedCredits: Boolean(d.is_free_tier),
+        };
+        logStructuredEvent("openrouter.account_tier", { action: "refresh", status: accountTierState.isFreeTier ? "free" : "paid" });
+      }
+    } catch (err) {
+      accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000); // Retry after 60s instead of every call
+      logStructuredEvent("openrouter.account_tier", { action: "refresh", status: "failed", code: err?.code || "ACCOUNT_TIER_CHECK_FAILED" });
+    }
+    return accountTierState;
+  })();
 
   try {
-    const res = await fetchWithTimeout(
-      OPENROUTER_KEY_URL,
-      { headers: { Authorization: `Bearer ${apiKey}` } },
-      5000
-    );
-    if (res.ok) {
-      const json = await res.json();
-      const d = json?.data || {};
-      const isFree = Boolean(d.is_free_tier) && (d.limit_remaining === null || Number(d.limit_remaining) <= 0);
-      accountTierState = {
-        isFreeTier: isFree,
-        checkedAt: now,
-        creditsRemaining: d.limit_remaining ?? null,
-        freeDailyRemaining: d.free_model_daily_requests?.remaining ?? null,
-        neverPurchasedCredits: Boolean(d.is_free_tier),
-      };
-      logStructuredEvent("openrouter.account_tier", { action: "refresh", status: accountTierState.isFreeTier ? "free" : "paid" });
-    }
-  } catch (err) {
-    accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000); // Retry after 60s instead of every call
-    logStructuredEvent("openrouter.account_tier", { action: "refresh", status: "failed", code: err?.code || "ACCOUNT_TIER_CHECK_FAILED" });
+    return await accountTierRefreshPromise;
+  } finally {
+    accountTierRefreshPromise = null;
   }
-  return accountTierState;
 }
 
 function isModelQuarantined(model) {
