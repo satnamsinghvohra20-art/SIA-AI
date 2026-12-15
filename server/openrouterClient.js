@@ -303,6 +303,27 @@ function localFallbackRequestFromMessages(messages) {
   return { message: current, history };
 }
 
+async function generateLocalFallbackFromMessages(messages) {
+  const { generateLocalFallback } = require("./localBrain");
+  return generateLocalFallback(localFallbackRequestFromMessages(messages));
+}
+
+function normalizeLocalFallbackResult(result) {
+  const content = typeof result?.content === "string"
+    ? result.content.trim()
+    : typeof result?.answer === "string"
+      ? result.answer.trim()
+      : "";
+  if (!content) return null;
+  const model = result?.model || result?.routing?.model || "ollama/local";
+  return {
+    content,
+    model,
+    modelLabel: result?.modelLabel || result?.routing?.modelLabel || model,
+    usage: result?.usage || null,
+  };
+}
+
 /**
  * Maps a paid model ID to its configured free-tier specialist model
  * when the account is free-tier (avoids wasting 500ms+ on guaranteed 402s).
@@ -565,28 +586,34 @@ async function streamOpenRouterCompletion({
 }) {
   const requestStartedAt = Date.now();
   const completeLocally = async () => {
-    if (strictModel || typeof localFallback !== "function") return null;
-    try {
-      const localResult = await localFallback({ messages, max_tokens, temperature });
-      const localAnswer = typeof localResult?.content === "string" ? localResult.content.trim() : "";
-      if (!localAnswer) return null;
-      const localModel = localResult.model || "ollama/local";
-      if (onChunk) {
-        onChunk({ type: "token", content: localAnswer, model: localModel });
-        onChunk({ type: "done", content: localAnswer, reasoning: "", model: localModel, done: true });
-      }
-      return {
-        answer: localAnswer,
-        reasoning: "",
-        model: localModel,
-        modelLabel: localResult.modelLabel || localModel,
-        latencyMs: Date.now() - requestStartedAt,
-        usage: localResult.usage || null,
-      };
-    } catch (localError) {
-      logStructuredEvent("openrouter.local_model", { action: "fallback", status: "failed", code: localError?.code || "LOCAL_MODEL_UNAVAILABLE" });
-      return null;
+    if (strictModel) return null;
+    const fallbackProviders = [];
+    if (typeof localFallback === "function") {
+      fallbackProviders.push(() => localFallback({ messages, max_tokens, temperature }));
     }
+    fallbackProviders.push(() => generateLocalFallbackFromMessages(messages));
+
+    for (const runFallback of fallbackProviders) {
+      try {
+        const localResult = normalizeLocalFallbackResult(await runFallback());
+        if (!localResult) continue;
+        if (onChunk) {
+          onChunk({ type: "token", content: localResult.content, model: localResult.model });
+          onChunk({ type: "done", content: localResult.content, reasoning: "", model: localResult.model, done: true });
+        }
+        return {
+          answer: localResult.content,
+          reasoning: "",
+          model: localResult.model,
+          modelLabel: localResult.modelLabel,
+          latencyMs: Date.now() - requestStartedAt,
+          usage: localResult.usage,
+        };
+      } catch (localError) {
+        logStructuredEvent("openrouter.local_model", { action: "fallback", status: "failed", code: localError?.code || "LOCAL_MODEL_UNAVAILABLE" });
+      }
+    }
+    return null;
   };
 
   const apiKey = process.env.OPENROUTER_API_KEY;
@@ -863,7 +890,26 @@ async function callOpenRouter({
   const requestStartedAt = Date.now();
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing OPENROUTER_API_KEY. Add it to your .env file.");
+    if (strictModel) throw new Error("Missing OPENROUTER_API_KEY. Add it to your .env file.");
+    let localResult;
+    try {
+      localResult = await generateLocalFallbackFromMessages(messages);
+    } catch (fallbackError) {
+      if (/Cloud AI models are unavailable and no local Ollama model is responding/i.test(fallbackError?.message || "")) {
+        throw new Error("Missing OPENROUTER_API_KEY and no local Ollama model is responding.");
+      }
+      throw fallbackError;
+    }
+    const normalized = normalizeLocalFallbackResult(localResult);
+    if (!normalized) throw new Error("The local model returned an empty response.");
+    if (returnMetadata) {
+      return {
+        ...normalized,
+        reasoning: "",
+        latencyMs: Date.now() - requestStartedAt,
+      };
+    }
+    return normalized.content;
   }
 
   if (accountTierState.checkedAt === 0) {
@@ -976,10 +1022,9 @@ async function callOpenRouter({
 
   // Offline fallback is available only for automatic routing, never a manual model override.
   logStructuredEvent("openrouter.fallback", { action: "complete", status: "local" });
-  const { generateLocalFallback } = require("./localBrain");
   let localResult;
   try {
-    localResult = await generateLocalFallback(localFallbackRequestFromMessages(messages));
+    localResult = await generateLocalFallbackFromMessages(messages);
   } catch (fallbackError) {
     if (lastError?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
     throw fallbackError;

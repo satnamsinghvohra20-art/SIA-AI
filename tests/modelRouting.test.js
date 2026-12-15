@@ -425,6 +425,86 @@ test("paired local inference can answer when OpenRouter has no API key", async (
   }
 });
 
+test("automatic non-streaming chat uses local Ollama when no OpenRouter key is configured", async () => {
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  let request;
+  delete process.env.OPENROUTER_API_KEY;
+  localBrain.generateLocalFallback = async (input) => {
+    request = input;
+    return {
+      answer: "LOCAL_CHAT_OK",
+      routing: { model: "ollama/qwen3:4b", modelLabel: "Local Ollama · qwen3:4b" },
+    };
+  };
+
+  try {
+    const result = await callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "Say LOCAL_CHAT_OK" }],
+      returnMetadata: true,
+    });
+    assert.equal(result.content, "LOCAL_CHAT_OK");
+    assert.equal(result.model, "ollama/qwen3:4b");
+    assert.equal(result.modelLabel, "Local Ollama · qwen3:4b");
+    assert.deepEqual(request, { message: "Say LOCAL_CHAT_OK", history: [] });
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+  }
+});
+
+test("automatic streaming chat uses local Ollama when no cloud key or companion fallback is present", async () => {
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  const chunks = [];
+  delete process.env.OPENROUTER_API_KEY;
+  localBrain.generateLocalFallback = async () => ({
+    answer: "LOCAL_STREAM_OK",
+    routing: { model: "ollama/qwen3:4b", modelLabel: "Local Ollama · qwen3:4b" },
+  });
+
+  try {
+    const result = await streamOpenRouterCompletion({
+      model: streamingPrimaryModel,
+      messages: [{ role: "user", content: "Say LOCAL_STREAM_OK" }],
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+    assert.equal(result.answer, "LOCAL_STREAM_OK");
+    assert.equal(result.model, "ollama/qwen3:4b");
+    assert.deepEqual(chunks.map((chunk) => chunk.type), ["token", "done"]);
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+  }
+});
+
+test("manual model selection still does not silently switch to local Ollama without an API key", async () => {
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const localBrain = require("../server/localBrain");
+  const originalFallback = localBrain.generateLocalFallback;
+  let fallbackCalled = false;
+  delete process.env.OPENROUTER_API_KEY;
+  localBrain.generateLocalFallback = async () => { fallbackCalled = true; return { answer: "wrong fallback" }; };
+
+  try {
+    await assert.rejects(callOpenRouter({
+      model: primaryModel,
+      messages: [{ role: "user", content: "hello" }],
+      strictModel: true,
+    }), /Missing OPENROUTER_API_KEY/);
+    assert.equal(fallbackCalled, false);
+  } finally {
+    localBrain.generateLocalFallback = originalFallback;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+  }
+});
+
 test("automatic chat skips free providers after the daily quota is exhausted", async () => {
   const originalFetch = global.fetch;
   const originalKey = process.env.OPENROUTER_API_KEY;
