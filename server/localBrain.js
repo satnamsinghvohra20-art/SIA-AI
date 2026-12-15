@@ -4,9 +4,15 @@
 
 const http = require("http");
 const { logStructuredEvent } = require("./structuredLogger");
+const { createLocalOllamaInference } = require("../desktop-companion/localModel");
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "127.0.0.1";
 const OLLAMA_PORT = Number(process.env.OLLAMA_PORT) || 11434;
+const localInference = createLocalOllamaInference({
+  baseUrl: `http://${OLLAMA_HOST}:${OLLAMA_PORT}`,
+  preferredModel: process.env.SIA_LOCAL_MODEL || "qwen3:4b",
+  timeoutMs: 120_000,
+});
 const MAX_LOCAL_HISTORY_MESSAGES = 12;
 const MAX_LOCAL_HISTORY_CHARS = 12_000;
 
@@ -71,49 +77,19 @@ async function checkOllamaAvailable() {
   });
 }
 
-async function callOllama({ prompt, system, model = "llama3.2:1b" }) {
-  return new Promise((resolve, reject) => {
-    const postData = JSON.stringify({
-      model,
-      prompt,
-      system: system || "You are Sia. Be accurate, and say when you cannot complete a request.",
-      stream: false,
-    });
-
-    const req = http.request(
-      {
-        host: OLLAMA_HOST,
-        port: OLLAMA_PORT,
-        path: "/api/generate",
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(postData),
-        },
-        timeout: 15000,
-      },
-      (res) => {
-        let body = "";
-        res.on("data", (chunk) => (body += chunk));
-        res.on("end", () => {
-          try {
-            const data = JSON.parse(body);
-            resolve(data.response || "");
-          } catch (err) {
-            reject(err);
-          }
-        });
-      }
-    );
-
-    req.on("error", reject);
-    req.on("timeout", () => {
-      req.destroy();
-      reject(new Error("Ollama request timed out"));
-    });
-    req.write(postData);
-    req.end();
+async function callOllama({ prompt, system }) {
+  const response = await localInference({
+    messages: [
+      { role: "system", content: system || "You are Sia. Be accurate, and say when you cannot complete a request." },
+      { role: "user", content: prompt },
+    ],
+    max_tokens: 1200,
+    temperature: 0.2,
   });
+  return {
+    answer: response.content,
+    model: response.model,
+  };
 }
 
 /**
@@ -173,17 +149,20 @@ async function generateLocalFallback({ message, history = [] } = {}, dependencie
 
   if (isOllamaUp) {
     try {
-      const response = await generate({
+      const generated = await generate({
         prompt: buildLocalPrompt({ message, history }),
         system: "You are Sia. Use previous turns only to resolve context, focus on the current request, be accurate, and state limits plainly. Do not claim an action succeeded unless verified.",
       });
+      const response = typeof generated === "string" ? generated : generated?.answer;
       if (response && response.trim().length > 0) {
+        const model = typeof generated?.model === "string" ? generated.model : "ollama/local";
+        const modelName = model.replace(/^ollama\//, "");
         return {
           answer: response.trim(),
           routing: {
             category: "offline_ollama",
-            model: "ollama/local",
-            modelLabel: "🦙 Ollama Local SLM (Offline)",
+            model,
+            modelLabel: modelName === "local" ? "🦙 Ollama Local SLM (Offline)" : `🦙 Ollama Local · ${modelName}`,
             why: "Answered by the local Ollama model; response time depends on this device and model.",
             latencyMs: Date.now() - startedAt,
           },

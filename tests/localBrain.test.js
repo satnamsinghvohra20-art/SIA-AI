@@ -48,3 +48,14 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.ok(result.routing.latencyMs >= 20);
   assert.doesNotMatch(result.routing.why, /0ms/);
 });
+
+test("local Ollama fallback reports the installed model when inference returns it", async () => {
+  const result = await generateLocalFallback({ message: "Tell me a short joke." }, {
+    checkOllamaAvailable: async () => true,
+    callOllama: async () => ({ answer: "A short joke.", model: "ollama/qwen3:4b" }),
+  });
+
+  assert.equal(result.answer, "A short joke.");
+  assert.equal(result.routing.model, "ollama/qwen3:4b");
+  assert.match(result.routing.modelLabel, /qwen3:4b/);
+});
