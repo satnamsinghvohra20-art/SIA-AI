@@ -91,7 +91,7 @@ function createLocalOllamaInference({
   baseUrl = process.env.OLLAMA_HOST && process.env.OLLAMA_HOST !== "127.0.0.1"
     ? `http://${process.env.OLLAMA_HOST}:${process.env.OLLAMA_PORT || 11434}`
     : DEFAULT_OLLAMA_URL,
-  preferredModel = process.env.SIA_LOCAL_MODEL || "qwen2.5:3b",
+  preferredModel = process.env.SIA_LOCAL_MODEL || "qwen3:4b",
   timeoutMs = 120_000,
 } = {}) {
   return async function invokeLocalModel({ messages, tools, max_tokens = 1200, temperature = 0.2 } = {}) {

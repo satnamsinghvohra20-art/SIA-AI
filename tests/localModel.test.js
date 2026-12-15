@@ -56,7 +56,7 @@ test("local inference explains when Ollama has no installed model", async () => 
   await assert.rejects(infer({ messages: [{ role: "user", content: "hello" }] }), /No local Ollama model is installed/i);
 });
 
-test("local inference prefers the lightweight Qwen2.5 model when installed", async () => {
+test("local inference prefers Qwen3 4B for free local reasoning and tool use", async () => {
   let requestBody;
   const infer = createLocalOllamaInference({
     fetchImpl: async (url, options = {}) => {
@@ -66,7 +66,7 @@ test("local inference prefers the lightweight Qwen2.5 model when installed", asy
     },
   });
   await infer({ messages: [{ role: "user", content: "hello" }] });
-  assert.equal(requestBody.model, "qwen2.5:3b");
+  assert.equal(requestBody.model, "qwen3:4b");
 });
 
 test("local inference keeps tool arguments and tool-result names in Ollama's chat format", async () => {
