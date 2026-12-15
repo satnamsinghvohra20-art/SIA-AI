@@ -24,6 +24,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
       documented public health/catalog/config routes are intentionally open,
       and `/api/voice-command` separately checks `X-Sia-Password`.
       Production startup requires `SIA_PASSWORD`.
+- [x] **Production HTTPS** — the Railway deployment responds over HTTPS;
+      the live session cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`.
 - [x] **Rate limiting** — `/api/chat` capped at 60 req/15min, `/api/login`
       at 10 failed attempts/15min. The login limiter uses a Neon-backed,
       shared counter when a database URL is configured (with a keyed hash of
@@ -52,9 +54,6 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] **Real accounts** — current auth is one shared password for everyone,
       not per-person logins. Fine for you + a small trusted team, not for
       public signup — that's real user accounts (Tier 2+ work).
-- [ ] **HTTPS in production** — cookies are marked `secure` only when
-      `NODE_ENV=production`; make sure your actual deployment terminates
-      TLS (most PaaS hosts do this for you, but verify).
 - [x] **Shared rate limits** — login, chat, device, and media request counters
       use HMAC-keyed Neon storage across instances when Neon and a server secret
       are configured; local development falls back to process memory.
