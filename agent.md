@@ -103,8 +103,9 @@ data/
 ## 🎙️ 5. Live Voice
 
 - **Continuous Hands-Free Interaction**: Glowing reactive arc-reactor orb visualizer.
-- **Speech interruption**: Voice activity detection can interrupt assistant speech; browser support, microphone permissions, and background noise affect results.
-- **Automatic turn end**: Voice turns submit after a detected pause. Timing is tuned by speech activity events and is not a fixed `700ms` guarantee.
+- **Optional wake phrase**: While Live Voice is open, users can speak a request directly; saying "Sia" is optional.
+- **Speech interruption**: Live Voice pauses microphone capture during Sia's spoken reply. The user can interrupt with the on-screen control; spoken barge-in is not currently supported.
+- **Automatic turn end**: The browser-recognition path waits for final speech plus a pause; the audio-recording fallback uses voice activity detection. Browser support, microphone permissions, and background noise affect results.
 - **Multi-Engine TTS**: Supports browser native speech synthesis and high-fidelity neural voices via ElevenLabs.
 
 ---

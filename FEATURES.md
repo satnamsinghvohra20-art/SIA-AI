@@ -119,7 +119,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 - [ ] User can thumbs-down a routing decision → feeds back into classifier tuning
 - [ ] A/B test two models for the same category, track which performs better
 - [ ] Per-user routing preference overrides ("always use Claude for coding")
-- [ ] Multi-model consensus mode (README already suggests this): send to 2-3 models, show all answers side by side
+- [x] Multi-model consensus mode: send the request to configured specialists in parallel, show their perspectives, and synthesize successful answers. Provider failures can reduce the number of perspectives; covered by `tests/consensusEngine.test.js`.
 - [ ] Cascade mode: try a cheap model first, escalate to an expensive one only if the answer looks weak
 - [ ] Category confidence threshold — below X%, ask the user to confirm the category instead of guessing
 

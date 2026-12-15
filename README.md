@@ -47,8 +47,8 @@ benchmark every model or guarantee that a provider will accept a request.
 **Requirements:** Node.js 22.15.0 or newer.
 
 ```bash
-# 1. Install dependencies
-npm install
+# 1. Install the exact dependency versions used by the project
+npm ci
 
 # 2. Add your API key
 # Windows PowerShell: Copy-Item .env.example .env
