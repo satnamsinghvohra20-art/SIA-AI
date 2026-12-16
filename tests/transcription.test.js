@@ -57,6 +57,39 @@ test("successful ElevenLabs transcription avoids a second provider request", asy
   assert.equal(requestCount, 1);
 });
 
+test("OpenRouter receives a fresh timeout after ElevenLabs times out", async () => {
+  const signals = [];
+  let requests = 0;
+  const result = await transcribeAudio({
+    buffer: audioBuffer,
+    timeoutMs: 20,
+    elevenLabsKey: "test-elevenlabs-key",
+    openRouterKey: "test-openrouter-key",
+    fetchImpl: async (_url, options) => {
+      requests += 1;
+      signals.push(options.signal);
+      if (requests === 1) {
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("provider timeout"), { name: "AbortError" }));
+          }, { once: true });
+        });
+      }
+      if (options.signal.aborted) {
+        throw Object.assign(new Error("fallback already timed out"), { name: "AbortError" });
+      }
+      return Response.json({ text: "recognized by fallback" });
+    },
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.provider, "openrouter");
+  assert.equal(result.text, "recognized by fallback");
+  assert.equal(requests, 2);
+  assert.notStrictEqual(signals[0], signals[1]);
+  assert.equal(signals[1].aborted, false);
+});
+
 test("Hindi language selection reaches OpenRouter transcription fallback", async () => {
   let language = null;
   const result = await transcribeAudio({

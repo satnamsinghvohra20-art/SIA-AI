@@ -1,6 +1,7 @@
 const ELEVENLABS_TRANSCRIPTION_URL = "https://api.elevenlabs.io/v1/speech-to-text";
 const OPENROUTER_TRANSCRIPTION_URL = "https://openrouter.ai/api/v1/audio/transcriptions";
 const OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
+const DEFAULT_TIMEOUT_MS = 15_000;
 
 function transcriptFrom(value) {
   return typeof value?.text === "string" ? value.text.trim() : "";
@@ -27,8 +28,10 @@ async function transcribeAudio({
     return { ok: false, status: 503, error: "Voice transcription is unavailable because SIA has no speech provider key configured." };
   }
 
+  const timeout = Number.isFinite(timeoutMs)
+    ? Math.max(1, Math.min(60_000, Math.floor(timeoutMs)))
+    : DEFAULT_TIMEOUT_MS;
   const failures = [];
-  const signal = AbortSignal.timeout(timeoutMs);
 
   if (elevenLabsKey) {
     try {
@@ -40,7 +43,7 @@ async function transcribeAudio({
         method: "POST",
         headers: { "xi-api-key": elevenLabsKey },
         body: form,
-        signal,
+        signal: AbortSignal.timeout(timeout),
       });
       const result = await responseJson(response);
       const text = transcriptFrom(result);
@@ -65,7 +68,7 @@ async function transcribeAudio({
           "X-OpenRouter-Title": "SIA",
         },
         body: form,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(timeout),
       });
       const result = await responseJson(response);
       const text = transcriptFrom(result);
