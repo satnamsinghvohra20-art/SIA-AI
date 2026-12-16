@@ -3135,13 +3135,6 @@ composer.addEventListener("submit", async (e) => {
       <button class="download-response-btn" type="button" title="Download response as Markdown" aria-label="Download response as a Markdown file" style="display:none;">⇩ .md</button>
     </div>
     <div class="bubble" style="--route-color:var(--accent)">
-      <div class="reasoning-accordion" hidden>
-        <div class="reasoning-header">
-          <span>🧠 Neural Reasoning Process</span>
-          <span class="reasoning-toggle">▼</span>
-        </div>
-        <div class="reasoning-body"></div>
-      </div>
       <div class="bubble-text"><span class="streaming-cursor"></span></div>
     </div>
   `;
@@ -3150,26 +3143,14 @@ composer.addEventListener("submit", async (e) => {
   scrollToBottom();
 
   const bubbleText = streamMsgEl.querySelector(".bubble-text");
-  const reasoningAcc = streamMsgEl.querySelector(".reasoning-accordion");
-  const reasoningBody = streamMsgEl.querySelector(".reasoning-body");
-  const reasoningHeader = streamMsgEl.querySelector(".reasoning-header");
   const routeChip = streamMsgEl.querySelector(".stream-route-chip");
   const modelNameSpan = streamMsgEl.querySelector(".model-name");
   const speakBtn = streamMsgEl.querySelector(".speak-btn");
   const copyResponseBtn = streamMsgEl.querySelector(".copy-response-btn");
   const downloadResponseBtn = streamMsgEl.querySelector(".download-response-btn");
 
-  if (reasoningHeader) {
-    reasoningHeader.addEventListener("click", () => {
-      reasoningBody.hidden = !reasoningBody.hidden;
-      const toggle = reasoningHeader.querySelector(".reasoning-toggle");
-      if (toggle) toggle.textContent = reasoningBody.hidden ? "▶" : "▼";
-    });
-  }
-
   let accumulatedContent = "";
   attachResponseCopyButton(copyResponseBtn, () => accumulatedContent);
-  let accumulatedReasoning = "";
   let streamSentenceBuffer = "";
   let streamFailure = "";
   let currentRouting = { modelLabel: "Sia", category: "general" };
@@ -3246,11 +3227,6 @@ composer.addEventListener("submit", async (e) => {
           modelNameSpan.textContent = `${modelLabel} · ${category}`;
         } else if (eventName === "media_intent") {
           openMediaStudioFromIntent(eventData);
-        } else if (eventName === "reasoning") {
-          accumulatedReasoning += eventData.text || "";
-          reasoningAcc.hidden = false;
-          reasoningBody.textContent = accumulatedReasoning;
-          scrollToBottom();
         } else if (eventName === "dag_init") {
           let dagContainer = streamMsgEl.querySelector(".dag-container");
           if (!dagContainer) {

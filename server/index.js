@@ -1004,10 +1004,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           temperature,
         }, req.ownerId)
         : null,
-      onChunk: ({ content, reasoning, done, model }) => {
-        if (reasoning) {
-          sendEvent("reasoning", { text: reasoning });
-        }
+      onChunk: ({ content, done, model }) => {
         if (content) {
           sendEvent("token", { content });
         }
@@ -1050,7 +1047,6 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     sendEvent("done", {
       ok: true,
       answer: finalAnswer,
-      reasoning: streamResult.reasoning,
       model: streamResult.model || targetModel,
     });
     res.end();
