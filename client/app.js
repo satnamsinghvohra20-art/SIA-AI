@@ -1170,6 +1170,8 @@ let onSpeechFinishedCallback = null;
 let currentAudioElement = null;
 let currentAudioObjectUrl = null;
 let currentTtsRequestId = 0;
+let currentTtsAbortController = null;
+const TTS_REQUEST_TIMEOUT_MS = 15_000;
 
 function updateVoiceToggleUI() {
   if (!voiceToggleBtn) return;
@@ -1299,7 +1301,11 @@ function releaseCurrentAudio() {
 function stopSpeaking(triggerCallback = false) {
   // Invalidate a provider request that is still pending so it cannot start
   // speaking after the user stops or replaces the current reply.
-  if (!triggerCallback) currentTtsRequestId += 1;
+  if (!triggerCallback) {
+    currentTtsRequestId += 1;
+    currentTtsAbortController?.abort();
+    currentTtsAbortController = null;
+  }
   speechQueue = [];
   isPlayingQueue = false;
   if (ttsHeartbeat) {
@@ -1428,11 +1434,17 @@ async function speakText(text, btnElement = null, onFinish = null) {
 
   // 1. Try ElevenLabs Neural Voice if enabled
   if (currentVoiceEngine === "elevenlabs") {
+    let ttsController = null;
+    let ttsTimeoutId = null;
     try {
+      ttsController = new AbortController();
+      currentTtsAbortController = ttsController;
+      ttsTimeoutId = window.setTimeout(() => ttsController.abort(), TTS_REQUEST_TIMEOUT_MS);
       const res = await fetch("/api/tts", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: ttsController.signal,
         body: JSON.stringify({
           text: cleaned,
           voiceId: currentNeuralVoiceId,
@@ -1444,6 +1456,11 @@ async function speakText(text, btnElement = null, onFinish = null) {
       if (res.ok) {
         const audioBlob = await res.blob();
         if (requestId !== currentTtsRequestId) return;
+        if (ttsTimeoutId !== null) {
+          window.clearTimeout(ttsTimeoutId);
+          ttsTimeoutId = null;
+        }
+        if (currentTtsAbortController === ttsController) currentTtsAbortController = null;
         const audioUrl = URL.createObjectURL(audioBlob);
         currentAudioObjectUrl = audioUrl;
         const audio = new Audio(audioUrl);
@@ -1468,6 +1485,9 @@ async function speakText(text, btnElement = null, onFinish = null) {
       if (requestId !== currentTtsRequestId) return;
       console.warn("ElevenLabs request failed, switching to browser voice:", err);
       startBrowserFallback();
+    } finally {
+      if (ttsTimeoutId !== null) window.clearTimeout(ttsTimeoutId);
+      if (currentTtsAbortController === ttsController) currentTtsAbortController = null;
     }
     return;
   }

@@ -215,8 +215,12 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 180_000\)/);
   assert.match(app, /let currentAudioObjectUrl = null/);
   assert.match(app, /let currentTtsRequestId = 0/);
+  assert.match(app, /let currentTtsAbortController = null/);
+  assert.match(app, /const TTS_REQUEST_TIMEOUT_MS = 15_000/);
   assert.match(app, /SiaVoiceActivity\.releaseAudioResource\(audio, objectUrl, URL\)/);
   assert.match(app, /if \(requestId !== currentTtsRequestId\) return/);
+  assert.match(app, /currentTtsAbortController\?\.abort\(\)/);
+  assert.match(app, /signal: ttsController\.signal/);
 });
 
 test("Live Voice records a local backup when native speech recognition misses a complete utterance", () => {
