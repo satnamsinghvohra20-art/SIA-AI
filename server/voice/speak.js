@@ -1,36 +1,34 @@
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { logStructuredEvent } = require("../structuredLogger");
 
-/**
- * SPEAK
- * -----
- * Turns text into audio (ElevenLabs, same voice bank already wired into
- * the web client's /api/tts) and plays it out loud on THIS machine's
- * speakers. This is what makes the loop talk back — both mid-task
- * narration ("opening WhatsApp... typing your message...") and the final
- * "done" — not just the desktop chat UI.
- */
+const DEFAULT_VOICE_ID = "Xb7hH8MSUJpSbSDYk0k2";
+const DEFAULT_TIMEOUT_MS = 15_000;
 
-const PLATFORM = os.platform();
-
-function run(cmd, args) {
+function run(cmd, args, { timeout = 120_000 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, (err) => (err ? reject(err) : resolve()));
+    execFile(cmd, args, { timeout }, (err) => (err ? reject(err) : resolve()));
   });
 }
 
-async function playFile(filePath) {
-  if (PLATFORM === "darwin") {
-    await run("afplay", [filePath]);
-  } else if (PLATFORM === "win32") {
-    const escapedPath = filePath.replace(/'/g, "''");
-    const script = `
+function psSingleQuoted(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+async function playFile(filePath, platform = os.platform(), runCommand = run) {
+  if (platform === "darwin") {
+    await runCommand("afplay", [filePath]);
+    return;
+  }
+  if (platform === "win32") {
+    const safePath = psSingleQuoted(filePath);
+    const primary = `
 Add-Type -AssemblyName presentationCore
 $player = New-Object System.Windows.Media.MediaPlayer
-$player.Open([System.Uri]'${escapedPath}')
+$player.Open([System.Uri]${safePath})
 $player.Play()
 $timeout = 0
 while (!$player.NaturalDuration.HasTimeSpan -and $timeout -lt 30) {
@@ -44,71 +42,144 @@ if ($player.NaturalDuration.HasTimeSpan) {
   Start-Sleep -Seconds 3
 }
 $player.Close()`;
-    await run("powershell.exe", ["-NoProfile", "-Command", script]).catch(async () => {
-      const fallbackScript = `$wmp = New-Object -ComObject WMPlayer.OCX; $m = $wmp.newMedia('${escapedPath}'); $wmp.currentPlaylist.appendItem($m); $wmp.controls.play(); Start-Sleep -Seconds 3`;
-      await run("powershell.exe", ["-NoProfile", "-Command", fallbackScript]).catch(() => {});
-    });
-  } else {
-    // Linux: try a few common players, first one that exists wins
-    for (const player of ["ffplay", "mpg123", "paplay", "aplay"]) {
-      try {
-        const args = player === "ffplay" ? ["-nodisp", "-autoexit", "-loglevel", "quiet", filePath] : [filePath];
-        await run(player, args);
-        return;
-      } catch {
-        // try next player
-      }
-    }
-    throw new Error("No audio player found (tried ffplay, mpg123, paplay, aplay). Install one of these.");
-  }
-}
-
-function speakWithWindowsSapi(text) {
-  if (PLATFORM !== "win32") return Promise.resolve();
-  const escaped = text.replace(/'/g, "''").replace(/\r?\n/g, " ");
-  const script = `
-Add-Type -AssemblyName System.Speech
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = 1
-$synth.Speak('${escaped}')
-`;
-  return run("powershell.exe", ["-NoProfile", "-Command", script]).catch(() => {});
-}
-
-async function speak(text) {
-  if (!text) return;
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-
-  if (apiKey) {
-    const voiceId = process.env.ELEVENLABS_VOICE_ID || "Xb7hH8MSUJpSbSDYk0k2";
     try {
-      const res = await fetch(
-        `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
-        {
-          method: "POST",
-          headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: text.slice(0, 1000),
-            model_id: "eleven_turbo_v2_5",
-            voice_settings: { stability: 0.5, similarity_boost: 0.75 },
-          }),
-        }
-      );
-      if (res.ok) {
-        const buf = Buffer.from(await res.arrayBuffer());
-        const tmpFile = path.join(os.tmpdir(), `sia-tts-${Date.now()}.mp3`);
-        await fs.writeFile(tmpFile, buf);
-        await playFile(tmpFile);
-        await fs.unlink(tmpFile).catch(() => {});
+      await runCommand("powershell.exe", ["-NoProfile", "-Command", primary]);
+      return;
+    } catch (primaryError) {
+      const fallback = `$wmp = New-Object -ComObject WMPlayer.OCX; $m = $wmp.newMedia(${safePath}); $wmp.currentPlaylist.appendItem($m); $wmp.controls.play(); Start-Sleep -Seconds 3`;
+      try {
+        await runCommand("powershell.exe", ["-NoProfile", "-Command", fallback]);
         return;
+      } catch (fallbackError) {
+        fallbackError.code = "VOICE_PLAYBACK_FAILED";
+        throw fallbackError;
       }
-    } catch (err) {
-      logStructuredEvent("voice.output", { action: "elevenlabs", status: "fallback", code: err?.code || "TTS_PROVIDER_FAILED" });
     }
   }
 
-  // Fallback to native Windows SAPI Voice
-  await speakWithWindowsSapi(text);
+  const players = ["ffplay", "mpg123", "paplay", "aplay"];
+  for (const player of players) {
+    try {
+      const args = player === "ffplay"
+        ? ["-nodisp", "-autoexit", "-loglevel", "quiet", filePath]
+        : [filePath];
+      await runCommand(player, args);
+      return;
+    } catch {
+      // Continue to the next installed player.
+    }
+  }
+  const error = new Error(`No audio player found (${players.join(", ")}).`);
+  error.code = "VOICE_PLAYBACK_UNAVAILABLE";
+  throw error;
 }
 
-module.exports = { speak };
+async function speakLocally(text, platform = os.platform(), runCommand = run) {
+  if (platform === "win32") {
+    // Base64 keeps spoken text out of PowerShell's source code and prevents
+    // quotes or punctuation in a reply from changing the command.
+    const encodedText = Buffer.from(text, "utf16le").toString("base64");
+    const script = `Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; $synth.Rate = 1; $synth.Speak([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encodedText}'))) `;
+    await runCommand("powershell.exe", ["-NoProfile", "-Command", script]);
+    return;
+  }
+  if (platform === "darwin") {
+    await runCommand("say", [text]);
+    return;
+  }
+
+  for (const speaker of ["spd-say", "espeak-ng", "espeak"]) {
+    try {
+      await runCommand(speaker, [text]);
+      return;
+    } catch {
+      // Continue to the next installed speech engine.
+    }
+  }
+  const error = new Error("No local speech engine is available.");
+  error.code = "VOICE_OUTPUT_UNAVAILABLE";
+  throw error;
+}
+
+function createSpeaker({
+  platform = os.platform(),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  writeTemp = (filePath, data) => fs.writeFile(filePath, data),
+  deleteTemp = (filePath) => fs.unlink(filePath),
+  play = (filePath) => playFile(filePath, platform),
+  speakLocal = (text) => speakLocally(text, platform),
+  logEvent = logStructuredEvent,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  tempDir = os.tmpdir(),
+} = {}) {
+  return async function speak(text) {
+    const utterance = String(text || "").trim();
+    if (!utterance) return;
+
+    const apiKey = env.ELEVENLABS_API_KEY;
+    if (apiKey && typeof fetchImpl === "function") {
+      const voiceId = env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID;
+      let tmpFile;
+      try {
+        const response = await fetchImpl(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+          {
+            method: "POST",
+            headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: utterance.slice(0, 1000),
+              model_id: "eleven_turbo_v2_5",
+              voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+          },
+        );
+        if (!response.ok) {
+          const error = new Error(`TTS provider returned HTTP ${response.status}.`);
+          error.code = "TTS_PROVIDER_REJECTED";
+          throw error;
+        }
+        const audio = Buffer.from(await response.arrayBuffer());
+        if (!audio.length) {
+          const error = new Error("TTS provider returned empty audio.");
+          error.code = "TTS_EMPTY_AUDIO";
+          throw error;
+        }
+        tmpFile = path.join(tempDir, `sia-tts-${crypto.randomUUID()}.mp3`);
+        await writeTemp(tmpFile, audio);
+        await play(tmpFile);
+        return;
+      } catch (error) {
+        logEvent("voice.output", {
+          action: "elevenlabs",
+          status: "fallback",
+          code: error?.code || "TTS_PROVIDER_FAILED",
+        });
+      } finally {
+        if (tmpFile) {
+          try {
+            await deleteTemp(tmpFile);
+          } catch {
+            logEvent("voice.output", { action: "temp_cleanup", status: "failed", code: "TTS_TEMP_CLEANUP_FAILED" });
+          }
+        }
+      }
+    } else if (apiKey) {
+      logEvent("voice.output", { action: "elevenlabs", status: "fallback", code: "TTS_FETCH_UNAVAILABLE" });
+    }
+
+    await speakLocal(utterance);
+  };
+}
+
+const speak = createSpeaker();
+
+module.exports = {
+  DEFAULT_TIMEOUT_MS,
+  createSpeaker,
+  playFile,
+  run,
+  speak,
+  speakLocally,
+};

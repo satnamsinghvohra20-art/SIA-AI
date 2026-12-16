@@ -265,8 +265,9 @@ JSON-schema params, and `risk` level) in `actionRegistry.js`.
 ## Voice input and device actions
 
 SIA can pass recognized speech into the same chat and device-task flows as
-typed requests. Recognition requires a supported browser or the optional
-standalone voice service, plus microphone access. Actions are limited to the
+typed requests. Browser voice needs a supported browser speech service and
+microphone access; the optional standalone service needs a configured
+speech-to-text provider and microphone access. Actions are limited to the
 registered tools and connected, permissioned companions; voice does not make
 every app or device controllable.
 
@@ -284,6 +285,14 @@ cp .env.example .env             # configure a speech-to-text provider
 node server/voice/voiceAgent.js
 ```
 
+Set `GROQ_API_KEY` or `OPENAI_API_KEY` for transcription. If both are set,
+SIA tries Groq first and falls back to OpenAI after an error or a 15-second
+timeout. `ELEVENLABS_API_KEY` is optional for spoken replies; when it is
+missing or unavailable, SIA uses Windows Speech, macOS `say`, or an installed
+Linux speech engine (`spd-say`, `espeak-ng`, or `espeak`). On Linux, install
+one of those engines to hear replies. Without a local speech engine, SIA logs
+and reports the audio-output failure instead of silently claiming it spoke.
+
 Once started locally, the service listens for speech directly, without a wake
 word. It records an utterance until 1.2 seconds of silence or a three-minute
 capture limit, then:
@@ -294,7 +303,8 @@ capture limit, then:
    agent loop as the Device Control panel,
 4. saves the recognized request and result in `VOICE_SESSION_ID` chat history,
    syncing it to the configured memory database when available, and
-5. returns a final result and can speak it when text-to-speech is configured.
+5. returns a final result and speaks it through the configured provider or
+   local speech engine.
 
 Actions that need owner approval pause and are announced as waiting; review
 and approve them in the SIA chat before they continue. A failed speech or model
