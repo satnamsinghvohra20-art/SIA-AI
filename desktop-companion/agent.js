@@ -32,7 +32,7 @@ let credential = pairToken ? null : savedState?.credential;
 
 if (!origin || !sessionId || (!pairToken && !credential)) {
   console.error("Usage: node desktop-companion/agent.js <SIA_URL> <SESSION_ID> <ONE_TIME_PAIR_TOKEN>");
-  console.error("After pairing once, run node desktop-companion/agent.js to reconnect with the saved credential.");
+  console.error("After pairing once, run node scripts/startDesktopCompanion.js to reconnect with the saved credential and Windows system certificates.");
   process.exit(2);
 }
 

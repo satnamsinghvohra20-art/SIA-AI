@@ -28,11 +28,13 @@ test("desktop companion startup uses the saved local pairing and system certific
 });
 
 test("system CA option is selected only on supported Node versions", () => {
-  assert.equal(supportsSystemCa("22.15.0"), false);
+  assert.equal(supportsSystemCa("22.14.0"), false);
+  assert.equal(supportsSystemCa("22.15.0"), true);
   assert.equal(supportsSystemCa("23.7.0"), false);
   assert.equal(supportsSystemCa("23.8.0"), true);
   assert.equal(supportsSystemCa("24.0.0"), true);
-  assert.deepEqual(getSystemCaArgs("22.15.0"), []);
+  assert.deepEqual(getSystemCaArgs("22.14.0"), []);
+  assert.deepEqual(getSystemCaArgs("22.15.0"), ["--use-system-ca"]);
   assert.deepEqual(getSystemCaArgs("24.16.0"), ["--use-system-ca"]);
 });
 
@@ -40,7 +42,8 @@ test("foreground pairing command remains compatible with Node 22 and uses system
   const repoRoot = path.resolve("test-sia-root");
   const pairingArgs = ["https://sia.example", "session-id", "pair-token", "owner-id"];
   const agentPath = path.join(repoRoot, "desktop-companion", "agent.js");
-  assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "22.15.0" }), [agentPath, ...pairingArgs]);
+  assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "22.14.0" }), [agentPath, ...pairingArgs]);
+  assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "22.15.0" }), ["--use-system-ca", agentPath, ...pairingArgs]);
   assert.deepEqual(buildAgentArguments(pairingArgs, { repoRoot, nodeVersion: "24.16.0" }), ["--use-system-ca", agentPath, ...pairingArgs]);
 });
 
@@ -49,7 +52,7 @@ test("auto-start does not pass an unsupported Node option", () => {
   launchDesktopCompanion({
     repoRoot: path.resolve("test-sia-root"),
     nodePath: "node-test",
-    nodeVersion: "22.15.0",
+    nodeVersion: "22.14.0",
     spawnProcess: (...args) => { call = args; return { unref() {} }; },
   });
   assert.deepEqual(call[1], [path.join(path.resolve("test-sia-root"), "desktop-companion", "agent.js")]);
