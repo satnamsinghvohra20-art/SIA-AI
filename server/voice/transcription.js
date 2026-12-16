@@ -7,6 +7,22 @@ function transcriptFrom(value) {
   return typeof value?.text === "string" ? value.text.trim() : "";
 }
 
+function summarizeTranscriptionFailures(failures) {
+  if (!Array.isArray(failures)) return "";
+  return failures.map((failure) => {
+    const value = String(failure || "");
+    const httpFailure = value.match(/^(ElevenLabs|OpenRouter) returned (\d{3})$/);
+    if (httpFailure) return `${httpFailure[1]} HTTP ${httpFailure[2]}`;
+
+    const emptyTranscript = value.match(/^(ElevenLabs|OpenRouter) returned an empty transcript$/);
+    if (emptyTranscript) return `${emptyTranscript[1]} returned no transcript`;
+
+    const requestFailure = value.match(/^(ElevenLabs|OpenRouter) request failed: (AbortError|TimeoutError|TypeError|Error)$/);
+    if (requestFailure) return `${requestFailure[1]} request failed (${requestFailure[2]})`;
+    return "";
+  }).filter(Boolean).join("; ");
+}
+
 async function responseJson(response) {
   return response.json().catch(() => ({}));
 }
@@ -79,16 +95,20 @@ async function transcribeAudio({
     }
   }
 
+  const failureSummary = summarizeTranscriptionFailures(failures);
   return {
     ok: false,
     status: 502,
-    error: "SIA could not transcribe this recording with the configured speech providers. Check provider access and try again.",
+    error: failureSummary
+      ? `SIA could not transcribe this recording (${failureSummary}). Check the configured speech providers.`
+      : "SIA could not transcribe this recording with the configured speech providers.",
     failures,
   };
 }
 
 module.exports = {
   transcribeAudio,
+  summarizeTranscriptionFailures,
   OPENROUTER_TRANSCRIPTION_URL,
   OPENROUTER_TRANSCRIPTION_MODEL,
 };

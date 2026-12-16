@@ -140,6 +140,7 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
   assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\("\/api\/voice\/transcribe"/);
   assert.match(app, /I caught only part of that request\. Please repeat the full task\./);
+  assert.equal((app.match(/scheduleLiveListening\(1200, message\);/g) || []).length, 2, "empty and failed transcriptions must resume listening without hiding the useful message");
 });
 
 test("Live Voice uses float audio samples and calibrates background noise only at startup", () => {

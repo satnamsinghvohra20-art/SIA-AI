@@ -46,7 +46,7 @@ const { tryFastDispatch } = require("./fastDispatcher");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
-const { transcribeAudio } = require("./voice/transcription");
+const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { detectMediaIntent } = require("./mediaIntent");
@@ -618,7 +618,12 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
       languageCode,
     });
     if (!result.ok) {
-      if (result.failures?.length) logStructuredEvent("voice.transcription", { requestId: req.requestId, action: "provider_fallback", status: "unavailable" });
+      if (result.failures?.length) logStructuredEvent("voice.transcription", {
+        requestId: req.requestId,
+        action: "provider_fallback",
+        status: "unavailable",
+        providerFailures: summarizeTranscriptionFailures(result.failures),
+      });
       return res.status(result.status || 502).json({ error: result.error });
     }
     return res.json({ text: result.text });

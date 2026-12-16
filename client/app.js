@@ -2003,20 +2003,20 @@ function startLiveSpeechSegment() {
           // debounce that can make voice tasks feel unresponsive.
           dispatchLiveConversation(transcript);
         } else if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
-          setLiveState("LISTENING");
-          liveUserCaption.textContent = nativeText ? `"${nativeText}"` : "";
-          liveAssistantCaption.textContent = nativeText
+          const message = nativeText
             ? "I caught only part of that request. Please repeat the full task."
             : "I didn’t catch that. Please try your request again.";
+          liveUserCaption.textContent = nativeText ? `"${nativeText}"` : "";
+          scheduleLiveListening(1200, message);
         }
       } catch (error) {
         liveSegmentHadError = true;
         console.warn("[SIA Live Voice] Transcription failed:", error.message);
         if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
-          liveAssistantCaption.textContent = nativeText
+          const message = nativeText
             ? `I caught only part of that request, and audio transcription failed: ${error.message || "unknown error"}`
             : error.message || "SIA could not transcribe that recording. Try again.";
-          scheduleLiveListening(1200, "I’m here. Please try your request again.");
+          scheduleLiveListening(1200, message);
         }
       } finally {
         liveSegmentTranscribing = false;
@@ -2409,9 +2409,10 @@ async function dispatchLiveConversation(spokenText) {
       }
     });
   } catch (err) {
-    liveAssistantCaption.textContent = "Network error: " + err.message;
-    addErrorMessage("Network error: " + err.message);
-    if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, "I’m here. Please try your request again.");
+    const message = "Network error: " + err.message;
+    liveAssistantCaption.textContent = message;
+    addErrorMessage(message);
+    if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, message);
   }
 }
 

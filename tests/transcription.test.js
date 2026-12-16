@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   transcribeAudio,
+  summarizeTranscriptionFailures,
   OPENROUTER_TRANSCRIPTION_MODEL,
   OPENROUTER_TRANSCRIPTION_URL,
 } = require("../server/voice/transcription");
@@ -120,4 +121,11 @@ test("transcription reports missing providers and hides upstream error details",
   });
   assert.equal(failed.status, 502);
   assert.doesNotMatch(failed.error, /private billing details/);
+  assert.match(failed.error, /ElevenLabs HTTP 402/);
+  assert.match(failed.error, /OpenRouter HTTP 402/);
+  assert.equal(summarizeTranscriptionFailures([
+    "ElevenLabs returned 401",
+    "OpenRouter request failed: TimeoutError",
+    "provider returned private credentials",
+  ]), "ElevenLabs HTTP 401; OpenRouter request failed (TimeoutError)");
 });
