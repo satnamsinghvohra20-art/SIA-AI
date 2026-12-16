@@ -542,6 +542,7 @@ async function openApp({ app, query }, {
   ownerId = null,
   platform = PLATFORM,
   launchImpl = launchDetached,
+  focusImpl = focusExistingWindow,
   runImpl = run,
   waitImpl = wait,
   calculatorWindowTimeoutMs = 5_000,
@@ -565,6 +566,11 @@ async function openApp({ app, query }, {
   // window never appears. Activate the installed AUMID and require visible
   // window confirmation before reporting Calculator as opened.
   if (platform === "win32" && name === "calculator" && !isHostedRuntime()) {
+    const alreadyFocused = await focusImpl(name, { timeoutMs: 1_000, runImpl, platform });
+    if (alreadyFocused) {
+      return { opened: "Calculator", mode: "existing_window_focused", alreadyOpen: true, verifiedWindow: true };
+    }
+
     const appTarget = `shell:AppsFolder\\${WINDOWS_CALCULATOR_APP_ID}`;
     if (!await launchImpl("explorer.exe", [appTarget])) {
       throw new Error("Windows could not start the Calculator app activation.");

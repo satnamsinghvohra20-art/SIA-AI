@@ -34,6 +34,7 @@ test("Windows Calculator uses its installed app ID and verifies only its window 
     const verificationCalls = [];
     const result = await system.openApp({ app: "calculater" }, {
       platform: "win32",
+      focusImpl: async () => false,
       launchImpl: async (...args) => { launchCall = args; return true; },
       runImpl: async (command, args, options) => {
         verificationCalls.push({ command, args, options });
@@ -53,6 +54,7 @@ test("Windows Calculator uses its installed app ID and verifies only its window 
 
     await assert.rejects(system.openApp({ app: "calculator" }, {
       platform: "win32",
+      focusImpl: async () => false,
       calculatorWindowTimeoutMs: 0,
       launchImpl: async () => true,
       runImpl: async (_command, args) => args.at(-1).includes("CalculatorApp.exe")
@@ -77,6 +79,7 @@ test("Windows Calculator waits for its packaged app window to become visible", a
     const calculatorWindow = '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"ApplicationFrameHost.exe","42","Console","1","10,000 K","Running","Satnam","0:00:01","Calculator"';
     const result = await system.openApp({ app: "calculator" }, {
       platform: "win32",
+      focusImpl: async () => false,
       launchImpl: async () => true,
       calculatorWindowTimeoutMs: 1_000,
       waitImpl: async () => {},
@@ -93,6 +96,35 @@ test("Windows Calculator waits for its packaged app window to become visible", a
     assert.equal(verificationCalls.length, 4, "the second process scan should find the delayed Calculator window");
     assert.ok(verificationCalls.every((call) => call.options.timeout === 5_000));
     assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: "Calculator" });
+  } finally {
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
+test("Windows Calculator focuses its existing window instead of opening another instance", async () => {
+  const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID", "RENDER"];
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    let launchCalled = false;
+    let verificationCalled = false;
+    const result = await system.openApp({ app: "calculator" }, {
+      platform: "win32",
+      focusImpl: async (name, options) => {
+        assert.equal(name, "calculator");
+        assert.equal(options.platform, "win32");
+        return true;
+      },
+      launchImpl: async () => { launchCalled = true; return true; },
+      runImpl: async () => { verificationCalled = true; return ""; },
+    });
+
+    assert.deepEqual(result, { opened: "Calculator", mode: "existing_window_focused", alreadyOpen: true, verifiedWindow: true });
+    assert.equal(launchCalled, false);
+    assert.equal(verificationCalled, false);
   } finally {
     for (const name of envNames) {
       if (originalEnv[name] === undefined) delete process.env[name];

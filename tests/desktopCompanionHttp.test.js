@@ -318,11 +318,10 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   socketUrl.searchParams.set("ownerId", ownerId);
   const ws = new WebSocket(socketUrl);
   t.after(() => { if (ws.readyState === WebSocket.OPEN) ws.close(); });
-  await new Promise((resolve, reject) => {
-    ws.once("open", resolve);
-    ws.once("error", reject);
-  });
-  await new Promise((resolve, reject) => {
+  // The server sends the reconnect credential immediately after upgrade. Set
+  // up the message listener before awaiting `open`, or that first frame can
+  // race ahead of the listener on fast machines.
+  const credentialPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("pair credential was not delivered")), 3000);
     ws.once("message", (raw) => {
       const message = JSON.parse(raw.toString());
@@ -331,6 +330,11 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       resolve();
     });
   });
+  await new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  await credentialPromise;
 
   // A paired desktop with Ollama can answer hosted inference requests too.
   // Keep this integration test independent of external AI providers while
