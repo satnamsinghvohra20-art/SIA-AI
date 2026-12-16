@@ -68,11 +68,11 @@ async function sendWhatsappMessage({ to, message }, context = {}) {
   );
 }
 
-async function readWhatsappMessages({ question = "Read recent WhatsApp messages and chats" } = {}) {
+async function readWhatsappMessages({ question = "Read recent WhatsApp messages and chats" } = {}, context = {}) {
   return screenReader.readScreenMessages({
     targetApp: "whatsapp",
     question: question || "Read recent WhatsApp chat messages, sender names, and contents.",
-  });
+  }, context);
 }
 
 module.exports = { sendWhatsappMessage, readWhatsappMessages };

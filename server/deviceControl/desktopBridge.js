@@ -1,5 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require("crypto");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("./companionProtocol");
 const pairs = new Map();
 const clients = new Map();
 const ownerClients = new Map();
@@ -112,6 +113,7 @@ function commandTimeoutMs(action) {
   if (action === "open_app" || action === "list_running_apps") return 60_000;
   if (action === "window_control" || action === "lock_workstation") return 45_000;
   if (action === "ui_read_screen") return 40_000;
+  if (action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) return 45_000;
   if (action === "set_volume" || action === "adjust_volume") return 60_000;
   return 20_000;
 }

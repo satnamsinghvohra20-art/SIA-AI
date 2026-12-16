@@ -4,6 +4,10 @@ const os = require("os");
 const path = require("path");
 const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+const system = require("../server/deviceControl/handlers/system");
+const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("../server/deviceControl/companionProtocol");
+const { captureScreenForAnalysis } = require("./screenCapture");
 const { warm: warmWindowsControls } = require("../server/deviceControl/powershellRunner");
 const allowed = require("./actionPolicy");
 const { createLocalOllamaInference } = require("./localModel");
@@ -86,6 +90,13 @@ function connect() {
       let result;
       if (msg.action === "local_model_infer") {
         result = await invokeLocalModel(msg.params || {});
+      } else if (msg.action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) {
+        if (!allowed.has("take_screenshot")) throw new Error("Screen capture is not enabled in this desktop companion.");
+        result = await captureScreenForAnalysis({
+          targetApp: msg.params?.targetApp,
+          system,
+          getActiveWindowSummary,
+        });
       } else {
         if (!allowed.has(msg.action) || !ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
         result = await ACTIONS[msg.action].handler(msg.params || {}, {});

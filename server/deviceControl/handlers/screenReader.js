@@ -28,31 +28,44 @@ function getActiveWindowSummary() {
  * messages, sender names, notifications, and screen contents.
  */
 
-async function readScreenMessages({ targetApp = "whatsapp", question = "Read recent messages" } = {}) {
+async function readScreenMessages({ targetApp = "whatsapp", question = "Read recent messages" } = {}, {
+  imageBuffer = null,
+  screenshotPath: suppliedScreenshotPath = null,
+  activeWindows: suppliedActiveWindows = "",
+} = {}) {
   // 1. If targetApp specified, try focusing existing window first
   const app = String(targetApp || "").toLowerCase();
-  if (app.includes("whatsapp")) {
-    await system.focusExistingWindow("WhatsApp").catch(() => {});
-  } else if (app.includes("edge") || app.includes("browser")) {
-    await system.focusExistingWindow("Edge").catch(() => {});
-  } else if (app.includes("instagram")) {
-    await system.focusExistingWindow("Instagram").catch(() => {});
+  if (!imageBuffer && !suppliedScreenshotPath) {
+    if (app.includes("whatsapp")) {
+      await system.focusExistingWindow("WhatsApp").catch(() => {});
+    } else if (app.includes("edge") || app.includes("browser")) {
+      await system.focusExistingWindow("Edge").catch(() => {});
+    } else if (app.includes("instagram")) {
+      await system.focusExistingWindow("Instagram").catch(() => {});
+    }
+
+    // Small pause for window rendering
+    await new Promise((r) => setTimeout(r, 400));
   }
 
-  // Small pause for window rendering
-  await new Promise((r) => setTimeout(r, 400));
-
-  // 2. Capture high-resolution screenshot
-  const shot = await system.takeScreenshot();
-  if (!shot || !shot.screenshot) {
-    throw new Error("Failed to capture screen image for reading");
+  // Hosted requests can supply a screenshot captured by the paired PC.
+  let screenshotPath = suppliedScreenshotPath;
+  if (!imageBuffer && !screenshotPath) {
+    const shot = await system.takeScreenshot();
+    if (!shot || !shot.screenshot) {
+      throw new Error("Failed to capture screen image for reading");
+    }
+    screenshotPath = shot.screenshot;
   }
 
   // 3. Convert image to Base64 data URL and get active window list
-  const imgBuf = await fs.readFile(shot.screenshot).catch(() => Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  const imgBuf = imageBuffer || await fs.readFile(screenshotPath).catch((error) => {
+    throw new Error(`Could not read the captured screen image: ${error.message}`);
+  });
+  if (!imgBuf.length) throw new Error("The captured screen image is empty.");
   const b64 = imgBuf.toString("base64");
   const dataUrl = `data:image/png;base64,${b64}`;
-  const activeWindows = await getActiveWindowSummary();
+  const activeWindows = suppliedActiveWindows || await getActiveWindowSummary();
 
   // 4. Vision model extracts visible messages
   const prompt = `You are Sia's High-Precision Visual Message Reader.
@@ -87,21 +100,32 @@ Instructions:
 
   return {
     messages: extractedText,
-    screenshotPath: shot.screenshot,
+    ...(screenshotPath ? { screenshotPath } : {}),
     status: "success",
   };
 }
 
-async function readScreenText({ question = "What is currently visible on the screen?" } = {}) {
-  const shot = await system.takeScreenshot();
-  if (!shot || !shot.screenshot) {
-    throw new Error("Failed to capture screen image");
+async function readScreenText({ question = "What is currently visible on the screen?" } = {}, {
+  imageBuffer = null,
+  screenshotPath: suppliedScreenshotPath = null,
+  activeWindows: suppliedActiveWindows = "",
+} = {}) {
+  let screenshotPath = suppliedScreenshotPath;
+  if (!imageBuffer && !screenshotPath) {
+    const shot = await system.takeScreenshot();
+    if (!shot || !shot.screenshot) {
+      throw new Error("Failed to capture screen image");
+    }
+    screenshotPath = shot.screenshot;
   }
 
-  const imgBuf = await fs.readFile(shot.screenshot).catch(() => Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  const imgBuf = imageBuffer || await fs.readFile(screenshotPath).catch((error) => {
+    throw new Error(`Could not read the captured screen image: ${error.message}`);
+  });
+  if (!imgBuf.length) throw new Error("The captured screen image is empty.");
   const b64 = imgBuf.toString("base64");
   const dataUrl = `data:image/png;base64,${b64}`;
-  const activeWindows = await getActiveWindowSummary();
+  const activeWindows = suppliedActiveWindows || await getActiveWindowSummary();
 
   const prompt = `You are Sia's Screen Intelligence Engine.
 Analyze the user's current screen image.
@@ -131,7 +155,7 @@ Instructions:
 
   return {
     screenContent: analysis,
-    screenshotPath: shot.screenshot,
+    ...(screenshotPath ? { screenshotPath } : {}),
     status: "success",
   };
 }
@@ -139,4 +163,5 @@ Instructions:
 module.exports = {
   readScreenMessages,
   readScreenText,
+  getActiveWindowSummary,
 };

@@ -2,6 +2,7 @@ const { randomUUID } = require("crypto");
 const { ACTIONS } = require("./actionRegistry");
 const desktopBridge = require("./desktopBridge");
 const browserBridge = require("./browserBridge");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, MAX_SCREEN_CAPTURE_BYTES } = require("./companionProtocol");
 
 // A hosted SIA process runs inside a container, not on the owner's computer.
 // Browser and Android companions have their own session-bound bridges; direct
@@ -86,6 +87,45 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
 
   const approvalRequired = requiresOwnerApproval(name, action, params || {});
   if (approvalRequired && !confirmed) return confirmationResponse(name, params);
+
+  // Hosted screen-reading must capture on the owner's PC, then run vision
+  // inference with the hosted provider configuration. The desktop companion
+  // never needs an AI credential, and Railway never tries to screenshot its
+  // own container.
+  if (isHostedRuntime() && ["read_whatsapp_messages", "read_screen_messages", "read_screen_text"].includes(name)) {
+    if (!desktopBridge.isConnected(sessionId, ownerId)) {
+      return { ok: false, error: "Screen reading needs the local SIA Desktop Companion connected to this account. Pair this PC, then try again." };
+    }
+    try {
+      const capture = await desktopBridge.sendCommand(
+        sessionId,
+        SCREEN_CAPTURE_FOR_ANALYSIS_ACTION,
+        { targetApp: name === "read_screen_text" ? "" : params?.targetApp || "whatsapp" },
+        ownerId,
+      );
+      if (capture?.mimeType !== "image/png" || typeof capture.imageBase64 !== "string") {
+        throw new Error("The desktop companion returned no readable screenshot image.");
+      }
+      const maxEncodedLength = Math.ceil(MAX_SCREEN_CAPTURE_BYTES / 3) * 4;
+      if (capture.imageBase64.length > maxEncodedLength || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(capture.imageBase64)) {
+        throw new Error("The desktop companion returned an invalid or oversized screenshot image.");
+      }
+      const imageBuffer = Buffer.from(capture.imageBase64, "base64");
+      if (!imageBuffer.length || imageBuffer.length > MAX_SCREEN_CAPTURE_BYTES) {
+        throw new Error("The desktop companion returned an empty or oversized screenshot image.");
+      }
+      const result = await action.handler(params || {}, {
+        imageBuffer,
+        activeWindows: String(capture.activeWindows || ""),
+      });
+      if (result && (result.ok === false || result.success === false || result.error)) {
+        return { ok: false, error: result.error || `The ${name.replace(/_/g, " ")} action did not complete successfully.`, result };
+      }
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
 
   if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
     try {

@@ -19,6 +19,7 @@ test("desktop audio commands get enough time for the Windows audio helper to sta
   assert.equal(desktopBridge.commandTimeoutMs("set_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("adjust_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 20_000);
+  assert.equal(desktopBridge.commandTimeoutMs("capture_screen_for_analysis"), 45_000);
 });
 
 test("hosted window and workstation lock actions allow slow Windows startup", () => {
