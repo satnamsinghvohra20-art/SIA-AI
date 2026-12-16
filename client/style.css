@@ -1747,6 +1747,8 @@ body {
   width: 100%;
   max-width: 520px;
   max-height: 80vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;

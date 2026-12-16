@@ -16,11 +16,16 @@ test("catalog and knowledge dialogs have fixed overlay and scrollable modal styl
   assert.match(html, /class="models-overlay" id="knowledge-overlay"/);
 });
 
+test("Device Control keeps its result log reachable when the panel exceeds the viewport", () => {
+  assert.match(css, /\.device-panel\s*\{[^}]*max-height:\s*80vh;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s);
+  assert.match(html, /id="device-log" class="device-log"/);
+});
+
 test("small screens keep navigation scrollable and composer controls within the viewport", () => {
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.header-actions\s*\{[^}]*overflow-x:\s*auto;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?#message-input\s*\{[^}]*min-height:\s*42px;/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.knowledge-content-grid\s*\{[^}]*grid-template-columns:\s*1fr;/);
-  assert.match(html, /style\.css\?v=2\.6\.14/);
+  assert.match(html, /style\.css\?v=2\.6\.15/);
 });
 
 test("server dashboard starts without invented telemetry and names its scope", () => {
