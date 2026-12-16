@@ -105,10 +105,14 @@ function createLocalOllamaInference({
 
     const startedAt = Date.now();
     let tagsResponse;
-    try {
-      tagsResponse = await fetchImpl(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(5000) });
-    } catch {
-      throw new Error("Ollama is not reachable on this PC.");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        tagsResponse = await fetchImpl(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(5000) });
+        if (tagsResponse.ok || tagsResponse.status < 500 || attempt === 1) break;
+      } catch {
+        if (attempt === 1) throw new Error("Ollama is not reachable on this PC.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
     }
     if (!tagsResponse.ok) throw new Error("Ollama is not reachable on this PC.");
     const tags = await tagsResponse.json().catch(() => null);

@@ -57,6 +57,35 @@ test("local inference explains when Ollama has no installed model", async () => 
   await assert.rejects(infer({ messages: [{ role: "user", content: "hello" }] }), /No local Ollama model is installed/i);
 });
 
+test("local inference retries one transient Ollama discovery failure", async () => {
+  let tagAttempts = 0;
+  const infer = createLocalOllamaInference({
+    fetchImpl: async (url) => {
+      if (url.endsWith("/api/tags")) {
+        tagAttempts += 1;
+        if (tagAttempts === 1) throw new Error("temporary connection reset");
+        return jsonResponse({ models: [{ name: "qwen3:4b" }] });
+      }
+      return jsonResponse({ message: { role: "assistant", content: "Local answer." } });
+    },
+  });
+  const result = await infer({ messages: [{ role: "user", content: "hello" }] });
+  assert.equal(tagAttempts, 2);
+  assert.equal(result.content, "Local answer.");
+});
+
+test("local inference reports Ollama unavailable after the discovery retry fails", async () => {
+  let tagAttempts = 0;
+  const infer = createLocalOllamaInference({
+    fetchImpl: async () => {
+      tagAttempts += 1;
+      throw new Error("connection reset");
+    },
+  });
+  await assert.rejects(infer({ messages: [{ role: "user", content: "hello" }] }), /Ollama is not reachable/i);
+  assert.equal(tagAttempts, 2);
+});
+
 test("local inference prefers Qwen3 4B for free local reasoning and tool use", async () => {
   let requestBody;
   const infer = createLocalOllamaInference({
