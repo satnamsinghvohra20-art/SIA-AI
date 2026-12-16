@@ -1168,6 +1168,8 @@ let isPlayingQueue = false;
 let ttsHeartbeat = null;
 let onSpeechFinishedCallback = null;
 let currentAudioElement = null;
+let currentAudioObjectUrl = null;
+let currentTtsRequestId = 0;
 
 function updateVoiceToggleUI() {
   if (!voiceToggleBtn) return;
@@ -1286,17 +1288,25 @@ function attachResponseCopyButton(button, readText) {
   });
 }
 
+function releaseCurrentAudio() {
+  const audio = currentAudioElement;
+  currentAudioElement = null;
+  const objectUrl = currentAudioObjectUrl;
+  currentAudioObjectUrl = null;
+  SiaVoiceActivity.releaseAudioResource(audio, objectUrl, URL);
+}
+
 function stopSpeaking(triggerCallback = false) {
+  // Invalidate a provider request that is still pending so it cannot start
+  // speaking after the user stops or replaces the current reply.
+  if (!triggerCallback) currentTtsRequestId += 1;
   speechQueue = [];
   isPlayingQueue = false;
   if (ttsHeartbeat) {
     clearInterval(ttsHeartbeat);
     ttsHeartbeat = null;
   }
-  if (currentAudioElement) {
-    currentAudioElement.pause();
-    currentAudioElement = null;
-  }
+  releaseCurrentAudio();
   if ("speechSynthesis" in window) {
     try {
       window.speechSynthesis.cancel();
@@ -1390,6 +1400,7 @@ function playNextChunk(btnElement) {
 // Speak text using either ElevenLabs Neural Voice or Browser TTS
 async function speakText(text, btnElement = null, onFinish = null) {
   stopSpeaking(false);
+  const requestId = currentTtsRequestId;
   const cleaned = cleanTextForSpeech(text);
   if (!cleaned) {
     if (onFinish) onFinish();
@@ -1398,6 +1409,15 @@ async function speakText(text, btnElement = null, onFinish = null) {
 
   onSpeechFinishedCallback = onFinish;
   isPlayingQueue = true;
+
+  let fallbackStarted = false;
+  const startBrowserFallback = () => {
+    if (fallbackStarted || requestId !== currentTtsRequestId) return;
+    fallbackStarted = true;
+    releaseCurrentAudio();
+    setVoiceEngine("browser");
+    fallbackToBrowserSpeech(cleaned, btnElement, requestId);
+  };
 
   if (btnElement) {
     activeSpeakerBtn = btnElement;
@@ -1419,37 +1439,45 @@ async function speakText(text, btnElement = null, onFinish = null) {
         }),
       });
 
+      if (requestId !== currentTtsRequestId) return;
+
       if (res.ok) {
         const audioBlob = await res.blob();
+        if (requestId !== currentTtsRequestId) return;
         const audioUrl = URL.createObjectURL(audioBlob);
+        currentAudioObjectUrl = audioUrl;
         const audio = new Audio(audioUrl);
         currentAudioElement = audio;
         audio.playbackRate = currentSpeechRate;
 
         audio.onended = () => {
-          stopSpeaking(true);
+          if (requestId === currentTtsRequestId) stopSpeaking(true);
         };
         audio.onerror = () => {
-          fallbackToBrowserSpeech(cleaned, btnElement);
+          if (requestId === currentTtsRequestId) startBrowserFallback();
         };
 
         await audio.play();
+        if (requestId !== currentTtsRequestId) return;
         return;
       } else {
         console.warn("ElevenLabs quota was exceeded or unavailable; switching to browser speech synthesis.");
-        setVoiceEngine("browser");
+        startBrowserFallback();
       }
     } catch (err) {
+      if (requestId !== currentTtsRequestId) return;
       console.warn("ElevenLabs request failed, switching to browser voice:", err);
-      setVoiceEngine("browser");
+      startBrowserFallback();
     }
+    return;
   }
 
   // 2. Fallback to Browser Speech Synthesis
-  fallbackToBrowserSpeech(cleaned, btnElement);
+  fallbackToBrowserSpeech(cleaned, btnElement, requestId);
 }
 
-function fallbackToBrowserSpeech(cleaned, btnElement) {
+function fallbackToBrowserSpeech(cleaned, btnElement, requestId = currentTtsRequestId) {
+  if (requestId !== currentTtsRequestId) return;
   if (!("speechSynthesis" in window)) {
     stopSpeaking(true);
     return;

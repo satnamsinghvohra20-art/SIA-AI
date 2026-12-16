@@ -12,6 +12,24 @@ test("voice activity detects quieter speech while retaining an adaptive noise fl
   assert.equal(voiceActivity.isVoiceActive(0.008, 0.006), false);
 });
 
+test("finished neural voice releases its audio element and object URL", () => {
+  const calls = [];
+  const audio = {
+    onended: () => {},
+    onerror: () => {},
+    pause: () => calls.push("pause"),
+    removeAttribute: (name) => calls.push(`remove:${name}`),
+    load: () => calls.push("load"),
+  };
+  const urlApi = { revokeObjectURL: (url) => calls.push(`revoke:${url}`) };
+
+  voiceActivity.releaseAudioResource(audio, "blob:sia-voice", urlApi);
+
+  assert.equal(audio.onended, null);
+  assert.equal(audio.onerror, null);
+  assert.deepEqual(calls, ["pause", "remove:src", "load", "revoke:blob:sia-voice"]);
+});
+
 test("initial speech is not learned as background noise", () => {
   const afterRoomNoise = voiceActivity.updateNoiseFloor(0.003, 0.001, 100);
   const afterImmediateSpeech = voiceActivity.updateNoiseFloor(afterRoomNoise, 0.008, 200);
@@ -71,7 +89,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.15") < html.indexOf('src="app.js?v='));
+  assert.ok(html.indexOf("voiceActivity.js?v=1.0.16") < html.indexOf('src="app.js?v='));
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -195,6 +213,10 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 3_500"));
   assert.ok(app.includes("const LIVE_SILENCE_END_MS = SiaVoiceActivity.SPEECH_END_SILENCE_MS"));
   assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 180_000\)/);
+  assert.match(app, /let currentAudioObjectUrl = null/);
+  assert.match(app, /let currentTtsRequestId = 0/);
+  assert.match(app, /SiaVoiceActivity\.releaseAudioResource\(audio, objectUrl, URL\)/);
+  assert.match(app, /if \(requestId !== currentTtsRequestId\) return/);
 });
 
 test("Live Voice records a local backup when native speech recognition misses a complete utterance", () => {

@@ -108,6 +108,21 @@
     return matches >= 4 && matches / incomingWords.length >= 0.8;
   }
 
+  function releaseAudioResource(audio, objectUrl, urlApi = root.URL) {
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      } catch (_) { }
+    }
+    if (objectUrl && typeof urlApi?.revokeObjectURL === "function") {
+      try { urlApi.revokeObjectURL(objectUrl); } catch (_) { }
+    }
+  }
+
   function parseLiveCommand(value) {
     const text = String(value || "").trim();
     if (!text) return null;
@@ -116,7 +131,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ SPEECH_END_SILENCE_MS, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, parseLiveCommand });
+  const voiceActivity = Object.freeze({ SPEECH_END_SILENCE_MS, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);
