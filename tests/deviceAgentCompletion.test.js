@@ -230,7 +230,7 @@ test("model failure during cart verification tells the user to check before retr
   });
 
   assert.equal(result.status, "error");
-  assert.match(result.finalAnswer, /clicked Add to Cart for Nova headphones/i);
+  assert.match(result.finalAnswer, /clicked Add to Cart for 1 × Nova headphones/i);
   assert.match(result.finalAnswer, /Check the cart before asking me to retry.*duplicate/i);
 });
 
@@ -973,10 +973,40 @@ test("device agent does not claim a cart add when the cart screen omits the item
   assert.doesNotMatch(result.finalAnswer, /Added Nova headphones/i);
 });
 
+test("device agent checks the visible quantity and refuses a duplicate add while verification is pending", async () => {
+  const task = taskStore.createTask("shopping-cart-quantity-verification-test", "add Nova headphones to my cart");
+  const call = (id, name, args = {}) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const turns = [
+    { tool_calls: [call("add", "add_to_cart", { store: "Shop Example", item: "Nova headphones", quantity: 1, buttonText: "Add to Cart", x: 30, y: 40 })] },
+    { tool_calls: [call("cart", "ui_read_screen", {})] },
+    { tool_calls: [call("retry", "add_to_cart", { store: "Shop Example", item: "Nova headphones", quantity: 1, buttonText: "Add to Cart", x: 30, y: 40 })] },
+    { content: "Added Nova headphones to your cart." },
+  ];
+  let addClicks = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => turns.shift(),
+    executeActionImpl: async (name) => {
+      if (name === "add_to_cart") { addClicks += 1; return { ok: true, result: { clicked: true } }; }
+      if (name === "ui_read_screen") return { ok: true, result: { visibleElements: [
+        { name: "Shopping cart: Nova headphones quantity 2", role: "Text" },
+      ] } };
+      return { ok: false, error: `Unexpected action ${name}` };
+    },
+  });
+
+  assert.equal(addClicks, 1, "an unverified first click must not be repeated");
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /couldn't verify quantity 1 of Nova headphones/i);
+  assert.doesNotMatch(result.finalAnswer, /Added Nova headphones/i);
+  assert.match(task.log.find((entry) => entry.action === "add_to_cart" && !entry.result?.ok)?.result.error || "", /did not click Add to Cart again/);
+});
+
 test("cart verification matches product labels with spacing and punctuation differences", () => {
   const visibleCart = { result: { visibleElements: [{ name: "Shopping basket: Samsung Galaxy S24 256GB Graphite, quantity 1" }] } };
   assert.equal(cartContainsItem(visibleCart, "Samsung Galaxy S24 (256 GB), Graphite"), true);
   assert.equal(cartContainsItem(visibleCart, "Samsung Galaxy S24 (128 GB), Graphite"), false);
+  assert.equal(cartContainsItem({ result: { visibleElements: [{ name: "Shopping basket: Samsung Galaxy S24 256GB Graphite, quantity 2" }] } }, "Samsung Galaxy S24 (256 GB), Graphite"), false);
+  assert.equal(cartContainsItem({ result: { visibleElements: [{ name: "Shopping basket: Samsung Galaxy S24 256GB Graphite" }] } }, "Samsung Galaxy S24 (256 GB), Graphite"), false);
   assert.equal(cartContainsItem({ result: { visibleElements: [{ name: "Samsung Galaxy S24 256GB" }] } }, "Samsung Galaxy S24 (256 GB)"), false);
 });
 

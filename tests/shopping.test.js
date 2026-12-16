@@ -21,7 +21,7 @@ test("add_to_cart clicks only a recognized visible cart button and does not clai
     y: 740,
   });
   assert.equal(result.success, true);
-  assert.match(result.note, /verify it was added/);
+  assert.match(result.note, /verify the item and quantity/);
   assert.deepEqual(clicks, [{ x: 420, y: 740 }]);
 });
 
@@ -56,6 +56,23 @@ test("add_to_cart rejects unrelated button text", async () => {
     shopping.addToCart({ store: "Example Store", item: "Headphones", buttonText: "Buy Now", x: 1, y: 2 }),
     /not an Add to Cart/,
   );
+});
+
+test("add_to_cart does not click when asked for multiple units or an invalid zero quantity", async (t) => {
+  const originalClick = ui.click;
+  const originalReadScreen = ui.readScreen;
+  let clicked = false;
+  ui.click = async () => { clicked = true; return { clicked: true }; };
+  ui.readScreen = async () => ({ visibleElements: [{ name: "Add to Cart", role: "Button", x: 40, y: 50 }] });
+  t.after(() => { ui.click = originalClick; ui.readScreen = originalReadScreen; });
+
+  await assert.rejects(shopping.addToCart({
+    store: "Example Store", item: "Headphones", quantity: 2, buttonText: "Add to Cart", x: 40, y: 50,
+  }), /did not click Add to Cart.*only add one unit/i);
+  await assert.rejects(shopping.addToCart({
+    store: "Example Store", item: "Headphones", quantity: 0, buttonText: "Add to Cart", x: 40, y: 50,
+  }), /Quantity must be a whole number/);
+  assert.equal(clicked, false);
 });
 
 test("submit_order is approval-gated and accepts only masked payment summaries", async (t) => {

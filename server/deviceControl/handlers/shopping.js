@@ -55,14 +55,17 @@ async function addToCart(params = {}) {
   if (!ADD_BUTTON_PATTERN.test(buttonText)) {
     throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");
   }
-  const quantity = Number(params.quantity || 1);
+  const quantity = Number(params.quantity ?? 1);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
     throw new Error("Quantity must be a whole number from 1 to 99.");
+  }
+  if (quantity !== 1) {
+    throw new Error("I did not click Add to Cart. SIA can only add one unit per action until it can set and verify the cart quantity.");
   }
   return clickVisibleButton(
     params,
     buttonText,
-    `Clicked the cart button for ${quantity} × ${item} on ${store}. Read the updated screen/cart to verify it was added before reporting success.`,
+    `Clicked the cart button for 1 × ${item} on ${store}. Read the updated screen/cart and verify the item and quantity before reporting success.`,
   );
 }
 
@@ -79,7 +82,7 @@ async function submitOrder(params = {}) {
   if (/(?:\b(?:cvv|cvc|security code)\s*:?\s*\d{3,4}\b)|(?<!\d)(?:\d[ -]?){13,19}(?!\d)/i.test(paymentSummary)) {
     throw new Error("Use only a masked payment summary, such as 'Visa ending 1234'; never include card or security-code details.");
   }
-  const quantity = Number(params.quantity || 1);
+  const quantity = Number(params.quantity ?? 1);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
     throw new Error("Quantity must be a whole number from 1 to 99.");
   }

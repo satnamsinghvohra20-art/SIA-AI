@@ -179,14 +179,14 @@ const ACTIONS = {
   },
   add_to_cart: {
     description:
-      "Add the exact requested item to the shopping cart on the current product page. First inspect the page, verify the product name and selected options, then pass the visible Add to Cart button label and its screen coordinates. After clicking, inspect the cart/page again to confirm the item was actually added. This does not place an order or charge the user.",
+      "Add exactly one unit of the requested item to the shopping cart on the current product page. SIA currently cannot set or verify quantities greater than one, so never use this action for a multi-unit request. First inspect the page, verify the product name and selected options, then pass the visible Add to Cart button label and its screen coordinates. After clicking, inspect the cart/page again and confirm both the item and visible quantity are one. This does not place an order or charge the user.",
     risk: "safe",
     params: {
       type: "object",
       properties: {
         store: { type: "string", description: "Shopping site/store visible in the browser" },
         item: { type: "string", description: "Exact product name and selected variant" },
-        quantity: { type: "integer", minimum: 1, maximum: 99 },
+        quantity: { type: "integer", minimum: 1, maximum: 1, description: "Only one unit is supported and verified per action." },
         buttonText: { type: "string", description: "Exact visible button label such as 'Add to Cart'" },
         x: { type: "number", description: "Horizontal screen coordinate of that visible button" },
         y: { type: "number", description: "Vertical screen coordinate of that visible button" },

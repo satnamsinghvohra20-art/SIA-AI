@@ -262,11 +262,18 @@ function announceLowestOffer(priceCartState, store) {
 }
 
 function cartContainsItem(result, item) {
-  const screenText = normalizeProductText(shoppingScreenText(result));
+  const visibleElements = result?.result?.visibleElements;
+  if (!Array.isArray(visibleElements)) return false;
   const productCore = normalizeProductText(item).replace(/^(?:(?:the|a|an)\s+)+/, "");
   const productTerms = productCore.split(/\s+/).filter(Boolean);
-  const screenHasCart = /\b(?:cart|basket|bag)\b/i.test(screenText);
-  return Boolean(productTerms.length && screenHasCart && productTerms.every((term) => screenText.includes(term)));
+  const screenHasCart = visibleElements.some((element) => /\b(?:cart|basket|bag)\b/i.test(String(element?.name || "")));
+  if (!productTerms.length || !screenHasCart) return false;
+  return visibleElements.some((element) => {
+    const rowText = normalizeProductText(element?.name || "");
+    const containsItem = productTerms.every((term) => rowText.split(/\s+/).includes(term));
+    const visibleQuantity = String(element?.name || "").match(/\b(?:quantity|qty|count)\s*[:#-]?\s*(\d{1,2})\b/i);
+    return containsItem && visibleQuantity?.[1] === "1";
+  });
 }
 
 function isLowestPriceCartRequest(instruction = "") {
@@ -700,7 +707,7 @@ async function stepLoop(task, {
         if (task.hasExecutedAction) {
           task.status = "error";
           if (task.cartVerificationPendingItem) {
-            task.finalAnswer = `I clicked Add to Cart for ${task.cartVerificationPendingItem}, but couldn't check whether it appeared in the cart. ${modelFailureReason} Check the cart before asking me to retry, so I don't add a duplicate.`;
+            task.finalAnswer = `I clicked Add to Cart for 1 × ${task.cartVerificationPendingItem}, but couldn't check whether that quantity appeared in the cart. ${modelFailureReason} Check the cart before asking me to retry, so I don't add a duplicate.`;
           } else {
             const outcomes = knownActionOutcomes(task);
             const knownResult = outcomes.length ? `Known result: ${outcomes.join(" ")} ` : "A device action ran. ";
@@ -763,7 +770,7 @@ async function stepLoop(task, {
       const unverifiedCompletionClaim = /^\s*(?:done\b|completed\b|successfully\b|sent\b|opened\b|launched\b|deleted\b|saved\b|created\b|finished\b|i\s+(?:have|just)\s+(?:done|completed|sent|opened|launched|deleted|saved|created|finished)\b|your\s+.{0,30}\s+(?:sent|opened|saved|created)\b)/i.test(modelReply);
       if (task.cartVerificationPendingItem) {
         task.status = "error";
-        task.finalAnswer = `I clicked Add to Cart, but I couldn't verify ${task.cartVerificationPendingItem} in the cart. Please check the store page before relying on it.`;
+        task.finalAnswer = `I clicked Add to Cart, but I couldn't verify quantity 1 of ${task.cartVerificationPendingItem} in the cart. Please check the store page before relying on it.`;
         const entry = { type: "error", content: task.finalAnswer };
         task.log.push(entry);
         if (onStep) onStep(entry);
@@ -836,7 +843,12 @@ async function stepLoop(task, {
           }
         }
         const canAddComparedOffer = !priceCartState || (hasComparedOffer && priceCartState.priceReported);
-        if (call.name === "add_to_cart" && priceCartState?.currencyConflict) {
+        if (call.name === "add_to_cart" && task.cartVerificationPendingItem) {
+          result = {
+            ok: false,
+            error: `I did not click Add to Cart again. The previous attempt for ${task.cartVerificationPendingItem} is still unverified; inspect the cart first to avoid adding a duplicate.`,
+          };
+        } else if (call.name === "add_to_cart" && priceCartState?.currencyConflict) {
           result = {
             ok: false,
             error: "I haven't added anything. The comparable listings show different currencies, and I do not have a verified conversion rate to rank them fairly.",
