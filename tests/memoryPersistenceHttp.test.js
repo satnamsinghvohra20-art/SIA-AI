@@ -253,4 +253,18 @@ test("editing a recent user message replaces it and removes its stale replies fr
   const staleSearch = await fetch(`${server.base}/api/conversations/search?q=screenshot`, { headers: { Cookie: cookie } });
   assert.equal(staleSearch.status, 200);
   assert.deepEqual((await staleSearch.json()).results, [], "deleted replies should not remain in transcript search");
+
+  const resend = () => fetch(server.base + "/api/chat/stream", {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open calculator", conversationId: conversation.id, editedMessageId: messageId }),
+  });
+  const stream = await resend();
+  assert.equal(stream.status, 200);
+  assert.match(await stream.text(), /event: done/);
+  const restored = await fetch(server.base + "/api/history?conversationId=" + conversation.id, { headers: { Cookie: cookie } });
+  const records = (await restored.json()).messages;
+  assert.deepEqual(records.map((item) => item.role), ["user", "assistant"], "edit and resend stores the edited question once");
+  assert.equal(records[0].id, messageId);
+  assert.equal((await resend()).status, 409, "a stale edit cannot execute the same action a second time");
 });

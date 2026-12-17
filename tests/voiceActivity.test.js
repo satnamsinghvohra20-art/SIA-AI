@@ -5,6 +5,52 @@ const path = require("node:path");
 const vm = require("node:vm");
 const voiceActivity = require("../client/voiceActivity");
 
+test("Live Voice submits a turn once and ignores late speech callbacks after mute or close", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const handler = source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()"));
+  const requests = [];
+  const spoken = [];
+  const shown = [];
+  const context = vm.createContext({
+    isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 0,
+    activeConversationId: "test-chat", silenceTimer: null, recognition: null, liveAgentSelect: null,
+    overrideSelect: null, liveUserCaption: {}, liveAssistantCaption: {}, LIVE_ECHO_FILTER_MS: 200,
+    playChime() {}, detectAndLaunchImmediate() {}, cleanWakePrefix: text => text,
+    setLiveState: state => { context.liveState = state; }, addUserMessage() {},
+    addAssistantMessage: answer => shown.push(answer), addErrorMessage: assert.fail,
+    refreshConversationList: async () => {}, speakText: answer => spoken.push(answer),
+    fetch: (url, { body }) => new Promise(resolve => requests.push({ url, body: JSON.parse(body), resolve })),
+  });
+  vm.runInContext(handler, context);
+  const send = context.dispatchLiveConversation;
+  const first = send("show system info");
+  await send("late duplicate");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/api/chat");
+  assert.equal(requests[0].body.conversationId, "test-chat");
+  vm.runInContext("liveTurn++; isLiveMuted = true", context);
+  requests[0].resolve({ ok: true, json: async () => ({ answer: "system details" }) });
+  await first;
+  assert.deepEqual(shown, ["system details"]);
+  assert.deepEqual(spoken, []);
+  context.isLiveMuted = false;
+  context.liveState = "THINKING";
+  await send("old transcript", 0);
+  const second = send("complete transcript", 2);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.message, "complete transcript");
+  requests[1].resolve({ ok: true, json: async () => ({ answer: "reply" }) });
+  await second;
+  assert.deepEqual(spoken, ["reply"]);
+  context.liveState = "LISTENING";
+  const third = send("switch conversation");
+  vm.runInContext("liveTurn++; historyGeneration++; isLiveModeActive = false", context);
+  requests[2].resolve({ ok: true, json: async () => ({ answer: "stale reply" }) });
+  await third;
+  assert.deepEqual(shown, ["system details", "reply"]);
+  assert.deepEqual(spoken, ["reply"]);
+});
+
 test("voice activity detects quieter speech while retaining an adaptive noise floor", () => {
   assert.ok(Math.abs(voiceActivity.getThreshold(0.003) - 0.0045) < 1e-12);
   assert.equal(voiceActivity.isVoiceActive(0.005, 0.003), true);

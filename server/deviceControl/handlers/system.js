@@ -198,7 +198,12 @@ const WEB_SERVICES = {
 function resolveApp(appName) {
   const table = APP_MAP[PLATFORM] || {};
   const key = normalizeAppName(appName);
-  return table[key] || null;
+  if (Object.hasOwn(table, key)) return table[key];
+  // A hosted Linux service can be paired with a Windows PC or Mac.
+  // Only the companion may resolve the name to a local executable.
+  if (isHostedRuntime() && !Object.hasOwn(WEB_SERVICES, key) &&
+      Object.values(APP_MAP).some((apps) => Object.hasOwn(apps, key))) return key;
+  return null;
 }
 
 const SERVICE_TITLE_MAP = {

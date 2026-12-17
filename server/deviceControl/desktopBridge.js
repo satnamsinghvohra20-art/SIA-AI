@@ -1,6 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require("crypto");
-const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("./companionProtocol");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, disconnectPending } = require("./companionProtocol");
 const pairs = new Map();
 const clients = new Map();
 const ownerClients = new Map();
@@ -72,18 +72,26 @@ function attach(server) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const registry = ownerId ? ownerClients : clients;
       const registryKey = ownerId || sessionId;
-      registry.get(registryKey)?.close(4001, "New desktop companion connected");
+      const previous = registry.get(registryKey);
+      if (previous) {
+        disconnectPending(pending, previous, "Desktop companion");
+        previous.close(4001, "New desktop companion connected");
+      }
       registry.set(registryKey, ws);
       if (ownerId) sessionOwners.set(sessionId, ownerId);
       ws.send(JSON.stringify({ type: "desktop_companion_credential", credential }));
       ws.on("message", (raw) => {
         let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
-        const waiter = pending.get(msg.id);
+        const waiter = pending.get(msg?.id);
         if (!waiter || waiter.socket !== ws) return;
         clearTimeout(waiter.timer); pending.delete(msg.id);
         msg.ok ? waiter.resolve(msg.result) : waiter.reject(new Error(msg.error || "Desktop action failed."));
       });
-      ws.on("close", () => { if (registry.get(registryKey) === ws) registry.delete(registryKey); });
+      ws.on("error", () => ws.terminate());
+      ws.on("close", () => {
+        disconnectPending(pending, ws, "Desktop companion");
+        if (registry.get(registryKey) === ws) registry.delete(registryKey);
+      });
     });
   });
 
@@ -100,6 +108,7 @@ function attach(server) {
     }
   }, 25_000);
   heartbeat.unref?.();
+  server.once("close", () => clearInterval(heartbeat));
 }
 
 function resolveClient(sessionId, ownerId = null) {

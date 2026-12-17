@@ -157,9 +157,20 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
   HISTORY_CACHE.set(sessionId, retainedHistory);
   HISTORY_TERM_INDEX.delete(sessionId);
   for (const message of retainedHistory) indexHistoryMessage(sessionId, message);
-  state.recent_messages = [...state.recent_messages.slice(0, recentIndex), replacement];
+  state.recent_messages = [...state.recent_messages.slice(0, recentIndex), { ...replacement, pendingResend: true }];
   writeState(sessionId, state);
   return replacement;
+}
+
+// Claim the edited turn before dispatch, including for external actions.
+// Never infer a resend from two identical prompts, which can be intentional.
+function claimEditedMessage(sessionId, messageId, content) {
+  const state = readState(sessionId);
+  const last = state.recent_messages.at(-1);
+  if (!last?.pendingResend || last.role !== "user" || last.id !== messageId || last.content !== content) return false;
+  delete last.pendingResend;
+  writeState(sessionId, state);
+  return true;
 }
 
 function searchHistory(sessionId, query, limit = 10) {
@@ -467,7 +478,7 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
   }
 }
 
-function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessionId } = {}) {
+function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessionId, excludeMessageId } = {}) {
   const state = readState(sessionId);
   const contextMessages = [];
 
@@ -491,6 +502,7 @@ function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessio
 
   const recent = state.recent_messages
     .slice(-MODEL_CONTEXT_RECENT_LIMIT)
+    .filter((message) => !excludeMessageId || message.id !== excludeMessageId)
     .map((m) => ({ role: m.role, content: m.content }));
   return [...contextMessages, ...recent];
 }
@@ -505,6 +517,7 @@ module.exports = {
   markStepDone,
   appendMessage,
   replaceRecentUserMessage,
+  claimEditedMessage,
   forgetConversationContext,
   readHistory,
   searchHistory,

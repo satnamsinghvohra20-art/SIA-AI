@@ -234,6 +234,21 @@ test("model failure during cart verification tells the user to check before retr
   assert.match(result.finalAnswer, /Check the cart before asking me to retry.*duplicate/i);
 });
 
+test("offline fallback leaves explanations, negations and unrecognized compound instructions alone", async () => {
+  const actions = [];
+  for (const prompt of [
+    "Do not lock screen", "How do I capture screen?", "Explain desktop apps",
+    "Never clear clipboard", "Tell me how to list running apps", "Show system info and explain the report",
+  ]) {
+    const task = taskStore.createTask("offline-mentions", prompt);
+    assert.equal(await runOfflineHeuristic(task, {
+      tryFastDispatchImpl: async () => ({ matched: false }),
+      executeActionImpl: async action => actions.push(action),
+    }), false, prompt);
+  }
+  assert.deepEqual(actions, []);
+});
+
 test("offline device fallback reports action failures instead of marking them done", async () => {
   const task = taskStore.createTask("offline-failure-test", "open calculator");
   const handled = await runOfflineHeuristic(task, {

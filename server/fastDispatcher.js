@@ -7,6 +7,8 @@ const desktopBridge = require("./deviceControl/desktopBridge");
 const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+const { splitCompoundClauses } = require("./taskClauses");
+const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
 
 /**
  * FAST-PATH DETERMINISTIC TASK DISPATCHER
@@ -98,7 +100,7 @@ function hostedDeviceTaskError(text) {
     /^(?:show\s+desktop|minimi[sz]e|maximi[sz]e|restore|close\s+active\s+window|lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation))/i,
     /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
     /^(?:list|show)\s+(?:running\s+apps|open\s+windows|running\s+applications)|^what\s+apps\s+are\s+open$/i,
-    /^(?:system\s+(?:diagnostic|info|status)|hardware\s+diagnostic)$/i,
+    systemInfoCommand,
     /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
     /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
     /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
@@ -570,8 +572,9 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 14. System Info & Diagnostics
-  if (text === "system diagnostic" || text === "system info" || text === "system status" || text === "hardware diagnostic") {
+  if (systemInfoCommand.test(text)) {
     const res = await dispatchDeviceAction("get_system_info", {}, context);
+    if (!stepSucceeded(res)) return { action: "get_system_info", params: {}, summary: "Could not read system information", result: res };
     const info = actionPayload(res);
     const memMB = info.freeMemMB;
     return {
@@ -670,17 +673,6 @@ async function executeSingleIntent(rawInput, context = {}) {
   return null;
 }
 
-function splitCompoundClauses(text) {
-  const parts = text.split(/\s+(?:and then|and also|then|after that)\s+|\s*;\s*/i);
-  if (parts.length > 1) return parts.map((p) => p.trim()).filter(Boolean);
-
-  const verbRegex = /\s+and\s+(?=(?:open|play|search|send|launch|mute|unmute|take|switch|type|pause|resume|skip|stop|minimize|maximize|restore|lock|dim|brighten|copy|read|create|write|make|save|delete|remove|move|rename|close|quit|kill|set|scroll|press|run|check|list|ping)\b)/i;
-  const subParts = text.split(verbRegex);
-  if (subParts.length > 1) return subParts.map((p) => p.trim()).filter(Boolean);
-
-  return [text];
-}
-
 async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
@@ -713,8 +705,8 @@ async function tryFastDispatch(rawText, context = {}) {
     }
   }
 
-  // 1. Try single intent on full text first
-  const directMatch = await executeIntentWithDeviceError(text, context);
+  const clauses = splitCompoundClauses(text);
+  const directMatch = clauses.length === 1 && await executeIntentWithDeviceError(text, context);
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     const answer = ok
@@ -733,31 +725,28 @@ async function tryFastDispatch(rawText, context = {}) {
   }
 
   // 2. Try compound multi-intent splitting
-  const clauses = splitCompoundClauses(text);
   if (clauses.length <= 1) {
     return { matched: false };
   }
 
   const executedSteps = [];
   const summaries = [];
-  const openedApps = new Set();
   let allOk = true;
 
   for (const clause of clauses) {
     const res = await executeIntentWithDeviceError(clause, context);
-    if (res) {
-      if (res.action === "open_app" && res.params?.app) {
-        const appKey = res.params.app.toLowerCase();
-        if (openedApps.has(appKey) && !res.params.query) {
-          continue;
-        }
-        openedApps.add(appKey);
-      }
-      const stepOk = stepSucceeded(res.result);
-      if (!stepOk) allOk = false;
-      executedSteps.push({ action: res.action, params: res.params, result: res.result });
-      summaries.push(stepOk ? res.summary : failureText(res.result, res.summary));
+    if (!res) {
+      if (!executedSteps.length) return { matched: false };
+      const error = "Could not run the next step: " + clause;
+      executedSteps.push({ action: "unhandled", params: {}, result: { ok: false, error } });
+      summaries.push(error);
+      allOk = false;
+      break;
     }
+    allOk = stepSucceeded(res.result);
+    executedSteps.push({ action: res.action, params: res.params, result: res.result });
+    summaries.push(allOk ? res.summary : failureText(res.result, res.summary));
+    if (!allOk) break;
   }
 
   if (executedSteps.length === 0) {

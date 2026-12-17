@@ -2,6 +2,57 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { GoalPlanner } = require("../server/goalPlanner");
 
+test("split only actionable requests, keeping queries, messages and purchases intact", () => {
+  const planner = new GoalPlanner();
+  for (const prompt of [
+    "Open Notepad and type please wait and then open the folder",
+    "Send WhatsApp message anuj: hello and then open calculator",
+    "Compare prices and then add it to my cart",
+    "Explain how to unlock and then open my laptop",
+    "Don't open settings and then open calculator",
+    'Search for "bread and then open the shop"',
+    "Open YouTube and play rock and roll",
+  ]) assert.equal(planner.isCompoundGoal(prompt), false, prompt);
+  assert.equal(planner.isCompoundGoal("Send WhatsApp message anuj hello and then open calculator"), true);
+  const plan = planner.decompose("Sia, please show system info, then list running apps and tell me a joke");
+  assert.deepEqual(plan.steps.map(s => s.command), ["Sia, please show system info", "list running apps", "tell me a joke"]);
+});
+
+test("a device result and a normal question both reach the answer without passing PC data to a model", async () => {
+  const planner = new GoalPlanner({
+    tryFastDispatchImpl: async command => command.startsWith("Show")
+      ? { matched: true, ok: true, answer: "Private device details" } : { matched: false },
+    routeImpl: async ({ message, history, sessionId, ownerId }) => {
+      assert.equal(message, "tell me how many days are in a leap year");
+      assert.deepEqual(history, []);
+      assert.equal(sessionId, "session");
+      assert.equal(ownerId, "owner");
+      return { answer: "366 days" };
+    },
+  });
+  const dag = planner.decompose("Show system info and then tell me how many days are in a leap year");
+  const report = await planner.executeDAG(dag, { sessionId: "session", ownerId: "owner" });
+  assert.equal(report.completed, true);
+  assert.match(report.summary, /Private device details[\s\S]+366 days/);
+});
+
+test("question errors are sanitized, prior results preserved and subsequent actions skipped", async () => {
+  const calls = [];
+  const planner = new GoalPlanner({
+    tryFastDispatchImpl: async command => {
+      calls.push(command);
+      return command === "open calendar" ? { matched: true, answer: "Calendar opened" } : { matched: false };
+    },
+    routeImpl: async () => { throw new Error("HTTP 429 sensitive raw provider detail"); },
+  });
+  const plan = planner.decompose("open calendar then tell me a joke then open calculator");
+  const report = await planner.executeDAG(plan);
+  assert.deepEqual(calls, ["open calendar", "tell me a joke"]);
+  assert.equal(report.completed, false);
+  assert.match(report.summary, /Calendar opened[\s\S]+rate-limiting[\s\S]+1 not run/);
+  assert.doesNotMatch(report.summary, /sensitive/);
+});
+
 test("goal planner passes the paired PC session to every fast device action", async () => {
   const calls = [];
   const planner = new GoalPlanner({

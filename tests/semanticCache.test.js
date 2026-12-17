@@ -2,6 +2,27 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { SemanticCache } = require("../server/semanticCache");
 
+test("a cache hit cannot replay a device result, failed answer or a different calculation", () => {
+  const cache = new SemanticCache();
+  const options = { scope: "test" };
+  for (const data of [
+    { routing: { category: "device_control" } }, { taskId: "task" }, { steps: [{ action: "open_app" }] },
+    { ok: false }, { awaitingConfirmation: true },
+  ]) {
+    cache.set("Launch Paint", { answer: "stale", ...data }, options);
+    assert.equal(cache.get("Launch Paint", options), null);
+  }
+  cache.set("What is 5 + 2?", { answer: "7" }, options);
+  assert.equal(cache.get("What is 5 - 2?", options), null);
+  cache.set("What is the capital of India?", { answer: "New Delhi" }, options);
+  assert.equal(cache.get("What is the capital of France?", options), null);
+  cache.set("मेरा नाम क्या है?", { answer: "saved" }, options);
+  assert.equal(cache.get("मेरा नाम क्या है?", options).answer, "saved");
+  assert.equal(cache.get("तुम्हारा नाम क्या है?", options), null);
+  cache.clearScope(options.scope);
+  assert.equal(cache.get("What is 5 + 2?", options), null);
+});
+
 test("semantic cache skips answers that can change with live data", () => {
   const cache = new SemanticCache();
   const scope = "conversation-live-data";

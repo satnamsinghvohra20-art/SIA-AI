@@ -517,10 +517,7 @@ async function runOfflineHeuristic(task, {
     const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
     if (fastRes && fastRes.matched) {
       logStructuredEvent("device_agent.fast_dispatch", { requestId: task.requestId, status: "matched" });
-      const allStepsSucceeded = (fastRes.steps || []).every((step) => {
-        const result = step.result;
-        return !result || (result.ok !== false && result.success !== false && !result.error);
-      });
+      const allStepsSucceeded = actionResultSucceeded(fastRes.steps);
       const succeeded = fastRes.ok !== false && allStepsSucceeded;
       task.status = succeeded ? "done" : "error";
       task.finalAnswer = fastRes.answer || (succeeded
@@ -532,7 +529,7 @@ async function runOfflineHeuristic(task, {
           type: "action",
           action: step.action,
           params: step.params,
-          result: { ...result, ok: result.ok !== false && result.success !== false && !result.error },
+          result: { ...result, ok: actionResultSucceeded(result) },
         };
         task.log.push(entry);
         if (onStep) onStep(entry);
@@ -544,24 +541,27 @@ async function runOfflineHeuristic(task, {
     }
 
     // 2. Sovereign Local Heuristic Tool Execution
-    const clean = instruction.trim().toLowerCase().replace(/[.?!]+$/g, "").trim();
+    const clean = instruction.trim().toLowerCase().replace(/[.?!]+$/g, "").trim()
+      .replace(/^(?:(?:hey )?sia[,\s:]+)?(?:(?:can|could|would) you )?(?:please )?/, "")
+      .replace(/\s+(?:for me|please)$/, "");
     let actionName = null;
     let actionParams = {};
 
-    if (clean.includes("screenshot") || clean.includes("capture screen")) {
+    // Mentions, questions and negated instructions must not trigger actions.
+    if (/^(?:(?:take|capture) (?:a )?screenshot|screenshot|capture (?:the )?screen)$/.test(clean)) {
       actionName = "take_screenshot";
-    } else if (clean.includes("system info") || clean.includes("system status") || clean.includes("specs")) {
+    } else if (/^(?:(?:show|get|check) )?(?:(?:the|my) )?(?:system info(?:rmation)?|system status|(?:pc |system )?specs)$/.test(clean)) {
       actionName = "get_system_info";
-    } else if (clean.includes("desktop") || clean.includes("minimize all")) {
+    } else if (/^(?:show (?:the |my )?desktop|minimi[sz]e all(?: windows)?)$/.test(clean)) {
       actionName = "window_control";
       actionParams = { action: "show_desktop" };
-    } else if (clean.includes("lock workstation") || clean.includes("lock screen") || clean.includes("lock pc")) {
+    } else if (/^lock (?:(?:my|the|this) )?(?:workstation|screen|computer|pc)$/.test(clean)) {
       actionName = "lock_workstation";
-    } else if (clean.includes("running apps") || clean.includes("open windows")) {
+    } else if (/^(?:(?:list|show) )?(?:running apps|open windows)$/.test(clean)) {
       actionName = "list_running_apps";
-    } else if (clean.includes("clipboard")) {
+    } else if (/^(?:read|show|check|get|view|clear|empty|what is in) (?:(?:my|the) )?clipboard$/.test(clean)) {
       actionName = "clipboard_control";
-      actionParams = { action: clean.includes("clear") ? "clear" : "read" };
+      actionParams = { action: /^(?:clear|empty) /.test(clean) ? "clear" : "read" };
     } else if (clean.startsWith("open ") || clean.startsWith("launch ")) {
       const appName = clean.replace(/^(?:open|launch)\s+/i, "").trim();
       if (appName) {

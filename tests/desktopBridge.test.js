@@ -15,6 +15,21 @@ test("desktop companion allowlist contains every action routed by hosted SIA", (
   }
 });
 
+test("hosted routing recognizes supported apps from a different desktop OS without accepting arbitrary executables", () => {
+  const system = require("../server/deviceControl/handlers/system");
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "cross-platform-test";
+  try {
+    assert.ok(system.resolveApp("paint"));
+    assert.ok(system.resolveApp("finder"));
+    assert.equal(system.resolveApp("arbitrary-executable"), null);
+    assert.equal(system.resolveApp("constructor"), null);
+  } finally {
+    if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = saved;
+  }
+});
+
 test("desktop audio commands get enough time for the Windows audio helper to start", () => {
   assert.equal(desktopBridge.commandTimeoutMs("set_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("adjust_volume"), 60_000);

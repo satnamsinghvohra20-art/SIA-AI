@@ -199,7 +199,6 @@ function loadHistory(before = null) {
   const conversationId = activeConversationId;
   const previousHeight = chatWindow.scrollHeight;
   const previousTop = chatWindow.scrollTop;
-  const previousFirst = chatWindow.querySelector(".msg");
   const showHistoryError = (message) => {
     if (generation !== historyGeneration || conversationId !== activeConversationId) return;
     let notice = document.getElementById("history-load-error");
@@ -221,7 +220,7 @@ function loadHistory(before = null) {
   };
   const query = new URLSearchParams({ limit: "50", conversationId });
   if (before) query.set("before", before);
-  fetch(`/api/history?${query}`, { credentials: "same-origin" })
+  fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store" })
     .then((r) => {
       if (r.status === 401) {
         showLogin();
@@ -260,12 +259,12 @@ function loadHistory(before = null) {
           addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null, m.id);
         }
       }
-      if (before) {
+      if (before || existingCount) {
         const newlyRendered = [...chatWindow.querySelectorAll(".msg")].slice(existingCount);
         const fragment = document.createDocumentFragment();
         newlyRendered.forEach((el) => fragment.appendChild(el));
-        chatWindow.insertBefore(fragment, previousFirst || (olderButton ? olderButton.nextSibling : chatWindow.firstChild));
-        chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
+        chatWindow.insertBefore(fragment, chatWindow.querySelector(".msg"));
+        if (before) chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
       }
     })
     .catch((error) => showHistoryError(error.message || "Could not load saved chat."))
@@ -401,6 +400,7 @@ async function initializeConversations() {
 }
 
 function resetConversationView() {
+  if (isLiveModeActive) closeLiveMode();
   cancelMessageEdit();
   historyGeneration += 1;
   historyLoadToken += 1;
@@ -476,7 +476,7 @@ function renderChatApprovalCard(bubble, taskId, pending) {
         if (Array.isArray(result.dag?.steps)) {
           for (const step of result.dag.steps) {
             const stepElement = [...bubble.querySelectorAll(".dag-step-item")]
-              .find((item) => item.id === `dag-step-${step.id}`);
+              .find((item) => item.dataset.stepId === String(step.id));
             if (!stepElement) continue;
             const status = ["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(step.status)
               ? step.status
@@ -1105,6 +1105,7 @@ function cancelMessageEdit(clearInput = true) {
 }
 
 function beginMessageEdit(element, messageId) {
+  if (sendBtn.disabled) return;
   if (editingMessageId === messageId) {
     cancelMessageEdit();
     return;
@@ -1131,17 +1132,22 @@ function addUserMessage(text, { id = null, editable = false } = {}) {
   if (id) el.dataset.messageId = id;
   el.innerHTML = `<div class="bubble"></div>`;
   el.querySelector(".bubble").textContent = text;
-  if (id && editable) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "edit-message-btn";
-    button.textContent = "Edit & resend";
-    button.setAttribute("aria-label", "Edit and resend this message");
-    button.addEventListener("click", () => beginMessageEdit(el, id));
-    el.appendChild(button);
-  }
+  if (id && editable) enableMessageEdit(el, id);
   chatWindow.appendChild(el);
   scrollToBottom();
+  return el;
+}
+
+function enableMessageEdit(el, id) {
+  if (!id || el.querySelector(".edit-message-btn")) return;
+  el.dataset.messageId = id;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "edit-message-btn";
+  button.textContent = "Edit & resend";
+  button.setAttribute("aria-label", "Edit and resend this message");
+  button.addEventListener("click", () => beginMessageEdit(el, id));
+  el.appendChild(button);
 }
 
 function addThinking() {
@@ -1959,7 +1965,7 @@ function startLiveSpeechSegment() {
       liveSegmentNativeFinal = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (discard || !hadVoice || !isLiveModeActive || !chunks.length) return;
+      if (discard || !hadVoice || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING" || !chunks.length) return;
 
       // Keep browser speech recognition as the free path when it finalizes
       // the utterance. Transcribe the recorded audio only when it did not.
@@ -1971,6 +1977,7 @@ function startLiveSpeechSegment() {
       const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       if (!audio.size) return;
       liveSegmentTranscribing = true;
+      const recordingTurn = liveTurn;
       liveSegmentHadError = false;
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       if (liveState === "LISTENING") {
@@ -1992,6 +1999,7 @@ function startLiveSpeechSegment() {
           body: audio,
         });
         const result = await response.json().catch(() => ({}));
+        if (recordingTurn !== liveTurn) return;
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using Live Voice."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         const transcript = String(result.text || "").trim();
@@ -2001,7 +2009,7 @@ function startLiveSpeechSegment() {
           // The recorder waits for a short finishing pause.
           // Dispatch its complete transcript directly instead of adding another
           // debounce that can make voice tasks feel unresponsive.
-          dispatchLiveConversation(transcript);
+          dispatchLiveConversation(transcript, recordingTurn);
         } else if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
           const message = nativeText
             ? "I caught only part of that request. Please repeat the full task."
@@ -2010,6 +2018,7 @@ function startLiveSpeechSegment() {
           scheduleLiveListening(1200, message);
         }
       } catch (error) {
+        if (recordingTurn !== liveTurn) return;
         liveSegmentHadError = true;
         console.warn("[SIA Live Voice] Transcription failed:", error.message);
         if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
@@ -2321,8 +2330,16 @@ function cleanWakePrefix(raw) {
     .trim();
 }
 
-async function dispatchLiveConversation(spokenText) {
+let liveTurn = 0;
+async function dispatchLiveConversation(spokenText, recordingTurn = null) {
   if (!spokenText || spokenText.trim().length === 0) return;
+  if (!isLiveModeActive || isLiveMuted) return;
+  // A server transcript finishes while the UI is thinking. Native speech
+  // should only enter from listening, so late events cannot submit twice.
+  if (recordingTurn === null ? liveState !== "LISTENING" : recordingTurn !== liveTurn || liveState !== "THINKING") return;
+  const turn = ++liveTurn;
+  const generation = historyGeneration;
+  const stillListening = () => isLiveModeActive && !isLiveMuted && turn === liveTurn;
 
   if (silenceTimer) {
     clearTimeout(silenceTimer);
@@ -2371,13 +2388,24 @@ async function dispatchLiveConversation(spokenText) {
     });
     const data = await res.json();
 
+    if (generation !== historyGeneration) return;
     if (!res.ok) {
       const err = data.error || "An error occurred.";
-      liveAssistantCaption.textContent = err;
       addErrorMessage(err);
-      if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1200, err);
+      if (stillListening()) {
+        liveAssistantCaption.textContent = err;
+        scheduleLiveListening(1200, err);
+      }
       return;
     }
+
+    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag);
+    if (data.pendingConfirmation && data.taskId) {
+      const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
+      renderChatApprovalCard(assistantBubble, data.taskId, data.pendingConfirmation);
+    }
+    refreshConversationList().catch(() => {});
+    if (!stillListening()) return;
 
     // Update model badge with routed agent info
     if (data.routing) {
@@ -2385,14 +2413,6 @@ async function dispatchLiveConversation(spokenText) {
       liveModelBadge.title = `${data.routing.why} (Classified via ${data.routing.classifiedBy})`;
       liveModelBadge.hidden = false;
     }
-
-    // Add to chat history in background
-    addAssistantMessage(data.answer, data.routing, false, data.steps);
-    if (data.pendingConfirmation && data.taskId) {
-      const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
-      renderChatApprovalCard(assistantBubble, data.taskId, data.pendingConfirmation);
-    }
-    refreshConversationList().catch(() => {});
 
     // Show response in live subtitle
     liveAssistantCaption.textContent = data.answer;
@@ -2402,13 +2422,14 @@ async function dispatchLiveConversation(spokenText) {
 
     // Speak the response, leave a short echo guard, then resume listening automatically.
     speakText(data.answer, null, () => {
-      if (isLiveModeActive && !isLiveMuted) {
+      if (stillListening()) {
         playChime("ready");
         lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
         scheduleLiveListening(LIVE_POST_SPEECH_GUARD_MS);
       }
     });
   } catch (err) {
+    if (generation !== historyGeneration || !stillListening()) return;
     const message = "Network error: " + err.message;
     liveAssistantCaption.textContent = message;
     addErrorMessage(message);
@@ -2434,6 +2455,7 @@ function openLiveMode() {
 }
 
 function closeLiveMode() {
+  liveTurn++;
   playChime("interrupt");
   isLiveModeActive = false;
   liveVoiceOverlay.hidden = true;
@@ -2483,6 +2505,7 @@ if (liveMuteBtn) {
   liveMuteBtn.addEventListener("click", () => {
     isLiveMuted = !isLiveMuted;
     if (isLiveMuted) {
+      liveTurn++;
       playChime("interrupt");
       stopListening();
       stopSpeaking(false);
@@ -2960,7 +2983,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
       </div>
       <div class="dag-steps-list">
         ${dag.steps.map(s => `
-          <div class="dag-step-item dag-step-${["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(s.status) ? s.status : "completed"}">
+          <div data-step-id="${escapeHtml(String(s.id))}" class="dag-step-item dag-step-${["running", "awaiting_confirmation", "completed", "failed", "pending"].includes(s.status) ? s.status : "completed"}">
             <span class="dag-step-icon">${s.status === 'failed' ? '❌' : s.status === 'awaiting_confirmation' ? '⏸' : s.status === 'pending' ? '⏳' : '✅'}</span>
             <span class="dag-step-title">${escapeHtml(s.title || s.task || "Task")}</span>
           </div>
@@ -3026,6 +3049,9 @@ composer.addEventListener("submit", async (e) => {
   if (!message && attachedFiles.length === 0) return;
 
   let editedElement = null;
+  const editedMessageId = editingMessageId;
+  const generation = historyGeneration;
+  const conversationId = activeConversationId;
   if (editingMessageId) {
     if (editingConversationId !== activeConversationId || !editingMessageElement?.isConnected) {
       addErrorMessage("This message is no longer in the active chat. Select it again to edit.");
@@ -3046,6 +3072,7 @@ composer.addEventListener("submit", async (e) => {
         throw new Error("Sign in again before editing this message.");
       }
       if (!response.ok || !data.ok) throw new Error(data.error || "Could not edit this message.");
+      if (generation !== historyGeneration) { sendBtn.disabled = false; return; }
       editedElement = editingMessageElement;
       const renderedMessages = [...chatWindow.querySelectorAll(".msg")];
       const editIndex = renderedMessages.indexOf(editedElement);
@@ -3054,14 +3081,14 @@ composer.addEventListener("submit", async (e) => {
       editedElement.querySelector(".bubble").textContent = message;
       cancelMessageEdit(false);
     } catch (error) {
-      addErrorMessage(error.message || "Could not edit this message.");
+      if (generation === historyGeneration) addErrorMessage(error.message || "Could not edit this message.");
       sendBtn.disabled = false;
       return;
     }
   }
 
   // Clear input and files
-  if (!editedElement) addUserMessage(message || `[Attached ${attachedFiles.length} file(s)]`);
+  const userElement = editedElement || addUserMessage(message || `[Attached ${attachedFiles.length} file(s)]`);
   detectAndLaunchImmediate(message);
   input.value = "";
   pendingAttachedFiles = [];
@@ -3075,10 +3102,12 @@ composer.addEventListener("submit", async (e) => {
       const res = await fetch("/api/chat/consensus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, conversationId: activeConversationId }),
+        body: JSON.stringify({ message, conversationId, editedMessageId }),
       });
       const data = await res.json();
       thinkingEl.remove();
+      if (generation !== historyGeneration) return;
+      enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
         addErrorMessage(data.error || "Consensus deliberation failed.");
@@ -3100,7 +3129,7 @@ composer.addEventListener("submit", async (e) => {
       }
     } catch (err) {
       thinkingEl.remove();
-      addErrorMessage("Consensus error: " + err.message);
+      if (generation === historyGeneration) addErrorMessage("Consensus error: " + err.message);
     } finally {
       sendBtn.disabled = false;
       input.focus();
@@ -3166,14 +3195,15 @@ composer.addEventListener("submit", async (e) => {
         files: attachedFiles,
         forceCategory,
         forceModel,
-        conversationId: activeConversationId,
+        conversationId,
+        editedMessageId,
       }),
     });
 
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
       streamMsgEl.remove();
-      addErrorMessage(errJson.error || "Streaming request failed.");
+      if (generation === historyGeneration) addErrorMessage(errJson.error || "Streaming request failed.");
       return;
     }
 
@@ -3184,6 +3214,7 @@ composer.addEventListener("submit", async (e) => {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (generation !== historyGeneration) continue;
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n\n");
@@ -3245,14 +3276,14 @@ composer.addEventListener("submit", async (e) => {
           }
           const stepsList = dagContainer.querySelector(".dag-steps-list");
           stepsList.innerHTML = (Array.isArray(eventData.steps) ? eventData.steps : []).map(s => `
-            <div class="dag-step-item" id="dag-step-${escapeHtml(s.id)}">
+            <div class="dag-step-item" data-step-id="${escapeHtml(s.id)}">
               <span class="dag-step-icon">⏳</span>
               <span class="dag-step-title">${escapeHtml(s.title)}</span>
             </div>
           `).join("");
           scrollToBottom();
         } else if (eventName === "dag_step") {
-          const stepEl = document.getElementById(`dag-step-${eventData.id}`);
+          const stepEl = [...streamMsgEl.querySelectorAll(".dag-step-item")].find((el) => el.dataset.stepId === String(eventData.id));
           if (stepEl) {
             const icon = eventData.status === "completed" ? "✅" : (eventData.status === "failed" ? "❌" : eventData.status === "awaiting_confirmation" ? "⏸" : "⚡");
             stepEl.querySelector(".dag-step-icon").textContent = icon;
@@ -3323,6 +3354,7 @@ composer.addEventListener("submit", async (e) => {
             }
           }
         } else if (eventName === "done") {
+          if (!attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
           accumulatedContent = eventData.answer || accumulatedContent;
           bubbleText.innerHTML = formatMarkdown(accumulatedContent);
           speakBtn.style.display = "inline-flex";
@@ -3350,6 +3382,7 @@ composer.addEventListener("submit", async (e) => {
       }
     }
 
+    if (generation !== historyGeneration) return;
     if (streamFailure) {
       bubbleText.textContent = streamFailure;
     } else if (!accumulatedContent.trim()) {
@@ -3365,7 +3398,7 @@ composer.addEventListener("submit", async (e) => {
     refreshConversationList().catch(() => {});
   } catch (err) {
     streamMsgEl.remove();
-    addErrorMessage("Network connection error: " + err.message);
+    if (generation === historyGeneration) addErrorMessage("Network connection error: " + err.message);
   } finally {
     sendBtn.disabled = false;
     input.focus();

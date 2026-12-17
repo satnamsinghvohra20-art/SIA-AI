@@ -5,42 +5,43 @@
  */
 
 const { tryFastDispatch } = require("./fastDispatcher");
+const { splitCompoundClauses, startsQuestion } = require("./taskClauses");
+const { getChatError } = require("./chatErrors");
+const { actionResultSucceeded } = require("./deviceControl/resultStatus");
+const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+
+// Exact two-operand integer requests can be answered without model quota.
+function simpleArithmetic(text) {
+  const match = text.trim().match(/^(?:tell me\s+)?(?:(?:calculate|what(?:'s| is)?)\s+)?(-?\d{1,8})\s*(plus|minus|times|multiplied by|divided by|[+*/×÷-])\s*(-?\d{1,8})(?:\s+equals)?[.?!]*$/i);
+  if (!match) return null;
+  const a = Number(match[1]);
+  const b = Number(match[3]);
+  let result;
+  switch (match[2].toLowerCase()) {
+    case "+": case "plus": result = a + b; break;
+    case "-": case "minus": result = a - b; break;
+    case "*": case "×": case "times": case "multiplied by": result = a * b; break;
+    default:
+      if (b === 0) return "Division by zero is undefined.";
+      result = a / b;
+  }
+  return Math.abs(result) <= Number.MAX_SAFE_INTEGER ? String(result) : null;
+}
 
 class GoalPlanner {
-  constructor({ tryFastDispatchImpl = tryFastDispatch } = {}) {
+  constructor({ tryFastDispatchImpl = tryFastDispatch, routeImpl = (opts) => require("./router").route(opts) } = {}) {
     this.tryFastDispatch = tryFastDispatchImpl;
+    this.route = routeImpl;
     this.pendingPlans = new Map();
-    this.compoundSplitters = [
-      /\s+(?:and\s+then|then\s+also|then|after\s+that|and\s+also|and)\s+/i,
-      /\s*;\s*/,
-      /\s*,\s*(?:then|and\s+then|and)\s+/i,
-    ];
   }
 
   isCompoundGoal(text) {
-    if (!text || typeof text !== "string") return false;
-    const t = text.trim();
-    if (t.length < 10) return false;
-
-    const hasConnector = this.compoundSplitters.some((regex) => regex.test(t));
-    if (!hasConnector) return false;
-
-    const actionVerbs = [
-      "open", "launch", "play", "search", "order", "buy", "send", "message",
-      "volume", "mute", "calculate", "write", "read", "screenshot", "find",
-      "close", "lock", "minimize", "maximize", "run", "execute", "call",
-    ];
-
-    const regex = new RegExp(`\\b(?:${actionVerbs.join("|")})\\b`, "gi");
-    const matches = t.match(regex);
-    return Boolean(matches && matches.length >= 2);
+    if (!text || typeof text !== "string" || parseWhatsAppMessageRequest(text).recognized) return false;
+    return splitCompoundClauses(text).length > 1;
   }
 
   decompose(text) {
-    const rawSegments = text
-      .split(/\s+(?:and\s+then|then\s+also|then|after\s+that|and\s+also|and)\s+|\s*;\s*|\s*,\s*(?:then|and\s+then|and)\s+/i)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+    const rawSegments = splitCompoundClauses(text);
 
     const steps = rawSegments.map((segment, index) => ({
       id: index + 1,
@@ -81,6 +82,8 @@ class GoalPlanner {
     let awaitingConfirmation = null;
 
     for (let index = state.nextIndex; index < dag.steps.length; index += 1) {
+      // Never run a dependent device operation after a failed prerequisite.
+      if (!state.allSuccess) break;
       const step = dag.steps[index];
       step.status = "running";
       step.timestamp = Date.now();
@@ -90,7 +93,7 @@ class GoalPlanner {
         // 1. Check the deterministic dispatcher before starting model planning.
         const fastResult = await this.tryFastDispatch(step.command, { sessionId, ownerId });
         if (fastResult.matched) {
-          const stepOk = fastResult.ok !== false;
+          const stepOk = fastResult.ok !== false && actionResultSucceeded(fastResult.steps);
           step.status = stepOk ? "completed" : "failed";
           if (!stepOk) state.allSuccess = false;
           step.result = { answer: fastResult.answer, steps: fastResult.steps, ok: stepOk };
@@ -101,7 +104,28 @@ class GoalPlanner {
           continue;
         }
 
-        // 2. Execute genuinely via the Device Agent Loop (never fake-complete)
+        // A question doesn't require a device action. Keep private device
+        // output out of the model request for this independent follow-up.
+        if (startsQuestion.test(step.command) &&
+            !/\b(?:clipboard|my screen|my computer|open windows|running apps|whatsapp|my files)\b/i.test(step.command)) {
+          let answer = simpleArithmetic(step.command);
+          try {
+            if (answer === null) {
+              const reply = await this.route({ message: step.command, history: [], sessionId, ownerId });
+              answer = reply?.answer?.trim();
+              if (!answer) throw new Error("Empty answer");
+            }
+          } catch (error) {
+            answer = getChatError(error).message;
+            state.allSuccess = false;
+          }
+          step.status = state.allSuccess ? "completed" : "failed";
+          step.result = { answer, ok: state.allSuccess };
+          state.executedNodes.push({ action: "answer_question", params: {}, result: step.result });
+          if (onStepUpdate) onStepUpdate(step);
+          continue;
+        }
+
         const snapshot = await deviceAgent.startTask({
           sessionId,
           ownerId,
@@ -128,7 +152,7 @@ class GoalPlanner {
           break;
         }
 
-        const agentOk = snapshot.status === "done";
+        const agentOk = snapshot.status === "done" && actionResultSucceeded(snapshot.log);
         step.status = agentOk ? "completed" : "failed";
         if (!agentOk) state.allSuccess = false;
         step.result = {
@@ -162,11 +186,15 @@ class GoalPlanner {
     this.prunePendingPlans();
     const pending = this.pendingPlans.get(taskId);
     if (!pending) return null;
+    if (taskResult?.status === "awaiting_confirmation" && taskResult.pendingConfirmation) {
+      pending.createdAt = Date.now();
+      return this.report(pending.dag, pending.state, { taskId, pendingConfirmation: taskResult.pendingConfirmation });
+    }
     this.pendingPlans.delete(taskId);
 
     const { dag, opts, state, index } = pending;
     const step = dag.steps[index];
-    const success = taskResult?.status === "done";
+    const success = taskResult?.status === "done" && actionResultSucceeded(taskResult.log);
     step.status = success ? "completed" : "failed";
     step.result = {
       answer: taskResult?.finalAnswer || (success ? "Completed." : "The approved action did not complete."),
@@ -187,12 +215,15 @@ class GoalPlanner {
     const completedCount = dag.steps.filter((step) => step.status === "completed").length;
     const failedCount = dag.steps.filter((step) => step.status === "failed").length;
     const notRunCount = dag.steps.filter((step) => step.status === "pending").length;
-    const summary = awaitingConfirmation
+    const progress = awaitingConfirmation
       ? `Waiting for your approval to ${awaitingConfirmation.pendingConfirmation.action.replace(/_/g, " ")} before continuing. ${completedCount} of ${dag.totalSteps} sub-tasks are complete.`
       : state.allSuccess
-        ? `Autonomous Goal Planner executed and verified ${completedCount} of ${dag.totalSteps} sub-tasks successfully.`
-        : `Autonomous Goal Planner completed ${completedCount}/${dag.totalSteps} sub-tasks (${failedCount} failed${notRunCount ? `, ${notRunCount} not run` : ""}).`;
+        ? `Completed ${completedCount} of ${dag.totalSteps} steps.`
+        : `Completed ${completedCount}/${dag.totalSteps} steps (${failedCount} failed${notRunCount ? `, ${notRunCount} not run` : ""}).`;
 
+    const answers = dag.steps.filter((step) => step.status === "completed" || step.status === "failed")
+      .map((step) => step.id + ". " + (step.result.answer || step.result.error));
+    const summary = [...answers, progress].join("\n\n");
     return {
       goal: dag.goal,
       completed: state.allSuccess && !awaitingConfirmation,

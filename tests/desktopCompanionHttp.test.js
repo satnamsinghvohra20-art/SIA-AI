@@ -370,6 +370,41 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await status.json(), { ok: true, connected: true });
 
+  const commands = [];
+  const handleInfo = (raw) => {
+    const { id, action } = JSON.parse(raw.toString());
+    if (!["get_system_info", "list_running_apps"].includes(action)) return;
+    commands.push(action);
+    const result = action === "list_running_apps" ? { windows: [{ name: "Example app" }] }
+      : { platform: "test-pc", architecture: "test", freeMemMB: 125, totalMemMB: 512, cpuCount: 2, uptimeSeconds: 300 };
+    ws.send(JSON.stringify({ id, ok: true, result }));
+  };
+  ws.on("message", handleInfo);
+  const priorInference = localInferenceRequests;
+  for (const [path, key, instruction, detail, number] of [
+    ["chat/stream", "message", "List running apps then tell me what 37 plus 5 equals", "Example app", "42"],
+    ["chat", "message", "Show system info and then calculate 6 times 8", "test-pc", "48"],
+    ["device/command", "instruction", "Show running apps, then calculate 42 minus 19", "Example app", "23"],
+    ["voice-command", "text", "Check my system information and calculate 124 divided by 2", "test-pc", "62"],
+  ]) {
+    const response = await fetch(base + "/api/" + path, {
+      method: "POST",
+      headers: { Cookie: cookie, "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: instruction, sessionId: pairing.sessionId, forceCategory: "device_control" }),
+    });
+    assert.equal(response.status, 200);
+    const payload = path === "chat/stream"
+      ? JSON.parse((await response.text()).split("event: done\ndata: ")[1].split("\n")[0])
+      : await response.json();
+    const answer = payload.answer || payload.finalAnswer;
+    assert.equal(payload.ok ?? (payload.status === "done"), true, path + " " + answer);
+    assert.ok(answer.includes(detail) && answer.includes("2. " + number), path + " " + answer);
+    if (path === "chat/stream") assert.ok(payload.userMessageId);
+  }
+  ws.off("message", handleInfo);
+  assert.deepEqual(commands, ["list_running_apps", "get_system_info", "list_running_apps", "get_system_info"]);
+  assert.equal(localInferenceRequests, priorInference);
+
   const localRequestsBeforeVoiceForcedDeviceCommand = localInferenceRequests;
   const voiceCalculatorCommandPromise = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("forced-model voice calculator command did not reach the paired companion")), 3000);

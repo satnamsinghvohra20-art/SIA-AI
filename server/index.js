@@ -330,6 +330,19 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
       });
     }
 
+    if (goalPlanner.isCompoundGoal(text)) {
+      const report = await goalPlanner.executeDAG(goalPlanner.decompose(text), { sessionId: sid, ownerId });
+      await brain.appendMessage(sid, "user", text);
+      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      return res.json({
+        ok: report.completed, answer: report.summary, reply: report.summary,
+        steps: report.executedNodes, dag: report,
+        awaitingConfirmation: Boolean(report.awaitingConfirmation),
+        taskId: report.awaitingConfirmation?.taskId || null,
+        pendingConfirmation: report.awaitingConfirmation?.pendingConfirmation || null,
+        routing: { category: "autonomous_dag", classifiedBy: "goal_planner", modelLabel: "SIA task planner" },
+      });
+    }
     const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
     if (fastResult.matched) {
       await brain.appendMessage(sid, "user", text);
@@ -425,6 +438,17 @@ app.post("/api/voice-command/confirm", chatLimiter, async (req, res) => {
     });
     if (snapshot.error) return res.status(400).json(snapshot);
 
+    const report = await goalPlanner.resumeAfterApproval(taskId, snapshot);
+    if (report) {
+      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      return res.json({
+        ...snapshot, taskId: report.awaitingConfirmation?.taskId || taskId,
+        status: report.awaitingConfirmation ? "awaiting_confirmation" : report.completed ? "done" : "error",
+        ok: report.completed, reply: report.summary, finalAnswer: report.summary, dag: report,
+        awaitingConfirmation: Boolean(report.awaitingConfirmation),
+        pendingConfirmation: report.awaitingConfirmation?.pendingConfirmation || null,
+      });
+    }
     const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
     const reply = awaitingConfirmation
       ? "Review the next requested action and its details, then approve to continue."
@@ -521,8 +545,27 @@ function getConversationScope(req, res, conversationId) {
   }
 }
 
+function prepareResend(req, res, memorySessionId) {
+  const { editedMessageId, message } = req.body;
+  if (editedMessageId == null) return true;
+  if (!brain.claimEditedMessage(memorySessionId, editedMessageId, message)) {
+    res.status(409).json({ error: "This edit has already been sent or changed. Reload the chat before trying again." });
+    return false;
+  }
+  req.editedMessageId = req.userMessageId = editedMessageId;
+  return true;
+}
+
+function chatContext(req, memorySessionId, message) {
+  return brain.getContextForModel(memorySessionId, message, {
+    knowledgeSessionId: req.sessionId, excludeMessageId: req.editedMessageId,
+  });
+}
+
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
-  await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
+  if (role === "user" && req.editedMessageId) return;
+  const state = await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
+  if (role === "user") req.userMessageId = state.recent_messages.at(-1)?.id;
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
@@ -692,6 +735,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   const memorySessionId = getConversationScope(req, res, conversationId);
   if (!memorySessionId) return;
   const userText = message || "(analyzing attached file)";
+  if (!prepareResend(req, res, memorySessionId)) return;
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -703,6 +747,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
   const sendEvent = (event, data) => {
     if (res.destroyed || res.writableEnded) return;
+    if (event === "done" && req.userMessageId) data = { ...data, userMessageId: req.userMessageId };
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const streamController = new AbortController();
@@ -773,7 +818,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
-      if (automaticRoutingRequest && goalPlanner.isCompoundGoal(userText)) {
+      if (goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
           category: "autonomous_dag",
@@ -868,7 +913,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         modelLabel: "⚡ Super-Blend Fusion (Multi-Model Synthesis)",
         why: "Running top specialized AI models in parallel and fusing their strongest outputs.",
       });
-      const persistedHistory = brain.getContextForModel(memorySessionId, userText, { knowledgeSessionId: sessionId });
+      const persistedHistory = chatContext(req, memorySessionId, userText);
       const blend = await runSuperBlend({
         message: userText,
         history: persistedHistory,
@@ -986,7 +1031,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       why,
     });
 
-    const persistedHistory = brain.getContextForModel(memorySessionId, userText, { knowledgeSessionId: sessionId });
+    const persistedHistory = chatContext(req, memorySessionId, userText);
     const multimodalUserContent = formatMultimodalMessage(userText, files);
 
     const messages = [
@@ -1082,7 +1127,8 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
   if (!memorySessionId) return;
 
   try {
-    const persistedHistory = brain.getContextForModel(memorySessionId, message, { knowledgeSessionId: sessionId });
+    if (!prepareResend(req, res, memorySessionId)) return;
+    const persistedHistory = chatContext(req, memorySessionId, message);
     const result = await runCouncilConsensus({ message, history: persistedHistory, requestId: req.requestId });
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", `[Council Consensus Request] ${message}`);
@@ -1093,6 +1139,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     res.json({
       ok: true,
       answer: result.masterAnswer,
+      userMessageId: req.userMessageId,
       perspectives: result.perspectives,
       consensusCount: result.consensusCount,
       totalLatencyMs: result.totalLatencyMs,
@@ -1230,7 +1277,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
   if (!memorySessionId) return;
 
   try {
-// ... [rest of the document unchanged until the legacy REST fallback]
+    if (!prepareResend(req, res, memorySessionId)) return;
 
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
@@ -1265,7 +1312,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         pendingConfirmation: snapshot.pendingConfirmation,
       });
     }
-    if (automaticRoutingRequest && goalPlanner.isCompoundGoal(message)) {
+    if (shouldAttemptFastDispatch({ forceModel, forceCategory }) && goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
@@ -1273,6 +1320,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
           await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
         }
         return res.json({
+          ok: executionReport.completed,
+          awaitingConfirmation: Boolean(executionReport.awaitingConfirmation),
           answer: executionReport.summary,
           routing: {
             category: "autonomous_dag",
@@ -1293,6 +1342,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
         return res.json({
+          ok: fastResult.ok !== false,
           answer: fastResult.answer,
           routing: {
             category: "device_control",
@@ -1315,7 +1365,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
     }
 
-    const persistedHistory = brain.getContextForModel(memorySessionId, message, { knowledgeSessionId: sessionId });
+    const persistedHistory = chatContext(req, memorySessionId, message);
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 
@@ -1384,6 +1434,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
 // Restores this session's chat on page load
 app.get("/api/history", (req, res) => {
+  res.set("Cache-Control", "no-store, private");
   const memorySessionId = getConversationScope(req, res, req.query.conversationId);
   if (!memorySessionId) return;
   const state = brain.readState(memorySessionId);
@@ -1407,6 +1458,7 @@ app.post("/api/conversations/:conversationId/edit", async (req, res) => {
 
   try {
     const message = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
+    semanticCache.clearScope(memorySessionId);
     conversations.touch(req.sessionId, req.params.conversationId, "user", content);
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
@@ -1424,6 +1476,7 @@ app.delete("/api/memory/context", async (req, res) => {
   if (!memorySessionId) return;
   try {
     const state = await brain.forgetConversationContext(memorySessionId);
+    semanticCache.clearScope(memorySessionId);
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
     res.json({ ok: true, forgottenBefore: state.memory_forget_before });
@@ -1473,8 +1526,8 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       return res.json(snapshot);
     }
 
-    // 1. Try deterministic dispatch before starting the agent loop.
-    const fastResult = await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
+    const compound = goalPlanner.isCompoundGoal(instruction);
+    const fastResult = !compound && await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "fast_dispatch", status: "matched" });
       const steps = (fastResult.steps || []).map((s) => {
@@ -1502,7 +1555,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     // 2. Autonomous Multi-Action Goal Planner (Auto-DAG)
-    if (goalPlanner && goalPlanner.isCompoundGoal(instruction)) {
+    if (compound) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "compound_goal", status: "matched" });
       const plan = goalPlanner.decompose(instruction);
       const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId });
