@@ -5,6 +5,7 @@ const test = require("node:test");
 const { launchDesktopCompanion } = require("../scripts/startDesktopCompanion");
 const { buildAgentArguments } = require("../scripts/runDesktopCompanion");
 const { getSystemCaArgs, supportsSystemCa } = require("../scripts/desktopCompanionNodeArgs");
+const { installStartupAfterPairing } = require("../desktop-companion/installStartupAfterPairing");
 
 test("desktop companion startup uses the saved local pairing and system certificates", () => {
   let call;
@@ -58,9 +59,46 @@ test("auto-start does not pass an unsupported Node option", () => {
   assert.deepEqual(call[1], [path.join(path.resolve("test-sia-root"), "desktop-companion", "agent.js")]);
 });
 
+test("pairing installs the Windows sign-in reconnect shortcut", async () => {
+  let call;
+  let exitHandler;
+  const startupInstalled = installStartupAfterPairing({
+    platform: "win32",
+    scriptPath: "C:\\SIA\\scripts\\installDesktopCompanionStartup.ps1",
+    spawnProcess: (...args) => {
+      call = args;
+      return { once(event, handler) { if (event === "exit") exitHandler = handler; } };
+    },
+  });
+
+  assert.equal(call[0], "powershell.exe");
+  assert.deepEqual(call[1], ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\SIA\\scripts\\installDesktopCompanionStartup.ps1"]);
+  assert.equal(call[2].windowsHide, true);
+  assert.equal(call[2].stdio, "ignore");
+  exitHandler(0);
+  assert.equal(await startupInstalled, true);
+});
+
+test("pairing does not create a Windows startup shortcut on other platforms", async () => {
+  let spawned = false;
+  assert.equal(await installStartupAfterPairing({ platform: "linux", spawnProcess: () => { spawned = true; } }), false);
+  assert.equal(spawned, false);
+});
+
+test("a stuck Windows startup installer is stopped and reported", async () => {
+  let killed = false;
+  await assert.rejects(installStartupAfterPairing({
+    platform: "win32",
+    timeoutMs: 5,
+    spawnProcess: () => ({ once() {}, kill() { killed = true; } }),
+  }), /did not finish installing/i);
+  assert.equal(killed, true);
+});
+
 test("second-PC instructions include setup prerequisites and separate browser access", () => {
   const guide = fs.readFileSync(path.join(__dirname, "../docs/SECOND_PC_SETUP.md"), "utf8");
   const installer = fs.readFileSync(path.join(__dirname, "../scripts/installSecondPc.ps1"), "utf8");
+  const readme = fs.readFileSync(path.join(__dirname, "../README.md"), "utf8");
   const client = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
 
   assert.match(guide, /Node\.js \*\*22\.15\.0 or newer\*\*/);
@@ -72,9 +110,13 @@ test("second-PC instructions include setup prerequisites and separate browser ac
   assert.match(installer, /22\.15\.0/);
   assert.match(installer, /npmCommand\.Source ci --omit=dev/);
   assert.match(installer, /Pair this PC/);
+  assert.match(readme, /automatically adds a shortcut/i);
+  assert.match(fs.readFileSync(path.join(__dirname, "../desktop-companion/agent.js"), "utf8"), /installStartupAfterPairing/);
   assert.match(installer, /https:\/\/sia-production-b745073e\.up\.railway\.app/);
   assert.match(client, /computer you want SIA to control/);
   const startupScript = fs.readFileSync(path.join(__dirname, "../scripts/installDesktopCompanionStartup.ps1"), "utf8");
   assert.match(startupScript, /startDesktopCompanion\.js/);
+  assert.match(startupScript, /already set to reconnect/i);
+  assert.match(startupScript, /ReleaseComObject/);
   assert.doesNotMatch(startupScript, /--use-system-ca/);
 });

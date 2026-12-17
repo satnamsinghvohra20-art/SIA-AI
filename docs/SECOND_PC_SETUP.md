@@ -42,23 +42,21 @@ In SIA, open **Device Control → Pair this PC** and paste the displayed one-tim
 5. Wait for SIA to show **PC connected**. Keep the target PC online and leave
    the companion process running while you want device actions available.
 
-The companion runs as the current Windows user and can perform only actions
+After the first successful pairing, SIA automatically adds the companion to
+that Windows user's Startup folder. Future sign-ins reconnect with the saved
+credential, so you do not need to pair the PC again. The companion runs as the
+current Windows user and can perform only actions
 registered in SIA's device-action allowlist. Actions that change data, send
 messages, run commands, or affect power state still require SIA's approval.
 Website and app behavior varies, so SIA must report when it cannot verify an
 action instead of claiming it succeeded.
 
-## Reconnect automatically after Windows sign-in
+## Manage automatic reconnect
 
-After pairing succeeds, run this once from the project folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/installDesktopCompanionStartup.ps1
-```
-
-This adds a shortcut to the current Windows user's Startup folder. The
-reconnect credential stays in that user's local SIA data folder. To revoke
-access, remove the shortcut and delete `%LOCALAPPDATA%\SIA\desktop-companion.json`.
+The startup shortcut is installed when pairing succeeds. The reconnect
+credential stays in that user's local SIA data folder. To stop automatic
+reconnect, remove `SIA Desktop Companion.lnk` from the Windows Startup folder.
+To revoke the pairing, also delete `%LOCALAPPDATA%\SIA\desktop-companion.json`.
 
 ## Browser tasks in Chrome or Edge
 

@@ -8,6 +8,7 @@ const system = require("../server/deviceControl/handlers/system");
 const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("../server/deviceControl/companionProtocol");
 const { captureScreenForAnalysis } = require("./screenCapture");
+const { installStartupAfterPairing } = require("./installStartupAfterPairing");
 const { warm: warmWindowsControls } = require("../server/deviceControl/powershellRunner");
 const allowed = require("./actionPolicy");
 const { createLocalOllamaInference } = require("./localModel");
@@ -44,12 +45,20 @@ let reconnectTimer = null;
 let reconnectDelay = 1000;
 let stopped = false;
 
-function saveCredential(nextCredential) {
+async function saveCredential(nextCredential) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const tempPath = `${statePath}.${process.pid}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify({ origin, sessionId, ownerId, credential: nextCredential }), { mode: 0o600 });
   fs.renameSync(tempPath, statePath);
   credential = nextCredential;
+  if (process.platform === "win32") {
+    try {
+      await installStartupAfterPairing();
+      console.log("SIA Desktop Companion will reconnect after Windows sign-in.");
+    } catch (error) {
+      console.error("Could not enable automatic reconnect after Windows sign-in:", error.message);
+    }
+  }
 }
 
 function scheduleReconnect() {
@@ -93,7 +102,7 @@ function connect() {
   ws.on("message", async (raw) => {
     let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === "desktop_companion_credential" && typeof msg.credential === "string") {
-      try { saveCredential(msg.credential); }
+      try { await saveCredential(msg.credential); }
       catch (error) { console.error("Could not save the desktop reconnection credential:", error.message); }
       return;
     }

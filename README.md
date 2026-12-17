@@ -230,11 +230,12 @@ Desktop Companion; browser tasks use the browser companion, and phone tasks
 require the Android companion. The device agent
 (`server/deviceControl/agentLoop.js`) can run up to 50 tool steps per request.
 
-On Windows, pair the Desktop Companion from SIA, then run
-`powershell -ExecutionPolicy Bypass -File scripts/installDesktopCompanionStartup.ps1`
-to reconnect it automatically after this Windows user signs in. The shortcut
-starts the companion hidden and reuses its locally saved pairing credential;
-it does not put the credential in the startup command.
+On Windows, pair the Desktop Companion from SIA. After pairing succeeds, SIA
+automatically adds a shortcut so the companion reconnects after this Windows
+user signs in. Existing installations can recreate the shortcut with
+`powershell -ExecutionPolicy Bypass -File scripts/installDesktopCompanionStartup.ps1`.
+The shortcut starts the companion hidden and reuses its locally saved pairing
+credential; it does not put the credential in the startup command.
 
 To use hosted SIA on another Windows PC, follow the [second-PC setup guide](docs/SECOND_PC_SETUP.md).
 The second PC needs its own local companion for PC control; website tasks also

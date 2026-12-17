@@ -12,16 +12,39 @@ if (-not (Test-Path -LiteralPath $launcher)) {
 
 New-Item -ItemType Directory -Path $startupDirectory -Force | Out-Null
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $node
-$shortcut.Arguments = "`"$launcher`""
-$shortcut.WorkingDirectory = $repoRoot
-$shortcut.WindowStyle = 7
-$shortcut.Description = "Reconnect the paired SIA Desktop Companion after Windows sign-in."
-$shortcut.Save()
+try {
+  if (Test-Path -LiteralPath $shortcutPath) {
+    $existing = $shell.CreateShortcut($shortcutPath)
+    try {
+      $isCurrent = $existing.TargetPath -eq $node -and
+        $existing.Arguments.Contains($launcher) -and
+        $existing.WorkingDirectory -eq $repoRoot
+    } finally {
+      [void][Runtime.InteropServices.Marshal]::ReleaseComObject($existing)
+    }
+    if ($isCurrent) {
+      Write-Output "SIA Desktop Companion is already set to reconnect after Windows sign-in."
+      return
+    }
+  }
 
-if (-not (Test-Path -LiteralPath $shortcutPath)) {
-  throw "Windows did not create the SIA Desktop Companion startup shortcut."
+  $shortcut = $shell.CreateShortcut($shortcutPath)
+  try {
+    $shortcut.TargetPath = $node
+    $shortcut.Arguments = "`"$launcher`""
+    $shortcut.WorkingDirectory = $repoRoot
+    $shortcut.WindowStyle = 7
+    $shortcut.Description = "Reconnect the paired SIA Desktop Companion after Windows sign-in."
+    $shortcut.Save()
+  } finally {
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)
+  }
+
+  if (-not (Test-Path -LiteralPath $shortcutPath)) {
+    throw "Windows did not create the SIA Desktop Companion startup shortcut."
+  }
+
+  Write-Output "SIA Desktop Companion will start after this Windows user signs in."
+} finally {
+  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
 }
-
-Write-Output "SIA Desktop Companion will start after this Windows user signs in."
