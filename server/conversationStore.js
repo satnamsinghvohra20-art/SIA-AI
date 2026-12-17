@@ -77,7 +77,11 @@ function resolveSessionId(sessionId, conversationId = LEGACY_CONVERSATION_ID) {
   return id === LEGACY_CONVERSATION_ID ? sessionId : `${sessionId}_${id.replace(/-/g, "")}`;
 }
 
-function touch(sessionId, conversationId, role, content) {
+function promptTitle(content) {
+  return Array.from(String(content || "").replace(/\s+/g, " ").trim()).slice(0, 64).join("") || "New chat";
+}
+
+function touch(sessionId, conversationId, role, content, { previousFirstPrompt } = {}) {
   const id = conversationId || LEGACY_CONVERSATION_ID;
   const conversations = readIndex(sessionId);
   let conversation = conversations.find((item) => item.id === id);
@@ -87,8 +91,11 @@ function touch(sessionId, conversationId, role, content) {
     conversation = { id, title: "New chat", createdAt: at, updatedAt: at };
     conversations.push(conversation);
   }
-  if (role === "user" && conversation.title === "New chat") {
-    conversation.title = String(content || "New chat").replace(/\s+/g, " ").trim().slice(0, 64) || "New chat";
+  // Older indexes have no title metadata. Preserve a title that differs
+  // from the original first prompt, since it may have been set manually.
+  const editingAutoTitle = previousFirstPrompt != null && conversation.title === promptTitle(previousFirstPrompt);
+  if (role === "user" && !conversation.customTitle && (conversation.title === "New chat" || editingAutoTitle)) {
+    conversation.title = promptTitle(content);
   }
   conversation.updatedAt = new Date().toISOString();
   writeIndex(sessionId, conversations);
@@ -106,6 +113,7 @@ function rename(sessionId, conversationId, title) {
   const conversation = conversations.find((item) => item.id === id);
   if (!conversation) throw new Error("Conversation not found.");
   conversation.title = normalizedTitle;
+  conversation.customTitle = true;
   conversation.updatedAt = new Date().toISOString();
   writeIndex(sessionId, conversations);
   return conversation;

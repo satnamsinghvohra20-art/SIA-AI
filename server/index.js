@@ -1299,6 +1299,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
       return res.json({
         answer,
+        userMessageId: req.userMessageId,
         awaitingConfirmation: Boolean(awaitingApproval),
         routing: {
           category: "device_control",
@@ -1320,6 +1321,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
           await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
         }
         return res.json({
+          userMessageId: req.userMessageId,
           ok: executionReport.completed,
           awaitingConfirmation: Boolean(executionReport.awaitingConfirmation),
           answer: executionReport.summary,
@@ -1342,6 +1344,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
         return res.json({
+          userMessageId: req.userMessageId,
           ok: fastResult.ok !== false,
           answer: fastResult.answer,
           routing: {
@@ -1361,7 +1364,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       if (cached) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
-        return res.json({ ...cached, cached: true });
+        return res.json({ ...cached, cached: true, userMessageId: req.userMessageId });
       }
     }
 
@@ -1423,7 +1426,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       semanticCache.set(message, result, { scope: memorySessionId });
     }
 
-    res.json(result);
+    res.json({ ...result, userMessageId: req.userMessageId });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "chat", status: "failed", code: err?.code || "CHAT_FAILED" });
     brain.logBlocker(memorySessionId, "Chat request failed; see sanitized server event.");
@@ -1457,9 +1460,9 @@ app.post("/api/conversations/:conversationId/edit", async (req, res) => {
   if (!content || content.length > 120000) return res.status(400).json({ error: "The edited message must contain 1 to 120000 characters." });
 
   try {
-    const message = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
+    const { message, previousFirstPrompt } = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
     semanticCache.clearScope(memorySessionId);
-    conversations.touch(req.sessionId, req.params.conversationId, "user", content);
+    conversations.touch(req.sessionId, req.params.conversationId, "user", content, { previousFirstPrompt });
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
     return res.json({ ok: true, message });

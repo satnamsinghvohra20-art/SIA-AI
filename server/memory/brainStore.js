@@ -159,7 +159,11 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
   for (const message of retainedHistory) indexHistoryMessage(sessionId, message);
   state.recent_messages = [...state.recent_messages.slice(0, recentIndex), { ...replacement, pendingResend: true }];
   writeState(sessionId, state);
-  return replacement;
+  return {
+    message: replacement,
+    previousFirstPrompt: history.findIndex((item) => item.role === "user") === historyIndex
+      ? history[historyIndex].content : null,
+  };
 }
 
 // Claim the edited turn before dispatch, including for external actions.

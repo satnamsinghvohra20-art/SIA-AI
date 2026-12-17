@@ -249,6 +249,9 @@ test("editing a recent user message replaces it and removes its stale replies fr
   assert.deepEqual(afterBody.messages.map((message) => message.role), ["user"]);
   assert.equal(afterBody.messages[0].id, messageId);
   assert.equal(afterBody.messages[0].content, "open calculator");
+  const index = await fetch(server.base + "/api/conversations", { headers: { Cookie: cookie } });
+  const listing = (await index.json()).conversations.find(item => item.id === conversation.id);
+  assert.equal(listing.title, "open calculator", "editing the first prompt also updates Previous chats");
 
   const staleSearch = await fetch(`${server.base}/api/conversations/search?q=screenshot`, { headers: { Cookie: cookie } });
   assert.equal(staleSearch.status, 200);

@@ -40,6 +40,12 @@ test("new chats keep transcripts separate and can be restored by id", async (t) 
   assert.match(brain.searchHistory(firstScope, "blue orchid")[0].content, /blue orchid/i);
   assert.deepEqual(brain.searchHistory(secondScope, "blue orchid"), []);
   assert.match(store.list("owner-session-a").find((item) => item.id === first.id).title, /^Remember the blue orchid project/);
+  store.rename("owner-session-a", first.id, "Remember the blue orchid project.");
+  store.touch("owner-session-a", first.id, "user", "Edited prompt", { previousFirstPrompt: "Remember the blue orchid project." });
+  assert.equal(store.list("owner-session-a").find(item => item.id === first.id).title, "Remember the blue orchid project.");
+  store.touch("owner-session-a", second.id, "user", "A first prompt");
+  store.touch("owner-session-a", second.id, "user", "A revised second prompt", { previousFirstPrompt: null });
+  assert.equal(store.list("owner-session-a").find(item => item.id === second.id).title, "A first prompt");
   assert.throws(() => store.resolveSessionId("owner-session-b", first.id), /not found/i);
   assert.throws(() => store.resolveSessionId("owner-session-a", "../../private"), /Invalid conversation id/i);
 });

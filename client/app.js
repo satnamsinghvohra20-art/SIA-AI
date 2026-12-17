@@ -2366,7 +2366,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null) {
   liveAssistantCaption.textContent = "Executing instruction, sir...";
 
   // Add to background chat window history
-  addUserMessage(spokenText);
+  const liveUserElement = addUserMessage(spokenText);
 
   try {
     let forceCategory = null;
@@ -2399,6 +2399,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null) {
       return;
     }
 
+    if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
     addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag);
     if (data.pendingConfirmation && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
