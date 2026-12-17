@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
+const { confirmPending } = require("../server/deviceControl/agentLoop");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 
 function productPageElements(details, x = 700, y = 500) {
@@ -262,6 +263,46 @@ test("offline device fallback reports action failures instead of marking them do
   assert.equal(task.log.at(-1).type, "error");
 });
 
+for (const decision of ["deny", "approve", "failure"]) {
+  test("ordered device actions respect approval before subsequent calls: " + decision, async () => {
+    const sessionId = "ordered-" + decision;
+    const task = taskStore.createTask(sessionId, "Review the current window and then list apps.");
+    const actions = [];
+    let turns = 0;
+    const tool = name => ({ id: name + turns, type: "function", function: { name, arguments: "{}" } });
+    const invokeModel = async () => {
+      turns++;
+      if (turns === 1) return { tool_calls: [tool("lock_workstation"), tool("list_running_apps")] };
+      if (turns === 2) return { tool_calls: [tool("list_running_apps")] };
+      return { content: "Checked apps.", tool_calls: [] };
+    };
+    const executeActionImpl = async (name, params, options) => {
+      actions.push([name, options.confirmed]);
+      if (name === "lock_workstation") {
+        if (!options.confirmed) return { needsConfirmation: true, confirmationId: "review" };
+        if (decision === "failure") return { ok: false, error: "Companion disconnected" };
+      }
+      return { ok: true, result: { success: true } };
+    };
+    await stepLoop(task, { invokeModel, executeActionImpl });
+    assert.equal(task.status, "awaiting_confirmation");
+    assert.deepEqual(actions, [["lock_workstation", false]]);
+    const outcome = await confirmPending({
+      sessionId, taskId: task.id, confirmationId: "review", approved: decision !== "deny", invokeModel, executeActionImpl,
+    });
+    assert.equal(outcome.pendingConfirmation, null);
+    if (decision === "approve") {
+      assert.equal(outcome.status, "done");
+      assert.deepEqual(actions, [["lock_workstation", false], ["lock_workstation", true], ["list_running_apps", false]]);
+    } else {
+      assert.equal(turns, 1);
+      assert.equal(outcome.status, "error");
+      assert.match(outcome.finalAnswer, decision === "deny" ? /declined/ : /disconnected/);
+      assert.equal(actions.length, decision === "deny" ? 1 : 2);
+    }
+  });
+}
+
 test("offline device fallback pauses risky actions for approval", async () => {
   const task = taskStore.createTask("offline-approval-test", "lock pc");
   const handled = await runOfflineHeuristic(task, {
@@ -278,6 +319,13 @@ test("offline device fallback pauses risky actions for approval", async () => {
   assert.equal(task.status, "awaiting_confirmation");
   assert.equal(task.pendingConfirmation.confirmationId, "confirm-lock");
   assert.equal(task.messages[0].tool_calls[0].id, task.pendingConfirmation.toolCallId);
+  let count = 0;
+  const result = await confirmPending({
+    sessionId: task.sessionId, taskId: task.id, confirmationId: "confirm-lock", approved: true,
+    invokeModel: assert.fail, executeActionImpl: async () => { count++; return { ok: true }; },
+  });
+  assert.equal(count, 1);
+  assert.equal(result.status, "done");
 });
 
 test("offline fallback routes close-window requests to the approval-gated window action", async () => {

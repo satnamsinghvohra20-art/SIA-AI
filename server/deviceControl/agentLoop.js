@@ -474,6 +474,7 @@ async function runSimpleOpenApp(task, { onStep = null, executeActionImpl = execu
       confirmationId: result.confirmationId,
       toolCallId,
       action: "open_app",
+      singleAction: true,
       params,
     };
     task.finalAnswer = result.note || "I need your approval before opening that app.";
@@ -604,6 +605,7 @@ async function runOfflineHeuristic(task, {
           confirmationId: result.confirmationId,
           toolCallId,
           action: actionName,
+          singleAction: true,
           params: actionParams,
         };
         task.finalAnswer = result.note || `I need your approval to ${actionName.replace(/_/g, " ")} before I continue.`;
@@ -793,16 +795,23 @@ async function stepLoop(task, {
       break;
     }
 
-    // Execute every call in this turn — not just the first — and collect a
-    // tool-result message for each one before moving on. A call needing
-    // human confirmation is set aside (its result is filled in later by
-    // confirmPending) rather than skipped outright, but it still must not
-    // block the OTHER calls in the same batch from getting their results.
-    const pendingConfirmations = [];
+    // Stop at the first approval boundary. Later calls may depend on the
+    // pending action or target a window that has not opened yet.
+    let active = null;
+    let deferredCount = 0;
     const executedThisTurn = new Map();
     let batchSucceeded = calls.length > 0;
 
     for (const call of calls) {
+      if (active) {
+        deferredCount++;
+        const note = "Not executed. An earlier action needs approval. After approval, check the result and request this step again if still needed.";
+        task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, error: note }) });
+        const entry = { type: "confirmation_deferred", action: call.name, params: call.args, note };
+        task.log.push(entry);
+        if (onStep) onStep(entry);
+        continue;
+      }
       logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "requested" });
 
       if (call.argsError) {
@@ -884,7 +893,7 @@ async function stepLoop(task, {
       }
 
       if (result.needsConfirmation) {
-        pendingConfirmations.push({ call, result });
+        active = { call, result };
         continue;
       }
 
@@ -947,26 +956,7 @@ async function stepLoop(task, {
       if (onStep) onStep(entry);
     }
 
-    if (pendingConfirmations.length > 0) {
-      const [active, ...rest] = pendingConfirmations;
-
-      // Any additional risky calls in the SAME batch beyond the one we can
-      // actively track still need a real tool response now — the model
-      // can re-request them once the active confirmation is resolved.
-      for (const { call, result } of rest) {
-        const deferred = {
-          ok: false,
-          error: "Another action in this batch is awaiting your confirmation first. Not executed — ask again once that's resolved.",
-          needsConfirmation: true,
-          confirmationId: result.confirmationId,
-        };
-        task.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(deferred) });
-        const entry = { type: "confirmation_deferred", action: call.name, params: call.args, note: deferred.error };
-        task.log.push(entry);
-        logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "awaiting_confirmation" });
-        if (onStep) onStep(entry);
-      }
-
+    if (active) {
       task.status = "awaiting_confirmation";
       task.lastToolBatchSucceeded = false;
       task.pendingConfirmation = {
@@ -974,7 +964,8 @@ async function stepLoop(task, {
         toolCallId: active.call.id,
         action: active.call.name,
         params: active.call.args,
-        batchSucceededBeforeApproval: batchSucceeded && rest.length === 0,
+        batchSucceededBeforeApproval: batchSucceeded && deferredCount === 0,
+        deferredCount,
       };
       const entry = {
         type: "confirmation_needed",
@@ -1124,7 +1115,10 @@ async function startTask({
   return snapshot(task);
 }
 
-async function confirmPending({ sessionId, taskId, confirmationId, approved, chatScope = null, onStep = null, requestId = null }) {
+async function confirmPending({
+  sessionId, taskId, confirmationId, approved, chatScope = null, onStep = null, requestId = null,
+  executeActionImpl = executeAction, invokeModel = null,
+}) {
   const task = taskStore.getTask(taskId, sessionId);
   if (!task) return { error: "Task not found." };
   if ((task.chatScope || null) !== chatScope) return { error: "Open the original chat to review this action." };
@@ -1136,7 +1130,7 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, cha
     return { error: "Confirmation id doesn't match the pending action." };
   }
 
-  const { toolCallId, action, params } = task.pendingConfirmation;
+  const { toolCallId, action, params, singleAction, deferredCount } = task.pendingConfirmation;
   const batchSucceededBeforeApproval = task.pendingConfirmation.batchSucceededBeforeApproval !== false;
   // Claim the decision before yielding to a tool. Two tabs may confirm at once.
   task.pendingConfirmation = null;
@@ -1145,12 +1139,11 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, cha
   if (approved) {
     let result;
     try {
-      result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
+      result = await executeActionImpl(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
     } catch {
-      task.status = "error";
-      task.finalAnswer = "The action could not be verified. Check its result before trying again.";
-      return snapshot(task);
+      result = { ok: false, error: "The action could not be verified. Check its result before trying again." };
     }
+    if (!result || result.ok !== true) result = { ...result, ok: false };
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(result) });
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;
@@ -1163,21 +1156,33 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, cha
     task.lastToolBatchSucceeded = false;
     logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: "denied" });
   }
-  if (action === "send_whatsapp_message") {
-    if (approved) {
-      const actionEntry = task.log.at(-1);
+  const actionEntry = task.log.at(-1);
+  const confirmed = approved && actionResultSucceeded(actionEntry.result);
+  if (!confirmed || singleAction || action === "send_whatsapp_message") {
+    if (!approved) {
+      task.status = "error";
+      const previous = knownActionOutcomes(task);
+      const stopped = action === "send_whatsapp_message"
+        ? `I did not send the WhatsApp message to ${params?.to || "the selected contact"} because you denied the approval.`
+        : `You declined ${action.replace(/_/g, " ")}. I stopped the task.`;
+      task.finalAnswer = [...previous, stopped].join(" ");
+    } else if (!confirmed) {
+      task.status = "error";
+      task.finalAnswer = latestFailedAction(task)?.error || "The approved action could not be verified. Check its result before trying again.";
+    } else if (singleAction) {
+      task.status = "done";
+      task.finalAnswer = knownActionOutcome(actionEntry) || actionEntry.result.note || `Executed ${action.replace(/_/g, " ")}.`;
+    } else {
       const confirmedOutcome = knownActionOutcome(actionEntry);
       if (confirmedOutcome) {
-        task.status = "done";
-        task.finalAnswer = confirmedOutcome;
+        if (deferredCount) return stepLoop(task, { onStep, invokeModel, executeActionImpl });
+        task.status = batchSucceededBeforeApproval ? "done" : "error";
+        task.finalAnswer = confirmedOutcome + (batchSucceededBeforeApproval ? "" : " An earlier step failed.");
       } else {
         task.status = "error";
         task.finalAnswer = actionEntry?.result?.error
           || "WhatsApp did not provide a verified sent result. Check the chat before retrying so a duplicate is not sent.";
       }
-    } else {
-      task.status = "error";
-      task.finalAnswer = `I did not send the WhatsApp message to ${params?.to || "the selected contact"} because you denied the approval.`;
     }
     const entry = { type: task.status === "done" ? "final" : "error", content: task.finalAnswer };
     task.log.push(entry);
@@ -1186,7 +1191,7 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, cha
   }
 
   task.status = "running";
-  return stepLoop(task, { onStep });
+  return stepLoop(task, { onStep, invokeModel, executeActionImpl });
 }
 
 function getTaskSnapshot(sessionId, taskId) {
