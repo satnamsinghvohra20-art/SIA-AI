@@ -509,8 +509,46 @@ async function selectConversation(conversationId) {
   loadHistory();
 }
 
-function renderChatApprovalCard(bubble, taskId, pending) {
+let liveApproval = null;
+
+function dismissLiveApproval() {
+  if (!liveApproval) return;
+  const { dialog, bubble, card } = liveApproval;
+  liveApproval = null;
+  if (card?.parentElement === dialog) bubble.appendChild(card);
+  dialog.close();
+  dialog.remove();
+}
+
+function showLiveApproval(bubble, onResult) {
+  const dialog = document.createElement("dialog");
+  if (!dialog.showModal) {
+    closeLiveMode();
+    scrollToBottom();
+    return null;
+  }
+  dialog.className = "live-approval";
+  dialog.setAttribute("aria-label", "Review voice request");
+  const back = document.createElement("button");
+  back.type = "button";
+  back.textContent = "Return to chat";
+  back.addEventListener("click", closeLiveMode);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeLiveMode();
+  });
+  dialog.appendChild(back);
+  liveVoiceOverlay.appendChild(dialog);
+  liveApproval = { dialog, bubble, onResult, card: null };
+  liveStatusText.textContent = "Review your request";
+  setLiveMicStatus("Listening paused until you approve or deny.");
+  return liveApproval;
+}
+
+function renderChatApprovalCard(bubble, taskId, pending, review = null) {
   if (!bubble || !pending?.confirmationId || !taskId) return;
+  const generation = historyGeneration;
+  const conversationId = activeConversationId;
   let activeTaskId = taskId;
   bubble.querySelector(".chat-approval-card")?.remove();
 
@@ -528,6 +566,7 @@ function renderChatApprovalCard(bubble, taskId, pending) {
     button.className = approved ? "chat-approval-approve" : "chat-approval-deny";
     button.textContent = approved ? "Approve" : "Deny";
     button.addEventListener("click", async () => {
+      if (button.disabled || generation !== historyGeneration || conversationId !== activeConversationId) return;
       actions.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       prompt.textContent = approved ? "Continuing the task…" : "Stopping the requested action…";
       try {
@@ -539,10 +578,11 @@ function renderChatApprovalCard(bubble, taskId, pending) {
             taskId: activeTaskId,
             confirmationId: pending.confirmationId,
             approved,
-            conversationId: activeConversationId,
+            conversationId,
           }),
         });
         const result = await response.json().catch(() => ({}));
+        if (generation !== historyGeneration || conversationId !== activeConversationId) return;
         if (response.status === 401) {
           showLogin();
           throw new Error("Sign in to SIA before approving this action.");
@@ -550,7 +590,8 @@ function renderChatApprovalCard(bubble, taskId, pending) {
         if (!response.ok) throw new Error(result.error || "SIA could not continue this task.");
         if (result.status === "awaiting_confirmation" && result.pendingConfirmation) {
           activeTaskId = result.taskId || activeTaskId;
-          renderChatApprovalCard(bubble, activeTaskId, result.pendingConfirmation);
+          card.remove();
+          renderChatApprovalCard(bubble, activeTaskId, result.pendingConfirmation, review);
           return;
         }
 
@@ -568,18 +609,29 @@ function renderChatApprovalCard(bubble, taskId, pending) {
           }
         }
 
-        const message = bubble.querySelector(".bubble-text");
-        if (message) message.innerHTML = formatMarkdown(result.finalAnswer || "The task ended without a confirmed result.");
+        const answer = result.finalAnswer || "The task ended without a confirmed result.";
         card.remove();
+        addAssistantMessage(answer, { category: "device_control", modelLabel: "Device Control" }, false);
         refreshConversationList().catch(() => {});
+        if (review && review === liveApproval) {
+          dismissLiveApproval();
+          review.onResult(answer);
+        }
       } catch (error) {
-        prompt.textContent = error.message || "SIA could not continue this task.";
+        prompt.textContent = confirmationDescription(pending) + "\n\n" + (error.message || "SIA could not continue this task.");
         actions.querySelectorAll("button").forEach((item) => { item.disabled = false; });
       }
     });
     actions.appendChild(button);
   }
-  bubble.appendChild(card);
+  if (review && review === liveApproval) {
+    review.card = card;
+    review.dialog.appendChild(card);
+    if (!review.dialog.open) review.dialog.showModal();
+    review.dialog.firstElementChild.focus();
+  } else {
+    bubble.appendChild(card);
+  }
 }
 
 if (newChatBtn) {
@@ -2534,9 +2586,17 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
 
     if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
     addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag);
-    if (data.pendingConfirmation && data.taskId) {
+    if (data.pendingConfirmation?.confirmationId && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
-      renderChatApprovalCard(assistantBubble, data.taskId, data.pendingConfirmation);
+      const review = stillListening() && assistantBubble
+        ? showLiveApproval(assistantBubble, answer => {
+            if (stillListening()) speakLiveReply(answer, "Device Control", stillListening);
+          })
+        : null;
+      renderChatApprovalCard(assistantBubble, data.taskId, data.pendingConfirmation, review);
+      refreshConversationList().catch(() => {});
+      if (review) liveAssistantCaption.textContent = "Review the action before SIA continues.";
+      return;
     }
     refreshConversationList().catch(() => {});
     if (!stillListening()) return;
@@ -2548,20 +2608,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       liveModelBadge.hidden = false;
     }
 
-    // Show response in live subtitle
-    liveAssistantCaption.textContent = data.answer;
-    lastSiaReplyForEcho = String(data.answer || "");
-    lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
-    setLiveState("SPEAKING", `Sia Speaking (${data.routing ? data.routing.modelLabel : "AI"})`);
-
-    // Speak the response, leave a short echo guard, then resume listening automatically.
-    speakText(data.answer, null, () => {
-      if (stillListening()) {
-        playChime("ready");
-        lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
-        scheduleLiveListening(LIVE_POST_SPEECH_GUARD_MS);
-      }
-    });
+    speakLiveReply(data.answer, data.routing?.modelLabel || "AI", stillListening);
   } catch (err) {
     if (generation !== historyGeneration || !stillListening()) return;
     const message = "Network error: " + err.message;
@@ -2569,6 +2616,20 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     addErrorMessage(message);
     if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, message);
   }
+}
+
+function speakLiveReply(answer, label, stillListening) {
+  liveAssistantCaption.textContent = answer;
+  lastSiaReplyForEcho = String(answer || "");
+  lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
+  setLiveState("SPEAKING", `Sia Speaking (${label})`);
+  speakText(answer, null, () => {
+    if (stillListening()) {
+      playChime("ready");
+      lastSiaReplyEchoUntil = Date.now() + LIVE_ECHO_FILTER_MS;
+      scheduleLiveListening(LIVE_POST_SPEECH_GUARD_MS);
+    }
+  });
 }
 
 function openLiveMode() {
@@ -2589,6 +2650,10 @@ function openLiveMode() {
 }
 
 function closeLiveMode() {
+  if (liveApproval) {
+    dismissLiveApproval();
+    scrollToBottom();
+  }
   liveTurn++;
   playChime("interrupt");
   isLiveModeActive = false;
@@ -2660,7 +2725,7 @@ if (liveMuteBtn) {
 
 // Keyboard shortcut: Spacebar in Live Mode
 window.addEventListener("keydown", (e) => {
-  if (!isLiveModeActive) return;
+  if (!isLiveModeActive || liveApproval) return;
   if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA" && e.target.tagName !== "SELECT") {
     e.preventDefault();
     if (liveState === "SPEAKING") {
@@ -3734,9 +3799,6 @@ function confirmationDescription(pending) {
       `Payment: ${p.paymentSummary || "not provided"}`,
       `Final button: ${p.buttonText || "not provided"}`,
     ].join("\n");
-  }
-  if (pending?.action === "send_whatsapp_message") {
-    return [`Send this WhatsApp message?`, `To: ${p.to || "not provided"}`, `Message: ${p.message || "not provided"}`].join("\n");
   }
   if (pending?.action === "send_instagram_message") {
     return [`Send this Instagram message?`, `To: ${p.username || "not provided"}`, `Message: ${p.message || "not provided"}`].join("\n");

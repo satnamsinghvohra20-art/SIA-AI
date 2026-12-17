@@ -1744,6 +1744,21 @@ form.chat-history-row button {
 /* ============================================================
    Device Control Panel
    ============================================================ */
+.live-approval {
+  width: min(440px, 92vw);
+  max-height: 80vh;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.live-approval::backdrop { background: rgba(0, 0, 0, .68); }
+.live-approval > button { background: transparent; color: var(--accent); border: 0; padding: 8px; cursor: pointer; }
+.live-approval .chat-approval-actions button { flex: 1; min-height: 44px; }
 .chat-approval-card {
   margin-top: 12px;
   padding: 12px;
