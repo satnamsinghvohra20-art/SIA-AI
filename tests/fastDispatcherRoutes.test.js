@@ -5,6 +5,7 @@ const files = require("../server/deviceControl/handlers/files");
 const scripts = require("../server/deviceControl/handlers/scripts");
 const system = require("../server/deviceControl/handlers/system");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
+const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 const { needsApprovalBeforeFastDispatch, tryFastDispatch } = require("../server/fastDispatcher");
 
 test("hosted WhatsApp navigation reuses the browser first and falls back only to the paired PC for the home page", async (t) => {
@@ -153,12 +154,13 @@ test("deterministic safe PC tasks route to the requested action with truthful re
 });
 
 test("hosted minimize and lock commands reach the paired PC and surface connection failures", async () => {
-  const envNames = ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"];
+  const envNames = HOSTED_ENVIRONMENT_MARKERS;
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
   const originalIsConnected = desktopBridge.isConnected;
   const originalSendCommand = desktopBridge.sendCommand;
   const sent = [];
-  process.env.RAILWAY_SERVICE_ID = "test-hosted-window-service";
+  envNames.forEach((name) => delete process.env[name]);
+  process.env.RAILWAY_GIT_COMMIT_SHA = "test-hosted-window-revision";
   desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "hosted-window-session" && ownerId === "hosted-window-owner";
   desktopBridge.sendCommand = async (sessionId, action, params, ownerId) => {
     sent.push({ sessionId, action, params, ownerId });

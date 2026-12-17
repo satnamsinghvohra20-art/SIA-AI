@@ -6,6 +6,7 @@ const https = require("https");
 const net = require("net");
 const { createHash, randomUUID } = require("crypto");
 const { logStructuredEvent } = require("../structuredLogger");
+const { isHostedRuntime } = require("../deviceControl/runtimeEnvironment");
 
 const DATA_DIR = path.join(__dirname, "..", "..", "data");
 const MCP_CONFIG_PATH = process.env.SIA_MCP_CONFIG_PATH || path.join(DATA_DIR, "mcp_servers.json");
@@ -116,10 +117,6 @@ function isLoopbackIp(address) {
   const version = net.isIP(address);
   if (version === 4) return Number(address.split(".")[0]) === 127;
   return version === 6 && address.toLowerCase() === "::1";
-}
-
-function isHostedRuntime() {
-  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
 }
 
 function authHeaders(server) {

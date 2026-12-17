@@ -8,6 +8,7 @@ const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { splitCompoundClauses } = require("./taskClauses");
+const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
 
 /**
@@ -44,10 +45,6 @@ function failureText(result, fallback) {
   return error ? `${fallback}: ${error}` : `${fallback}; the action reported that it did not complete.`;
 }
 
-function hostedRuntime() {
-  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
-}
-
 function nativeAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
   const app = match?.[1] ? system.normalizeAppName(match[1]) : null;
@@ -76,9 +73,9 @@ async function executeIntentWithDeviceError(rawInput, context) {
     return await executeSingleIntent(rawInput, context);
   } catch (error) {
     const app = nativeAppLaunchIntent(rawInput);
-    if (hostedRuntime() && app) return appLaunchExecutionFailure(app, "desktop", error);
+    if (isHostedRuntime() && app) return appLaunchExecutionFailure(app, "desktop", error);
     const website = browserAppLaunchIntent(rawInput);
-    if (hostedRuntime() && website) return appLaunchExecutionFailure(website, "browser", error);
+    if (isHostedRuntime() && website) return appLaunchExecutionFailure(website, "browser", error);
     throw error;
   }
 }
@@ -688,7 +685,7 @@ async function tryFastDispatch(rawText, context = {}) {
     /^(?:open|launch|switch to|start)\s+.+?\s+and\s+type\s+.+$/i.test(text) &&
     desktopBridge.isConnected(context.sessionId, context.ownerId);
 
-  if (hostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
+  if (isHostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
     if (desktopBridge.isConnected(context.sessionId, context.ownerId) ||
         await desktopBridge.waitForReconnect(context.sessionId, context.ownerId)) {
       // Continue into the deterministic parser; its device actions route via

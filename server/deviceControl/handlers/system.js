@@ -6,6 +6,7 @@ const browserBridge = require("../browserBridge");
 const desktopBridge = require("../desktopBridge");
 const { logStructuredEvent } = require("../../structuredLogger");
 const { run: runCommand } = require("../powershellRunner");
+const { isHostedRuntime } = require("../runtimeEnvironment");
 
 /**
  * SYSTEM HANDLERS
@@ -21,10 +22,6 @@ const { run: runCommand } = require("../powershellRunner");
  */
 
 const PLATFORM = os.platform(); // 'win32' | 'darwin' | 'linux'
-
-function isHostedRuntime() {
-  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
-}
 
 // Friendly app name -> platform-specific launch target. Extend this map
 // rather than allowing arbitrary executable paths, so "open app" can't be

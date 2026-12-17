@@ -6,8 +6,37 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const desktopBridge = require("../server/deviceControl/desktopBridge");
+const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 
 const system = require("../server/deviceControl/handlers/system");
+
+test("system app launch routes to the paired PC when only Railway revision metadata is present", async (t) => {
+  const originalEnv = Object.fromEntries(HOSTED_ENVIRONMENT_MARKERS.map((name) => [name, process.env[name]]));
+  const previousConnected = desktopBridge.isConnected;
+  const previousSendCommand = desktopBridge.sendCommand;
+  for (const name of HOSTED_ENVIRONMENT_MARKERS) delete process.env[name];
+  process.env.RAILWAY_GIT_COMMIT_SHA = "hosted-revision-only";
+  desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "revision-session" && ownerId === "revision-owner";
+  desktopBridge.sendCommand = async (...args) => {
+    assert.equal(args[0], "revision-session");
+    assert.equal(args[1], "open_app");
+    assert.deepEqual(args[2], { app: "calculator", query: undefined });
+    assert.equal(args[3], "revision-owner");
+    return { opened: "Calculator", verifiedWindow: true };
+  };
+  t.after(() => {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    desktopBridge.isConnected = previousConnected;
+    desktopBridge.sendCommand = previousSendCommand;
+  });
+
+  const result = await system.openApp({ app: "calculator" }, { sessionId: "revision-session", ownerId: "revision-owner" });
+  assert.deepEqual(result, { opened: "Calculator", verifiedWindow: true });
+});
 
 test("Linux screenshot reports a clear error when ImageMagick is missing", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-linux-screenshot-"));

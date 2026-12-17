@@ -4,10 +4,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 
 const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "sia-mcp-tests-"));
 process.env.SIA_MCP_CONFIG_PATH = path.join(tempDirectory, "mcp_servers.json");
-for (const key of ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]) delete process.env[key];
+for (const key of HOSTED_ENVIRONMENT_MARKERS) delete process.env[key];
 
 const mcpClient = require("../server/plugins/mcpClient");
 const { executeAction } = require("../server/deviceControl/executor");
@@ -165,4 +166,18 @@ test("blocks private hosted targets and avoids returning credential URL fields",
   assert.equal(publicView.url, "https://example.com/mcp");
   assert.equal(JSON.stringify(publicView).includes("secret"), false);
   assert.equal(JSON.stringify(publicView).includes("password"), false);
+});
+
+test("hosted MCP validation recognizes Railway revision metadata alone", () => {
+  const originalEnv = Object.fromEntries(HOSTED_ENVIRONMENT_MARKERS.map((name) => [name, process.env[name]]));
+  try {
+    for (const name of HOSTED_ENVIRONMENT_MARKERS) delete process.env[name];
+    process.env.RAILWAY_GIT_COMMIT_SHA = "hosted-revision-only";
+    assert.throws(() => mcpClient.validateEndpoint("http://localhost:4000/mcp", { checkDns: false }), /allowed only on localhost during local development/i);
+  } finally {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
