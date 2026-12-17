@@ -10,7 +10,7 @@ const OLLAMA_HOST = process.env.OLLAMA_HOST || "127.0.0.1";
 const OLLAMA_PORT = Number(process.env.OLLAMA_PORT) || 11434;
 const localInference = createLocalOllamaInference({
   baseUrl: `http://${OLLAMA_HOST}:${OLLAMA_PORT}`,
-  preferredModel: process.env.SIA_LOCAL_MODEL || "qwen3:4b",
+  preferredModel: process.env.SIA_LOCAL_MODEL || "qwen3:4b-instruct",
   timeoutMs: 120_000,
 });
 const MAX_LOCAL_HISTORY_MESSAGES = 12;

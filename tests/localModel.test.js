@@ -34,6 +34,7 @@ test("local Ollama inference selects an installed model and normalizes tool call
   assert.equal(body.model, "qwen3:4b");
   assert.equal(body.stream, false);
   assert.equal(body.think, false);
+  assert.match(body.messages[0].content, /concise final answer/i);
   assert.equal(result.model, "ollama/qwen3:4b");
   assert.equal(result.content, "Calculator action selected.");
   assert.equal(result.tool_calls[0].function.name, "open_app");
@@ -86,18 +87,31 @@ test("local inference reports Ollama unavailable after the discovery retry fails
   assert.equal(tagAttempts, 2);
 });
 
-test("local inference prefers Qwen3 4B for free local reasoning and tool use", async () => {
+test("local inference prefers instruction-tuned Qwen3 for free local responses and tool use", async () => {
   let requestBody;
   const infer = createLocalOllamaInference({
     fetchImpl: async (url, options = {}) => {
-      if (url.endsWith("/api/tags")) return jsonResponse({ models: [{ name: "qwen3:4b" }, { name: "qwen2.5:3b" }] });
+      if (url.endsWith("/api/tags")) return jsonResponse({ models: [{ name: "qwen2.5:3b" }, { name: "qwen3:4b" }, { name: "qwen3:4b-instruct" }] });
+      requestBody = JSON.parse(options.body);
+      return jsonResponse({ message: { role: "assistant", content: "Ready." } });
+    },
+  });
+  await infer({ messages: [{ role: "user", content: "hello" }] });
+  assert.equal(requestBody.model, "qwen3:4b-instruct");
+  assert.equal(requestBody.think, false, "local requests should avoid thinking-only output where supported");
+});
+
+test("local inference falls back to the older Qwen3 model before unrelated installed models", async () => {
+  let requestBody;
+  const infer = createLocalOllamaInference({
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith("/api/tags")) return jsonResponse({ models: [{ name: "unrelated:latest" }, { name: "qwen3:4b" }] });
       requestBody = JSON.parse(options.body);
       return jsonResponse({ message: { role: "assistant", content: "Ready." } });
     },
   });
   await infer({ messages: [{ role: "user", content: "hello" }] });
   assert.equal(requestBody.model, "qwen3:4b");
-  assert.equal(requestBody.think, false, "local requests should not spend the answer budget on reasoning-only output");
 });
 
 test("local inference keeps tool arguments and tool-result names in Ollama's chat format", async () => {
@@ -116,8 +130,10 @@ test("local inference keeps tool arguments and tool-result names in Ollama's cha
       { role: "user", content: "Thanks" },
     ],
   });
-  assert.deepEqual(chatBody.messages[0].tool_calls[0].function.arguments, { app: "calculator" });
-  assert.equal(chatBody.messages[1].tool_name, "open_app");
+  const assistantCall = chatBody.messages.find((message) => message.role === "assistant");
+  const toolResult = chatBody.messages.find((message) => message.role === "tool");
+  assert.deepEqual(assistantCall.tool_calls[0].function.arguments, { app: "calculator" });
+  assert.equal(toolResult.tool_name, "open_app");
 });
 
 test("local inference rejects oversized conversations and malformed tool arguments", async () => {

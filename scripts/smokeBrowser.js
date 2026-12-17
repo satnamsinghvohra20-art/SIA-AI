@@ -147,6 +147,19 @@ async function stopProcess(child) {
   }
 }
 
+async function removeScratchDirectory(directory) {
+  const transientWindowsLockCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await fs.rm(directory, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!transientWindowsLockCodes.has(error?.code) || attempt === 7) throw error;
+      await delay(250 * (attempt + 1));
+    }
+  }
+}
+
 async function main() {
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
@@ -326,7 +339,7 @@ async function main() {
     devtools?.close();
     await stopProcess(chrome);
     await stopProcess(server);
-    await fs.rm(scratchRoot, { recursive: true, force: true });
+    await removeScratchDirectory(scratchRoot);
   }
 }
 

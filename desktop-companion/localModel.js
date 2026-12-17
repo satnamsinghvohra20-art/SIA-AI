@@ -3,6 +3,7 @@ const MAX_MESSAGE_CHARS = 120_000;
 const MAX_TOOLS = 80;
 const MAX_TOOL_JSON_CHARS = 160_000;
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+const LOCAL_RESPONSE_POLICY = "Follow the existing system instructions. Give only the concise final answer; do not narrate analysis or planning. If the user requests exact text or a specific format, follow it exactly. Use supplied tools for actions, and never say an action completed unless its tool result confirms completion. If an action cannot be verified, say so plainly.";
 
 function cleanModelText(text) {
   return String(text || "")
@@ -95,13 +96,17 @@ function createLocalOllamaInference({
   baseUrl = process.env.OLLAMA_HOST && process.env.OLLAMA_HOST !== "127.0.0.1"
     ? `http://${process.env.OLLAMA_HOST}:${process.env.OLLAMA_PORT || 11434}`
     : DEFAULT_OLLAMA_URL,
-  preferredModel = process.env.SIA_LOCAL_MODEL || "qwen3:4b",
+  preferredModel = process.env.SIA_LOCAL_MODEL || "qwen3:4b-instruct",
   timeoutMs = 120_000,
 } = {}) {
   return async function invokeLocalModel({ messages, tools, max_tokens = 1200, temperature = 0.2 } = {}) {
     const normalizedMessages = normalizeMessages(messages);
     const normalizedTools = normalizeTools(tools);
     if (typeof fetchImpl !== "function") throw new Error("The local Ollama client is unavailable.");
+
+    const firstNonSystemMessage = normalizedMessages.findIndex((message) => message.role !== "system");
+    const policyIndex = firstNonSystemMessage < 0 ? normalizedMessages.length : firstNonSystemMessage;
+    normalizedMessages.splice(policyIndex, 0, { role: "system", content: LOCAL_RESPONSE_POLICY });
 
     const startedAt = Date.now();
     let tagsResponse;
@@ -120,7 +125,8 @@ function createLocalOllamaInference({
     if (!installed.length) {
       throw new Error("No local Ollama model is installed on this PC. Install a model, then retry.");
     }
-    const selected = installed.find((model) => model?.name === preferredModel || model?.model === preferredModel) || installed[0];
+    const matches = (candidate) => installed.find((model) => model?.name === candidate || model?.model === candidate);
+    const selected = matches(preferredModel) || matches("qwen3:4b-instruct") || matches("qwen3:4b") || installed[0];
     const model = selected?.name || selected?.model;
     if (typeof model !== "string" || !model) throw new Error("Ollama did not report an installed model name.");
 
