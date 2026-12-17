@@ -480,6 +480,47 @@ test("device agent suppresses model claims of success without a confirming tool 
   assert.match(result.finalAnswer, /Blocked by the test stub/i);
 });
 
+test("device agent does not stream a premature success claim while its tool is still pending", async () => {
+  const task = taskStore.createTask("premature-tool-success", "open calculator");
+  const streamed = [];
+  const result = await stepLoop(task, {
+    invokeModel: async () => ({
+      content: "Done, sir. Calculator is open.",
+      tool_calls: [{ id: "open-calculator", type: "function", function: {
+        name: "open_app",
+        arguments: JSON.stringify({ app: "calculator" }),
+      } }],
+    }),
+    executeActionImpl: async () => ({ ok: false, error: "Windows could not verify the Calculator window." }),
+    onStep: (step) => streamed.push(step),
+  });
+
+  assert.equal(result.status, "error");
+  assert.match(result.finalAnswer, /could not verify the Calculator window/i);
+  assert.doesNotMatch(streamed.map((step) => step.content || "").join("\n"), /Done, sir|Calculator is open/i);
+});
+
+for (const prematureReply of ["I opened Calculator.", "The Calculator app is open."]) {
+  test(`device agent suppresses the unverified progress claim: ${prematureReply}`, async () => {
+    const task = taskStore.createTask("premature-tool-success-" + prematureReply.slice(0, 8), "open calculator");
+    const streamed = [];
+    const result = await stepLoop(task, {
+      invokeModel: async () => ({
+        content: prematureReply,
+        tool_calls: [{ id: "open-calculator", type: "function", function: {
+          name: "open_app",
+          arguments: JSON.stringify({ app: "calculator" }),
+        } }],
+      }),
+      executeActionImpl: async () => ({ ok: false, error: "Windows could not verify the Calculator window." }),
+      onStep: (step) => streamed.push(step),
+    });
+
+    assert.equal(result.status, "error");
+    assert.doesNotMatch(streamed.filter((step) => step.type === "progress").map((step) => step.content || "").join("\n"), /Calculator/i);
+  });
+}
+
 test("device agent rejects local-model claims after a failed read action", async () => {
   const task = taskStore.createTask("failed-read-false-claim", "Check whether Downloads contains SIA_LOCAL_TEST.txt");
   let modelCalls = 0;
