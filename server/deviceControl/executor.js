@@ -60,7 +60,10 @@ function confirmationResponse(name, params) {
  * Execute only registered device actions. Actions with external or destructive
  * effects always pause for a session-bound approval before their handler runs.
  */
-async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null } = {}) {
+async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null, browserReview = null } = {}) {
+  if (name === "ui_click" && /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(String(params?.buttonText || "").trim())) {
+    return { ok: false, error: "Use add_to_cart after inspecting the product page." };
+  }
   const action = ACTIONS[name];
   const mcpClient = action ? null : require("../plugins/mcpClient");
   const mcpTool = action ? null : mcpClient.getActiveTool(name);
@@ -127,15 +130,43 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     }
   }
 
+  const previousPage = browserReview?.page;
+  if (browserReview) delete browserReview.page;
+  if (name === "add_to_cart" && browserReview?.usedBrowser && !browserBridge.isConnected(sessionId)) {
+    return { ok: false, error: "The inspected browser disconnected. Read the product page again before adding anything." };
+  }
   if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
     try {
       const browserParams = { ...(params && typeof params === "object" && !Array.isArray(params) ? params : {}) };
       delete browserParams._ownerApproved;
+      delete browserParams._cartReview;
+      if (name === "add_to_cart") {
+        if (Number(params?.quantity ?? 1) !== 1) return { ok: false, error: "Only one item can be added per verified cart action." };
+        if (!previousPage?.url || previousPage.sessionId !== sessionId) {
+          return { ok: false, error: "Inspect the active product page in this task before adding to cart." };
+        }
+        if (previousPage.token) {
+          browserParams._cartReview = previousPage.token;
+        } else {
+          // Older companions cannot check inside the click handler. Re-read
+          // the active tab and compare its visible content before dispatch.
+          const fresh = await browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", { action: "ui_read_screen", params: {} });
+          if (fresh?.url !== previousPage.url || JSON.stringify(fresh.visibleElements) !== previousPage.rows) {
+            return { ok: false, error: "The active page changed. Review the listing again before adding to cart." };
+          }
+        }
+      }
       if (approvalRequired && confirmed) browserParams._ownerApproved = true;
       const result = await browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", {
         action: name,
         params: browserParams,
       });
+      if (name === "ui_read_screen" && browserReview && result?.url && Array.isArray(result.visibleElements)) {
+        browserReview.usedBrowser = true;
+        const { cartReviewToken, ...screen } = result;
+        browserReview.page = { sessionId, url: screen.url, token: cartReviewToken, rows: JSON.stringify(screen.visibleElements) };
+        return { ok: true, result: screen };
+      }
       return { ok: true, result };
     } catch (err) {
       return { ok: false, error: err.message };

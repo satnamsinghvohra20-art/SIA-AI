@@ -10,6 +10,8 @@
   const PURCHASE_ACTION = /\b(?:place\s+(?:your\s+)?order|submit(?:\s+order)?|pay(?:\s+now)?|buy\s+now|order\s+now|complete\s+purchase|confirm\s+(?:order|purchase|payment)|checkout|check\s+out)\b/i;
   const SUBMIT_BUTTON = /^(?:place\s+(?:your\s+)?order|submit\s+order|confirm\s+order|complete\s+(?:the\s+)?(?:order|purchase)|pay\s+now|order\s+now)$/i;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const CART_BUTTON = /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i;
+  let cartReview = null;
 
   function visible(element) {
     if (!(element instanceof Element)) return false;
@@ -139,8 +141,17 @@
     if (target.disabled === true || target.getAttribute("aria-disabled") === "true" || target.matches(":disabled")) {
       throw new Error(`The visible “${actualLabel}” control is disabled or unavailable. SIA did not click it.`);
     }
-    if (requireCart && !/^add\s+(?:(?:to)\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(actualLabel)) {
+    if (requireCart && !CART_BUTTON.test(actualLabel)) {
       throw new Error("The visible control is not an Add to Cart, Add to Basket, or Add to Bag button.");
+    }
+    if (!requireCart && CART_BUTTON.test(actualLabel)) throw new Error("Use the dedicated add_to_cart action for this button.");
+    if (requireCart) {
+      const review = cartReview;
+      cartReview = null;
+      if (Number(params.quantity ?? 1) !== 1) throw new Error("Only one item can be added at a time.");
+      if (!review || review.token !== params._cartReview || review.screen !== JSON.stringify(readScreen())) {
+        throw new Error("This tab or its visible product details changed. Inspect the product again before adding it.");
+      }
     }
     if (!requireCart && !protectedOrder && PURCHASE_ACTION.test(actualLabel)) {
       throw new Error("Purchase controls must use the protected submit_order action so SIA can review the item, total, delivery, and payment before approval.");
@@ -157,7 +168,13 @@
   }
 
   async function run(action, params = {}) {
-    if (action === "ui_read_screen") return readScreen();
+    if (action === "ui_read_screen") {
+      const screen = readScreen();
+      const token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      cartReview = { token, screen: JSON.stringify(screen) };
+      return { ...screen, cartReviewToken: cartReview.token };
+    }
+    if (action !== "add_to_cart") cartReview = null;
     if (action === "ui_click") return click(params, false);
     if (action === "add_to_cart") {
       const result = click(params, true);

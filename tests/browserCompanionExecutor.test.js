@@ -27,7 +27,7 @@ test("hosted browser reads and cart additions use the connected browser companio
   browserBridge.isConnected = (sessionId) => sessionId === "browser-session";
   browserBridge.sendCommand = async (...args) => {
     calls.push(args);
-    return args[1] === "SIA_DEVICE_ACTION" ? { visibleElements: [] } : {};
+    return args[2].action === "ui_read_screen" ? { visibleElements: [], url: "https://shop.example/item", cartReviewToken: "fresh" } : { clicked: true };
   };
   desktopBridge.isConnected = () => false;
   t.after(() => {
@@ -38,14 +38,50 @@ test("hosted browser reads and cart additions use the connected browser companio
   });
 
   assert.ok(BROWSER_COMPANION_ACTIONS.has("ui_read_screen"));
-  const read = await executeAction("ui_read_screen", {}, { sessionId: "browser-session" });
-  assert.deepEqual(read, { ok: true, result: { visibleElements: [] } });
+  const context = { sessionId: "browser-session", browserReview: {} };
+  const read = await executeAction("ui_read_screen", {}, context);
+  assert.deepEqual(read, { ok: true, result: { visibleElements: [], url: "https://shop.example/item" } });
   const add = await executeAction("add_to_cart", {
     store: "Amazon India", item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 30,
-  }, { sessionId: "browser-session" });
+    _cartReview: "forged",
+  }, context);
   assert.equal(add.ok, true);
+  assert.equal(calls[1][2].params._cartReview, "fresh");
+  assert.equal((await executeAction("add_to_cart", {}, context)).ok, false);
   assert.deepEqual(calls.map((call) => call[2].action), ["ui_read_screen", "add_to_cart"]);
   assert.ok(calls.every((call) => call[0] === "browser-session" && call[1] === "SIA_DEVICE_ACTION"));
+});
+
+test("legacy companions recheck the inspected offer and cannot fall through to desktop clicks", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID"]);
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  t.after(() => restoreEnv(env));
+  let connected = true;
+  let title = "Nova headphones INR 2499";
+  let clicks = 0;
+  t.mock.method(browserBridge, "isConnected", () => connected);
+  t.mock.method(browserBridge, "sendCommand", async (_, type, command) => {
+    if (command.action === "ui_read_screen") return { url: "https://shop.example/item", visibleElements: [{ name: title }] };
+    clicks++;
+    return { clicked: true };
+  });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  const desktop = t.mock.method(desktopBridge, "sendCommand", async () => ({}));
+  const context = { sessionId: "legacy", browserReview: {} };
+  const inspect = () => executeAction("ui_read_screen", {}, context);
+  const add = () => executeAction("add_to_cart", { buttonText: "Add to Cart" }, context);
+  await inspect();
+  title = "Nova headphones INR 2999";
+  assert.equal((await add()).ok, false);
+  assert.equal(clicks, 0);
+  await inspect();
+  assert.equal((await add()).ok, true);
+  assert.equal(clicks, 1);
+  await inspect();
+  connected = false;
+  assert.equal((await add()).ok, false);
+  assert.equal((await add()).ok, false);
+  assert.equal(desktop.mock.callCount(), 0);
 });
 
 test("hosted browser actions report the browser companion requirement when disconnected", async (t) => {

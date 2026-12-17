@@ -34,6 +34,7 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
   };
   const api = { runtime: { onMessage: { addListener(callback) { listener = callback; } } } };
   const context = {
+    crypto: require("node:crypto").webcrypto,
     browser: api,
     chrome: api,
     document,
@@ -61,19 +62,56 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
       });
     },
     clickCount: () => clickCount,
+    changeUrl: url => { context.location.href = url; },
+    changePrice: text => {
+      const query = document.querySelectorAll;
+      document.querySelectorAll = selector => selector === "h1" ? [new Element("Nova headphones")]
+        : selector.includes("itemprop") ? [new Element(text)] : query(selector);
+    },
     doubleClickCount: () => doubleClickCount,
   };
 }
 
 test("browser companion clicks only an exactly labeled Add to Cart control", async () => {
   const page = createPage();
+  const review = await page.send("ui_read_screen");
   const result = await page.send("add_to_cart", {
+    _cartReview: review.cartReviewToken,
     item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20,
   });
   assert.equal(result.ok, true);
   assert.equal(result.clicked, true);
   assert.equal(result.item, "iPhone 15 Pro Max 256GB");
   assert.equal(page.clickCount(), 1);
+  const replay = await page.send("add_to_cart", {
+    _cartReview: review.cartReviewToken, item: "iPhone 15 Pro Max 256GB", buttonText: "Add to Cart", x: 20, y: 20,
+  });
+  assert.equal(replay.ok, false);
+  assert.equal(page.clickCount(), 1);
+});
+
+test("cart clicks require the same inspected tab and unchanged visible offer", async () => {
+  for (const pageScript of [script, firefoxScript]) {
+    for (const change of ["tab", "price", "url", "generic", "quantity"]) {
+      const page = createPage("Add to Cart", pageScript);
+      page.changePrice("INR 2,499");
+      const review = await page.send("ui_read_screen");
+      assert.ok(review.cartReviewToken);
+      const target = change === "tab" ? createPage("Add to Cart", pageScript) : page;
+      if (change === "tab") {
+        target.changePrice("INR 2,499");
+        await target.send("ui_read_screen");
+      }
+      if (change === "price") page.changePrice("INR 3,999");
+      if (change === "url") page.changeUrl("https://shop.example/other");
+      const result = await target.send(change === "generic" ? "ui_click" : "add_to_cart", {
+        item: "Nova headphones", buttonText: "Add to Cart", x: 20, y: 20,
+        quantity: change === "quantity" ? 2 : 1, _cartReview: review.cartReviewToken,
+      });
+      assert.equal(result.ok, false, change);
+      assert.equal(target.clickCount(), 0);
+    }
+  }
 });
 
 test("Edge and Firefox companions expose and refuse disabled cart controls", async () => {

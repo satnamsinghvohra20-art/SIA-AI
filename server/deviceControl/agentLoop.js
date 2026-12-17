@@ -828,7 +828,7 @@ async function stepLoop(task, {
       const dedupeKey = `${call.name}:${JSON.stringify(call.args || {})}`;
       let result;
 
-      if (executedThisTurn.has(dedupeKey)) {
+      if (call.name !== "ui_read_screen" && executedThisTurn.has(dedupeKey)) {
         // Reuse identical execution result to prevent double action executions
         result = executedThisTurn.get(dedupeKey);
         logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "reused_result" });
@@ -884,7 +884,10 @@ async function stepLoop(task, {
           };
         } else {
           try {
-            result = await executeActionImpl(call.name, call.args, { confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId });
+            result = await executeActionImpl(call.name, call.args, {
+              confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId,
+              browserReview: task.browserReview ??= {},
+            });
           } catch (err) {
             result = { ok: false, error: err.message };
           }
