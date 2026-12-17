@@ -12,6 +12,72 @@ function productPageElements(details, x = 700, y = 500) {
   ];
 }
 
+for (const failure of ["disconnect", "missing result", "malformed arguments", "nested error"]) {
+  test("failed launch stops dependent typing: " + failure, async () => {
+    const task = taskStore.createTask("failed-launch-" + failure, "Launch the editor and type my note");
+    const executed = [];
+    let turns = 0;
+    const result = await stepLoop(task, {
+      invokeModel: async () => {
+        turns++;
+        return { tool_calls: [
+          { id: "launch", type: "function", function: { name: "open_app", arguments: failure === "malformed arguments" ? "{" : '{"app":"notepad"}' } },
+          { id: "type", type: "function", function: { name: "ui_type", arguments: '{"text":"private note"}' } },
+        ] };
+      },
+      executeActionImpl: async name => {
+        executed.push(name);
+        if (failure === "disconnect") throw new Error("PC disconnected");
+        if (failure === "nested error") return { ok: true, result: { success: false, error: "No window" } };
+        return undefined;
+      },
+    });
+    assert.equal(turns, 1);
+    assert.equal(result.status, "error");
+    assert.match(result.finalAnswer, /open app failed/i);
+    assert.deepEqual(executed, failure === "malformed arguments" ? [] : ["open_app"]);
+    assert.equal(result.pendingConfirmation, null);
+  });
+}
+
+for (const change of ["price", "stock", "delivery", "currency"]) {
+  test("a later product inspection revokes cart approval on changed " + change, async () => {
+    const task = taskStore.createTask("offer-change-" + change, "Find the lowest price for Nova headphones and add them to my cart");
+    const names = ["search_web", "ui_read_screen", "open_url", "ui_read_screen", "ui_read_screen", "add_to_cart"];
+    let turn = 0, read = 0, clicks = 0;
+    const result = await stepLoop(task, {
+      invokeModel: async () => {
+        const name = names[turn++];
+        if (!name) return { content: "Added to cart" };
+        const args = name === "add_to_cart" ? { store: "Shop Example", item: "Nova headphones", quantity: 1 } : {};
+        return { tool_calls: [{ id: "call" + turn, type: "function", function: { name, arguments: JSON.stringify(args) } }] };
+      },
+      executeActionImpl: async name => {
+        if (name === "add_to_cart") clicks++;
+        if (name !== "ui_read_screen") return { ok: true, result: { openedUrl: "https://shop.example/nova" } };
+        if (++read === 1) return { ok: true, result: { visibleElements: [
+          { name: "Shop Example: Nova headphones INR 2,499 free delivery" },
+          { name: "Retail Example: Nova headphones INR 2,999 free delivery" },
+        ] } };
+        const elements = productPageElements("Nova headphones INR 2,499");
+        if (read === 3) {
+          assert.equal(task.priceCartState.productPageVerified, true);
+          if (change === "price") elements[0].name = "Nova headphones INR 3,499";
+          if (change === "stock") elements[0].name += " sold out";
+          if (change === "delivery") elements.push({ name: "Delivery INR 700" });
+          if (change === "currency") elements[0].name = "Nova headphones USD 2,499";
+        }
+        return { ok: true, result: { visibleElements: elements } };
+      },
+    });
+    assert.equal(read, 3);
+    assert.equal(clicks, 0);
+    assert.equal(result.status, "error");
+    assert.equal(task.priceCartState.productPageVerified, false);
+    assert.match(result.finalAnswer, /couldn't confirm the same price/);
+  });
+}
+
 test("background device tasks return promptly and expose the verified final snapshot", async () => {
   let releaseFirstModelTurn;
   const firstModelTurn = new Promise((resolve) => { releaseFirstModelTurn = resolve; });

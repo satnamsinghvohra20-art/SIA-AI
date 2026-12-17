@@ -822,7 +822,7 @@ async function stepLoop(task, {
         task.log.push(entry);
         logStructuredEvent("device_agent.tool", { requestId: task.requestId, action: call.name, status: "invalid_arguments" });
         if (onStep) onStep(entry);
-        continue;
+        break;
       }
 
       const dedupeKey = `${call.name}:${JSON.stringify(call.args || {})}`;
@@ -862,15 +862,15 @@ async function stepLoop(task, {
             ok: false,
             error: "I haven't added anything. The comparable listings show different currencies, and I do not have a verified conversion rate to rank them fairly.",
           };
-        } else if (call.name === "add_to_cart" && priceCartState?.productPageInspected && !priceCartState.productPageVerified) {
-          result = {
-            ok: false,
-            error: "I haven't added anything. The exact product page did not show a matching enabled Add to Cart control; the listing may be unavailable, out of stock, or a different variant.",
-          };
-        } else if (call.name === "add_to_cart" && hasComparedOffer && !selectedOfferStoreVerified) {
+        } else if (call.name === "add_to_cart" && priceCartState?.lowestOffer && priceCartState.productPageInspected && !selectedOfferStoreVerified) {
           result = {
             ok: false,
             error: "I haven't added anything yet. The open product page and selected store do not match the cheapest visible listing, so I won't add a different offer.",
+          };
+        } else if (call.name === "add_to_cart" && priceCartState?.lowestOffer && priceCartState.productPageInspected && !priceCartState.productPageVerified) {
+          result = {
+            ok: false,
+            error: "I haven't added anything. I couldn't confirm the same price, product and enabled Add to Cart button. The listing may have changed or be out of stock.",
           };
         } else if (call.name === "add_to_cart" && !canAddComparedOffer) {
           result = {
@@ -892,16 +892,19 @@ async function stepLoop(task, {
         executedThisTurn.set(dedupeKey, result);
       }
 
-      if (result.needsConfirmation) {
+      if (result?.needsConfirmation) {
         active = { call, result };
         continue;
       }
 
+      if (!result || typeof result !== "object") result = { ok: false, error: "The device returned no usable result." };
       task.hasExecutedAction = true;
       if (!actionResultSucceeded(result)) batchSucceeded = false;
 
       if (priceCartState && actionResultSucceeded(result)) {
-        if (call.name === "search_web") priceCartState.searchSucceeded = true;
+        if (call.name === "search_web") {
+          Object.assign(priceCartState, initPriceCartState(task), { searchSucceeded: true });
+        }
         if (call.name === "open_url" && priceCartState.searchSucceeded) {
           priceCartState.productOpened = true;
           priceCartState.productPageInspected = false;
@@ -914,9 +917,9 @@ async function stepLoop(task, {
           const priceRows = productLinkedPriceRows(result, priceCartState.identityTerms, task.instruction);
           const distinctRows = new Set(priceRows.map((row) => row.name));
           const currencies = new Set(priceRows.map((row) => row.currency));
-          if (priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size > 1) {
+          if (!priceCartState.productOpened && priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size > 1) {
             priceCartState.currencyConflict = true;
-          } else if (priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size === 1 && priceCartState.comparisonAmount === null) {
+          } else if (!priceCartState.productOpened && priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size === 1 && priceCartState.comparisonAmount === null) {
             const amounts = [...new Set(priceRows.map((row) => row.amount))].sort((a, b) => a - b);
             if (amounts.length > 0) {
               priceCartState.comparisonAmount = amounts[0];
@@ -930,9 +933,18 @@ async function stepLoop(task, {
             priceCartState.productPageInspected = true;
             const matchingProduct = containsProductTerms(screenText, priceCartState.identityTerms);
             const matchingCondition = productCondition(screenText) === requestedCondition;
-            if (matchingProduct && matchingCondition && !isUnavailableListing(screenText) && hasEnabledCartControl(result)) {
-              priceCartState.productPageVerified = true;
-            }
+            const offer = priceCartState.lowestOffer;
+            // A later screen can change the variant, availability or price.
+            // Never carry a previous successful inspection into a new one.
+            const pageRows = priceRows.length ? priceRows : productLinkedPriceRows(
+              { result: { visibleElements: [{ name: screenText }] } }, priceCartState.identityTerms, task.instruction);
+            const delivery = offer && visibleDeliveryCost(screenText, offer.currency);
+            const matchingPrice = offer && pageRows.length === 1 && pageRows[0].currency === offer.currency &&
+              pageRows[0].itemAmount === offer.itemAmount &&
+              (!delivery || (!delivery.mismatch && offer.itemAmount + delivery.amount === offer.amount)) &&
+              (pageRows[0].deliveryAmount === null || pageRows[0].amount === offer.amount);
+            priceCartState.productPageVerified = Boolean(matchingPrice && matchingProduct && matchingCondition &&
+              !isUnavailableListing(screenText) && hasEnabledCartControl(result));
           }
         }
       }
@@ -954,6 +966,22 @@ async function stepLoop(task, {
       // typing the message...") instead of going silent until the whole
       // multi-step task finishes.
       if (onStep) onStep(entry);
+      if (!batchSucceeded) break;
+    }
+
+    if (!batchSucceeded) {
+      task.status = "error";
+      task.lastToolBatchSucceeded = false;
+      const failed = latestFailedAction(task);
+      const reason = failed ? `${failed.action} failed${failed.error ? ": " + failed.error : ""}` : "a device step failed";
+      const warning = task.cartVerificationPendingItem
+        ? `I couldn't verify quantity 1 of ${task.cartVerificationPendingItem} in the cart. Check the cart before retrying.`
+        : "I haven't confirmed whether the task completed.";
+      task.finalAnswer = [...knownActionOutcomes(task), `I stopped because ${reason}. ${warning}`].join(" ");
+      const entry = { type: "error", content: task.finalAnswer };
+      task.log.push(entry);
+      if (onStep) onStep(entry);
+      break;
     }
 
     if (active) {
