@@ -17,7 +17,7 @@ function restoreEnv(saved) {
 }
 
 test("hosted screen reading captures at the paired PC then analyzes through the server handler", async (t) => {
-  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_GIT_COMMIT_SHA", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL"]);
   const previousConnected = desktopBridge.isConnected;
   const previousSendCommand = desktopBridge.sendCommand;
   const names = ["read_whatsapp_messages", "read_screen_messages", "read_screen_text"];
@@ -75,7 +75,7 @@ test("hosted screen reading captures at the paired PC then analyzes through the 
 });
 
 test("hosted screen reading reports an unpaired PC without trying a server screenshot", async (t) => {
-  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_GIT_COMMIT_SHA", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL"]);
   const previousConnected = desktopBridge.isConnected;
   const previousSendCommand = desktopBridge.sendCommand;
   process.env.RAILWAY_SERVICE_ID = "test-hosted-screen-offline";
@@ -95,7 +95,7 @@ test("hosted screen reading reports an unpaired PC without trying a server scree
 });
 
 test("hosted screen reader rejects malformed or oversized screenshot responses", async (t) => {
-  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_GIT_COMMIT_SHA", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL"]);
   const previousConnected = desktopBridge.isConnected;
   const previousSendCommand = desktopBridge.sendCommand;
   const previousHandler = ACTIONS.read_screen_text.handler;
@@ -115,4 +115,31 @@ test("hosted screen reader rejects malformed or oversized screenshot responses",
   const result = await executeAction("read_screen_text", {}, { sessionId: "bad-capture-session" });
   assert.equal(result.ok, false);
   assert.match(result.error, /invalid or oversized screenshot/);
+});
+
+test("Railway revision metadata alone routes screen reading to the paired PC", async (t) => {
+  const env = saveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_GIT_COMMIT_SHA", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL"]);
+  const previousConnected = desktopBridge.isConnected;
+  const previousSendCommand = desktopBridge.sendCommand;
+  const previousHandler = ACTIONS.read_screen_text.handler;
+  for (const name of ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID", "RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL"]) delete process.env[name];
+  process.env.RAILWAY_GIT_COMMIT_SHA = "deployed-revision-only";
+  desktopBridge.isConnected = () => true;
+  desktopBridge.sendCommand = async (_sessionId, action) => {
+    assert.equal(action, SCREEN_CAPTURE_FOR_ANALYSIS_ACTION);
+    return { mimeType: "image/png", imageBase64: Buffer.from("test-png").toString("base64") };
+  };
+  ACTIONS.read_screen_text.handler = async (_params, context) => {
+    assert.deepEqual(context.imageBuffer, Buffer.from("test-png"));
+    return { status: "success", source: "paired desktop" };
+  };
+  t.after(() => {
+    restoreEnv(env);
+    desktopBridge.isConnected = previousConnected;
+    desktopBridge.sendCommand = previousSendCommand;
+    ACTIONS.read_screen_text.handler = previousHandler;
+  });
+
+  const result = await executeAction("read_screen_text", { question: "Read the visible page" }, { sessionId: "revision-only-session" });
+  assert.deepEqual(result, { ok: true, result: { status: "success", source: "paired desktop" } });
 });

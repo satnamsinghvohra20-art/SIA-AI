@@ -970,14 +970,14 @@ async function systemPower({ action }, { runImpl = run, platform = PLATFORM } = 
   return { power: a };
 }
 
-async function takeScreenshot() {
-  const outDir = path.join(__dirname, "..", "..", "..", "data", "device", "screenshots");
+async function takeScreenshot(_params = {}, { platform = PLATFORM, runImpl = run, screenshotDir = path.join(__dirname, "..", "..", "..", "data", "device", "screenshots") } = {}) {
+  const outDir = screenshotDir;
   await fs.mkdir(outDir, { recursive: true });
   const file = path.join(outDir, `screenshot-${Date.now()}.png`);
 
-  if (PLATFORM === "darwin") {
-    await run("screencapture", ["-x", file]);
-  } else if (PLATFORM === "win32") {
+  if (platform === "darwin") {
+    await runImpl("screencapture", ["-x", file]);
+  } else if (platform === "win32") {
     // Built-in .NET screen capture via PowerShell — no extra tool needed.
     const psPath = file.replace(/\\/g, "/");
     const script = `
@@ -1000,9 +1000,18 @@ try {
   if ($graphics) { $graphics.Dispose() }
   if ($bmp) { $bmp.Dispose() }
 }`;
-    await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000 });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000 });
+  } else if (platform === "linux") {
+    try {
+      await runImpl("import", ["-window", "root", file], { timeout: 20_000 });
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        throw new Error("Linux screen capture needs ImageMagick's 'import' command and an active graphical display. Install ImageMagick or connect SIA Desktop Companion on a supported desktop.");
+      }
+      throw error;
+    }
   } else {
-    await run("import", ["-window", "root", file], { timeout: 20_000 });
+    throw new Error(`Screen capture is not supported on ${platform}.`);
   }
   const screenshot = await fs.stat(file).catch(() => null);
   if (!screenshot || screenshot.size < 8) throw new Error("The screen capture command finished without saving a valid screenshot.");

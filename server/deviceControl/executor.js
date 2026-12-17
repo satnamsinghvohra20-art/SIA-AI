@@ -3,6 +3,7 @@ const { ACTIONS } = require("./actionRegistry");
 const desktopBridge = require("./desktopBridge");
 const browserBridge = require("./browserBridge");
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, MAX_SCREEN_CAPTURE_BYTES } = require("./companionProtocol");
+const { isHostedRuntime } = require("./runtimeEnvironment");
 
 // A hosted SIA process runs inside a container, not on the owner's computer.
 // Browser and Android companions have their own session-bound bridges; direct
@@ -19,10 +20,6 @@ const BROWSER_COMPANION_ACTIONS = new Set([
   "add_to_cart", "submit_order", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
 ]);
 const EXTERNAL_ACTION_BUTTON = /^(?:send|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay|buy\s+now|order\s+now|complete\s+purchase|confirm(?:\s+order)?|delete|remove|transfer|call|dial|invite|follow|subscribe|unsubscribe|book|reserve|approve|save\s+changes)(?:\b|$)/i;
-
-function isHostedRuntime() {
-  return Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER);
-}
 
 function requiresOwnerApproval(name, action, params) {
   if (action.risk === "risky") return true;

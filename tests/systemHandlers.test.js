@@ -9,6 +9,20 @@ const { execFileSync } = require("node:child_process");
 
 const system = require("../server/deviceControl/handlers/system");
 
+test("Linux screenshot reports a clear error when ImageMagick is missing", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-linux-screenshot-"));
+  try {
+    const missingCommand = Object.assign(new Error("spawn import ENOENT"), { code: "ENOENT" });
+    await assert.rejects(system.takeScreenshot({}, {
+      platform: "linux",
+      screenshotDir: tempDir,
+      runImpl: async () => { throw missingCommand; },
+    }), /Linux screen capture needs ImageMagick's 'import' command and an active graphical display/);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("system information labels Windows clearly and reports architecture separately", async () => {
   const info = await system.getSystemInfo();
   const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };
