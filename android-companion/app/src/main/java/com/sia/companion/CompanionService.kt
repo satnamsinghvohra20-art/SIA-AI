@@ -14,6 +14,8 @@ import androidx.core.app.NotificationCompat
 class CompanionService : Service() {
 
     private var connection: CompanionConnection? = null
+    @Volatile
+    private var destroyed = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences("sia_companion", MODE_PRIVATE)
@@ -21,16 +23,26 @@ class CompanionService : Service() {
         val token = prefs.getString("pair_token", null)
         val sessionId = prefs.getString("session_id", "voice-loop")
 
-        startForeground(1, buildNotification())
+        destroyed = false
+        startForeground(1, buildNotification("Connecting to SIA…"))
 
-        if (serverUrl != null && token != null) {
-            connection = CompanionConnection(this, serverUrl, token, sessionId ?: "voice-loop")
+        connection?.disconnect()
+        if (!serverUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+            connection = CompanionConnection(this, serverUrl, token, sessionId ?: "voice-loop") { connected, detail ->
+                if (!destroyed) updateConnectionNotification(detail)
+            }
             connection?.connect()
+        } else {
+            updateConnectionNotification("Pair this phone in SIA Companion to connect.")
         }
         return START_STICKY
     }
 
-    private fun buildNotification(): Notification {
+    private fun updateConnectionNotification(detail: String) {
+        getSystemService(NotificationManager::class.java).notify(1, buildNotification(detail))
+    }
+
+    private fun buildNotification(detail: String): Notification {
         val channelId = "sia_companion_channel"
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -38,14 +50,16 @@ class CompanionService : Service() {
         )
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("Sia Companion active")
-            .setContentText("Connected — this phone can be controlled by voice command.")
+            .setContentText(detail)
             .setSmallIcon(android.R.drawable.ic_menu_send)
             .setOngoing(true)
             .build()
     }
 
     override fun onDestroy() {
+        destroyed = true
         connection?.disconnect()
+        connection = null
         super.onDestroy()
     }
 

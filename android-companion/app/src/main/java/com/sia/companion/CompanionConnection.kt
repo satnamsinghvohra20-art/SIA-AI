@@ -18,15 +18,27 @@ import java.util.concurrent.TimeUnit
  * Reconnects with backoff so this survives the phone locking, WiFi drops,
  * or the server restarting — it stays connected while the companion runs.
  */
-class CompanionConnection(private val context: Context, private val serverUrl: String, private val token: String, private val sessionId: String) {
+class CompanionConnection(
+    private val context: Context,
+    private val serverUrl: String,
+    private val token: String,
+    private val sessionId: String,
+    private val onConnectionState: (connected: Boolean, detail: String) -> Unit = { _, _ -> }
+) {
 
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
     private var ws: WebSocket? = null
     private var reconnectAttempt = 0
+    private var stopped = false
+    private var reconnectPending = false
+    private var reconnectRunnable: Runnable? = null
+    private val reconnectHandler = android.os.Handler(context.mainLooper)
 
+    @Synchronized
     fun connect() {
+        if (stopped || ws != null) return
         val url = "$serverUrl/ws/mobile?token=$token&sessionId=$sessionId"
         val request = Request.Builder().url(url).build()
         ws = client.newWebSocket(request, listener)
@@ -34,8 +46,13 @@ class CompanionConnection(private val context: Context, private val serverUrl: S
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (!isCurrent(webSocket)) {
+                webSocket.close(1000, "stale connection")
+                return
+            }
             reconnectAttempt = 0
             android.util.Log.i("SiaCompanion", "Connected to Sia server")
+            onConnectionState(true, "Connected to SIA. Phone actions are available.")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -43,19 +60,45 @@ class CompanionConnection(private val context: Context, private val serverUrl: S
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (!clearCurrent(webSocket)) return
             android.util.Log.w("SiaCompanion", "Connection lost: ${t.message}, retrying...")
+            onConnectionState(false, "Connection failed. Retrying automatically…")
             scheduleReconnect()
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (!clearCurrent(webSocket)) return
+            onConnectionState(false, "Disconnected. Reconnecting automatically…")
             scheduleReconnect()
         }
     }
 
     private fun scheduleReconnect() {
+        synchronized(this) {
+            if (stopped || reconnectPending) return
+            reconnectPending = true
+        }
         reconnectAttempt++
         val delayMs = minOf(30_000L, 1000L * reconnectAttempt)
-        android.os.Handler(context.mainLooper).postDelayed({ connect() }, delayMs)
+        val retry = Runnable {
+            synchronized(this) {
+                reconnectPending = false
+                reconnectRunnable = null
+            }
+            connect()
+        }
+        synchronized(this) { reconnectRunnable = retry }
+        reconnectHandler.postDelayed(retry, delayMs)
+    }
+
+    private fun isCurrent(webSocket: WebSocket): Boolean = synchronized(this) {
+        !stopped && ws === webSocket
+    }
+
+    private fun clearCurrent(webSocket: WebSocket): Boolean = synchronized(this) {
+        if (stopped || ws !== webSocket) return@synchronized false
+        ws = null
+        true
     }
 
     private fun respond(webSocket: WebSocket, id: String, ok: Boolean, result: Any? = null, error: String? = null) {
@@ -133,7 +176,15 @@ class CompanionConnection(private val context: Context, private val serverUrl: S
         return true
     }
 
+    @Synchronized
     fun disconnect() {
-        ws?.close(1000, "app closing")
+        stopped = true
+        reconnectRunnable?.let(reconnectHandler::removeCallbacks)
+        reconnectRunnable = null
+        reconnectPending = false
+        val active = ws
+        ws = null
+        active?.close(1000, "service stopping")
+        client.dispatcher.cancelAll()
     }
 }
