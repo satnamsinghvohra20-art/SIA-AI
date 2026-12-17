@@ -58,12 +58,14 @@ test("compact WhatsApp request pauses for approval, then reports only the verifi
   assert.deepEqual(first.pendingConfirmation.params, { to: "anuj", message: "hello." });
   assert.equal(browserCommands.length, 0, "the message must not send before approval");
 
-  const completed = await confirmPending({
+  const decision = {
     sessionId: "whatsapp-intent-test",
     taskId: first.taskId,
     confirmationId: first.pendingConfirmation.confirmationId,
     approved: true,
-  });
+  };
+  const [completed, duplicate] = await Promise.all([confirmPending(decision), confirmPending(decision)]);
+  assert.match(duplicate.error, /isn't waiting/);
   assert.equal(completed.status, "done");
   assert.equal(completed.finalAnswer, "Confirmed the WhatsApp message to anuj was sent.");
   assert.deepEqual(browserCommands, [[

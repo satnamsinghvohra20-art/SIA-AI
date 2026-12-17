@@ -249,7 +249,8 @@ function loadHistory(before = null) {
         chatWindow.prepend(olderButton);
       }
       if (olderButton) olderButton.hidden = !historyHasMore;
-      if (!messages || messages.length === 0) return;
+      const approvals = !before && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
+      if (!messages.length && !approvals.length) return;
       if (emptyState && emptyState.parentElement) emptyState.remove();
       const existingCount = chatWindow.querySelectorAll(".msg").length;
       for (const m of messages) {
@@ -265,6 +266,13 @@ function loadHistory(before = null) {
         newlyRendered.forEach((el) => fragment.appendChild(el));
         chatWindow.insertBefore(fragment, chatWindow.querySelector(".msg"));
         if (before) chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
+      }
+      for (const { taskId, pendingConfirmation } of approvals) {
+        if (!taskId || !pendingConfirmation?.confirmationId) continue;
+        if ([...document.querySelectorAll(".chat-approval-card")].some(card => card.dataset.taskId === taskId)) continue;
+        addAssistantMessage("Waiting for your decision.", { modelLabel: "Device Control", category: "device_control" }, false);
+        renderChatApprovalCard(chatWindow.lastElementChild?.querySelector(".bubble"), taskId, pendingConfirmation);
+        scrollToBottom();
       }
     })
     .catch((error) => showHistoryError(error.message || "Could not load saved chat."))
@@ -554,6 +562,7 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
 
   const card = document.createElement("section");
   card.className = "chat-approval-card";
+  card.dataset.taskId = taskId;
   const prompt = document.createElement("p");
   prompt.textContent = confirmationDescription(pending);
   const actions = document.createElement("div");
@@ -3284,6 +3293,9 @@ composer.addEventListener("submit", async (e) => {
       const editIndex = renderedMessages.indexOf(editedElement);
       if (editIndex < 0) throw new Error("The message disappeared before the edit could be shown.");
       renderedMessages.slice(editIndex + 1).forEach((element) => element.remove());
+      chatWindow.querySelectorAll(".chat-approval-card").forEach(card => {
+        card.textContent = "This pending action was cancelled when the chat was edited.";
+      });
       editedElement.querySelector(".bubble").textContent = message;
       cancelMessageEdit(false);
     } catch (error) {

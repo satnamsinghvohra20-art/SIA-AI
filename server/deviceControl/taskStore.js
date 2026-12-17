@@ -56,4 +56,26 @@ function getTask(id, sessionId) {
   return task;
 }
 
-module.exports = { createTask, getTask, pruneOldTasks };
+function pendingForChat(sessionId, scope) {
+  pruneOldTasks();
+  return [...tasks.values()]
+    .filter(task => scope && task.sessionId === sessionId && task.chatScope === scope &&
+      task.status === "awaiting_confirmation" && task.pendingConfirmation)
+    .map(task => {
+      const { confirmationId, action, params } = task.pendingConfirmation;
+      return { taskId: task.id, pendingConfirmation: { confirmationId, action, params } };
+    });
+}
+
+function forgetChat(sessionId, scope) {
+  const removed = [];
+  for (const [id, task] of tasks) {
+    if (scope && task.sessionId === sessionId && task.chatScope === scope) {
+      tasks.delete(id);
+      removed.push(id);
+    }
+  }
+  return removed;
+}
+
+module.exports = { createTask, getTask, pruneOldTasks, pendingForChat, forgetChat };

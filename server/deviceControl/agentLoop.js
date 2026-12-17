@@ -1073,6 +1073,7 @@ async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
 
 async function startTask({
   sessionId,
+  chatScope = null,
   ownerId = null,
   instruction,
   onStep = null,
@@ -1082,6 +1083,7 @@ async function startTask({
   executeActionImpl = executeAction,
 } = {}) {
   const task = taskStore.createTask(sessionId, instruction, ownerId);
+  task.chatScope = chatScope;
   task.requestId = requestId;
   task.messages = [
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${PRICE_COMPARISON_PROMPT}` },
@@ -1122,9 +1124,10 @@ async function startTask({
   return snapshot(task);
 }
 
-async function confirmPending({ sessionId, taskId, confirmationId, approved, onStep = null, requestId = null }) {
+async function confirmPending({ sessionId, taskId, confirmationId, approved, chatScope = null, onStep = null, requestId = null }) {
   const task = taskStore.getTask(taskId, sessionId);
   if (!task) return { error: "Task not found." };
+  if ((task.chatScope || null) !== chatScope) return { error: "Open the original chat to review this action." };
   if (requestId) task.requestId = requestId;
   if (task.status !== "awaiting_confirmation" || !task.pendingConfirmation) {
     return { error: "This task isn't waiting on a confirmation." };
@@ -1135,9 +1138,19 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
 
   const { toolCallId, action, params } = task.pendingConfirmation;
   const batchSucceededBeforeApproval = task.pendingConfirmation.batchSucceededBeforeApproval !== false;
+  // Claim the decision before yielding to a tool. Two tabs may confirm at once.
+  task.pendingConfirmation = null;
+  task.status = "running";
 
   if (approved) {
-    const result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
+    let result;
+    try {
+      result = await executeAction(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
+    } catch {
+      task.status = "error";
+      task.finalAnswer = "The action could not be verified. Check its result before trying again.";
+      return snapshot(task);
+    }
     task.messages.push({ role: "tool", tool_call_id: toolCallId, content: JSON.stringify(result) });
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;
@@ -1150,8 +1163,6 @@ async function confirmPending({ sessionId, taskId, confirmationId, approved, onS
     task.lastToolBatchSucceeded = false;
     logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: "denied" });
   }
-  task.pendingConfirmation = null;
-
   if (action === "send_whatsapp_message") {
     if (approved) {
       const actionEntry = task.log.at(-1);

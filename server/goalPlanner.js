@@ -77,7 +77,7 @@ class GoalPlanner {
     }
   }
 
-  async executeFrom(dag, { onStepUpdate = null, sessionId = "default", ownerId = null } = {}, state) {
+  async executeFrom(dag, { onStepUpdate = null, sessionId = "default", ownerId = null, chatScope = null } = {}, state) {
     const deviceAgent = require("./deviceControl/agentLoop");
     let awaitingConfirmation = null;
 
@@ -128,6 +128,7 @@ class GoalPlanner {
 
         const snapshot = await deviceAgent.startTask({
           sessionId,
+          chatScope,
           ownerId,
           instruction: step.command,
         });
@@ -147,7 +148,7 @@ class GoalPlanner {
             taskId: snapshot.taskId,
           });
           awaitingConfirmation = { taskId: snapshot.taskId, pendingConfirmation: snapshot.pendingConfirmation };
-          this.pendingPlans.set(snapshot.taskId, { dag, opts: { onStepUpdate, sessionId, ownerId }, state, index, createdAt: Date.now() });
+          this.pendingPlans.set(snapshot.taskId, { dag, opts: { onStepUpdate, sessionId, ownerId, chatScope }, state, index, createdAt: Date.now() });
           if (onStepUpdate) onStepUpdate(step);
           break;
         }

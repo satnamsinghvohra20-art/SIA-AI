@@ -22,6 +22,7 @@ const knowledgeGraph = require("./memory/knowledgeGraph");
 const { sessionMiddleware } = require("./session");
 const auth = require("./auth");
 const deviceAgent = require("./deviceControl/agentLoop");
+const deviceTasks = require("./deviceControl/taskStore");
 const { ACTIONS } = require("./deviceControl/actionRegistry");
 const mobileBridge = require("./deviceControl/mobileBridge");
 const browserBridge = require("./deviceControl/browserBridge");
@@ -617,6 +618,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
       return res.status(404).json({ error: "Conversation not found." });
     }
     brain.eraseConversation(scope);
+    for (const id of deviceTasks.forgetChat(req.sessionId, scope)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(scope);
     await memoryPersistence.flush();
     conversations.remove(req.sessionId, id);
@@ -831,6 +833,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       });
       const snapshot = await deviceAgent.startTask({
         sessionId,
+        chatScope: memorySessionId,
         ownerId: req.ownerId,
         instruction: userText,
         requestId: req.requestId,
@@ -873,6 +876,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
         const executionReport = await goalPlanner.executeDAG(dag, {
           sessionId,
+          chatScope: memorySessionId,
           ownerId: req.ownerId,
           onStepUpdate: (step) => sendEvent("dag_step", step),
         });
@@ -1026,6 +1030,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
         const snapshot = await deviceAgent.startTask({
           sessionId,
+          chatScope: memorySessionId,
           ownerId: req.ownerId,
           instruction: userText,
           requestId: req.requestId,
@@ -1327,6 +1332,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     if (whatsAppRequest.recognized) {
       const snapshot = await deviceAgent.startTask({
         sessionId,
+        chatScope: memorySessionId,
         ownerId: req.ownerId,
         instruction: message,
         requestId: req.requestId,
@@ -1357,7 +1363,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     }
     if (shouldAttemptFastDispatch({ forceModel, forceCategory }) && goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
-        const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId });
+        const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId, chatScope: memorySessionId });
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         if (!executionReport.awaitingConfirmation) {
           await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
@@ -1424,7 +1430,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     if (classification.category === "device_control") {
       // Direct device-control task execution
-      const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message, requestId: req.requestId });
+      const snapshot = await deviceAgent.startTask({ sessionId, ownerId: req.ownerId, instruction: message, requestId: req.requestId, chatScope: memorySessionId });
       const deviceEntry = getModelForCategory("device_control", { freeTier: isFreeTierAccount() });
       const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       result = {
@@ -1487,6 +1493,7 @@ app.get("/api/history", (req, res) => {
   const editableMessageIds = new Set(state.recent_messages.filter((message) => message.role === "user").map((message) => message.id));
   res.json({
     ...page,
+    pendingApprovals: req.query.before ? [] : deviceTasks.pendingForChat(req.sessionId, memorySessionId),
     messages: page.messages.map((message) => ({ ...message, editable: editableMessageIds.has(message.id) })),
     summary: state.chat_summary,
     current_task: state.current_task,
@@ -1503,6 +1510,7 @@ app.post("/api/conversations/:conversationId/edit", async (req, res) => {
 
   try {
     const { message, previousFirstPrompt } = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
+    for (const id of deviceTasks.forgetChat(req.sessionId, memorySessionId)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(memorySessionId);
     conversations.touch(req.sessionId, req.params.conversationId, "user", content, { previousFirstPrompt });
     await memoryPersistence.flush();
@@ -1667,10 +1675,13 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
   }
 
   try {
-    const memorySessionId = conversationId ? getConversationScope(req, res, conversationId) : null;
-    if (conversationId && !memorySessionId) return;
+    const task = deviceTasks.getTask(taskId, req.sessionId);
+    const chatId = conversationId || (task?.chatScope ? "default" : null);
+    const memorySessionId = chatId ? getConversationScope(req, res, chatId) : null;
+    if (chatId && !memorySessionId) return;
     const confirmedTask = await deviceAgent.confirmPending({
       sessionId: req.sessionId,
+      chatScope: memorySessionId,
       taskId,
       confirmationId,
       approved,
@@ -1699,8 +1710,8 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
         dag: resumedPlan,
       }
       : confirmedTask;
-    if (conversationId && result.status !== "awaiting_confirmation") {
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
+    if (chatId && result.status !== "awaiting_confirmation") {
+      await appendConversationMessage(req, chatId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
     }
     res.json(result);
   } catch (err) {

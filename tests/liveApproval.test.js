@@ -4,6 +4,7 @@ const vm = require("node:vm");
 const src = require("node:fs").readFileSync(require.resolve("../client/app.js"), "utf8");
 
 class Element {
+  dataset = {};
   children = [];
   listeners = {};
   get firstElementChild() { return this.children[0]; }
@@ -88,4 +89,34 @@ test("a stale approval cannot act in a different conversation", async () => {
   ctx.historyGeneration++;
   await review.card.children[1].children[0].listeners.click();
   assert.deepEqual(requests, []);
+});
+
+test("reload restores an actionable card once without submitting it", async () => {
+  const { ctx, requests, bubble } = start();
+  ctx.dismissLiveApproval();
+  bubble.children[0].remove();
+  const fetchDecision = ctx.fetch;
+  Object.assign(ctx, {
+    URLSearchParams, historyLoading: false, historyLoadToken: 0, emptyState: null,
+    chatWindow: { querySelectorAll: () => [], lastElementChild: { querySelector: () => bubble } },
+    scrollToBottom() {},
+    fetch: async url => {
+      assert.match(url, /conversationId=original/);
+      return { ok: true, json: async () => ({ messages: [], pendingApprovals: [
+        { taskId: "recovered", pendingConfirmation: { confirmationId: "saved", action: "place_call", params: { to: "Example" } } },
+      ] }) };
+    },
+  });
+  ctx.document.getElementById = () => null;
+  ctx.document.querySelectorAll = () => bubble.children;
+  vm.runInContext(src.slice(src.indexOf("function loadHistory("), src.indexOf("function renderConversationList")), ctx);
+  for (let i = 0; i < 2; i++) {
+    ctx.loadHistory();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(bubble.children.length, 1);
+  assert.equal(requests.length, 0);
+  ctx.fetch = fetchDecision;
+  await bubble.children[0].children[1].children[1].listeners.click();
+  assert.deepEqual(requests, [{ taskId: "recovered", confirmationId: "saved", approved: false, conversationId: "original" }]);
 });

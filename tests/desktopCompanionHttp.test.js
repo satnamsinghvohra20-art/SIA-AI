@@ -292,6 +292,43 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(browserActions.length, 3);
   assert.deepEqual(browserActions[2].params, { to: "anuj", message: "hello." });
 
+  const headers = { Cookie: cookie, "Content-Type": "application/json" };
+  const post = async (url, body) => fetch(base + url, { method: "POST", headers, body: JSON.stringify(body) });
+  const chat = (await (await post("/api/conversations", {})).json()).conversation;
+  const request = await (await post("/api/chat", {
+    conversationId: chat.id, message: "Send WhatsApp message Anuj test only.",
+  })).json();
+  const history = async id => (await fetch(base + "/api/history?conversationId=" + id, { headers })).json();
+  const restored = (await history(chat.id)).pendingApprovals;
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].taskId, request.taskId);
+  assert.deepEqual(restored[0].pendingConfirmation, request.pendingConfirmation);
+  assert.deepEqual((await history("default")).pendingApprovals, []);
+  const decision = { taskId: request.taskId, confirmationId: request.pendingConfirmation.confirmationId, approved: true };
+  assert.equal((await post("/api/device/confirm", { ...decision, conversationId: "default" })).status, 400);
+  assert.equal((await post("/api/device/confirm", decision)).status, 400);
+  const deletion = await fetch(base + "/api/conversations/" + chat.id, {
+    method: "DELETE", headers, body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(deletion.status, 200);
+  assert.equal((await post("/api/device/confirm", decision)).status, 400);
+  assert.equal(browserActions.length, 3, "a stale approval must never send a message");
+  const editChat = (await (await post("/api/conversations", {})).json()).conversation;
+  const editable = await (await post("/api/chat", {
+    conversationId: editChat.id, message: "Send WhatsApp message Anuj original.",
+  })).json();
+  const edit = await post("/api/conversations/" + editChat.id + "/edit", {
+    messageId: editable.userMessageId, content: "Show system information",
+  });
+  assert.equal(edit.status, 200);
+  assert.deepEqual((await history(editChat.id)).pendingApprovals, []);
+  const oldDecision = await post("/api/device/confirm", {
+    taskId: editable.taskId, confirmationId: editable.pendingConfirmation.confirmationId,
+    approved: true, conversationId: editChat.id,
+  });
+  assert.equal(oldDecision.status, 400);
+  assert.equal(browserActions.length, 3, "editing the original instruction revokes its pending approval");
+
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
   await new Promise((resolve) => {
