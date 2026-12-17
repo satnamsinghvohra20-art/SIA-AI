@@ -93,7 +93,7 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   // never needs an AI credential, and Railway never tries to screenshot its
   // own container.
   if (isHostedRuntime() && ["read_whatsapp_messages", "read_screen_messages", "read_screen_text"].includes(name)) {
-    if (!desktopBridge.isConnected(sessionId, ownerId)) {
+    if (!desktopBridge.isConnected(sessionId, ownerId) && !await desktopBridge.waitForReconnect(sessionId, ownerId)) {
       return { ok: false, error: "Screen reading needs the local SIA Desktop Companion connected to this account. Pair this PC, then try again." };
     }
     try {
@@ -142,15 +142,18 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     }
   }
 
-  if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name)
-    && !browserBridge.isConnected(sessionId) && !desktopBridge.isConnected(sessionId, ownerId)) {
+  const needsDesktop = isHostedRuntime() && (HOSTED_DEVICE_ACTIONS.has(name) ||
+    (BROWSER_COMPANION_ACTIONS.has(name) && !browserBridge.isConnected(sessionId)));
+  const desktopUnavailable = needsDesktop && !desktopBridge.isConnected(sessionId, ownerId)
+    && !await desktopBridge.waitForReconnect(sessionId, ownerId);
+  if (desktopUnavailable && BROWSER_COMPANION_ACTIONS.has(name) && !browserBridge.isConnected(sessionId)) {
     return {
       ok: false,
       error: "SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled. Desktop actions require the local desktop companion.",
     };
   }
 
-  if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name) && !desktopBridge.isConnected(sessionId, ownerId)) {
+  if (desktopUnavailable && HOSTED_DEVICE_ACTIONS.has(name)) {
     return {
       ok: false,
       error: `I can't perform ${name.replace(/_/g, " ")} on your computer from the hosted SIA server. This action needs a local SIA desktop companion or a local SIA server.`,

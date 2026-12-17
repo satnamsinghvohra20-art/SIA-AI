@@ -327,14 +327,14 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       const message = JSON.parse(raw.toString());
       clearTimeout(timeout);
       assert.equal(message.type, "desktop_companion_credential");
-      resolve();
+      resolve(message.credential);
     });
   });
   await new Promise((resolve, reject) => {
     ws.once("open", resolve);
     ws.once("error", reject);
   });
-  await credentialPromise;
+  const credential = await credentialPromise;
 
   // A paired desktop with Ollama can answer hosted inference requests too.
   // Keep this integration test independent of external AI providers while
@@ -586,4 +586,30 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(selectedModelVoiceResult.answer, /Opened Calculator/);
   assert.equal(selectedModelVoiceResult.routing.category, "device_control");
   assert.equal(localInferenceRequests, localRequestsBeforeSelectedModelDeviceTask, "a deterministic selected-model device request should not wait on model inference");
+
+  // A command arriving between socket loss and automatic authentication
+  // should reach the returning companion exactly once.
+  const closed = require("node:events").once(ws, "close");
+  ws.terminate();
+  await closed;
+  const gapStatus = await fetch(base + "/api/desktop-companion/status", { headers: { Cookie: cookie } });
+  assert.equal((await gapStatus.json()).connected, false);
+  const duringGap = fetch(base + "/api/chat", {
+    method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "open notepad" }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  socketUrl.searchParams.delete("pairToken");
+  const returning = new WebSocket(socketUrl, { headers: { Authorization: "Bearer " + credential } });
+  t.after(() => returning.terminate());
+  const actions = [];
+  returning.on("message", raw => {
+    const msg = JSON.parse(raw.toString());
+    if (!msg.action) return;
+    actions.push([msg.action, msg.params.app.toLowerCase()]);
+    returning.send(JSON.stringify({ id: msg.id, ok: true, result: { opened: "Notepad" } }));
+  });
+  const recovered = await (await duringGap).json();
+  assert.deepEqual(actions, [["open_app", "notepad"]]);
+  assert.match(recovered.answer, /Opened Notepad/i);
 });

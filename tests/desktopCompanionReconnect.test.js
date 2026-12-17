@@ -105,4 +105,8 @@ test("desktop companion stays alive and reconnects after its server restarts", a
   await listen(serverInstance.server, samePort);
   await waitFor(() => desktopBridge.isConnected(sessionId) && output.match(/Companion connected\./g)?.length >= 2, 15_000, "companion did not reconnect after the server restarted");
   assert.equal(child.exitCode, null);
+  const info = await desktopBridge.sendCommand(sessionId, "get_system_info");
+  assert.equal(info.architecture, os.arch());
+  assert.equal(info.hostname, os.hostname());
+  assert.equal(info.totalMemMB, Math.round(os.totalmem() / 1024 / 1024));
 });

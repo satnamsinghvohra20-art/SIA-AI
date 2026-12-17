@@ -7,6 +7,29 @@ const ownerClients = new Map();
 const sessionOwners = new Map();
 const pending = new Map();
 const credentials = new Map();
+const reconnects = new Map();
+
+// Only wait for a recently disconnected companion, never for first pairing.
+// Resolve before dispatch so no command with an uncertain outcome is retried.
+function beginReconnect(key) {
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  const timer = setTimeout(() => settle(false), 4000);
+  timer.unref();
+  function settle(connected) {
+    clearTimeout(timer);
+    reconnects.delete(key);
+    finish(connected);
+  }
+  reconnects.set(key, { ready, settle });
+}
+
+async function waitForReconnect(sessionId, ownerId) {
+  const owner = ownerId || sessionOwners.get(sessionId);
+  const gap = reconnects.get(owner ? "owner:" + owner : "session:" + sessionId);
+  if (!gap) return false;
+  return await gap.ready && isConnected(sessionId, ownerId);
+}
 const PAIR_TTL_MS = 5 * 60_000;
 const RECONNECT_TTL_MS = 90 * 24 * 60 * 60_000;
 
@@ -72,12 +95,14 @@ function attach(server) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const registry = ownerId ? ownerClients : clients;
       const registryKey = ownerId || sessionId;
+      const key = ownerId ? "owner:" + ownerId : "session:" + sessionId;
       const previous = registry.get(registryKey);
       if (previous) {
         disconnectPending(pending, previous, "Desktop companion");
         previous.close(4001, "New desktop companion connected");
       }
       registry.set(registryKey, ws);
+      reconnects.get(key)?.settle(isReconnect && !isInitialPair);
       if (ownerId) sessionOwners.set(sessionId, ownerId);
       ws.send(JSON.stringify({ type: "desktop_companion_credential", credential }));
       ws.on("message", (raw) => {
@@ -88,9 +113,12 @@ function attach(server) {
         msg.ok ? waiter.resolve(msg.result) : waiter.reject(new Error(msg.error || "Desktop action failed."));
       });
       ws.on("error", () => ws.terminate());
-      ws.on("close", () => {
+      ws.on("close", (code) => {
         disconnectPending(pending, ws, "Desktop companion");
-        if (registry.get(registryKey) === ws) registry.delete(registryKey);
+        if (registry.get(registryKey) === ws) {
+          registry.delete(registryKey);
+          if (code === 1006 || code === 1012 || code === 1013) beginReconnect(key);
+        }
       });
     });
   });
@@ -138,4 +166,4 @@ function sendCommand(sessionId, action, params = {}, ownerId = null) {
     ws.send(JSON.stringify({ id, action, params }));
   });
 }
-module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand, commandTimeoutMs };
+module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand, commandTimeoutMs, waitForReconnect };

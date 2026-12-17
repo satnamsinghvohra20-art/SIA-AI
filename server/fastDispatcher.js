@@ -689,7 +689,8 @@ async function tryFastDispatch(rawText, context = {}) {
     desktopBridge.isConnected(context.sessionId, context.ownerId);
 
   if (hostedRuntime() && hostedDeviceTaskError(text) && !isPairedOpenAndType) {
-    if (desktopBridge.isConnected(context.sessionId, context.ownerId)) {
+    if (desktopBridge.isConnected(context.sessionId, context.ownerId) ||
+        await desktopBridge.waitForReconnect(context.sessionId, context.ownerId)) {
       // Continue into the deterministic parser; its device actions route via
       // executeAction and therefore run on this session's paired PC.
     } else {
