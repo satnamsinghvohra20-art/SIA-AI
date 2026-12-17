@@ -94,7 +94,7 @@ const APP_MAP = {
 
 const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator" });
 const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
-const calculatorWindowPollIntervalMs = 200;
+const calculatorWindowPollIntervalMs = 300;
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -105,37 +105,47 @@ function normalizeAppName(appName) {
   return APP_NAME_ALIASES[key] || key;
 }
 
-function parseCsvRow(line) {
-  const fields = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const char = line[i];
-    if (char === '"') {
-      if (quoted && line[i + 1] === '"') {
-        field += '"';
-        i += 1;
-      } else {
-        quoted = !quoted;
-      }
-    } else if (char === "," && !quoted) {
-      fields.push(field);
-      field = "";
-    } else {
-      field += char;
-    }
-  }
-  fields.push(field);
-  return fields;
+async function inspectCalculatorWindow({ runImpl = run, activate = false } = {}) {
+  const activateWindow = activate ? `
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+public class SiaWindowApi {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 }
-
-function calculatorWindowsFromTasklist(output) {
-  return String(output || "")
-    .split(/\r?\n/)
-    .slice(1)
-    .map(parseCsvRow)
-    .filter((row) => /calculator/i.test(row.at(-1) || ""))
-    .map((row) => ({ name: row[0] || "", title: row.at(-1) || "" }));
+'@
+Add-Type -TypeDefinition $source | Out-Null
+$restored = [SiaWindowApi]::ShowWindowAsync($window.MainWindowHandle, 9)
+$activated = [SiaWindowApi]::SetForegroundWindow($window.MainWindowHandle)
+` : "$activated = $false";
+  const script = `
+$ErrorActionPreference = 'Stop'
+$window = Get-Process -Name ApplicationFrameHost -ErrorAction SilentlyContinue |
+  Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match 'Calculator' } |
+  Select-Object -First 1
+if ($null -eq $window) {
+  'SIA_CALCULATOR_WINDOW_NOT_FOUND'
+} else {
+  ${activateWindow}
+  [pscustomobject]@{
+    processId = $window.Id
+    title = $window.MainWindowTitle
+    visible = $true
+    activated = $activated
+  } | ConvertTo-Json -Compress
+}
+`;
+  const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: activate ? 10_000 : 5_000 });
+  const jsonLine = String(output || "").split(/\r?\n/).find((line) => line.trim().startsWith("{"));
+  if (!jsonLine) return null;
+  try {
+    const result = JSON.parse(jsonLine);
+    if (!result?.visible || !Number.isInteger(Number(result.processId)) || !String(result.title || "").trim()) return null;
+    return { processId: Number(result.processId), title: String(result.title).trim(), activated: result.activated === true };
+  } catch {
+    return null;
+  }
 }
 
 const WEB_SERVICES = {
@@ -545,7 +555,7 @@ async function openApp({ app, query }, {
   focusImpl = focusExistingWindow,
   runImpl = run,
   waitImpl = wait,
-  calculatorWindowTimeoutMs = 5_000,
+  calculatorWindowTimeoutMs = 15_000,
 } = {}) {
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
@@ -566,9 +576,18 @@ async function openApp({ app, query }, {
   // window never appears. Activate the installed AUMID and require visible
   // window confirmation before reporting Calculator as opened.
   if (platform === "win32" && name === "calculator" && !isHostedRuntime()) {
-    const alreadyFocused = await focusImpl(name, { timeoutMs: 1_000, runImpl, platform });
-    if (alreadyFocused) {
-      return { opened: "Calculator", mode: "existing_window_focused", alreadyOpen: true, verifiedWindow: true };
+    // Packaged Calculator is hosted in ApplicationFrameHost. WScript.AppActivate
+    // can return false for it even when its top-level window is visible, so
+    // inspect that window directly and restore/focus it before launching again.
+    const existingWindow = await inspectCalculatorWindow({ runImpl, activate: true }).catch(() => null);
+    if (existingWindow) {
+      return {
+        opened: "Calculator",
+        mode: existingWindow.activated ? "existing_window_focused" : "existing_window_visible",
+        alreadyOpen: true,
+        verifiedWindow: true,
+        windowTitle: existingWindow.title,
+      };
     }
 
     const appTarget = `shell:AppsFolder\\${WINDOWS_CALCULATOR_APP_ID}`;
@@ -576,28 +595,25 @@ async function openApp({ app, query }, {
       throw new Error("Windows could not start the Calculator app activation.");
     }
     // Packaged Calculator can take a moment to publish its ApplicationFrameHost
-    // window title. Poll briefly so a successful launch is not reported as a
-    // failure just because the first process snapshot arrived too early.
+    // window. Poll the actual visible top-level window instead of parsing the
+    // localized and occasionally incomplete tasklist CSV output.
     const deadline = Date.now() + Math.max(0, calculatorWindowTimeoutMs);
     let calculatorWindow = null;
+    let lastCheckError = "";
     do {
       try {
-        const processNames = ["ApplicationFrameHost.exe", "CalculatorApp.exe"];
-        const outputs = await Promise.all(processNames.map((processName) =>
-          runImpl("tasklist.exe", ["/v", "/fo", "csv", "/fi", `imagename eq ${processName}`], { timeout: 5_000 })
-        ));
-        calculatorWindow = outputs
-          .flatMap(calculatorWindowsFromTasklist)
-          .find((window) => /calculator/i.test(window.title));
-      } catch {
-        if (Date.now() >= deadline) break;
+        calculatorWindow = await inspectCalculatorWindow({ runImpl });
+        lastCheckError = "";
+      } catch (error) {
+        lastCheckError = error?.message || String(error);
       }
       if (calculatorWindow || Date.now() >= deadline) break;
       await waitImpl(Math.min(calculatorWindowPollIntervalMs, deadline - Date.now()));
     } while (Date.now() <= deadline);
 
     if (!calculatorWindow) {
-      throw new Error("Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.");
+      const detail = lastCheckError ? ` Last window check failed: ${lastCheckError}` : "";
+      throw new Error(`Windows accepted the Calculator launch request, but SIA could not verify a visible Calculator window.${detail}`);
     }
     return { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: calculatorWindow.title };
   }

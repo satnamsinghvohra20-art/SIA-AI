@@ -32,24 +32,27 @@ test("Windows Calculator uses its installed app ID and verifies only its window 
   try {
     let launchCall;
     const verificationCalls = [];
+    let windowChecks = 0;
     const result = await system.openApp({ app: "calculater" }, {
       platform: "win32",
       focusImpl: async () => false,
       launchImpl: async (...args) => { launchCall = args; return true; },
       runImpl: async (command, args, options) => {
         verificationCalls.push({ command, args, options });
-        if (args.at(-1).includes("ApplicationFrameHost.exe")) {
-          return '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"ApplicationFrameHost.exe","42","Console","1","10,000 K","Running","Satnam","0:00:01","Calculator"';
-        }
-        return '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\nINFO: No tasks are running which match the specified criteria.';
+        windowChecks += 1;
+        return windowChecks === 1
+          ? "SIA_CALCULATOR_WINDOW_NOT_FOUND"
+          : '{"processId":42,"title":"Calculator","visible":true,"activated":false}';
       },
     });
 
     assert.deepEqual(launchCall, ["explorer.exe", ["shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"]]);
     assert.equal(verificationCalls.length, 2);
-    assert.ok(verificationCalls.every((call) => call.command === "tasklist.exe" && call.options.timeout === 5_000));
-    assert.ok(verificationCalls.some((call) => call.args.at(-1) === "imagename eq ApplicationFrameHost.exe"));
-    assert.ok(verificationCalls.some((call) => call.args.at(-1) === "imagename eq CalculatorApp.exe"));
+    assert.ok(verificationCalls.every((call) => call.command === "powershell.exe"));
+    assert.match(verificationCalls[0].args.at(-1), /SetForegroundWindow/);
+    assert.match(verificationCalls[1].args.at(-1), /ApplicationFrameHost/);
+    assert.equal(verificationCalls[0].options.timeout, 10_000);
+    assert.equal(verificationCalls[1].options.timeout, 5_000);
     assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: "Calculator" });
 
     await assert.rejects(system.openApp({ app: "calculator" }, {
@@ -57,9 +60,7 @@ test("Windows Calculator uses its installed app ID and verifies only its window 
       focusImpl: async () => false,
       calculatorWindowTimeoutMs: 0,
       launchImpl: async () => true,
-      runImpl: async (_command, args) => args.at(-1).includes("CalculatorApp.exe")
-        ? '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"CalculatorApp.exe","43","Console","1","10,000 K","Running","Satnam","0:00:01","CicMarshalWnd"'
-        : '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\nINFO: No tasks are running which match the specified criteria.',
+      runImpl: async () => "SIA_CALCULATOR_WINDOW_NOT_FOUND",
     }), /could not verify a visible Calculator window/i);
   } finally {
     for (const name of envNames) {
@@ -75,8 +76,8 @@ test("Windows Calculator waits for its packaged app window to become visible", a
   envNames.forEach((name) => delete process.env[name]);
   try {
     const verificationCalls = [];
-    const noWindow = '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\nINFO: No tasks are running which match the specified criteria.';
-    const calculatorWindow = '"Image Name","PID","Session Name","Session#","Mem Usage","Status","User Name","CPU Time","Window Title"\r\n"ApplicationFrameHost.exe","42","Console","1","10,000 K","Running","Satnam","0:00:01","Calculator"';
+    const noWindow = "SIA_CALCULATOR_WINDOW_NOT_FOUND";
+    const calculatorWindow = '{"processId":42,"title":"Calculator","visible":true,"activated":false}';
     const result = await system.openApp({ app: "calculator" }, {
       platform: "win32",
       focusImpl: async () => false,
@@ -85,16 +86,14 @@ test("Windows Calculator waits for its packaged app window to become visible", a
       waitImpl: async () => {},
       runImpl: async (_command, args, options) => {
         verificationCalls.push({ args, options });
-        const processName = args.at(-1);
-        const pollIndex = Math.floor((verificationCalls.length - 1) / 2);
-        return processName.includes("ApplicationFrameHost.exe") && pollIndex > 0
-          ? calculatorWindow
-          : noWindow;
+        const pollIndex = verificationCalls.length - 1;
+        return pollIndex > 1 ? calculatorWindow : noWindow;
       },
     });
 
-    assert.equal(verificationCalls.length, 4, "the second process scan should find the delayed Calculator window");
-    assert.ok(verificationCalls.every((call) => call.options.timeout === 5_000));
+    assert.equal(verificationCalls.length, 3, "the second window poll should find the delayed Calculator window");
+    assert.equal(verificationCalls[0].options.timeout, 10_000);
+    assert.ok(verificationCalls.slice(1).every((call) => call.options.timeout === 5_000));
     assert.deepEqual(result, { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: "Calculator" });
   } finally {
     for (const name of envNames) {
@@ -104,27 +103,34 @@ test("Windows Calculator waits for its packaged app window to become visible", a
   }
 });
 
-test("Windows Calculator focuses its existing window instead of opening another instance", async () => {
+test("Windows Calculator restores and focuses its visible packaged window when generic activation fails", async () => {
   const envNames = ["RAILWAY_PUBLIC_DOMAIN", "RAILWAY_SERVICE_ID", "RENDER"];
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
   envNames.forEach((name) => delete process.env[name]);
   try {
     let launchCalled = false;
-    let verificationCalled = false;
+    let runCall;
     const result = await system.openApp({ app: "calculator" }, {
       platform: "win32",
-      focusImpl: async (name, options) => {
-        assert.equal(name, "calculator");
-        assert.equal(options.platform, "win32");
-        return true;
-      },
+      focusImpl: async () => false,
       launchImpl: async () => { launchCalled = true; return true; },
-      runImpl: async () => { verificationCalled = true; return ""; },
+      runImpl: async (command, args, options) => {
+        runCall = { command, args, options };
+        return '{"processId":42,"title":"Calculator","visible":true,"activated":true}';
+      },
     });
 
-    assert.deepEqual(result, { opened: "Calculator", mode: "existing_window_focused", alreadyOpen: true, verifiedWindow: true });
+    assert.equal(runCall.command, "powershell.exe");
+    assert.match(runCall.args.at(-1), /ShowWindowAsync/);
+    assert.match(runCall.args.at(-1), /SetForegroundWindow/);
     assert.equal(launchCalled, false);
-    assert.equal(verificationCalled, false);
+    assert.deepEqual(result, {
+      opened: "Calculator",
+      mode: "existing_window_focused",
+      alreadyOpen: true,
+      verifiedWindow: true,
+      windowTitle: "Calculator",
+    });
   } finally {
     for (const name of envNames) {
       if (originalEnv[name] === undefined) delete process.env[name];
