@@ -65,7 +65,7 @@ function scheduleReconnect() {
 function connect() {
   if (stopped) return;
   const url = new URL(wsUrl);
-  const options = {};
+  const options = { handshakeTimeout: 15_000 };
   if (credential) {
     options.headers = { Authorization: `Bearer ${credential}` };
   } else {
@@ -74,8 +74,20 @@ function connect() {
 
   const ws = new WebSocket(url, options);
   activeSocket = ws;
+  let heartbeat;
+  let waitingForPong = false;
+  ws.on("pong", () => { waitingForPong = false; });
   ws.on("open", () => {
     reconnectDelay = 1000;
+    // A laptop waking from sleep may still have a socket that appears open.
+    // Test the transport, never repeat a device command to test connectivity.
+    heartbeat = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (waitingForPong) return ws.terminate();
+      waitingForPong = true;
+      ws.ping();
+    }, 15_000);
+    heartbeat.unref();
     console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
   });
   ws.on("message", async (raw) => {
@@ -111,12 +123,17 @@ function connect() {
     if (response.statusCode === 401) {
       stopped = true;
       console.error("SIA rejected the companion credential. Pair this PC again from the same SIA browser session.");
-      response.destroy();
     }
+    // ws leaves the handshake pending when this listener handles an HTTP
+    // response. Close it so temporary gateway errors trigger normal backoff.
+    response.destroy();
+    ws.terminate();
   });
   ws.on("error", (error) => console.error("SIA desktop connection error:", error.message));
   ws.on("close", (code, reason) => {
+    clearInterval(heartbeat);
     if (activeSocket === ws) activeSocket = null;
+    if (stopped) return;
     if (code === 4001) {
       stopped = true;
       console.error(`SIA replaced this companion connection: ${reason.toString()}`);

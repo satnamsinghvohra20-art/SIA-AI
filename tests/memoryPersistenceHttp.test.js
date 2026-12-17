@@ -270,4 +270,29 @@ test("editing a recent user message replaces it and removes its stale replies fr
   assert.deepEqual(records.map((item) => item.role), ["user", "assistant"], "edit and resend stores the edited question once");
   assert.equal(records[0].id, messageId);
   assert.equal((await resend()).status, 409, "a stale edit cannot execute the same action a second time");
+  const deletion = (confirm, credentials = cookie) => fetch(server.base + "/api/conversations/" + conversation.id, {
+    method: "DELETE",
+    headers: { Cookie: credentials, "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm }),
+  });
+  assert.equal((await deletion(false)).status, 400);
+  assert.equal((await deletion(true, "")).status, 401);
+  const sibling = await fetch(server.base + "/api/conversations", {
+    method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: "{}",
+  });
+  const keep = (await sibling.json()).conversation;
+  assert.equal((await deletion(true)).status, 200);
+  assert.equal((await deletion(true)).status, 404);
+  const historyAfter = await fetch(server.base + "/api/history?conversationId=" + conversation.id, { headers: { Cookie: cookie } });
+  assert.equal(historyAfter.status, 404);
+  const afterDelete = await fetch(server.base + "/api/conversations", { headers: { Cookie: cookie } });
+  assert.deepEqual((await afterDelete.json()).conversations.map(item => item.id), [keep.id]);
+  const search = await fetch(server.base + "/api/conversations/search?q=calculator", { headers: { Cookie: cookie } });
+  assert.deepEqual((await search.json()).results, []);
+  const folders = await fs.readdir(path.join(dataDir, "sessions"));
+  const folder = folders.find(name => name.endsWith(conversation.id.replaceAll("-", "")));
+  assert.ok(folder);
+  for (const file of ["chat-history.jsonl", "brain-state.json", "brain.md"]) {
+    assert.doesNotMatch(await fs.readFile(path.join(dataDir, "sessions", folder, file), "utf8"), /open calculator/i);
+  }
 });

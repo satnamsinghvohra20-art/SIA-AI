@@ -48,4 +48,11 @@ test("new chats keep transcripts separate and can be restored by id", async (t) 
   assert.equal(store.list("owner-session-a").find(item => item.id === second.id).title, "A first prompt");
   assert.throws(() => store.resolveSessionId("owner-session-b", first.id), /not found/i);
   assert.throws(() => store.resolveSessionId("owner-session-a", "../../private"), /Invalid conversation id/i);
+  await brain.appendMessage("owner-session-a", "user", "legacy transcript");
+  assert.ok(store.list("owner-session-a").some(item => item.id === "default"));
+  brain.eraseConversation("owner-session-a");
+  store.remove("owner-session-a", "default");
+  assert.equal(store.list("owner-session-a").some(item => item.id === "default"), false);
+  assert.deepEqual(brain.readHistory("owner-session-a").messages, []);
+  assert.equal(brain.readHistory(firstScope).messages.length, 1);
 });

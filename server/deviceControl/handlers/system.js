@@ -92,7 +92,7 @@ const APP_MAP = {
   },
 };
 
-const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator" });
+const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator", "whats app": "whatsapp", "what's app": "whatsapp" });
 const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 const calculatorWindowPollIntervalMs = 300;
 
@@ -313,7 +313,7 @@ function runRaw(cmd, args = [], opts = {}) {
   });
 }
 
-async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow } = {}) {
+async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null, ownerId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow } = {}) {
   const fullUrl = normalizeUrl(url);
   const b = String(browser || "default").toLowerCase();
 
@@ -323,13 +323,17 @@ async function openUrl({ url, browser = "default", reuseOnly = false }, { sessio
   if (sessionId && browserBridge.isConnected(sessionId)) {
     return browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", { url: fullUrl, reuseOnly });
   }
+  const whatsappHome = fullUrl === "https://web.whatsapp.com/";
   if (isHostedRuntime()) {
+    if (whatsappHome && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
+      return desktopBridge.sendCommand(sessionId, "open_url", { url: fullUrl, reuseOnly: true }, ownerId);
+    }
     throw new Error("SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled.");
   }
 
   // If opening WhatsApp base URL and WhatsApp is already open, just focus the existing window
-  if (fullUrl.includes("web.whatsapp.com") && !fullUrl.includes("/send?")) {
-    const alreadyFocused = platform === PLATFORM && await focusImpl("whatsapp");
+  if (whatsappHome) {
+    const alreadyFocused = await focusImpl("whatsapp", { platform, runImpl });
     if (alreadyFocused) {
       return { openedUrl: fullUrl, browser: "Existing Browser Window", reused: true };
     }
@@ -352,7 +356,7 @@ async function openUrl({ url, browser = "default", reuseOnly = false }, { sessio
   } else if (!await launchImpl("xdg-open", [fullUrl])) {
     throw new Error("The Linux browser launcher could not start.");
   }
-  return { openedUrl: fullUrl, browser: "Browser" };
+  return { openedUrl: fullUrl, browser: "Browser", launchRequested: true };
 }
 
 async function searchWeb({ query, engine = "google" }, { sessionId = null } = {}) {
@@ -515,6 +519,60 @@ function buildDeepServiceUrl(serviceName, query) {
   return null;
 }
 
+// Windows browser titles may start with "(112) WhatsApp". Inspect visible
+// app windows and accessible browser tabs, without reading chat contents.
+const whatsappWindowScript = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition '
+using System;
+using System.Runtime.InteropServices;
+public static class SiaWhatsAppWindow {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}'
+$namePattern = '^(?:\(\d+\)\s*)?WhatsApp(?: Web)?(?:$|\s+-|\s+and\s+\d+|\s+[\u2013\u2014])'
+$windows = @(Get-Process | Where-Object {
+  $_.ProcessName -match '^(WhatsApp|msedge|chrome|brave|firefox|opera|vivaldi)$' -and $_.MainWindowHandle -ne [IntPtr]::Zero
+})
+$window = $windows | Where-Object { $_.MainWindowTitle -match $namePattern } | Select-Object -First 1
+if (!$window -and $windows.Count) {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  $tabCondition = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::TabItem)
+  foreach ($w in $windows) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
+    if (!$root) { continue }
+    $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCondition)
+    foreach ($tab in $tabs) {
+      if ($tab.Current.Name -match $namePattern) {
+        $selection = $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $selection.Select()
+        $window = $w
+        break
+      }
+    }
+    if ($window) { break }
+  }
+}
+if (!$window) { Write-Output 'NOT_FOUND'; exit 0 }
+$h = $window.MainWindowHandle
+if ([SiaWhatsAppWindow]::IsIconic($h)) { [void][SiaWhatsAppWindow]::ShowWindowAsync($h, 9) }
+[void][SiaWhatsAppWindow]::SetForegroundWindow($h)
+for ($i = 0; $i -lt 12; $i++) {
+  $window.Refresh()
+  if ([SiaWhatsAppWindow]::GetForegroundWindow() -eq $h -and $window.MainWindowTitle -match $namePattern) {
+    Write-Output 'FOCUSED'
+    exit 0
+  }
+  Start-Sleep -Milliseconds 100
+}
+Write-Output 'UNCONFIRMED'
+`;
+
 async function focusExistingWindow(query, { timeoutMs = 2_000, runImpl = run, platform = PLATFORM } = {}) {
   if (!query) return false;
   const raw = String(query).trim().toLowerCase();
@@ -522,6 +580,12 @@ async function focusExistingWindow(query, { timeoutMs = 2_000, runImpl = run, pl
 
   const candidateTitles = SERVICE_TITLE_MAP[raw] || [query];
   if (platform === "win32") {
+    if (raw === "whatsapp" || raw === "whatsapp web") {
+      const result = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", whatsappWindowScript], { timeout: 14_000 });
+      if (result.trim() === "FOCUSED") return true;
+      if (result.trim() === "NOT_FOUND") return false;
+      throw new Error("WhatsApp may already be open. I couldn't bring it to the front, so I didn't open another tab.");
+    }
     const titlesJson = JSON.stringify(candidateTitles);
     const boundedTimeoutMs = Math.max(250, Math.min(45_000, Number(timeoutMs) || 2_000));
     const script = `
@@ -623,43 +687,13 @@ async function openApp({ app, query }, {
     return { opened: "Calculator", mode: "packaged_app", verifiedWindow: true, windowTitle: calculatorWindow.title };
   }
 
-  // 1. Dedicated WhatsApp Handler (Reuses existing window first!)
+  // Opening WhatsApp is navigation only. Sending text is a separate,
+  // approval-gated operation and must never be triggered by open_app.
   if (name === "whatsapp" || name === "whatsapp web") {
-    const alreadyOpen = !isHostedRuntime() && await focusExistingWindow("whatsapp");
-    if (alreadyOpen) {
-      if (explicitQuery) {
-        // WhatsApp is already open: send/draft in the open window without opening a new tab
-        const waHandler = require("./whatsapp");
-        await waHandler.sendWhatsappMessage({ message: explicitQuery });
-        return { opened: "WhatsApp", mode: "existing_window_reused", note: `Typed message in existing WhatsApp window: "${explicitQuery}"` };
-      }
-      return { opened: "WhatsApp", mode: "existing_window_focused", alreadyOpen: true };
-    }
-
-    // If not already open, launch WhatsApp
-    if (PLATFORM === "win32") {
-      const psLaunch = `
-Add-Type -TypeDefinition '
-using System;
-using System.Runtime.InteropServices;
-public class WinTop {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-}';
-Start-Process "whatsapp:" -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 350
-$p = Get-Process | Where-Object { $_.ProcessName -match 'WhatsApp' -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
-if ($p) {
-  [WinTop]::ShowWindowAsync($p.MainWindowHandle, 9)
-  [WinTop]::SetForegroundWindow($p.MainWindowHandle)
-}
-`;
-      await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psLaunch]).catch(() => { });
-    }
-
-    const waUrl = explicitQuery ? `https://web.whatsapp.com/send?text=${encodeURIComponent(explicitQuery)}` : "https://web.whatsapp.com";
-    await openUrl({ url: waUrl, reuseOnly: !explicitQuery }, { sessionId });
-    return { opened: "WhatsApp", mode: "whatsapp_launched", url: waUrl };
+    if (explicitQuery) throw new Error("Use the WhatsApp message command with a recipient and review the message before sending.");
+    const url = "https://web.whatsapp.com/";
+    const opened = await openUrl({ url, reuseOnly: true }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl });
+    return { ...opened, opened: "WhatsApp", url, reused: Boolean(opened?.reused || opened?.reusedTab) };
   }
 
   // 2. Check if the app or web service is already open before spawning a new instance

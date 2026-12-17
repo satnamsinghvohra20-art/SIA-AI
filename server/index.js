@@ -535,9 +535,24 @@ app.get("/api/media/tasks/:taskId/download", async (req, res) => {
   }
 });
 
+const deletingChats = new Set();
+const writingChats = new Map();
 function getConversationScope(req, res, conversationId) {
   try {
-    return conversations.resolveSessionId(req.sessionId, conversationId);
+    const scope = conversations.resolveSessionId(req.sessionId, conversationId);
+    if (deletingChats.has(scope)) {
+      res.status(409).json({ error: "This chat is being deleted." });
+      return null;
+    }
+    if (req.method === "POST") {
+      writingChats.set(scope, (writingChats.get(scope) || 0) + 1);
+      res.once("close", () => {
+        const count = (writingChats.get(scope) || 1) - 1;
+        if (count) writingChats.set(scope, count);
+        else writingChats.delete(scope);
+      });
+    }
+    return scope;
   } catch (error) {
     const status = /not found/i.test(error.message) ? 404 : 400;
     res.status(status).json({ error: error.message });
@@ -563,6 +578,7 @@ function chatContext(req, memorySessionId, message) {
 }
 
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
+  if (req.res?.destroyed || deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
   const state = await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
   if (role === "user") req.userMessageId = state.recent_messages.at(-1)?.id;
@@ -586,6 +602,32 @@ app.post("/api/conversations", (req, res) => {
   } catch (error) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_create", status: "failed", code: error?.code || "CONVERSATION_CREATE_FAILED" });
     res.status(500).json({ error: "Could not create a new chat." });
+  }
+});
+
+app.delete("/api/conversations/:conversationId", async (req, res) => {
+  const id = req.params.conversationId;
+  const scope = getConversationScope(req, res, id);
+  if (!scope) return;
+  if (req.body?.confirm !== true) return res.status(400).json({ error: "Confirm deletion of this chat." });
+  if (writingChats.has(scope)) return res.status(409).json({ error: "Wait for the current reply to finish before deleting this chat." });
+  deletingChats.add(scope);
+  try {
+    if (!conversations.list(req.sessionId).some(item => item.id === id)) {
+      return res.status(404).json({ error: "Conversation not found." });
+    }
+    brain.eraseConversation(scope);
+    semanticCache.clearScope(scope);
+    await memoryPersistence.flush();
+    conversations.remove(req.sessionId, id);
+    await memoryPersistence.flush();
+    res.set("Cache-Control", "no-store, private");
+    return res.json({ ok: true });
+  } catch (error) {
+    logStructuredEvent("api.error", { requestId: req.requestId, action: "delete_conversation", status: "failed", code: error?.code || "CHAT_DELETE_FAILED" });
+    return res.status(500).json({ error: "SIA couldn't confirm deletion. Refresh Previous chats to check." });
+  } finally {
+    deletingChats.delete(scope);
   }
 });
 

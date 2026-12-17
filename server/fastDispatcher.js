@@ -24,6 +24,7 @@ function cleanCommandRaw(text) {
     .replace(/^(sia|hey\s+sia|hi\s+sia|ok\s+sia|jarvis|hey\s+jarvis)[,\s:]*/i, "")
     .replace(/^(?:can|could|would)\s+you\s+(?:please\s+)?/i, "")
     .replace(/^please\s+/i, "")
+    .replace(/^(open|launch|start|switch to|go to)\s+(?:what['’]?s\s+app|what['’]sapp)(?=\s*(?:web)?[.?!]*$)/i, "$1 whatsapp")
     .replace(/[.?!]+$/g, "")
     .replace(/\s+(?:for me(?:\s+please)?|please)$/i, "")
     .trim();
@@ -485,8 +486,10 @@ async function executeSingleIntent(rawInput, context = {}) {
     }
 
     const res = await system.openApp({ app: rawApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
-    const prettyApp = rawApp.charAt(0).toUpperCase() + rawApp.slice(1);
-    const summary = res?.reused
+    const prettyApp = /^whatsapp(?: web)?$/.test(rawApp) ? "WhatsApp" : rawApp.charAt(0).toUpperCase() + rawApp.slice(1);
+    const summary = res?.launchRequested
+      ? "Asked your PC to open " + prettyApp + ". The new tab is not yet verified"
+      : res?.reused
       ? `Switched to active ${prettyApp}`
       : query
         ? `Opened ${prettyApp} with ${query}`

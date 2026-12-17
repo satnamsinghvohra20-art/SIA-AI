@@ -29,13 +29,18 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.56'), "the updated chat, media, voice, and edit controls must bypass the prior cached app script");
-  assert.ok(htmlSource.includes('style.css?v=2.6.16'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(htmlSource.includes('app.js?v=2.7.57'), "the updated chat, media, voice, and edit controls must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('style.css?v=2.6.17'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('eventName === "stream_done"'), "chat should handle the completed model event");
   assert.ok(appSource.includes('modelNameSpan.textContent = `${modelLabel} · ${category}`'), "chat should show which cloud or local model actually answered");
   assert.ok(appSource.includes('method: "PATCH"'), "chat titles should be editable from previous chats");
+  assert.ok(appSource.includes('aria-label="Chat title"'));
+  assert.doesNotMatch(appSource, /window\.prompt\("Rename chat/);
+  assert.ok(appSource.includes('"Delete chat: " + title'));
+  assert.ok(appSource.includes('remove.textContent = "Delete chat"'));
+  assert.ok(appSource.includes('JSON.stringify({ confirm: true })'));
   assert.ok(appSource.includes('renameButton.setAttribute("aria-label"'));
   assert.ok(appSource.includes('/pin`'), "chats should be pinnable from previous chats");
   assert.ok(appSource.includes('aria-label", item.pinned ? `Unpin chat: ${title}` : `Pin chat: ${title}`'));
@@ -73,5 +78,5 @@ test("AI usage view discloses whether paid model routing is blocked or enabled",
   assert.ok(appSource.includes("account.freeDailyRemaining"), "the usage view should report the remaining free-model quota");
   assert.ok(appSource.includes('fetch("/api/desktop-companion/status"'), "the usage view should report whether the local model fallback can be reached");
   assert.ok(appSource.includes("Local PC companion: disconnected"));
-  assert.ok(htmlSource.includes('app.js?v=2.7.56'), "the latest model health view must bypass the previous cached script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.57'), "the latest model health view must bypass the previous cached script");
 });

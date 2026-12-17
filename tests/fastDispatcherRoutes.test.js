@@ -7,6 +7,35 @@ const system = require("../server/deviceControl/handlers/system");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { needsApprovalBeforeFastDispatch, tryFastDispatch } = require("../server/fastDispatcher");
 
+test("hosted WhatsApp navigation reuses the browser first and falls back only to the paired PC for the home page", async (t) => {
+  const browser = require("../server/deviceControl/browserBridge");
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  t.after(() => {
+    if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = saved;
+  });
+  const seen = [];
+  const ctx = { sessionId: "voice-session", ownerId: "paired-owner" };
+  let connected = false;
+  t.mock.method(browser, "isConnected", () => connected);
+  t.mock.method(browser, "sendCommand", async (...args) => { seen.push(args); return { reusedTab: true }; });
+  t.mock.method(desktopBridge, "isConnected", (session, owner) => session === ctx.sessionId && owner === ctx.ownerId);
+  t.mock.method(desktopBridge, "sendCommand", async (...args) => { seen.push(args); return { reused: true }; });
+  for (const prompt of ["open WhatsApp", "Sia, open Whats App.", "Please launch What's App"]) {
+    const result = await tryFastDispatch(prompt, ctx);
+    assert.equal(result.ok, true, prompt);
+    assert.match(result.answer, /switched to active WhatsApp/i);
+    assert.deepEqual(seen.pop(), [ctx.sessionId, "open_url", { url: "https://web.whatsapp.com/", reuseOnly: true }, ctx.ownerId]);
+  }
+  await assert.rejects(system.openUrl({ url: "https://web.whatsapp.com/send?text=hi" }, ctx), /not connected/);
+  await assert.rejects(system.openApp({ app: "WhatsApp", query: "hello" }, ctx), /review the message/);
+  assert.equal(seen.length, 0);
+  connected = true;
+  assert.equal((await tryFastDispatch("open WhatsApp Web", ctx)).ok, true);
+  assert.deepEqual(seen, [[ctx.sessionId, "SIA_OPEN_URL", { url: "https://web.whatsapp.com/", reuseOnly: true }]]);
+});
+
 test("deterministic safe PC tasks route to the requested action with truthful results", async () => {
   const envNames = ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"];
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));

@@ -34,7 +34,7 @@ test("script handler returns bounded results from mocked host commands", async (
   assert.equal(result.success, true);
   assert.equal(result.stdout, "safe mock output");
   assert.equal(calls[0].command, "echo mock-only");
-  assert.equal(calls[0].options.shell, "powershell.exe");
+  assert.equal(calls[0].options.shell, process.platform === "win32" ? "powershell.exe" : "/bin/bash");
 
   const scriptResult = await handler.runScript({ name: "hello", args: ["one", 2] });
   assert.deepEqual(scriptResult, { script: "hello", stdout: "script output" });

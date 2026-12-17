@@ -139,6 +139,25 @@ test("Windows Calculator restores and focuses its visible packaged window when g
   }
 });
 
+test("WhatsApp checks for an existing Windows tab and opens one web page only on a confirmed miss", async () => {
+  for (const status of ["FOCUSED", "UNCONFIRMED", "NOT_FOUND"]) {
+    const scripts = [];
+    const result = system.openApp({ app: "whatsapp" }, {
+      platform: "win32",
+      runImpl: async (_cmd, args) => {
+        scripts.push(args.at(-1));
+        return scripts.length === 1 ? status : "URL_LAUNCH_REQUESTED";
+      },
+    });
+    if (status === "UNCONFIRMED") await assert.rejects(result, /didn't open another tab/);
+    else assert.equal((await result).reused, status === "FOCUSED");
+    assert.match(scripts[0], /GetForegroundWindow/);
+    assert.match(scripts[0], /SelectionItemPattern/);
+    assert.equal(scripts.length, status === "NOT_FOUND" ? 2 : 1);
+    if (scripts.length === 2) assert.match(scripts[1], /https:\/\/web\.whatsapp\.com\//);
+  }
+});
+
 test("Windows window activation retries for a bounded period", async () => {
   let captured;
   const focused = await system.focusExistingWindow("calculator", {

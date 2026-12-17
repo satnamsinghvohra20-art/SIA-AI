@@ -700,6 +700,46 @@ body {
   white-space: nowrap;
 }
 
+form.chat-history-row .chat-history-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+form.chat-history-row button {
+  flex: none;
+  width: auto;
+}
+
+.chat-history-delete,
+.chat-delete-confirm button {
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  font: 12px var(--sans);
+}
+.chat-history-row .chat-history-delete,
+.chat-delete-confirm .chat-history-delete {
+  color: #ff939e;
+}
+.chat-history-delete:hover, .chat-history-delete:focus-visible {
+  border-color: #ff939e;
+  background: rgba(255, 110, 125, 0.12);
+}
+.chat-delete-confirm {
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font: 13px/1.5 var(--sans);
+  overflow-wrap: anywhere;
+}
+.chat-delete-confirm p { margin: 0 0 10px; }
+.chat-delete-confirm button + button { margin-left: 8px; }
+
 .chat-history-rename,
 .chat-history-pin {
   flex: 0 0 30px;

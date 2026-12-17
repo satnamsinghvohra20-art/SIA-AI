@@ -186,6 +186,8 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
   assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\("\/api\/voice\/transcribe"/);
   assert.match(app, /I caught only part of that request\. Please repeat the full task\./);
+  assert.match(app, /Converting speech to text\. No task has started yet/);
+  assert.equal((app.match(/addErrorMessage\(message\);\s*scheduleLiveListening\(1200, message\);/g) || []).length, 2);
   assert.equal((app.match(/scheduleLiveListening\(1200, message\);/g) || []).length, 2, "empty and failed transcriptions must resume listening without hiding the useful message");
 });
 

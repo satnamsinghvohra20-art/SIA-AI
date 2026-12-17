@@ -47,6 +47,7 @@ function list(sessionId) {
     if (fs.existsSync(legacyHistory)) {
       const lines = fs.readFileSync(legacyHistory, "utf8").split("\n").filter(Boolean);
       const firstUser = lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }).find((message) => message?.role === "user");
+      if (firstUser) {
       conversations.push({
         id: LEGACY_CONVERSATION_ID,
         title: String(firstUser?.content || "Previous chat").replace(/\s+/g, " ").slice(0, 64),
@@ -54,6 +55,7 @@ function list(sessionId) {
         updatedAt: fs.statSync(legacyHistory).mtime.toISOString(),
       });
       writeIndex(sessionId, conversations);
+      }
     }
   }
   return conversations.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
@@ -78,7 +80,10 @@ function resolveSessionId(sessionId, conversationId = LEGACY_CONVERSATION_ID) {
 }
 
 function promptTitle(content) {
-  return Array.from(String(content || "").replace(/\s+/g, " ").trim()).slice(0, 64).join("") || "New chat";
+  const text = String(content || "").replace(/\s+/g, " ").trim() || "New chat";
+  const chars = Array.from(text);
+  if (chars.length <= 80) return text;
+  return chars.slice(0, 79).join("").replace(/\s+\S*$/, "") + "…";
 }
 
 function touch(sessionId, conversationId, role, content, { previousFirstPrompt } = {}) {
@@ -93,7 +98,8 @@ function touch(sessionId, conversationId, role, content, { previousFirstPrompt }
   }
   // Older indexes have no title metadata. Preserve a title that differs
   // from the original first prompt, since it may have been set manually.
-  const editingAutoTitle = previousFirstPrompt != null && conversation.title === promptTitle(previousFirstPrompt);
+  const editingAutoTitle = previousFirstPrompt != null &&
+    [promptTitle(previousFirstPrompt), previousFirstPrompt.replace(/\s+/g, " ").trim().slice(0, 64)].includes(conversation.title);
   if (role === "user" && !conversation.customTitle && (conversation.title === "New chat" || editingAutoTitle)) {
     conversation.title = promptTitle(content);
   }
@@ -132,4 +138,11 @@ function setPinned(sessionId, conversationId, pinned) {
   return conversation;
 }
 
-module.exports = { list, create, rename, setPinned, resolveSessionId, touch, LEGACY_CONVERSATION_ID };
+function remove(sessionId, conversationId) {
+  const conversations = readIndex(sessionId);
+  const remaining = conversations.filter(item => item.id !== conversationId);
+  if (remaining.length === conversations.length) throw new Error("Conversation not found.");
+  writeIndex(sessionId, remaining);
+}
+
+module.exports = { list, create, rename, setPinned, resolveSessionId, touch, remove, LEGACY_CONVERSATION_ID };

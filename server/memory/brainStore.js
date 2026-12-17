@@ -107,9 +107,9 @@ function queueSummary(sessionId, overflow, generation = summaryGeneration(sessio
   const queued = previous.catch(() => {}).then(async () => {
     if (generation !== summaryGeneration(sessionId)) return;
     try {
-      const freshState = readState(sessionId);
-      const summary = await foldIntoSummary(freshState.chat_summary, overflow);
+      const summary = await foldIntoSummary(readState(sessionId).chat_summary, overflow);
       if (generation !== summaryGeneration(sessionId)) return;
+      const freshState = readState(sessionId);
       freshState.chat_summary = summary;
       writeState(sessionId, freshState);
     } catch (err) {
@@ -441,6 +441,19 @@ async function appendMessage(sessionId, role, content, { knowledgeSessionId = se
   return state;
 }
 
+function eraseConversation(sessionId) {
+  assertValidSessionId(sessionId);
+  SUMMARY_GENERATIONS.set(sessionId, summaryGeneration(sessionId) + 1);
+  HISTORY_CACHE.delete(sessionId);
+  HISTORY_TERM_INDEX.delete(sessionId);
+  ensureSessionDir(sessionId);
+  // Overwrite the contents in both stores. A missing local file alone
+  // would be restored from Neon on the next server startup.
+  atomicWriteText(historyPath(sessionId), "");
+  trackFile(historyPath(sessionId));
+  writeState(sessionId, defaultState());
+}
+
 async function forgetConversationContext(sessionId) {
   // Invalidate queued or in-flight summary work before waiting. This prevents
   // an older summarization response from restoring memory after it was cleared.
@@ -522,6 +535,7 @@ module.exports = {
   appendMessage,
   replaceRecentUserMessage,
   claimEditedMessage,
+  eraseConversation,
   forgetConversationContext,
   readHistory,
   searchHistory,

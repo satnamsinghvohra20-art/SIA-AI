@@ -94,8 +94,15 @@ test("desktop companion stays alive and reconnects after its server restarts", a
   await new Promise((resolve) => setTimeout(resolve, 1200));
   assert.equal(child.exitCode, null, "companion process should stay alive while waiting to reconnect");
 
+  // While a hosted deployment starts, its gateway can answer an upgrade
+  // with HTTP 503 instead of refusing the TCP connection outright.
+  const gateway = http.createServer((_req, res) => { res.writeHead(503); res.end(); });
+  await listen(gateway, samePort);
+  t.after(async () => { if (gateway.listening) await close(gateway); });
+  await waitFor(() => (output.match(/disconnected/g) || []).length >= 3, 15_000, "temporary gateway response stalled reconnection");
+  await close(gateway);
   serverInstance = createServer();
   await listen(serverInstance.server, samePort);
-  await waitFor(() => output.match(/connected\./g)?.length >= 2, 15_000, "companion did not reconnect after the server restarted");
+  await waitFor(() => desktopBridge.isConnected(sessionId) && output.match(/Companion connected\./g)?.length >= 2, 15_000, "companion did not reconnect after the server restarted");
   assert.equal(child.exitCode, null);
 });

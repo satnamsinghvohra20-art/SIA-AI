@@ -305,10 +305,93 @@ function renderConversationList(items = conversationItems, emptyMessage = "No pr
     renameButton.textContent = "✎";
     renameButton.title = `Rename ${title}`;
     renameButton.setAttribute("aria-label", `Rename chat: ${title}`);
-    renameButton.addEventListener("click", () => renameConversation(conversationId, title));
-    row.append(button, pinButton, renameButton);
+    renameButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const editor = document.createElement("form");
+      editor.className = "chat-history-row";
+      editor.innerHTML = '<input class="chat-history-search" aria-label="Chat title" required>' +
+        '<button class="chat-history-item" type="submit">Save</button>' +
+        '<button class="chat-history-item" type="button">Cancel</button>';
+      const [field, save, cancel] = editor.children;
+      field.value = title;
+      const restore = () => { editor.replaceWith(row); renameButton.focus(); };
+      cancel.addEventListener("click", (e) => { e.stopPropagation(); restore(); });
+      field.addEventListener("input", () => field.setCustomValidity(""));
+      field.addEventListener("keydown", (e) => { if (e.key === "Escape") restore(); });
+      editor.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!field.value.trim() || Array.from(field.value.trim()).length > 80) {
+          field.setCustomValidity("Use between 1 and 80 characters.");
+          field.reportValidity();
+          return;
+        }
+        save.disabled = cancel.disabled = field.disabled = true;
+        await renameConversation(conversationId, field.value.trim());
+        save.disabled = cancel.disabled = field.disabled = false;
+      });
+      row.replaceWith(editor);
+      field.select();
+    });
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "chat-history-delete";
+    deleteButton.textContent = "Delete";
+    deleteButton.setAttribute("aria-label", "Delete chat: " + title);
+    deleteButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const confirm = document.createElement("section");
+      confirm.className = "chat-delete-confirm";
+      confirm.setAttribute("role", "group");
+      const description = document.createElement("p");
+      description.textContent = "Delete “" + title + "” and its messages permanently? Separately saved facts will stay in memory.";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "chat-history-delete";
+      remove.textContent = "Delete chat";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel";
+      const restore = () => { confirm.replaceWith(row); deleteButton.focus(); };
+      cancel.addEventListener("click", (e) => { e.stopPropagation(); restore(); });
+      confirm.addEventListener("keydown", (e) => { if (e.key === "Escape" && !cancel.disabled) restore(); });
+      remove.addEventListener("click", async () => {
+        remove.disabled = cancel.disabled = true;
+        try {
+          await deleteConversation(conversationId);
+        } catch (error) {
+          description.textContent = error.message || "Could not delete the chat.";
+          remove.disabled = cancel.disabled = false;
+        }
+      });
+      confirm.append(description, cancel, remove);
+      row.replaceWith(confirm);
+      cancel.focus();
+    });
+    row.append(button, pinButton, renameButton, deleteButton);
     chatHistoryItems.appendChild(row);
   }
+}
+
+async function deleteConversation(conversationId) {
+  const response = await fetch("/api/conversations/" + encodeURIComponent(conversationId), {
+    method: "DELETE", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) { showLogin(); return; }
+  if (!response.ok || !data.ok) throw new Error(data.error || "Could not delete the chat.");
+  conversationSearchGeneration++;
+  if (conversationSearchTimer) window.clearTimeout(conversationSearchTimer);
+  if (chatHistorySearch) chatHistorySearch.value = "";
+  conversationItems = conversationItems.filter(item => item.id !== conversationId);
+  if (activeConversationId === conversationId) {
+    stopSpeaking(false);
+    resetConversationView();
+    activeConversationId = conversationItems[0]?.id || "default";
+    localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+    loadHistory();
+  }
+  renderConversationList();
 }
 
 async function setConversationPinned(conversationId, pinned) {
@@ -329,9 +412,7 @@ async function setConversationPinned(conversationId, pinned) {
   }
 }
 
-async function renameConversation(conversationId, currentTitle) {
-  const title = window.prompt("Rename chat (up to 80 characters)", currentTitle);
-  if (title === null) return;
+async function renameConversation(conversationId, title) {
   try {
     const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, {
       method: "PATCH",
@@ -380,9 +461,8 @@ async function refreshConversationList() {
   if (!response.ok) throw new Error("Could not load previous chats.");
   const data = await response.json();
   conversationItems = Array.isArray(data.conversations) ? data.conversations : [];
-  if (!conversationItems.length) conversationItems = [{ id: "default", title: "New chat" }];
   if (!conversationItems.some((item) => item.id === activeConversationId)) {
-    activeConversationId = conversationItems[0].id;
+    activeConversationId = conversationItems[0]?.id || "default";
     localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
   }
   renderConversationList();
@@ -1910,6 +1990,7 @@ function scheduleLiveListening(delayMs = LIVE_POST_SPEECH_GUARD_MS, readyText = 
   if (!isLiveModeActive || isLiveMuted) return;
   setLiveState("THINKING");
   liveStatusText.textContent = "Getting ready to listen…";
+  setLiveMicStatus("Microphone paused until the next turn.");
   liveListenResumeTimer = window.setTimeout(() => {
     liveListenResumeTimer = null;
     if (!isLiveModeActive || isLiveMuted) return;
@@ -1983,10 +2064,12 @@ function startLiveSpeechSegment() {
       if (liveState === "LISTENING") {
         liveAssistantCaption.textContent = "Transcribing the complete request…";
         setLiveState("THINKING");
+        setLiveMicStatus("Converting speech to text. No task has started yet.");
       }
       try {
         const response = await fetch("/api/voice/transcribe", {
           method: "POST",
+          signal: typeof AbortSignal !== "undefined" ? AbortSignal.timeout?.(40_000) : undefined,
           credentials: "same-origin",
           headers: {
             "Content-Type": audio.type || "audio/webm",
@@ -2015,6 +2098,8 @@ function startLiveSpeechSegment() {
             ? "I caught only part of that request. Please repeat the full task."
             : "I didn’t catch that. Please try your request again.";
           liveUserCaption.textContent = nativeText ? `"${nativeText}"` : "";
+          liveAssistantCaption.textContent = message;
+          addErrorMessage(message);
           scheduleLiveListening(1200, message);
         }
       } catch (error) {
@@ -2025,6 +2110,8 @@ function startLiveSpeechSegment() {
           const message = nativeText
             ? `I caught only part of that request, and audio transcription failed: ${error.message || "unknown error"}`
             : error.message || "SIA could not transcribe that recording. Try again.";
+          liveAssistantCaption.textContent = message;
+          addErrorMessage(message);
           scheduleLiveListening(1200, message);
         }
       } finally {
@@ -2253,7 +2340,7 @@ function setLiveState(state, message = "") {
   } else if (state === "THINKING") {
     liveVoiceOverlay.classList.add("state-thinking");
     liveStatusText.textContent = "Sia is thinking...";
-    setLiveMicStatus("Request captured — SIA is working.");
+    setLiveMicStatus("Waiting for a response…");
   } else if (state === "SPEAKING") {
     liveVoiceOverlay.classList.add("state-speaking");
     liveStatusText.textContent = message || "Sia is speaking...";
@@ -3459,7 +3546,7 @@ async function refreshDesktopPairStatus() {
   const showDisconnectedStatus = () => {
     if (pairingCommandActive()) return;
     desktopPairStatus.hidden = false;
-    desktopPairStatus.textContent = "The PC companion is disconnected. Click Pair this PC to reconnect.";
+    desktopPairStatus.textContent = "The PC companion is disconnected. A paired PC reconnects automatically when online. Pair only for first setup or if your saved connection was reset.";
   };
   try {
     const response = await fetch("/api/desktop-companion/status", {
