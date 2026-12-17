@@ -243,6 +243,7 @@ test("browser launch failure is not reported as an opened URL", async () => {
 test("running-app query allows slow Windows PowerShell startup and parses one result", async () => {
   let options;
   const result = await system.listRunningApps({}, {
+    platform: "win32",
     runImpl: async (_command, _args, receivedOptions) => {
       options = receivedOptions;
       return JSON.stringify({ Id: 42, ProcessName: "CalculatorApp", MainWindowTitle: "Calculator" });
@@ -257,14 +258,14 @@ test("running-app query allows slow Windows PowerShell startup and parses one re
 
 test("running-app query surfaces a timeout instead of reporting zero windows", async () => {
   await assert.rejects(
-    system.listRunningApps({}, { runImpl: async () => { throw new Error("ETIMEDOUT"); } }),
+    system.listRunningApps({}, { platform: "win32", runImpl: async () => { throw new Error("ETIMEDOUT"); } }),
     /Windows process query timed out or failed/,
   );
 });
 
 test("running-app query rejects malformed output instead of reporting zero windows", async () => {
   await assert.rejects(
-    system.listRunningApps({}, { runImpl: async () => "not json" }),
+    system.listRunningApps({}, { platform: "win32", runImpl: async () => "not json" }),
     /returned unreadable data/,
   );
 });
