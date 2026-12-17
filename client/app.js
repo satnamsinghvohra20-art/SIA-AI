@@ -481,6 +481,7 @@ async function initializeConversations() {
 
 function resetConversationView() {
   if (isLiveModeActive) closeLiveMode();
+  cancelConversationInputs();
   cancelMessageEdit();
   historyGeneration += 1;
   historyLoadToken += 1;
@@ -1616,7 +1617,20 @@ if ("speechSynthesis" in window) {
 // Browser-independent voice capture for chat and Device Control
 // -------------------------------------------------------------
 let activeVoiceCapture = null;
-let voiceCaptureStarting = false;
+let voiceCaptureStarting = null;
+let inputScope = {};
+
+function cancelConversationInputs() {
+  inputScope = {};
+  pendingAttachedFiles = [];
+  renderFileChips();
+  const capture = activeVoiceCapture;
+  const button = capture?.button || voiceCaptureStarting;
+  activeVoiceCapture = null;
+  voiceCaptureStarting = null;
+  if (capture) stopVoiceCapture(capture, "cancel");
+  if (button) setVoiceCaptureStatus(button, "idle");
+}
 const defaultMicPlaceholder = input ? input.placeholder : "";
 
 function voiceErrorMessage(error) {
@@ -1733,23 +1747,29 @@ async function toggleVoiceCapture(button, onTranscript) {
     return;
   }
   if (voiceCaptureStarting) return;
-  voiceCaptureStarting = true;
+  const scope = inputScope;
+  voiceCaptureStarting = button;
   setVoiceCaptureStatus(button, "recording", "Waiting for microphone access…");
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (scope !== inputScope) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     const capture = { button, recorder, stream, chunks: [], timer: null, vadTimer: null, vadContext: null, stopReason: null, noSpeech: false };
     activeVoiceCapture = capture;
-    voiceCaptureStarting = false;
+    voiceCaptureStarting = null;
     recorder.addEventListener("dataavailable", (event) => { if (event.data && event.data.size) capture.chunks.push(event.data); });
     recorder.addEventListener("stop", async () => {
       if (capture.timer) window.clearTimeout(capture.timer);
       if (capture.vadTimer) window.clearInterval(capture.vadTimer);
       if (capture.vadContext && capture.vadContext.state !== "closed") capture.vadContext.close().catch(() => {});
       stream.getTracks().forEach((track) => track.stop());
+      if (scope !== inputScope) return;
       if (capture.noSpeech) {
         if (activeVoiceCapture === capture) activeVoiceCapture = null;
         showVoiceCaptureError(button, new Error("SIA did not hear speech. Try again closer to your microphone."));
@@ -1767,29 +1787,35 @@ async function toggleVoiceCapture(button, onTranscript) {
           body: audio
         });
         const result = await response.json().catch(() => ({}));
+        if (scope !== inputScope) return;
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using voice input."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         const transcript = String(result.text || "").trim();
         if (!transcript) throw new Error("SIA did not hear any words. Try again closer to your microphone.");
         await onTranscript(transcript);
       } catch (error) {
+        if (scope !== inputScope) return;
         transcriptionFailed = true;
         showVoiceCaptureError(button, error);
       } finally {
         if (activeVoiceCapture === capture) activeVoiceCapture = null;
-        if (!transcriptionFailed) setVoiceCaptureStatus(button, "idle");
-        else { button.disabled = false; button.classList.remove("listening"); }
+        if (scope === inputScope) {
+          if (!transcriptionFailed) setVoiceCaptureStatus(button, "idle");
+          else { button.disabled = false; button.classList.remove("listening"); }
+        }
       }
     }, { once: true });
     recorder.start();
     const automaticStop = await startVoiceActivityDetection(capture);
+    if (scope !== inputScope || recorder.state === "inactive") return;
     setVoiceCaptureStatus(button, "recording", automaticStop
       ? "Listening… pause when you finish; SIA will transcribe automatically"
       : "Listening… automatic stop is unavailable; click the mic to finish");
     capture.timer = window.setTimeout(() => stopVoiceCapture(capture, "limit"), 60000);
   } catch (error) {
-    voiceCaptureStarting = false;
     if (stream) stream.getTracks().forEach((track) => track.stop());
+    if (scope !== inputScope) return;
+    voiceCaptureStarting = null;
     if (activeVoiceCapture && activeVoiceCapture.button === button) activeVoiceCapture = null;
     showVoiceCaptureError(button, error);
   }
@@ -2676,11 +2702,12 @@ function renderFileChips() {
 }
 
 async function handleFiles(fileList) {
+  const scope = inputScope;
   if (!fileList || fileList.length === 0) return;
 
   for (const f of Array.from(fileList)) {
     const reader = new FileReader();
-    reader.onerror = () => addErrorMessage(`Could not read ${f.name}: the browser could not open this file.`);
+    reader.onerror = () => scope === inputScope && addErrorMessage(`Could not read ${f.name}: the browser could not open this file.`);
     const isPdf = f.type.toLowerCase() === "application/pdf" || /\.pdf$/i.test(f.name);
     const isXlsx = /\.xlsx$/i.test(f.name);
 
@@ -2690,6 +2717,7 @@ async function handleFiles(fileList) {
         continue;
       }
       reader.onload = async (e) => {
+        if (scope !== inputScope) return;
         try {
           const res = await fetch("/api/files/process", {
             method: "POST",
@@ -2703,10 +2731,12 @@ async function handleFiles(fileList) {
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.ok) throw new Error(data.error || "SIA could not process this image.");
           if (data.ok && data.file) {
+            if (scope !== inputScope) return;
             pendingAttachedFiles.push(data.file);
             renderFileChips();
           } else throw new Error("SIA did not return a processed image.");
         } catch (err) {
+          if (scope !== inputScope) return;
           console.error("File upload error:", err);
           addErrorMessage(`Could not attach ${f.name}: ${err.message}`);
         }
@@ -2714,6 +2744,7 @@ async function handleFiles(fileList) {
       reader.readAsDataURL(f);
     } else {
       reader.onload = async (e) => {
+        if (scope !== inputScope) return;
         try {
           const res = await fetch("/api/files/process", {
             method: "POST",
@@ -2727,10 +2758,12 @@ async function handleFiles(fileList) {
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.ok) throw new Error(data.error || "SIA could not process this file.");
           if (data.ok && data.file) {
+            if (scope !== inputScope) return;
             pendingAttachedFiles.push(data.file);
             renderFileChips();
           } else throw new Error("SIA did not return a processed file.");
         } catch (err) {
+          if (scope !== inputScope) return;
           console.error("File processing error:", err);
           addErrorMessage(`Could not attach ${f.name}: ${err.message}`);
         }

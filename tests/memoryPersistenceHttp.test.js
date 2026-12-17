@@ -295,4 +295,21 @@ test("editing a recent user message replaces it and removes its stale replies fr
   for (const file of ["chat-history.jsonl", "brain-state.json", "brain.md"]) {
     assert.doesNotMatch(await fs.readFile(path.join(dataDir, "sessions", folder, file), "utf8"), /open calculator/i);
   }
+  const headers = { Cookie: cookie, "Content-Type": "application/json" };
+  const remove = id => fetch(server.base + "/api/conversations/" + id, {
+    method: "DELETE", headers, body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal((await remove(keep.id)).status, 200);
+  const list = async base => (await (await fetch(base + "/api/conversations", { headers })).json()).conversations;
+  assert.deepEqual(await list(server.base), []);
+  const next = await fetch(server.base + "/api/chat", {
+    method: "POST", headers, body: JSON.stringify({ message: "list running apps", conversationId: "default" }),
+  });
+  assert.equal(next.status, 200);
+  const history = await fetch(server.base + "/api/history?conversationId=default", { headers });
+  assert.deepEqual((await history.json()).messages.map(m => m.role), ["user", "assistant"]);
+  assert.equal((await remove("default")).status, 200);
+  await stopServer(server.child);
+  const restarted = await startServer(t, dataDir);
+  assert.deepEqual(await list(restarted.base), []);
 });
