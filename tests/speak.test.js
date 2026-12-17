@@ -53,7 +53,12 @@ test("provider timeout falls back locally; blank utterances make no request", as
     timeoutMs: 5,
     fetchImpl: async (_url, { signal }) => {
       requests += 1;
-      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise((resolve, reject) => {
+        // A mock has no open network socket to keep the abort timer alive.
+        const guard = setTimeout(() => reject(new Error("missing abort")), 2000);
+        signal.addEventListener("abort", () => { clearTimeout(guard); resolve(); }, { once: true });
+      });
+      assert.equal(signal.aborted, true);
       throw Object.assign(new Error("provider timeout"), { name: "AbortError" });
     },
     speakLocal: async (text) => spoken.push(text),

@@ -543,17 +543,26 @@ if (!$window -and $windows.Count) {
   $tabCondition = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::TabItem)
-  foreach ($w in $windows) {
+  foreach ($w in ($windows | Sort-Object { $_.ProcessName -ne 'msedge' })) {
+    $wasMinimized = [SiaWhatsAppWindow]::IsIconic($w.MainWindowHandle)
+    if ($wasMinimized) {
+      [void][SiaWhatsAppWindow]::ShowWindowAsync($w.MainWindowHandle, 4)
+      Start-Sleep -Milliseconds 350
+    }
+    try {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($w.MainWindowHandle)
     if (!$root) { continue }
     $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCondition)
     foreach ($tab in $tabs) {
-      if ($tab.Current.Name -match $namePattern) {
+      if ($tab.Current.Name -match '^(?:\(\d+\)\s*)?WhatsApp(?: Web)?(?:$|[\s,])') {
         $selection = $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
         $selection.Select()
         $window = $w
         break
       }
+    }
+    } finally {
+      if ($wasMinimized -and !$window) { [void][SiaWhatsAppWindow]::ShowWindowAsync($w.MainWindowHandle, 7) }
     }
     if ($window) { break }
   }
@@ -581,7 +590,7 @@ async function focusExistingWindow(query, { timeoutMs = 2_000, runImpl = run, pl
   const candidateTitles = SERVICE_TITLE_MAP[raw] || [query];
   if (platform === "win32") {
     if (raw === "whatsapp" || raw === "whatsapp web") {
-      const result = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", whatsappWindowScript], { timeout: 14_000 });
+      const result = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", whatsappWindowScript], { timeout: 35_000 });
       if (result.trim() === "FOCUSED") return true;
       if (result.trim() === "NOT_FOUND") return false;
       throw new Error("WhatsApp may already be open. I couldn't bring it to the front, so I didn't open another tab.");

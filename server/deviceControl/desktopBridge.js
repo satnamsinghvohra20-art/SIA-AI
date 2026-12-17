@@ -119,7 +119,7 @@ function resolveClient(sessionId, ownerId = null) {
 function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
 function commandTimeoutMs(action) {
   if (action === "local_model_infer") return 125_000;
-  if (action === "open_app" || action === "list_running_apps") return 60_000;
+  if (action === "open_app" || action === "open_url" || action === "list_running_apps") return 60_000;
   if (action === "window_control" || action === "lock_workstation") return 45_000;
   if (action === "ui_read_screen") return 40_000;
   if (action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) return 45_000;

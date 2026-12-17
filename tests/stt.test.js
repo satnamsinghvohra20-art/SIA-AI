@@ -76,7 +76,9 @@ test("standalone transcription gives OpenAI a fresh timeout after Groq times out
       signals.push(options.signal);
       if (requests === 1) {
         return new Promise((_resolve, reject) => {
+          const guard = setTimeout(() => reject(new Error("missing abort")), 2000);
           options.signal.addEventListener("abort", () => {
+            clearTimeout(guard);
             reject(Object.assign(new Error("provider timeout"), { name: "AbortError" }));
           }, { once: true });
         });
