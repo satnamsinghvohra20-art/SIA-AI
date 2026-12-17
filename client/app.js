@@ -1887,9 +1887,9 @@ if (SpeechRecognition) {
     const transcript = SiaVoiceActivity.combineTranscriptParts(accumulatedTranscript, final, interim);
     accumulatedTranscript = transcript.committed;
     const currentText = transcript.current;
-    if (final) liveSegmentNativeFinal = true;
+    liveSegmentNativeFinal = Boolean(final && !interim);
     lastSpokenText = currentText;
-    if (isLiveModeActive) handleLiveSpeechResult(currentText, Boolean(final));
+    if (isLiveModeActive) handleLiveSpeechResult(currentText, liveSegmentNativeFinal);
     // Keep finalized chunks until the silence debounce dispatches the whole
     // request; some browsers finalize a long task in several separate chunks.
   };
@@ -1967,6 +1967,11 @@ function startListening() {
 }
 
 function stopListening() {
+  liveSegmentTranscribing?.abort();
+  liveSegmentTranscribing = null;
+  liveSegmentNativeFinal = false;
+  accumulatedTranscript = "";
+  lastSpokenText = "";
   if (liveListenResumeTimer) { window.clearTimeout(liveListenResumeTimer); liveListenResumeTimer = null; }
   shouldBeListening = false;
   isListening = false;
@@ -1987,7 +1992,7 @@ let liveSegmentRecorder = null;
 let liveSegmentChunks = [];
 let liveSegmentSilenceTimer = null;
 let liveSegmentMaxTimer = null;
-let liveSegmentTranscribing = false;
+let liveSegmentTranscribing = null;
 let liveSegmentDiscard = false;
 let liveSegmentLastVoiceAt = 0;
 let liveSegmentVoiceFrames = 0;
@@ -2049,6 +2054,7 @@ function startLiveSpeechSegment() {
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(liveMicStream, { mimeType }) : new MediaRecorder(liveMicStream);
     liveSegmentRecorder = recorder;
+    const capturedAt = Date.now();
     liveSegmentChunks = [];
     liveSegmentDiscard = false;
     liveSegmentHadVoice = false;
@@ -2072,21 +2078,29 @@ function startLiveSpeechSegment() {
       liveSegmentNativeFinal = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (discard || !hadVoice || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING" || !chunks.length) return;
+      if (!hadVoice || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
 
       // Keep browser speech recognition as the free path when it finalizes
       // the utterance. Transcribe the recorded audio only when it did not.
-      if (nativeFinal && SiaVoiceActivity.parseLiveCommand(nativeText)) {
-        dispatchLiveConversation(nativeText);
+      if (nativeFinal && nativeText) {
+        dispatchLiveConversation(nativeText, null, capturedAt);
         return;
       }
 
       const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-      if (!audio.size) return;
-      liveSegmentTranscribing = true;
+      if (discard || !audio.size) {
+        const message = "Recording failed. Please repeat your full request.";
+        liveAssistantCaption.textContent = message;
+        addErrorMessage(message);
+        scheduleLiveListening(1000, message);
+        return;
+      }
+      const transcription = new AbortController();
+      liveSegmentTranscribing = transcription;
+      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out.")), 40_000);
       const recordingTurn = liveTurn;
       liveSegmentHadError = false;
-      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       if (liveState === "LISTENING") {
         liveAssistantCaption.textContent = "Transcribing the complete request…";
         setLiveState("THINKING");
@@ -2095,7 +2109,7 @@ function startLiveSpeechSegment() {
       try {
         const response = await fetch("/api/voice/transcribe", {
           method: "POST",
-          signal: typeof AbortSignal !== "undefined" ? AbortSignal.timeout?.(40_000) : undefined,
+          signal: transcription.signal,
           credentials: "same-origin",
           headers: {
             "Content-Type": audio.type || "audio/webm",
@@ -2108,7 +2122,7 @@ function startLiveSpeechSegment() {
           body: audio,
         });
         const result = await response.json().catch(() => ({}));
-        if (recordingTurn !== liveTurn) return;
+        if (recordingTurn !== liveTurn || liveSegmentTranscribing !== transcription) return;
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using Live Voice."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         const transcript = String(result.text || "").trim();
@@ -2118,7 +2132,7 @@ function startLiveSpeechSegment() {
           // The recorder waits for a short finishing pause.
           // Dispatch its complete transcript directly instead of adding another
           // debounce that can make voice tasks feel unresponsive.
-          dispatchLiveConversation(transcript, recordingTurn);
+          dispatchLiveConversation(transcript, recordingTurn, capturedAt);
         } else if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
           const message = nativeText
             ? "I caught only part of that request. Please repeat the full task."
@@ -2129,7 +2143,7 @@ function startLiveSpeechSegment() {
           scheduleLiveListening(1200, message);
         }
       } catch (error) {
-        if (recordingTurn !== liveTurn) return;
+        if (recordingTurn !== liveTurn || liveSegmentTranscribing !== transcription) return;
         liveSegmentHadError = true;
         console.warn("[SIA Live Voice] Transcription failed:", error.message);
         if (isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
@@ -2141,9 +2155,10 @@ function startLiveSpeechSegment() {
           scheduleLiveListening(1200, message);
         }
       } finally {
-        liveSegmentTranscribing = false;
-        if (isLiveModeActive && !isLiveMuted && liveState === "LISTENING") {
-          startLiveSpeechSegment();
+        window.clearTimeout(deadline);
+        if (liveSegmentTranscribing === transcription) {
+          liveSegmentTranscribing = null;
+          if (isLiveModeActive && !isLiveMuted && liveState === "LISTENING") startLiveSpeechSegment();
         }
       }
     }, { once: true });
@@ -2297,6 +2312,9 @@ async function startMicVisualizer() {
             if (!liveSegmentRecorder && !liveSegmentTranscribing) {
               startLiveSpeechSegment();
             }
+            // Speech resumed after a pause. The previous final result may
+            // describe only the first half of this instruction.
+            if (Date.now() - liveSegmentLastVoiceAt > 350) liveSegmentNativeFinal = false;
             liveSegmentLastVoiceAt = Date.now();
             if (liveSegmentRecorder && !liveSegmentHadVoice) {
               liveSegmentHadVoice = true;
@@ -2431,25 +2449,29 @@ function handleLiveSpeechResult(text, isFinal = false) {
   const pauseDuration = isFinal ? LIVE_FINAL_PAUSE_MS : LIVE_INTERIM_PAUSE_MS;
   silenceTimer = setTimeout(() => {
     if (isLiveModeActive && !isLiveMuted && text.trim().length > 0 && liveState === "LISTENING") {
+      if (liveSegmentRecorder && liveSegmentHadVoice) return;
       dispatchLiveConversation(text.trim());
     }
   }, pauseDuration);
 }
 
-function cleanWakePrefix(raw) {
-  if (!raw) return "";
-  return raw
-    .replace(/^(hey\s+sia|hi\s+sia|ok\s+sia|sia|see\s+ya|seeya|shia|sierra|सिया|hey\s+jarvis|jarvis)[,\s:]*/i, "")
-    .trim();
-}
-
 let liveTurn = 0;
-async function dispatchLiveConversation(spokenText, recordingTurn = null) {
+async function dispatchLiveConversation(spokenText, recordingTurn = null, capturedAt = Date.now()) {
   if (!spokenText || spokenText.trim().length === 0) return;
   if (!isLiveModeActive || isLiveMuted) return;
   // A server transcript finishes while the UI is thinking. Native speech
   // should only enter from listening, so late events cannot submit twice.
   if (recordingTurn === null ? liveState !== "LISTENING" : recordingTurn !== liveTurn || liveState !== "THINKING") return;
+  const cleanedCommand = SiaVoiceActivity.parseLiveCommand(spokenText);
+  const echo = capturedAt <= lastSiaReplyEchoUntil &&
+    SiaVoiceActivity.isLikelySpeechEcho(spokenText, lastSiaReplyForEcho);
+  if (!cleanedCommand || echo) {
+    accumulatedTranscript = "";
+    lastSpokenText = "";
+    if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+    scheduleLiveListening(150, echo ? "Listening for your next request." : "I heard you. Tell me what you need.");
+    return;
+  }
   const turn = ++liveTurn;
   const generation = historyGeneration;
   const stillListening = () => isLiveModeActive && !isLiveMuted && turn === liveTurn;
@@ -2471,8 +2493,6 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null) {
   if (recognition) {
     try { recognition.stop(); } catch (_) { }
   }
-
-  const cleanedCommand = cleanWakePrefix(spokenText) || spokenText;
 
   setLiveState("THINKING");
   liveUserCaption.textContent = `"${spokenText}"`;

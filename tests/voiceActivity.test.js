@@ -15,7 +15,8 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
     isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 0,
     activeConversationId: "test-chat", silenceTimer: null, recognition: null, liveAgentSelect: null,
     overrideSelect: null, liveUserCaption: {}, liveAssistantCaption: {}, LIVE_ECHO_FILTER_MS: 200,
-    playChime() {}, detectAndLaunchImmediate() {}, cleanWakePrefix: text => text,
+    playChime() {}, detectAndLaunchImmediate() {}, SiaVoiceActivity: voiceActivity,
+    lastSiaReplyEchoUntil: 0, lastSiaReplyForEcho: "",
     setLiveState: state => { context.liveState = state; }, addUserMessage() {},
     addAssistantMessage: answer => shown.push(answer), addErrorMessage: assert.fail,
     refreshConversationList: async () => {}, speakText: answer => spoken.push(answer),
@@ -49,6 +50,50 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   await third;
   assert.deepEqual(shown, ["system details", "reply"]);
   assert.deepEqual(spoken, ["reply"]);
+});
+
+test("a delayed recording ignores playback and name-only input even after the echo window has elapsed", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const resumed = [];
+  const context = vm.createContext({
+    isLiveModeActive: true, isLiveMuted: false, liveState: "THINKING", silenceTimer: null,
+    SiaVoiceActivity: voiceActivity, lastSiaReplyEchoUntil: 8000,
+    lastSiaReplyForEcho: "I opened the browser for you.",
+    scheduleLiveListening: (delay, text) => resumed.push(text),
+    fetch: assert.fail, playChime: assert.fail,
+  });
+  vm.runInContext(source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()")), context);
+  await context.dispatchLiveConversation("I opened the browser for you", 0, 500);
+  await context.dispatchLiveConversation("Hey Sia!", 0, 10000);
+  assert.equal(resumed.length, 2);
+  assert.equal(context.lastSpokenText, "");
+});
+
+test("browser final results wait for the ongoing recording and mute releases a pending transcription", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const sent = [];
+  const request = new AbortController();
+  const context = vm.createContext({
+    isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", silenceTimer: null,
+    SiaVoiceActivity: voiceActivity, lastSiaReplyEchoUntil: 0, liveUserCaption: {},
+    LIVE_FINAL_PAUSE_MS: 2000, setTimeout: fn => fn, clearTimeout() {}, window: { clearTimeout() {} },
+    liveSegmentRecorder: {}, liveSegmentHadVoice: true,
+    dispatchLiveConversation: text => sent.push(text),
+    liveSegmentTranscribing: request, liveListenResumeTimer: null, recognition: null,
+  });
+  vm.runInContext(source.slice(source.indexOf("function handleLiveSpeechResult"), source.indexOf("let liveTurn = 0;")), context);
+  context.handleLiveSpeechResult("Open", true);
+  context.silenceTimer();
+  assert.deepEqual(sent, []);
+  context.liveSegmentRecorder = null;
+  context.handleLiveSpeechResult("Open calendar", true);
+  context.silenceTimer();
+  assert.deepEqual(sent, ["Open calendar"]);
+  const start = source.indexOf("function stopListening()");
+  vm.runInContext(source.slice(start, source.indexOf("\n}", start) + 2), context);
+  context.stopListening();
+  assert.equal(request.signal.aborted, true);
+  assert.equal(context.liveSegmentTranscribing, null);
 });
 
 test("voice activity detects quieter speech while retaining an adaptive noise floor", () => {
@@ -181,8 +226,8 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /const LIVE_SILENCE_END_MS = SiaVoiceActivity\.SPEECH_END_SILENCE_MS/);
   assert.match(app, /const LIVE_FINAL_PAUSE_MS = 2_000/);
   assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 3_500/);
-  assert.match(app, /if \(final\) liveSegmentNativeFinal = true/);
-  assert.match(app, /if \(nativeFinal && SiaVoiceActivity\.parseLiveCommand\(nativeText\)\) \{\s*dispatchLiveConversation\(nativeText\)/);
+  assert.match(app, /liveSegmentNativeFinal = Boolean\(final && !interim\)/);
+  assert.match(app, /if \(nativeFinal && nativeText\) \{\s*dispatchLiveConversation\(nativeText, null, capturedAt\)/);
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
   assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\("\/api\/voice\/transcribe"/);
   assert.match(app, /I caught only part of that request\. Please repeat the full task\./);
