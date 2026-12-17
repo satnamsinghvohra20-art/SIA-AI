@@ -10,6 +10,7 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test --test-concurrency=2",
+    "smoke:browser": "node scripts/smokeBrowser.js",
     "daemon": "node scripts/sia247Daemon.js",
     "status": "node scripts/status.js"
   },
