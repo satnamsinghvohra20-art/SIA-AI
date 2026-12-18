@@ -147,6 +147,25 @@ async function stopProcess(child) {
   }
 }
 
+async function stopChromeProfileProcesses(profileDir) {
+  if (process.platform !== "win32") return;
+
+  const safeProfileDir = profileDir.replace(/'/g, "''");
+  const script = [
+    `$profile = '${safeProfileDir}'`,
+    "$deadline = (Get-Date).AddSeconds(15)",
+    "do {",
+    "  $remainingProcesses = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -in @('chrome.exe', 'chromium.exe') -and $_.CommandLine -and $_.CommandLine.Contains($profile) -and $_.CommandLine -match '--user-data-dir=' })",
+    "  if ($remainingProcesses.Count -eq 0) { exit 0 }",
+    "  foreach ($item in $remainingProcesses) { try { Stop-Process -Id $item.ProcessId -Force -ErrorAction Stop } catch {} }",
+    "  Start-Sleep -Milliseconds 250",
+    "} while ((Get-Date) -lt $deadline)",
+    "exit 1",
+  ].join("\n");
+
+  await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
+}
+
 async function removeScratchDirectory(directory) {
   const transientWindowsLockCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -367,7 +386,11 @@ async function main() {
   } finally {
     devtools?.close();
     await stopProcess(chrome);
-    await stopProcess(server);
+    try {
+      await stopChromeProfileProcesses(profileDir);
+    } finally {
+      await stopProcess(server);
+    }
     await removeScratchDirectory(scratchRoot);
   }
 }
