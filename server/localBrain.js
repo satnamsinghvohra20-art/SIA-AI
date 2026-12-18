@@ -140,6 +140,23 @@ function solveSovereignHeuristic(message) {
  */
 async function generateLocalFallback({ message, history = [] } = {}, dependencies = {}) {
   const startedAt = Date.now();
+  // Serve requests with exact local answers before probing or loading Ollama.
+  // This keeps basic math, clock, date, and capability questions immediate
+  // even when a large local model has been unloaded after its keep-alive.
+  const heuristicAnswer = solveSovereignHeuristic(message);
+  if (heuristicAnswer !== null) {
+    return {
+      answer: heuristicAnswer,
+      routing: {
+        category: "offline_sovereign",
+        model: "sovereign-heuristic",
+        modelLabel: "Offline deterministic fallback",
+        why: "Answered locally using a limited set of deterministic capabilities.",
+        latencyMs: Date.now() - startedAt,
+      },
+    };
+  }
+
   const checkAvailable = dependencies.checkOllamaAvailable || checkOllamaAvailable;
   const generate = dependencies.callOllama || callOllama;
   const recordFailure = dependencies.logFailure || ((err) => logStructuredEvent("local_brain.provider", {
@@ -173,24 +190,9 @@ async function generateLocalFallback({ message, history = [] } = {}, dependencie
     }
   }
 
-  // Use deterministic answers only for tasks this fallback can actually handle.
-  const answer = solveSovereignHeuristic(message);
-  if (answer === null) {
-    throw new Error(
-      "Cloud AI models are unavailable and no local Ollama model is responding. This request cannot be completed in offline fallback mode."
-    );
-  }
-
-  return {
-    answer,
-    routing: {
-      category: "offline_sovereign",
-      model: "sovereign-heuristic",
-      modelLabel: "Offline deterministic fallback",
-      why: "Answered locally using a limited set of deterministic capabilities.",
-      latencyMs: Date.now() - startedAt,
-    },
-  };
+  throw new Error(
+    "Cloud AI models are unavailable and no local Ollama model is responding. This request cannot be completed in offline fallback mode."
+  );
 }
 
 module.exports = {

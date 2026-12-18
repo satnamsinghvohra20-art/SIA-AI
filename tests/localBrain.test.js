@@ -2,6 +2,20 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildLocalPrompt, generateLocalFallback } = require("../server/localBrain");
 
+test("deterministic offline answers skip Ollama availability and inference", async () => {
+  let availabilityChecks = 0;
+  let inferenceCalls = 0;
+  const result = await generateLocalFallback({ message: "calculate 2 + 2" }, {
+    checkOllamaAvailable: async () => { availabilityChecks += 1; return true; },
+    callOllama: async () => { inferenceCalls += 1; return "wrong"; },
+  });
+
+  assert.match(result.answer, /\*\*4\*\*/);
+  assert.equal(result.routing.model, "sovereign-heuristic");
+  assert.equal(availabilityChecks, 0);
+  assert.equal(inferenceCalls, 0);
+});
+
 test("local fallback includes recent text history without serializing attachments or tool output", () => {
   const prompt = buildLocalPrompt({
     message: "What time did I say the meeting starts?",
