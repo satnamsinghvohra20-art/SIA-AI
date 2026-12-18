@@ -110,6 +110,8 @@ test("second-PC instructions include setup prerequisites and separate browser ac
   assert.match(installer, /22\.15\.0/);
   assert.match(installer, /npmCommand\.Source ci --omit=dev/);
   assert.match(installer, /Pair this PC/);
+  assert.match(installer, /automatically adds itself to Windows Startup/i);
+  assert.doesNotMatch(installer, /optionally run scripts\\installDesktopCompanionStartup\.ps1/i);
   assert.match(readme, /automatically adds a shortcut/i);
   assert.match(fs.readFileSync(path.join(__dirname, "../desktop-companion/agent.js"), "utf8"), /installStartupAfterPairing/);
   assert.match(installer, /https:\/\/sia-production-b745073e\.up\.railway\.app/);

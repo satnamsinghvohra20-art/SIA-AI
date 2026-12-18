@@ -74,7 +74,7 @@ try {
 Write-Output "SIA is installed at: $installDirectory"
 Write-Output "Opening the hosted SIA sign-in page and a PowerShell window in the install folder."
 Write-Output "In SIA, open Device Control, choose Pair this PC, then paste its one-time command into the new PowerShell window."
-Write-Output "After SIA shows PC connected, optionally run scripts\installDesktopCompanionStartup.ps1 in that window to reconnect after Windows sign-in."
+Write-Output "After SIA shows PC connected, the companion automatically adds itself to Windows Startup. If SIA reports an auto-start error, run scripts\installDesktopCompanionStartup.ps1 in this window."
 
 $escapedInstallDirectory = $installDirectory.Replace("'", "''")
 Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoExit", "-Command", "Set-Location -LiteralPath '$escapedInstallDirectory'")
