@@ -65,7 +65,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const deviceImageResponse = await fetch(`${base}/api/device/command`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ instruction: "GENERATE IMAGE OF LION" }),
+    body: JSON.stringify({ instruction: "Make me some images of a lion" }),
   });
   assert.equal(deviceImageResponse.status, 200);
   const deviceImage = await deviceImageResponse.json();

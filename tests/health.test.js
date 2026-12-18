@@ -346,7 +346,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const mediaChat = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "Create a cinematic lion image", conversationId: conversation.id }),
+    body: JSON.stringify({ message: "Create cinematic lion images", conversationId: conversation.id }),
   });
   assert.equal(mediaChat.status, 200);
   const mediaChatBody = await mediaChat.text();
@@ -359,7 +359,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const directMediaChat = await fetch(`${base}/api/chat`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "GENERATE IMAGE OF LION" }),
+    body: JSON.stringify({ message: "Make me lion pictures" }),
   });
   assert.equal(directMediaChat.status, 200);
   const directMediaResult = await directMediaChat.json();
@@ -381,11 +381,11 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const voiceMediaChat = await fetch(`${base}/api/voice-command`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Sia-Password": "test-only-password" },
-    body: JSON.stringify({ text: "GENERATE IMAGE OF LION", sessionId: "media-voice-test" }),
+    body: JSON.stringify({ text: "Create lion videos", sessionId: "media-voice-test" }),
   });
   assert.equal(voiceMediaChat.status, 200);
   const voiceMediaResult = await voiceMediaChat.json();
-  assert.equal(voiceMediaResult.mediaIntent.kind, "image");
+  assert.equal(voiceMediaResult.mediaIntent.kind, "video");
   assert.equal(voiceMediaResult.routing.category, "media_generation");
 
   const excessiveChatRequests = [];

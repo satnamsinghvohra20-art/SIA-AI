@@ -17,6 +17,18 @@ test("chat media intent recognizes image, video, and edit requests", () => {
   });
 });
 
+test("media intent recognizes plural and casual image and video wording", () => {
+  for (const [prompt, kind, action] of [
+    ["Make me some images of a lion", "image", "generate"],
+    ["Create a few pics of my dog", "image", "generate"],
+    ["Edit these photos and remove the background", "image", "edit"],
+    ["Generate short videos of a mountain", "video", "generate"],
+    ["Make some animations for the launch", "video", "generate"],
+  ]) {
+    assert.deepEqual(detectMediaIntent(prompt), { kind, action, prompt });
+  }
+});
+
 test("free image chat requests generate immediately and return the ready task", async () => {
   let submitted;
   const provider = {

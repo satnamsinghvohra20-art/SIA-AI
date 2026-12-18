@@ -41,6 +41,26 @@ test("Device Control reports provider failures without claiming image completion
   assert.equal(result.log[0].type, "error");
 });
 
+test("Device Control routes plural image requests to Media Studio", async () => {
+  let submitted;
+  const result = await dispatchDeviceMediaIntent("Make me some images of a lion", {
+    ownerId: "owner-1",
+    mediaProvider: {
+      freeMode: true,
+      submit: async (input, ownerId) => {
+        submitted = { input, ownerId };
+        return { id: "plural-free-image", ready: true, free: true };
+      },
+    },
+  });
+
+  assert.equal(submitted.input.prompt, "Make me some images of a lion");
+  assert.equal(submitted.ownerId, "owner-1");
+  assert.equal(result.mediaIntent.kind, "image");
+  assert.equal(result.mediaIntent.action, "generate");
+  assert.equal(result.mediaIntent.taskId, "plural-free-image");
+});
+
 test("non-media Device Control instructions remain with the device agent", async () => {
   const result = await dispatchDeviceMediaIntent("Open Calculator", {
     mediaProvider: { submit: async () => assert.fail("must not submit media") },
