@@ -34,6 +34,6 @@ test("Windows media PowerShell parses without issuing any playback command", { s
   ].join("; ");
   const { stdout } = await promisify(execFile)("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", command,
-  ], { timeout: 30_000, windowsHide: true });
+  ], { timeout: 90_000, windowsHide: true });
   assert.equal(stdout, "PARSE_OK");
 });

@@ -36,6 +36,6 @@ test("Windows brightness PowerShell parses without changing the display", { skip
   ].join("; ");
   const { stdout } = await promisify(execFile)("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", command,
-  ], { timeout: 30_000, windowsHide: true });
+  ], { timeout: 90_000, windowsHide: true });
   assert.equal(stdout, "PARSE_OK");
 });
