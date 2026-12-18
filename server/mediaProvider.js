@@ -83,7 +83,7 @@ function createMediaProvider({
   async function submitFreeImage(input, ownerId) {
     if (input.kind !== "image" || input.action !== "generate" || input.imageDataUrl) {
       throw new MediaProviderError(
-        "Free mode supports text-to-image generation only. Video generation and media editing need a paid provider or a local model.",
+        "Free mode supports new text-to-image generation only. Video generation and uploaded-media editing are disabled; this installation does not include a local media generator.",
         501,
         "FREE_MEDIA_UNSUPPORTED",
       );

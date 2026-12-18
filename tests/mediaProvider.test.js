@@ -61,11 +61,11 @@ test("free mode supports no-key image generation and returns a ready downloadabl
   await assert.rejects(provider.download(submitted.id, "owner-b"), (error) => error.code === "MEDIA_OUTPUT_NOT_READY");
 });
 
-test("free mode rejects paid video and edit features without calling a paid provider", async () => {
+test("free mode rejects video and edit features without calling a paid provider", async () => {
   const provider = createMediaProvider({ fetchImpl: async () => assert.fail("unsupported work must not call a provider") });
   await assert.rejects(
     provider.submit({ kind: "video", action: "generate", prompt: "a landscape", ratio: "1280:720", duration: 5 }, "owner-a"),
-    (error) => error.code === "FREE_MEDIA_UNSUPPORTED" && /paid provider/.test(error.message),
+    (error) => error.code === "FREE_MEDIA_UNSUPPORTED" && /video generation.*disabled/i.test(error.message),
   );
   await assert.rejects(
     provider.submit({ kind: "image", action: "edit", prompt: "edit image", ratio: "1024:1024", imageDataUrl }, "owner-a"),

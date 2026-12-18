@@ -62,16 +62,22 @@ test("persistent PowerShell serializes commands and reuses one warm process", as
   }
 });
 
-test("persistent PowerShell gives Add-Type declarations unique names per command", async () => {
+test("persistent PowerShell gives Add-Type classes, enums, and interfaces unique names per command", async () => {
   const fake = fakeSpawnFactory();
   const runner = createPowerShellRunner({ platform: "win32", spawnImpl: fake.spawnImpl });
   try {
-    const source = "Add-Type -TypeDefinition 'public class WindowProbe { }'; [WindowProbe]::new()";
+    const source = "Add-Type -TypeDefinition @'\npublic enum AudioFlow { Render }\npublic interface IAudioEndpoint { }\npublic struct AudioVolume { public int Value; }\npublic class WindowProbe { public AudioFlow Flow; public IAudioEndpoint Endpoint; public AudioVolume Volume; }\n'@; [WindowProbe]::new()";
     await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", source]);
     await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", source]);
 
     const scripts = fake.children[0].requests.map((request) => Buffer.from(request.script, "base64").toString("utf8"));
     assert.match(scripts[0], /class SiaCommand_[a-f0-9]+_WindowProbe/);
+    assert.match(scripts[0], /enum SiaCommand_[a-f0-9]+_AudioFlow/);
+    assert.match(scripts[0], /interface SiaCommand_[a-f0-9]+_IAudioEndpoint/);
+    assert.match(scripts[0], /struct SiaCommand_[a-f0-9]+_AudioVolume/);
+    assert.match(scripts[0], /SiaCommand_[a-f0-9]+_AudioFlow Flow/);
+    assert.match(scripts[0], /SiaCommand_[a-f0-9]+_IAudioEndpoint Endpoint/);
+    assert.match(scripts[0], /SiaCommand_[a-f0-9]+_AudioVolume Volume/);
     assert.match(scripts[0], /\[SiaCommand_[a-f0-9]+_WindowProbe\]::new\(\)/);
     assert.notEqual(scripts[0], scripts[1]);
   } finally {

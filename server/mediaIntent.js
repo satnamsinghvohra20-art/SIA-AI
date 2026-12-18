@@ -16,4 +16,20 @@ function detectMediaIntent(input) {
   return null;
 }
 
-module.exports = { detectMediaIntent };
+function buildMediaIntentAnswer(intent, provider) {
+  if (provider?.freeMode) {
+    if (intent.kind === "image" && intent.action === "generate") {
+      return "I prepared your image prompt in SIA Media Studio. The no-key free mode can generate new images up to 768px, but it may be rate-limited. Press Generate to send the prompt to Pollinations.";
+    }
+    return "I prepared your request in SIA Media Studio. The no-key free mode supports new images only; video generation and uploaded-media editing are disabled. This SIA installation does not include a local media generator.";
+  }
+
+  if (provider?.configured) {
+    const name = provider.providerName || "selected media provider";
+    return `I prepared your request in SIA Media Studio. ${name} is enabled; review its pricing, then press Generate if you want to start it. It may use provider credits.`;
+  }
+
+  return "I prepared your request in SIA Media Studio, but the selected paid media provider is not configured. No-key free mode supports new images only. Configure RUNWAYML_API_SECRET and select SIA_MEDIA_PROVIDER=runway in the server environment only if you choose to use a service that may charge credits.";
+}
+
+module.exports = { detectMediaIntent, buildMediaIntentAnswer };

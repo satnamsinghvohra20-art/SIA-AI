@@ -23,14 +23,14 @@ function parsePowerShellInvocation(args) {
 function isolateAddTypeNames(script, id) {
   const prefix = `SiaCommand_${String(id).replace(/[^a-zA-Z0-9_]/g, "")}_`;
   const names = new Map();
-  const rewritten = String(script).replace(/\bclass\s+([A-Za-z_]\w*)/g, (_match, name) => {
+  const rewritten = String(script).replace(/\b(class|enum|interface|struct)\s+([A-Za-z_]\w*)/g, (_match, declaration, name) => {
     const isolated = names.get(name) || `${prefix}${name}`;
     names.set(name, isolated);
-    return `class ${isolated}`;
+    return `${declaration} ${isolated}`;
   });
   let output = rewritten;
   for (const [name, isolated] of names) {
-    output = output.replace(new RegExp(`\\[\\s*${name}\\s*\\]`, "g"), `[${isolated}]`);
+    output = output.replace(new RegExp(`\\b${name}\\b`, "g"), isolated);
   }
   return output;
 }

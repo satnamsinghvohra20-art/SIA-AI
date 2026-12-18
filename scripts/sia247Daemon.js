@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const os = require("os");
+const { getSystemCaArgs } = require("./desktopCompanionNodeArgs");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const LOG_DIR = path.join(ROOT_DIR, "logs");
@@ -85,7 +86,7 @@ function startServer() {
   if (isShuttingDown) return;
 
   log(`[Server] Spawning Node server process (server/index.js)...`);
-  serverProcess = spawn(process.execPath, [path.join(ROOT_DIR, "server", "index.js")], {
+  serverProcess = spawn(process.execPath, [...getSystemCaArgs(), path.join(ROOT_DIR, "server", "index.js")], {
     cwd: ROOT_DIR,
     env: { ...process.env, HOST: "0.0.0.0" },
     stdio: ["ignore", "pipe", "pipe"],

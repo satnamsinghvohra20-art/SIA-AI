@@ -61,6 +61,10 @@ npm start
 
 Open **http://localhost:3000**.
 
+The server start commands use Node's system certificate store on the supported
+Node.js versions. Normal HTTPS certificate verification remains enabled; this
+lets Node trust certificates already installed for the computer or deployment.
+
 ## File attachments
 
 Sia accepts PNG, JPEG, WebP, and GIF images up to 10 MB, plus text-based PDFs
@@ -72,6 +76,16 @@ with quoted commas, escaped quotes, and quoted line breaks preserved. Excel
 per sheet, and 100,000 extracted characters. Uploads are limited to 10 MB and
 also pass archive decompression safeguards. Legacy `.xls` files are not
 supported.
+
+## Media generation
+
+The default no-key Pollinations mode supports new images only, up to 768px,
+and can be rate-limited. Image prompts are sent to Pollinations. Video
+generation and uploaded-media editing are disabled in this mode; this project
+does not bundle a local image or video generator. The optional Runway mode can
+generate and edit images and videos, but may spend provider credits. SIA shows
+the active mode before generation; a detected media request only prepares the
+prompt and does not start generation by itself.
 
 ## Project structure
 

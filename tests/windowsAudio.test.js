@@ -3,6 +3,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const test = require("node:test");
 const { buildWindowsAudioScript } = require("../server/deviceControl/handlers/windowsAudio");
+const { createPowerShellRunner } = require("../server/deviceControl/powershellRunner");
 
 test("Windows audio commands use explicit mute state and exact bounded volume", () => {
   const unmuteScript = buildWindowsAudioScript({ mute: false });
@@ -29,4 +30,16 @@ test("Windows Core Audio interop script compiles without changing audio state", 
     "-NoProfile", "-NonInteractive", "-Command", script,
   ], { timeout: 120_000, windowsHide: true });
   assert.equal(stdout, "compiled");
+});
+
+test("persistent Windows PowerShell can run mute repeatedly without Add-Type conflicts", { skip: process.platform !== "win32" }, async () => {
+  const runner = createPowerShellRunner({ platform: "win32" });
+  const script = buildWindowsAudioScript({ mute: false })
+    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\)\s*$/m, "Write-Output 'compiled'");
+  try {
+    assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");
+    assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");
+  } finally {
+    runner.close();
+  }
 });

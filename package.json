@@ -7,8 +7,8 @@
     "node": ">=22.15.0"
   },
   "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
+    "start": "node --use-system-ca server/index.js",
+    "dev": "node --use-system-ca --watch server/index.js",
     "test": "node --test --test-concurrency=2",
     "smoke:browser": "node scripts/smokeBrowser.js",
     "daemon": "node scripts/sia247Daemon.js",

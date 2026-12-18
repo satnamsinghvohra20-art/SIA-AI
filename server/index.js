@@ -50,7 +50,7 @@ const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./rout
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
-const { detectMediaIntent } = require("./mediaIntent");
+const { detectMediaIntent, buildMediaIntentAnswer } = require("./mediaIntent");
 const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
@@ -802,9 +802,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   try {
     const mediaIntent = detectMediaIntent(userText);
     if (mediaIntent) {
-      const answer = mediaProvider.configured
-        ? "I recognized this as a media task and prepared your prompt in SIA Media Studio. Review it there, then press Generate to use the provider's credits."
-        : `I recognized your ${mediaIntent.kind} request and prepared your prompt in SIA Media Studio. To enable generation, add RUNWAYML_API_SECRET to your SIA service's Variables in Railway, then refresh SIA and try again. Media generation may use provider credits.`;
+      const answer = buildMediaIntentAnswer(mediaIntent, mediaProvider);
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
       sendEvent("routing", {

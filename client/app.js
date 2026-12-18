@@ -1024,8 +1024,8 @@ function updateMediaForm() {
     if (mediaUploadLabel) mediaUploadLabel.hidden = true;
     if (unsupported) {
       mediaJobStatus.textContent = kind === "video"
-        ? "Free mode creates images only. AI video generation needs paid provider credits or a local video model."
-        : "Free mode supports new images only. Editing uploaded media needs a paid provider or a local model.";
+        ? "Free mode creates new images only. Video generation is disabled; this SIA installation has no local video generator."
+        : "Free mode creates new images only. Editing uploaded media is disabled; this SIA installation has no local image editor.";
     } else {
       mediaJobStatus.textContent = "Free image mode: up to 768px and rate-limited. Your prompt is sent to Pollinations.";
     }

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { detectMediaIntent } = require("../server/mediaIntent");
+const { detectMediaIntent, buildMediaIntentAnswer } = require("../server/mediaIntent");
 
 test("chat media intent recognizes image, video, and edit requests", () => {
   assert.deepEqual(detectMediaIntent("Make me a lion image"), {
@@ -18,4 +18,44 @@ test("normal discussion about creating media stays in ordinary chat", () => {
   assert.equal(detectMediaIntent("How does image generation work?"), null);
   assert.equal(detectMediaIntent("Write a prompt about a lion"), null);
   assert.equal(detectMediaIntent("hello"), null);
+});
+
+test("free image intent explains the no-key, rate-limited path without implying credits", () => {
+  const answer = buildMediaIntentAnswer(
+    { kind: "image", action: "generate" },
+    { configured: true, freeMode: true, providerName: "Pollinations free" },
+  );
+  assert.match(answer, /no-key free mode/i);
+  assert.match(answer, /rate-limited/i);
+  assert.match(answer, /Pollinations/);
+  assert.doesNotMatch(answer, /provider credits/i);
+});
+
+test("free video and edit intents disclose that generation is unavailable", () => {
+  for (const intent of [
+    { kind: "video", action: "generate" },
+    { kind: "image", action: "edit" },
+  ]) {
+    const answer = buildMediaIntentAnswer(intent, { configured: true, freeMode: true });
+    assert.match(answer, /disabled/i);
+    assert.match(answer, /does not include a local media generator/i);
+    assert.doesNotMatch(answer, /local video model|local image editor/i);
+  }
+});
+
+test("paid and unconfigured media modes clearly disclose provider cost and setup", () => {
+  const paid = buildMediaIntentAnswer(
+    { kind: "video", action: "generate" },
+    { configured: true, freeMode: false, providerName: "Runway" },
+  );
+  assert.match(paid, /Runway/);
+  assert.match(paid, /may use provider credits/i);
+  assert.match(paid, /review its pricing/i);
+
+  const unconfigured = buildMediaIntentAnswer(
+    { kind: "video", action: "generate" },
+    { configured: false, freeMode: false, providerName: "Runway" },
+  );
+  assert.match(unconfigured, /not configured/i);
+  assert.match(unconfigured, /new images only/i);
 });
