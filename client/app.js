@@ -2120,9 +2120,8 @@ let lastSiaReplyForEcho = "";
 let lastSiaReplyEchoUntil = 0;
 // Submit shortly after a final speech result. Interim-only results wait longer
 // because some browsers revise them as recognition catches up.
-const LIVE_SILENCE_END_MS = SiaVoiceActivity.SPEECH_END_SILENCE_MS;
-const LIVE_FINAL_PAUSE_MS = 2_000;
-const LIVE_INTERIM_PAUSE_MS = 3_500;
+const LIVE_FINAL_PAUSE_MS = 1_200;
+const LIVE_INTERIM_PAUSE_MS = 2_500;
 const LIVE_POST_SPEECH_GUARD_MS = 900;
 const LIVE_ECHO_FILTER_MS = 8_000;
 
@@ -2433,7 +2432,11 @@ async function startMicVisualizer() {
           }
         } else {
           liveSegmentVoiceFrames = 0;
-          if (liveSegmentRecorder && liveSegmentHadVoice && Date.now() - liveSegmentLastVoiceAt >= LIVE_SILENCE_END_MS) stopLiveSpeechSegment();
+          const silenceEndMs = SiaVoiceActivity.getLiveSilenceEndMs({
+            hasFinalTranscript: liveSegmentNativeFinal,
+            finalPauseMs: LIVE_FINAL_PAUSE_MS,
+          });
+          if (liveSegmentRecorder && liveSegmentHadVoice && Date.now() - liveSegmentLastVoiceAt >= silenceEndMs) stopLiveSpeechSegment();
         }
       }
 
