@@ -632,11 +632,18 @@ test("brightness accepts zero and does not call failed commands successful", asy
   let script;
   const result = await system.setBrightness({ percent: 0 }, {
     platform: "win32",
-    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+    runImpl: async (_command, args) => {
+      script = args.at(-1);
+      return JSON.stringify({ success: true, code: "BRIGHTNESS_VERIFIED", brightness: 0, requestedBrightness: 0 });
+    },
   });
   assert.equal(result.success, true);
   assert.equal(result.brightness, 0);
-  assert.match(script, /Brightness = 0/);
+  assert.equal(result.requestedBrightness, 0);
+  assert.equal(result.verified, true);
+  assert.match(script, /\.ReturnValue/);
+  assert.match(script, /CurrentBrightness/);
+  assert.match(script, /\$monitor\.Level/);
   await assert.rejects(system.setBrightness({ percent: Number.NaN }, { platform: "win32" }), /percent must be a number/);
 
   const failed = await system.setBrightness({ percent: 45 }, {
@@ -644,7 +651,27 @@ test("brightness accepts zero and does not call failed commands successful", asy
     runImpl: async () => { throw new Error("Monitor command failed"); },
   });
   assert.equal(failed.success, false);
-  assert.equal(failed.brightness, 45);
+  assert.equal(failed.brightness, null);
+  assert.equal(failed.requestedBrightness, 45);
+  assert.equal(failed.verified, false);
+  assert.match(failed.error, /could not confirm/);
+
+  const rejected = await system.setBrightness({ percent: 55 }, {
+    platform: "win32",
+    runImpl: async () => JSON.stringify({ success: false, code: "WMI_REJECTED", returnValue: 5 }),
+  });
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.verified, false);
+  assert.equal(rejected.returnValue, 5);
+  assert.match(rejected.error, /rejected/);
+
+  const unchanged = await system.setBrightness({ percent: 60 }, {
+    platform: "win32",
+    runImpl: async () => JSON.stringify({ success: false, code: "BRIGHTNESS_UNVERIFIED", brightness: 59 }),
+  });
+  assert.equal(unchanged.success, false);
+  assert.equal(unchanged.brightness, 59);
+  assert.equal(unchanged.verified, false);
 });
 
 function fakeChild(exitCode = 0) {

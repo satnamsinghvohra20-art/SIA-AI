@@ -1243,15 +1243,85 @@ async function setBrightness({ percent = 50 } = {}, { runImpl = run, platform = 
   const pct = Math.max(0, Math.min(100, Math.round(requested)));
   if (platform === "win32") {
     const script = `
+$ErrorActionPreference = 'Stop'
+$report = $null
 try {
-  Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout = 1; Brightness = ${pct}} | Out-Null
-  Write-Output "OK"
+  $monitor = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Where-Object { $_.Active } | Select-Object -First 1
+  if (-not $monitor) {
+    $report = @{ success = $false; code = 'NO_COMPATIBLE_DISPLAY' }
+  } else {
+    $methods = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods |
+      Where-Object { $_.Active -and $_.InstanceName -eq $monitor.InstanceName } | Select-Object -First 1
+    if (-not $methods) {
+      $report = @{ success = $false; code = 'NO_BRIGHTNESS_METHOD' }
+    } else {
+      $supportedLevels = @($monitor.Level | ForEach-Object { [int]$_ })
+      if ($supportedLevels.Count -gt 0) {
+        $target = $supportedLevels | Sort-Object { [Math]::Abs($_ - ${pct}) } | Select-Object -First 1
+      } else {
+        $target = ${pct}
+      }
+      $setResult = Invoke-CimMethod -InputObject $methods -MethodName WmiSetBrightness -Arguments @{ Timeout = 1; Brightness = [byte]$target }
+      $returnValue = if ($setResult -and $null -ne $setResult.ReturnValue) { [int]$setResult.ReturnValue } else { $null }
+      if ($null -ne $returnValue -and $returnValue -ne 0) {
+        $report = @{ success = $false; code = 'WMI_REJECTED'; returnValue = $returnValue }
+      } else {
+        $deadline = [DateTime]::UtcNow.AddSeconds(4)
+        $current = $null
+        $verified = $false
+        do {
+          $current = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness |
+            Where-Object { $_.Active -and $_.InstanceName -eq $monitor.InstanceName } | Select-Object -First 1
+          if ($current -and [int]$current.CurrentBrightness -eq [int]$target) { $verified = $true; break }
+          Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        $report = @{
+          success = $verified
+          code = if ($verified) { 'BRIGHTNESS_VERIFIED' } else { 'BRIGHTNESS_UNVERIFIED' }
+          brightness = if ($current) { [int]$current.CurrentBrightness } else { $null }
+          requestedBrightness = ${pct}
+          targetBrightness = [int]$target
+        }
+      }
+    }
+  }
 } catch {
-  Write-Output "FAILED"
+  $report = @{ success = $false; code = 'BRIGHTNESS_CONTROL_FAILED' }
 }
+$report | ConvertTo-Json -Compress
 `;
-    const res = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 }).catch(() => "");
-    return { success: res.includes("OK"), brightness: pct };
+    let output;
+    try {
+      output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 15_000 });
+    } catch {
+      return { success: false, brightness: null, requestedBrightness: pct, verified: false, error: "Windows could not confirm the display brightness change." };
+    }
+    let result;
+    try { result = JSON.parse(String(output || "").trim()); }
+    catch { return { success: false, brightness: null, requestedBrightness: pct, verified: false, error: "Windows returned an unreadable brightness result." }; }
+    if (result.code === "NO_COMPATIBLE_DISPLAY" || result.code === "NO_BRIGHTNESS_METHOD") {
+      return { success: false, brightness: null, requestedBrightness: pct, verified: false, error: "This display does not expose a Windows brightness control." };
+    }
+    if (result.code === "WMI_REJECTED") {
+      const returnValue = result.returnValue !== null && result.returnValue !== undefined && Number.isFinite(Number(result.returnValue))
+        ? Number(result.returnValue)
+        : null;
+      return {
+        success: false,
+        brightness: Number.isFinite(result.brightness) ? result.brightness : null,
+        requestedBrightness: pct,
+        verified: false,
+        returnValue,
+        error: `Windows rejected the brightness request${returnValue === null ? "" : ` (WMI code ${returnValue})`}.`,
+      };
+    }
+    if (result.code === "BRIGHTNESS_UNVERIFIED") {
+      return { success: false, brightness: Number.isFinite(result.brightness) ? result.brightness : null, requestedBrightness: pct, verified: false, error: "Windows accepted the brightness request, but the display did not report the requested level. Check the display before retrying." };
+    }
+    if (result.code !== "BRIGHTNESS_VERIFIED" || result.success !== true || !Number.isFinite(result.brightness)) {
+      return { success: false, brightness: Number.isFinite(result.brightness) ? result.brightness : null, requestedBrightness: pct, verified: false, error: "Windows could not verify the display brightness change." };
+    }
+    return { success: true, brightness: result.brightness, requestedBrightness: pct, verified: true };
   }
   return { success: false, error: `Brightness control is not supported on ${platform}; a compatible Windows WMI display is required.` };
 }

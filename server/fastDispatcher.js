@@ -632,15 +632,27 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (brightMatch) {
     const pct = Math.min(100, Math.max(0, parseInt(brightMatch[1], 10)));
     const res = await dispatchDeviceAction("set_brightness", { percent: pct }, context);
-    return { action: "set_brightness", params: { percent: pct }, summary: `Adjusted brightness to ${pct}%`, result: res };
+    const actual = Number(actionPayload(res)?.brightness);
+    const summary = stepSucceeded(res)
+      ? `Adjusted brightness to ${Number.isFinite(actual) ? actual : pct}%`
+      : `Could not verify the brightness change to ${pct}%`;
+    return { action: "set_brightness", params: { percent: pct }, summary, result: res };
   }
   if (/^(?:dim screen|dim display)$/i.test(text)) {
     const res = await dispatchDeviceAction("set_brightness", { percent: 30 }, context);
-    return { action: "set_brightness", params: { percent: 30 }, summary: "Dimmed screen to 30%", result: res };
+    const actual = Number(actionPayload(res)?.brightness);
+    const summary = stepSucceeded(res)
+      ? `Dimmed screen to ${Number.isFinite(actual) ? actual : 30}%`
+      : "Could not verify the screen dimming request";
+    return { action: "set_brightness", params: { percent: 30 }, summary, result: res };
   }
   if (/^(?:brighten screen|max brightness)$/i.test(text)) {
     const res = await dispatchDeviceAction("set_brightness", { percent: 100 }, context);
-    return { action: "set_brightness", params: { percent: 100 }, summary: "Set brightness to 100%", result: res };
+    const actual = Number(actionPayload(res)?.brightness);
+    const summary = stepSucceeded(res)
+      ? `Set brightness to ${Number.isFinite(actual) ? actual : 100}%`
+      : "Could not verify the maximum brightness request";
+    return { action: "set_brightness", params: { percent: 100 }, summary, result: res };
   }
 
   // 19. Clipboard Controls

@@ -125,6 +125,18 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       assert.equal(result.steps[0].action, expectedAction, `${command} should route to ${expectedAction}`);
     }
 
+    patchAction("set_brightness", async () => ({ success: true, brightness: 44, verified: true }));
+    const actualBrightness = await tryFastDispatch("brightness 45");
+    assert.equal(actualBrightness.ok, true);
+    assert.match(actualBrightness.answer, /44%/);
+    assert.doesNotMatch(actualBrightness.answer, /45%/);
+
+    patchAction("set_brightness", async () => ({ success: false, brightness: 45, verified: false, error: "display level was not changed" }));
+    const unverifiedBrightness = await tryFastDispatch("brightness 45");
+    assert.equal(unverifiedBrightness.ok, false);
+    assert.match(unverifiedBrightness.answer, /display level was not changed/i);
+    assert.doesNotMatch(unverifiedBrightness.answer, /Adjusted brightness/);
+
     const compound = await tryFastDispatch("volume up and then next track");
     assert.equal(compound.matched, true);
     assert.equal(compound.ok, true);
