@@ -159,12 +159,12 @@ async function refreshAccountTier(force = false, { waitForRefresh = false } = {}
   if (!force && cacheAge < TIER_CACHE_TTL_MS) {
     return accountTierState;
   }
-  // In the default free-only mode, stale account metadata cannot enable paid
-  // inference. Let chat proceed with the last snapshot while refreshing it in
-  // the background; explicit paid mode still waits for a fresh safety check.
+  // In free-only mode, account metadata cannot enable paid inference. Let chat
+  // proceed with the safe default snapshot while refreshing in the background,
+  // including the first lookup after startup; explicit paid mode still waits
+  // for a fresh safety check.
   const useStaleSnapshot = !force
     && !waitForRefresh
-    && cacheAge >= TIER_CACHE_TTL_MS
     && process.env.SIA_FREE_ONLY !== "false";
   // Concurrent chats should share one tier lookup instead of each waiting on
   // a separate provider request when the cache expires.

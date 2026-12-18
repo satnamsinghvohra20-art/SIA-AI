@@ -576,6 +576,51 @@ test("concurrent account-tier refreshes share a single provider lookup", async (
   }
 });
 
+test("free-only startup does not wait for the first account-tier lookup", async () => {
+  const modulePath = require.resolve("../server/openrouterClient");
+  const priorModule = require.cache[modulePath];
+  const originalFetch = global.fetch;
+  const originalKey = process.env.OPENROUTER_API_KEY;
+  const originalFreeOnly = process.env.SIA_FREE_ONLY;
+  let resolveLookup;
+  let markLookupStarted;
+  const lookupStarted = new Promise((resolve) => { markLookupStarted = resolve; });
+  delete require.cache[modulePath];
+
+  try {
+    process.env.OPENROUTER_API_KEY = "test-only-openrouter-key";
+    process.env.SIA_FREE_ONLY = "true";
+    global.fetch = async (url) => {
+      assert.ok(String(url).endsWith("/auth/key"));
+      markLookupStarted();
+      return new Promise((resolve) => { resolveLookup = resolve; });
+    };
+    const freshClient = require(modulePath);
+    const startedAt = process.hrtime.bigint();
+    const snapshot = await freshClient.refreshAccountTier();
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+
+    assert.ok(elapsedMs < 100, `cold free-only refresh waited ${elapsedMs}ms`);
+    assert.equal(snapshot.isFreeTier, true);
+    await lookupStarted;
+    resolveLookup(Response.json({ data: {
+      is_free_tier: true,
+      limit_remaining: 0,
+      free_model_daily_requests: { remaining: 0 },
+    } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(freshClient.getModelHealthReport().account.freeDailyRemaining, 0);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = originalKey;
+    if (originalFreeOnly === undefined) delete process.env.SIA_FREE_ONLY;
+    else process.env.SIA_FREE_ONLY = originalFreeOnly;
+    delete require.cache[modulePath];
+    if (priorModule) require.cache[modulePath] = priorModule;
+  }
+});
+
 test("free-only chat refreshes a stale tier snapshot in background but paid mode waits", async () => {
   const originalFetch = global.fetch;
   const originalKey = process.env.OPENROUTER_API_KEY;
