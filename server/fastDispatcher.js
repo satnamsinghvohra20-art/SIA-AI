@@ -60,6 +60,14 @@ function browserAppLaunchIntent(value) {
   return system.WEB_SERVICES[app] || /^https?:\/\//i.test(app) || /\.[a-z]{2,}(?:\/|$)/i.test(app) ? app : null;
 }
 
+function explicitUrlLaunch(value) {
+  const match = String(value || "").trim().match(/^(https?:\/\/[^\s<>"']+)(?:\s+([\s\S]*))?$/i);
+  if (!match) return null;
+  const suffix = String(match[2] || "");
+  const reuseOnly = /\b(?:already\s+open|existing\s+(?:browser\s+)?tab|reuse|no\s+new\s+tabs?|(?:do\s+not|don't|never)\s+(?:open|create|reload)\b)/i.test(suffix);
+  return { url: match[1].replace(/[.,!?;]+$/, ""), reuseOnly };
+}
+
 function appLaunchExecutionFailure(app, kind, error) {
   const detail = error?.message || "the companion did not confirm the launch";
   return {
@@ -480,8 +488,9 @@ async function executeSingleIntent(rawInput, context = {}) {
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
     if (/^https?:\/\//i.test(rawApp)) {
-      const res = await system.openUrl({ url: rawApp }, { sessionId: context.sessionId });
-      return { action: "open_url", params: { url: rawApp }, summary: `Opened ${rawApp}`, result: res };
+      const target = explicitUrlLaunch(rawApp) || { url: rawApp, reuseOnly: false };
+      const res = await system.openUrl(target, { sessionId: context.sessionId, ownerId: context.ownerId });
+      return { action: "open_url", params: target, summary: `Opened ${target.url}`, result: res };
     }
 
     const res = await system.openApp({ app: rawApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });

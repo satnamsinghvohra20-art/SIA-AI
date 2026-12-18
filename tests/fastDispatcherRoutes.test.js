@@ -125,6 +125,17 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       assert.equal(result.steps[0].action, expectedAction, `${command} should route to ${expectedAction}`);
     }
 
+    const reuseUrl = await tryFastDispatch(
+      "open https://example.com using only the already open matching browser tab. Do not create a new tab or reload the page.",
+    );
+    assert.equal(reuseUrl.matched, true);
+    assert.equal(reuseUrl.ok, true);
+    assert.deepEqual(reuseUrl.steps[0].params, { url: "https://example.com", reuseOnly: true });
+    assert.deepEqual(calls.filter(([action]) => action === "open_url").at(-1), [
+      "open_url",
+      { url: "https://example.com", reuseOnly: true },
+    ]);
+
     patchAction("set_brightness", async () => ({ success: true, brightness: 44, verified: true }));
     const actualBrightness = await tryFastDispatch("brightness 45");
     assert.equal(actualBrightness.ok, true);
