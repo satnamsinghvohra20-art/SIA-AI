@@ -354,12 +354,16 @@ async function main() {
     if (!/configure a media provider/i.test(mediaStatus)) {
       throw new Error(`The smoke test should remain cost-free and report the unconfigured provider; received: ${mediaStatus}`);
     }
+    const mediaChats = await devtools.evaluate(`fetch("/api/conversations", { credentials: "same-origin" }).then((response) => response.json()).then((data) => data.conversations)`);
+    if (!mediaChats.some((conversation) => /GENERATE IMAGE OF LION/i.test(conversation.title))) {
+      throw new Error("The Device Control image request was not saved to the active chat history.");
+    }
 
     await delay(250);
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, and Device Control to Media Studio routing verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control to Media Studio routing, and media chat-history persistence verified.`);
   } finally {
     devtools?.close();
     await stopProcess(chrome);
