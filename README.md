@@ -80,12 +80,15 @@ supported.
 ## Media generation
 
 The default no-key Pollinations mode supports new images only, up to 768px,
-and can be rate-limited. Image prompts are sent to Pollinations. Video
-generation and uploaded-media editing are disabled in this mode; this project
-does not bundle a local image or video generator. The optional Runway mode can
-generate and edit images and videos, but may spend provider credits. SIA shows
-the active mode before generation; a detected media request only prepares the
-prompt and does not start generation by itself.
+and can be rate-limited. In chat, a detected image-generation request starts
+automatically in free mode and opens the ready result in Media Studio. In
+Runway mode, chat fills the Media Studio prompt but waits for the user to press
+Generate, which may spend provider credits. Media Studio also supports manual
+generation in the selected mode. Video generation and uploaded-media editing
+are disabled in free mode; this project does not bundle a local image or video
+generator. Generated free images are held temporarily by the running server
+and may be lost after a server restart or deployment; chat history does not
+store the image bytes.
 
 ## Project structure
 
