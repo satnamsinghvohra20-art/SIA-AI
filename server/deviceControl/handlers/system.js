@@ -851,7 +851,12 @@ async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM }
     if (platform === "win32") {
       const { buildWindowsAudioScript } = require("./windowsAudio");
       const script = buildWindowsAudioScript({ mute });
-      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+      const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+      const observedMute = String(output || "").trim().toLowerCase();
+      if (observedMute !== String(mute)) {
+        throw new Error(`Windows did not confirm the requested ${mute ? "muted" : "unmuted"} state.`);
+      }
+      return { muted: observedMute === "true", verified: true };
     } else if (platform === "darwin") {
       await runImpl("osascript", ["-e", `set volume ${mute ? "with" : "without"} output muted`]);
     } else if (platform === "linux") {
@@ -859,7 +864,7 @@ async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM }
     } else {
       throw new Error(`Volume controls are not supported on ${platform}.`);
     }
-    return { muted: mute };
+    return { muted: mute, verified: false };
   }
 
   if (level === undefined) throw new Error("Provide a volume level from 0 to 100 or a mute state.");
@@ -874,11 +879,17 @@ async function setVolume({ level, mute }, { runImpl = run, platform = PLATFORM }
   } else if (platform === "win32") {
     const { buildWindowsAudioScript } = require("./windowsAudio");
     const script = buildWindowsAudioScript({ level: pct });
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+    const scalar = Number.parseFloat(String(output || "").trim());
+    if (!Number.isFinite(scalar) || scalar < 0 || scalar > 1) {
+      throw new Error("Windows did not return a valid output-volume readback.");
+    }
+    const actual = Math.round(scalar * 100);
+    return { volume: actual, requestedVolume: pct, approximate: actual !== pct, verified: true };
   } else {
     throw new Error(`Volume controls are not supported on ${platform}.`);
   }
-  return { volume: pct, approximate: false };
+  return { volume: pct, approximate: false, verified: false };
 }
 
 function parseAmixerVolume(output) {
@@ -1054,23 +1065,25 @@ async function mediaControl({ action = "play_pause" } = {}, { runImpl = run, pla
     throw new Error("action must be one of: play_pause, next, previous, stop");
   }
   if (platform === "win32") {
-    let vkCode = "0xB3"; // VK_MEDIA_PLAY_PAUSE
-    if (act === "next") vkCode = "0xB0";
-    else if (act === "previous" || act === "prev") vkCode = "0xB1";
-    else if (act === "stop") vkCode = "0xB2";
-
-    const script = `
-Add-Type -TypeDefinition '
-using System.Runtime.InteropServices;
-public class MediaKey {
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
-}';
-[MediaKey]::keybd_event(${vkCode}, 0, 0, 0);
-[MediaKey]::keybd_event(${vkCode}, 0, 2, 0);
-'OK'
-`;
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")], { timeout: 10_000 });
-    return { success: true, action: act, key: vkCode };
+    const { buildWindowsMediaScript } = require("./windowsMedia");
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", buildWindowsMediaScript(act)], { timeout: 15_000 });
+    let result;
+    try { result = JSON.parse(String(output || "").trim()); }
+    catch { throw new Error("Windows returned an unreadable media-control result."); }
+    if (result.code === "NO_MEDIA_SESSION") {
+      throw new Error("No active Windows media player was found. Open or start music or video in a player, then try again.");
+    }
+    if (!result.ok) {
+      throw new Error("Windows could not confirm that the current media player accepted the request.");
+    }
+    return {
+      success: true,
+      accepted: true,
+      verified: Boolean(result.verified),
+      action: act,
+      player: result.appId || null,
+      playbackStatus: result.after || null,
+    };
   } else if (platform === "darwin") {
     if (act === "stop") throw new Error("Stop playback is not supported by the macOS media controller.");
     const cmd = act === "next" ? "next track" : (act === "previous" || act === "prev" ? "previous track" : "playpause");

@@ -13,7 +13,9 @@ test("Windows audio commands use explicit mute state and exact bounded volume", 
 
   assert.match(unmuteScript, /SetMute\(\$false\)/);
   assert.match(muteScript, /SetMute\(\$true\)/);
+  assert.match(muteScript, /GetMute\(\)/);
   assert.match(volumeScript, /SetVolume\(0\.72\)/);
+  assert.match(volumeScript, /GetVolume\(\)/);
   assert.match(adjustScript, /AdjustVolume\(0\.12\)/);
   assert.match(adjustScript, /CultureInfo\]::InvariantCulture/);
   assert.doesNotMatch(muteScript, /SendKeys/);
@@ -25,7 +27,7 @@ test("Windows audio commands use explicit mute state and exact bounded volume", 
 
 test("Windows Core Audio interop script compiles without changing audio state", { skip: process.platform !== "win32" }, async () => {
   const script = buildWindowsAudioScript({ mute: false })
-    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\)\s*$/m, "[Console]::Out.Write('compiled')");
+    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\).*$/m, "[Console]::Out.Write('compiled')");
   const { stdout } = await promisify(execFile)("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", script,
   ], { timeout: 120_000, windowsHide: true });
@@ -35,7 +37,7 @@ test("Windows Core Audio interop script compiles without changing audio state", 
 test("persistent Windows PowerShell can run mute repeatedly without Add-Type conflicts", { skip: process.platform !== "win32" }, async () => {
   const runner = createPowerShellRunner({ platform: "win32" });
   const script = buildWindowsAudioScript({ mute: false })
-    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\)\s*$/m, "Write-Output 'compiled'");
+    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\).*$/m, "Write-Output 'compiled'");
   try {
     assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");
     assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");

@@ -68,11 +68,25 @@ public static class SiaWindowsAudio {
     Marshal.ThrowExceptionForHR(endpoint.SetMute(mute, ref context));
   }
 
+  public static bool GetMute() {
+    var endpoint = GetEndpoint();
+    bool mute;
+    Marshal.ThrowExceptionForHR(endpoint.GetMute(out mute));
+    return mute;
+  }
+
   public static void SetVolume(float scalar) {
     if (scalar < 0.0f || scalar > 1.0f) throw new ArgumentOutOfRangeException("scalar");
     var endpoint = GetEndpoint();
     var context = Guid.Empty;
     Marshal.ThrowExceptionForHR(endpoint.SetMasterVolumeLevelScalar(scalar, ref context));
+  }
+
+  public static float GetVolume() {
+    var endpoint = GetEndpoint();
+    float scalar;
+    Marshal.ThrowExceptionForHR(endpoint.GetMasterVolumeLevelScalar(out scalar));
+    return scalar;
   }
 
   public static float AdjustVolume(float delta) {
@@ -97,9 +111,9 @@ function buildWindowsAudioScript({ mute, level, delta } = {}) {
   }
   if (hasDelta && Math.abs(delta) > 100) throw new RangeError("Volume delta must be between -100 and 100.");
   const command = hasMute
-    ? `[SiaWindowsAudio]::SetMute($${mute ? "true" : "false"})`
+    ? `[SiaWindowsAudio]::SetMute($${mute ? "true" : "false"}); [Console]::Out.Write([SiaWindowsAudio]::GetMute().ToString().ToLowerInvariant())`
     : hasLevel
-      ? `[SiaWindowsAudio]::SetVolume(${Math.max(0, Math.min(100, level)) / 100})`
+      ? `[SiaWindowsAudio]::SetVolume(${Math.max(0, Math.min(100, level)) / 100}); [Console]::Out.Write([SiaWindowsAudio]::GetVolume().ToString([System.Globalization.CultureInfo]::InvariantCulture))`
       : `[Console]::Out.Write([SiaWindowsAudio]::AdjustVolume(${delta / 100}).ToString([System.Globalization.CultureInfo]::InvariantCulture))`;
   return `$ErrorActionPreference = 'Stop'\n$source = @'\n${CSHARP}\n'@\nAdd-Type -TypeDefinition $source -ErrorAction Stop\n${command}\n`;
 }

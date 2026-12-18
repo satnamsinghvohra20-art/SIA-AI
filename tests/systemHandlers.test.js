@@ -383,18 +383,37 @@ test("volume control rejects unsupported platforms and non-finite values", async
   let received;
   const result = await system.setVolume({ level: 45 }, {
     platform: "win32",
-    runImpl: async (command, args, options) => { received = { command, args, options }; return "OK"; },
+    runImpl: async (command, args, options) => { received = { command, args, options }; return "0.45"; },
   });
-  assert.deepEqual(result, { volume: 45, approximate: false });
+  assert.deepEqual(result, { volume: 45, requestedVolume: 45, approximate: false, verified: true });
   assert.equal(received.command, "powershell.exe");
   assert.equal(received.options.timeout, 45_000);
   assert.match(received.args.at(-1), /SetVolume\(0\.45\)/);
+  assert.match(received.args.at(-1), /GetVolume\(\)/);
+  await assert.rejects(system.setVolume({ level: 45 }, {
+    platform: "win32",
+    runImpl: async () => "OK",
+  }), /valid output-volume readback/);
   const mute = await system.setVolume({ mute: true }, {
     platform: "linux",
     runImpl: async (command, args) => { received = { command, args }; return "OK"; },
   });
-  assert.deepEqual(mute, { muted: true });
+  assert.deepEqual(mute, { muted: true, verified: false });
   assert.deepEqual(received, { command: "amixer", args: ["-D", "pulse", "sset", "Master", "mute"] });
+  const windowsMute = await system.setVolume({ mute: true }, {
+    platform: "win32",
+    runImpl: async (command, args, options) => { received = { command, args, options }; return "true"; },
+  });
+  assert.deepEqual(windowsMute, { muted: true, verified: true });
+  assert.match(received.args.at(-1), /SetMute\(\$true\).*GetMute\(\)/);
+  await assert.rejects(system.setVolume({ mute: true }, {
+    platform: "win32",
+    runImpl: async () => "false",
+  }), /did not confirm the requested muted state/);
+  await assert.rejects(system.setVolume({ mute: false }, {
+    platform: "win32",
+    runImpl: async () => "",
+  }), /did not confirm the requested unmuted state/);
   await assert.rejects(system.setVolume({ level: 35 }, { platform: "freebsd" }), /not supported on freebsd/);
   await assert.rejects(system.setVolume({ level: Number.POSITIVE_INFINITY }, { platform: "win32" }), /finite number/);
   await assert.rejects(system.setVolume({}, { platform: "win32" }), /Provide a volume level/);
@@ -466,11 +485,26 @@ test("media controls surface command failure and reject actions that cannot be p
   let script;
   const result = await system.mediaControl({ action: "next" }, {
     platform: "win32",
-    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+    runImpl: async (_command, args) => {
+      script = args.at(-1);
+      return JSON.stringify({ ok: true, code: "MEDIA_ACTION_ACCEPTED", action: "next", appId: "Spotify", before: "Playing", after: "Playing", verified: false });
+    },
   });
-  assert.equal(result.success, true);
-  assert.equal(result.key, "0xB0");
-  assert.match(script, /keybd_event\(0xB0/);
+  assert.deepEqual(result, { success: true, accepted: true, verified: false, action: "next", player: "Spotify", playbackStatus: "Playing" });
+  assert.match(script, /TrySkipNextAsync\(\)/);
+  assert.match(script, /GetCurrentSession\(\)/);
+  await assert.rejects(system.mediaControl({ action: "play_pause" }, {
+    platform: "win32",
+    runImpl: async () => JSON.stringify({ ok: false, code: "NO_MEDIA_SESSION" }),
+  }), /No active Windows media player/);
+  await assert.rejects(system.mediaControl({ action: "next" }, {
+    platform: "win32",
+    runImpl: async () => JSON.stringify({ ok: false, code: "MEDIA_ACTION_REJECTED" }),
+  }), /could not confirm/);
+  await assert.rejects(system.mediaControl({ action: "play_pause" }, {
+    platform: "win32",
+    runImpl: async () => "OK",
+  }), /unreadable media-control result/);
 
   await assert.rejects(system.mediaControl({ action: "play_pause" }, {
     platform: "win32",
