@@ -18,6 +18,7 @@ test("Windows audio commands use explicit mute state and exact bounded volume", 
   assert.match(volumeScript, /GetVolume\(\)/);
   assert.match(adjustScript, /AdjustVolume\(0\.12\)/);
   assert.match(adjustScript, /CultureInfo\]::InvariantCulture/);
+  assert.doesNotMatch(muteScript, /\[Console\]::Out\.Write/);
   assert.doesNotMatch(muteScript, /SendKeys/);
   assert.doesNotMatch(muteScript, /catch\s*\{\s*\}/);
   assert.throws(() => buildWindowsAudioScript({}), /exactly one mute state/);
@@ -27,20 +28,22 @@ test("Windows audio commands use explicit mute state and exact bounded volume", 
 
 test("Windows Core Audio interop script compiles without changing audio state", { skip: process.platform !== "win32" }, async () => {
   const script = buildWindowsAudioScript({ mute: false })
-    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\).*$/m, "[Console]::Out.Write('compiled')");
+    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\);.*$/m, "'compiled'");
   const { stdout } = await promisify(execFile)("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", script,
   ], { timeout: 120_000, windowsHide: true });
-  assert.equal(stdout, "compiled");
+  assert.equal(stdout.trim(), "compiled");
 });
 
 test("persistent Windows PowerShell can run mute repeatedly without Add-Type conflicts", { skip: process.platform !== "win32" }, async () => {
   const runner = createPowerShellRunner({ platform: "win32" });
-  const script = buildWindowsAudioScript({ mute: false })
-    .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\).*$/m, "Write-Output 'compiled'");
+  const system = require("../server/deviceControl/handlers/system");
   try {
-    assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");
-    assert.equal(await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120_000 }), "compiled");
+    const probe = buildWindowsAudioScript({ mute: false })
+      .replace(/^\[SiaWindowsAudio\]::SetMute\(\$false\);.*$/m, "[SiaWindowsAudio]::GetMute().ToString().ToLowerInvariant()");
+    const wasMuted = (await runner.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", probe], { timeout: 120_000 })) === "true";
+    assert.deepEqual(await system.setVolume({ mute: wasMuted }, { runImpl: runner.run, platform: "win32" }), { muted: wasMuted, verified: true });
+    assert.deepEqual(await system.setVolume({ mute: wasMuted }, { runImpl: runner.run, platform: "win32" }), { muted: wasMuted, verified: true });
   } finally {
     runner.close();
   }

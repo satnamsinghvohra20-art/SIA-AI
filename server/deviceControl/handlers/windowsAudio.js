@@ -111,10 +111,10 @@ function buildWindowsAudioScript({ mute, level, delta } = {}) {
   }
   if (hasDelta && Math.abs(delta) > 100) throw new RangeError("Volume delta must be between -100 and 100.");
   const command = hasMute
-    ? `[SiaWindowsAudio]::SetMute($${mute ? "true" : "false"}); [Console]::Out.Write([SiaWindowsAudio]::GetMute().ToString().ToLowerInvariant())`
+    ? `[SiaWindowsAudio]::SetMute($${mute ? "true" : "false"}); [SiaWindowsAudio]::GetMute().ToString().ToLowerInvariant()`
     : hasLevel
-      ? `[SiaWindowsAudio]::SetVolume(${Math.max(0, Math.min(100, level)) / 100}); [Console]::Out.Write([SiaWindowsAudio]::GetVolume().ToString([System.Globalization.CultureInfo]::InvariantCulture))`
-      : `[Console]::Out.Write([SiaWindowsAudio]::AdjustVolume(${delta / 100}).ToString([System.Globalization.CultureInfo]::InvariantCulture))`;
+      ? `[SiaWindowsAudio]::SetVolume(${Math.max(0, Math.min(100, level)) / 100}); [SiaWindowsAudio]::GetVolume().ToString([System.Globalization.CultureInfo]::InvariantCulture)`
+      : `[SiaWindowsAudio]::AdjustVolume(${delta / 100}).ToString([System.Globalization.CultureInfo]::InvariantCulture)`;
   return `$ErrorActionPreference = 'Stop'\n$source = @'\n${CSHARP}\n'@\nAdd-Type -TypeDefinition $source -ErrorAction Stop\n${command}\n`;
 }
 
