@@ -184,6 +184,64 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal((await deniedDeviceWhatsApp.json()).status, "error");
   assert.equal(browserActions.length, 0, "the device panel must not send before approval");
 
+  const backgroundWhatsAppChatResponse = await fetch(`${base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const backgroundWhatsAppChat = (await backgroundWhatsAppChatResponse.json()).conversation;
+  const backgroundWhatsAppResponse = await fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      instruction: "Send WhatsApp message to anuj hello from background test.",
+      background: true,
+      conversationId: backgroundWhatsAppChat.id,
+    }),
+  });
+  assert.equal(backgroundWhatsAppResponse.status, 200);
+  const backgroundWhatsAppTask = await backgroundWhatsAppResponse.json();
+  assert.equal(backgroundWhatsAppTask.status, "running");
+  let backgroundWhatsAppPending = null;
+  const backgroundWhatsAppDeadline = Date.now() + 3000;
+  while (Date.now() < backgroundWhatsAppDeadline) {
+    const taskResponse = await fetch(`${base}/api/device/task/${encodeURIComponent(backgroundWhatsAppTask.taskId)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    backgroundWhatsAppPending = await taskResponse.json();
+    if (backgroundWhatsAppPending.status !== "running") break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(backgroundWhatsAppPending?.status, "awaiting_confirmation");
+  assert.equal(backgroundWhatsAppPending.conversationId, backgroundWhatsAppChat.id);
+  const backgroundWhatsAppHistoryResponse = await fetch(`${base}/api/history?conversationId=${encodeURIComponent(backgroundWhatsAppChat.id)}`, {
+    headers: { Cookie: cookie },
+    cache: "no-store",
+  });
+  const backgroundWhatsAppHistory = await backgroundWhatsAppHistoryResponse.json();
+  assert.deepEqual(backgroundWhatsAppHistory.messages.map((message) => message.role), ["user"]);
+  assert.match(backgroundWhatsAppHistory.messages[0].content, /WhatsApp message to anuj/i);
+  const backgroundWhatsAppDecline = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: backgroundWhatsAppTask.taskId,
+      confirmationId: backgroundWhatsAppPending.pendingConfirmation.confirmationId,
+      approved: false,
+      conversationId: backgroundWhatsAppChat.id,
+    }),
+  });
+  assert.equal(backgroundWhatsAppDecline.status, 200);
+  assert.equal((await backgroundWhatsAppDecline.json()).status, "error");
+  assert.equal(browserActions.length, 0, "background WhatsApp work must remain behind explicit approval");
+  const finishedWhatsAppHistory = await (await fetch(`${base}/api/history?conversationId=${encodeURIComponent(backgroundWhatsAppChat.id)}`, {
+    headers: { Cookie: cookie },
+    cache: "no-store",
+  })).json();
+  assert.deepEqual(finishedWhatsAppHistory.messages.map((message) => message.role), ["user", "assistant"]);
+  assert.match(finishedWhatsAppHistory.messages[1].content, /did not send|declined/i);
+
   const voiceWhatsAppResponse = await fetch(`${base}/api/voice-command`, {
     method: "POST",
     headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
@@ -437,6 +495,87 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.match(backgroundResult.finalAnswer, /opened calculator/i);
   assert.equal(backgroundActionCount, 1, "the task poll must not resend the PC action");
 
+  let compoundActionIndex = 0;
+  const compoundActions = [];
+  let resolveFirstCompoundAction;
+  let resolveSecondCompoundAction;
+  const firstCompoundAction = new Promise((resolve) => { resolveFirstCompoundAction = resolve; });
+  const secondCompoundAction = new Promise((resolve) => { resolveSecondCompoundAction = resolve; });
+  const compoundConversationResponse = await fetch(`${base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const compoundConversation = (await compoundConversationResponse.json()).conversation;
+  assert.ok(compoundConversation?.id);
+  const onCompoundMessage = (raw) => {
+    const message = JSON.parse(raw.toString());
+    const expectedApps = ["calculator", "notepad"];
+    if (message.action !== "open_app" || message.params?.app !== expectedApps[compoundActionIndex]) return;
+    compoundActionIndex += 1;
+    compoundActions.push(message);
+    if (compoundActionIndex === 1) resolveFirstCompoundAction(message);
+    if (compoundActionIndex === 2) {
+      ws.off("message", onCompoundMessage);
+      resolveSecondCompoundAction(message);
+    }
+  };
+  ws.on("message", onCompoundMessage);
+  const compoundResponsePromise = fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction: "open calculator and then open notepad", background: true, conversationId: compoundConversation.id }),
+  });
+  const earlyCompoundResponse = await Promise.race([
+    compoundResponsePromise,
+    new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+  ]);
+  assert.ok(earlyCompoundResponse, "compound Device Control requests should return a pollable task before their steps finish");
+  assert.equal(earlyCompoundResponse.status, 200);
+  const compoundTask = await earlyCompoundResponse.json();
+  assert.equal(compoundTask.status, "running");
+  const firstAction = await Promise.race([
+    firstCompoundAction,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("first compound action did not reach the paired companion")), 3000)),
+  ]);
+  ws.send(JSON.stringify({ id: firstAction.id, ok: true, result: { opened: "Calculator", verifiedWindow: true } }));
+  const secondAction = await Promise.race([
+    secondCompoundAction,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("second compound action did not reach the paired companion")), 3000)),
+  ]);
+  ws.send(JSON.stringify({ id: secondAction.id, ok: true, result: { opened: "Notepad", verifiedWindow: true } }));
+  let compoundResult = null;
+  const compoundDeadline = Date.now() + 3000;
+  while (Date.now() < compoundDeadline) {
+    const statusResponse = await fetch(`${base}/api/device/task/${encodeURIComponent(compoundTask.taskId)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    assert.equal(statusResponse.status, 200);
+    compoundResult = await statusResponse.json();
+    if (compoundResult.status !== "running") break;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  assert.equal(compoundResult?.status, "done");
+  assert.match(compoundResult.finalAnswer, /Completed 2 of 2 steps/i);
+  assert.equal(compoundActions.length, 2, "compound task polling must not repeat completed steps");
+  assert.equal(compoundResult.conversationId, compoundConversation.id);
+  let compoundHistory = null;
+  const historyDeadline = Date.now() + 3000;
+  while (Date.now() < historyDeadline) {
+    const historyResponse = await fetch(`${base}/api/history?conversationId=${encodeURIComponent(compoundConversation.id)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    assert.equal(historyResponse.status, 200);
+    compoundHistory = await historyResponse.json();
+    if (compoundHistory.messages.some((message) => message.role === "assistant" && /Completed 2 of 2 steps/i.test(message.content))) break;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  assert.deepEqual(compoundHistory.messages.map((message) => message.role), ["user", "assistant"]);
+  assert.equal(compoundHistory.messages[0].content, "open calculator and then open notepad");
+  assert.match(compoundHistory.messages[1].content, /Completed 2 of 2 steps/i);
+
   // A paired desktop with Ollama can answer hosted inference requests too.
   // Keep this integration test independent of external AI providers while
   // still exercising the new server-to-companion inference path.
@@ -455,8 +594,9 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       return;
     }
     const screenshot = /screenshot/i.test(instruction);
-    const action = screenshot ? "take_screenshot" : "open_app";
-    const args = screenshot ? {} : { app: "Calculator" };
+    const closeWindow = /close current window/i.test(instruction);
+    const action = screenshot ? "take_screenshot" : closeWindow ? "window_control" : "open_app";
+    const args = screenshot ? {} : closeWindow ? { action: "close" } : { app: "Calculator" };
     ws.send(JSON.stringify({
       id: message.id,
       ok: true,
@@ -467,6 +607,84 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       },
     }));
   });
+
+  // A compound plan must keep its parent task id while it pauses for an
+  // approval, and declining a step must stop every later step.
+  const approvalConversationResponse = await fetch(`${base}/api/conversations`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const approvalConversation = (await approvalConversationResponse.json()).conversation;
+  let approvedPlanLaunch = null;
+  const onApprovalPlanLaunch = (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.action !== "open_app" || message.params?.app !== "calculator") return;
+    ws.off("message", onApprovalPlanLaunch);
+    approvedPlanLaunch = message;
+  };
+  ws.on("message", onApprovalPlanLaunch);
+  const approvalPlanResponse = await fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      instruction: "open calculator and then close current window and then open notepad",
+      background: true,
+      conversationId: approvalConversation.id,
+    }),
+  });
+  assert.equal(approvalPlanResponse.status, 200);
+  const approvalPlan = await approvalPlanResponse.json();
+  assert.equal(approvalPlan.status, "running");
+  const launchDeadline = Date.now() + 3000;
+  while (!approvedPlanLaunch && Date.now() < launchDeadline) await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.ok(approvedPlanLaunch, "first action should reach the paired companion");
+  ws.send(JSON.stringify({ id: approvedPlanLaunch.id, ok: true, result: { opened: "Calculator", verifiedWindow: true } }));
+
+  let approvalSnapshot = null;
+  const approvalDeadline = Date.now() + 5000;
+  while (Date.now() < approvalDeadline) {
+    const statusResponse = await fetch(`${base}/api/device/task/${encodeURIComponent(approvalPlan.taskId)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    approvalSnapshot = await statusResponse.json();
+    if (approvalSnapshot.status === "awaiting_confirmation") break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(approvalSnapshot?.status, "awaiting_confirmation");
+  assert.equal(approvalSnapshot.pendingConfirmation?.action, "window_control");
+
+  const declineResponse = await fetch(`${base}/api/device/confirm`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      taskId: approvalPlan.taskId,
+      confirmationId: approvalSnapshot.pendingConfirmation.confirmationId,
+      approved: false,
+      conversationId: approvalConversation.id,
+    }),
+  });
+  assert.equal(declineResponse.status, 200);
+  const decliningSnapshot = await declineResponse.json();
+  assert.equal(decliningSnapshot.taskId, approvalPlan.taskId);
+  assert.equal(decliningSnapshot.status, "running");
+  let declinedPlanResult = null;
+  const declineDeadline = Date.now() + 3000;
+  while (Date.now() < declineDeadline) {
+    const statusResponse = await fetch(`${base}/api/device/task/${encodeURIComponent(approvalPlan.taskId)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    declinedPlanResult = await statusResponse.json();
+    if (declinedPlanResult.status !== "running") break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(declinedPlanResult?.status, "error");
+  assert.match(declinedPlanResult.finalAnswer, /declined/i);
+  assert.equal(declinedPlanResult.conversationId, approvalConversation.id);
+  assert.equal(declinedPlanResult.log.some((entry) => entry.action === "open_app" && entry.params?.app === "notepad"), false,
+    "the plan must not execute steps after a declined approval");
 
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await status.json(), { ok: true, connected: true });

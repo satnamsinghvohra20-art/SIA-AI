@@ -608,6 +608,58 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
+async function persistDeviceTaskMessage(task, role, content) {
+  if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
+  if (!conversations.list(task.sessionId).some((conversation) => conversation.id === task.conversationId)) return;
+  const state = await brain.appendMessage(task.chatScope, role, content, { knowledgeSessionId: task.sessionId });
+  if (role === "user") task.userMessageId = state.recent_messages.at(-1)?.id || null;
+  conversations.touch(task.sessionId, task.conversationId, role, content);
+  await memoryPersistence.flush();
+}
+
+function appendGoalStepProgress(task, step, totalSteps) {
+  if (!task.planProgressUpdates) task.planProgressUpdates = new Map();
+  const detail = step.result?.answer || step.result?.error || "";
+  const signature = `${step.status}\n${detail}`;
+  if (task.planProgressUpdates.get(step.id) === signature) return;
+  task.planProgressUpdates.set(step.id, signature);
+  const status = step.status.replace(/_/g, " ");
+  task.log.push({
+    type: "progress",
+    content: `Step ${step.id} of ${totalSteps}: ${step.title} — ${status}${detail ? `: ${detail}` : ""}`,
+  });
+}
+
+function applyGoalPlanResult(task, report) {
+  const awaiting = report?.awaitingConfirmation;
+  task.finalAnswer = report?.summary || "SIA could not confirm the compound task result. Check the device before retrying.";
+  if (awaiting?.taskId && awaiting.pendingConfirmation) {
+    task.status = "awaiting_confirmation";
+    task.planChildTaskId = awaiting.taskId;
+    task.pendingConfirmation = awaiting.pendingConfirmation;
+    task.log.push({
+      type: "confirmation_needed",
+      action: awaiting.pendingConfirmation.action,
+      params: awaiting.pendingConfirmation.params,
+      note: "This plan is paused until you approve the action.",
+    });
+    return;
+  }
+
+  task.status = report?.completed === true ? "done" : "error";
+  task.planChildTaskId = null;
+  task.pendingConfirmation = null;
+  task.log.push({ type: task.status === "done" ? "final" : "error", content: task.finalAnswer });
+}
+
+function markBackgroundTaskFailure(task, message) {
+  if (task.status !== "running") return;
+  task.status = "error";
+  task.pendingConfirmation = null;
+  task.finalAnswer = message;
+  task.log.push({ type: "error", content: message });
+}
+
 app.get("/api/conversations", (req, res) => {
   try {
     res.set("Cache-Control", "no-store, private");
@@ -1649,6 +1701,40 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     // conjunctions that could otherwise make the goal planner split it.
     const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
     if (whatsAppRequest.recognized) {
+      if (background === true) {
+        let chatScope = null;
+        if (conversationId) {
+          chatScope = getConversationScope(req, res, conversationId);
+          if (!chatScope) return;
+        }
+        const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
+        task.requestId = req.requestId;
+        task.chatScope = chatScope;
+        task.conversationId = conversationId || null;
+        setImmediate(() => {
+          (async () => {
+            try {
+              if (conversationId) await persistDeviceTaskMessage(task, "user", instruction);
+              await deviceAgent.startTask({
+                sessionId: req.sessionId,
+                chatScope,
+                ownerId: req.ownerId,
+                instruction,
+                requestId: req.requestId,
+                existingTask: task,
+              });
+              if (task.status === "done" || task.status === "error") {
+                await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+              }
+            } catch {
+              markBackgroundTaskFailure(task, "SIA could not prepare the WhatsApp task. Check the companion connection, then try again.");
+              try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the task failure visible. */ }
+            }
+          })();
+        });
+        return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
+      }
+
       const snapshot = await deviceAgent.startTask({
         sessionId: req.sessionId,
         ownerId: req.ownerId,
@@ -1659,16 +1745,40 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     const compound = goalPlanner.isCompoundGoal(instruction);
-    if (background === true && !compound) {
-      // Keep the Device Control panel responsive while deterministic PC work
-      // waits for its companion. The browser polls this same task record, so
-      // a slow or disconnected desktop can report a real result or timeout
-      // without leaving the initial command request pending indefinitely.
+    if (background === true) {
+      // Return one session-scoped task immediately for both simple commands
+      // and multi-step plans. The panel polls this record while the companion,
+      // model, or a later approval is still being handled.
+      let chatScope = null;
+      if (conversationId) {
+        chatScope = getConversationScope(req, res, conversationId);
+        if (!chatScope) return;
+      }
       const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
       task.requestId = req.requestId;
+      task.chatScope = chatScope;
+      task.conversationId = conversationId || null;
       setImmediate(() => {
         (async () => {
           try {
+            if (conversationId) {
+              await persistDeviceTaskMessage(task, "user", instruction);
+            }
+            if (compound) {
+              const plan = goalPlanner.decompose(instruction);
+              const planResult = await goalPlanner.executeDAG(plan, {
+                sessionId: req.sessionId,
+                ownerId: req.ownerId,
+                chatScope,
+                onStepUpdate: (step) => appendGoalStepProgress(task, step, plan.totalSteps),
+              });
+              applyGoalPlanResult(task, planResult);
+              if (task.status === "done" || task.status === "error") {
+                await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+              }
+              return;
+            }
+
             const fastResult = await tryFastDispatch(instruction, {
               sessionId: req.sessionId,
               ownerId: req.ownerId,
@@ -1690,22 +1800,26 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
               task.status = overallOk ? "done" : "error";
               task.finalAnswer = fastResult.answer || (overallOk ? "Command executed successfully, sir." : "Command encountered an error.");
               task.log.push({ type: overallOk ? "final" : "error", content: task.finalAnswer });
+              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
               return;
             }
 
             await deviceAgent.startTask({
               sessionId: req.sessionId,
+              chatScope,
               ownerId: req.ownerId,
               instruction,
               requestId: req.requestId,
               existingTask: task,
               background: false,
             });
+            if (task.status === "done" || task.status === "error") {
+              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+            }
           } catch {
             if (task.status === "running") {
-              task.status = "error";
-              task.finalAnswer = "SIA could not confirm whether the PC action completed. Check the PC before retrying.";
-              task.log.push({ type: "error", content: task.finalAnswer });
+              markBackgroundTaskFailure(task, "SIA could not confirm whether the PC action completed. Check the PC before retrying.");
+              try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the verified device result visible in this task. */ }
             }
           }
         })();
@@ -1809,9 +1923,53 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
 
   try {
     const task = deviceTasks.getTask(taskId, req.sessionId);
-    const chatId = conversationId || (task?.chatScope ? "default" : null);
+    const chatId = conversationId || task?.conversationId || (task?.chatScope ? "default" : null);
     const memorySessionId = chatId ? getConversationScope(req, res, chatId) : null;
     if (chatId && !memorySessionId) return;
+
+    if (task?.planChildTaskId) {
+      if (task.pendingConfirmation?.confirmationId !== confirmationId) {
+        return res.status(400).json({ error: "Confirmation id doesn't match the pending action." });
+      }
+      const childTaskId = task.planChildTaskId;
+      task.planChildTaskId = null;
+      task.pendingConfirmation = null;
+      task.status = "running";
+      task.finalAnswer = approved ? "Approval received. Continuing the remaining steps…" : "Approval declined. Stopping the remaining steps…";
+      task.log.push({ type: "progress", content: task.finalAnswer });
+      setImmediate(() => {
+        (async () => {
+          try {
+            const confirmedTask = await deviceAgent.confirmPending({
+              sessionId: req.sessionId,
+              chatScope: memorySessionId,
+              taskId: childTaskId,
+              confirmationId,
+              approved,
+              requestId: req.requestId,
+            });
+            if (confirmedTask.error) throw new Error("The pending action could not be resumed.");
+            const resumedPlan = await goalPlanner.resumeAfterApproval(childTaskId, confirmedTask);
+            if (!resumedPlan) {
+              markBackgroundTaskFailure(task, "The approved step finished, but SIA lost the remaining plan state. Check the device before retrying.");
+            } else {
+              for (const step of resumedPlan.steps || []) {
+                if (step.status !== "pending") appendGoalStepProgress(task, step, resumedPlan.steps.length);
+              }
+              applyGoalPlanResult(task, resumedPlan);
+            }
+            if (task.status === "done" || task.status === "error") {
+              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+            }
+          } catch {
+            markBackgroundTaskFailure(task, "SIA could not resume the approved plan. Check the device before retrying.");
+            try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the failure visible in the task record. */ }
+          }
+        })();
+      });
+      return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
+    }
+
     const confirmedTask = await deviceAgent.confirmPending({
       sessionId: req.sessionId,
       chatScope: memorySessionId,

@@ -3829,6 +3829,8 @@ function describeStep(step) {
       return { text: `${step.action} — denied by you, skipped`, kind: "denied" };
     case "confirmation_needed":
       return { text: `${step.action} needs your approval…`, kind: "pending" };
+    case "progress":
+      return { text: step.content || "SIA is working through this step…", kind: "info" };
     case "final":
       return { text: step.content, kind: "final" };
     case "error":
@@ -4104,6 +4106,7 @@ async function respondToConfirmation(approved) {
         taskId: deviceCurrentTask.taskId,
         confirmationId: deviceCurrentTask.pendingConfirmation.confirmationId,
         approved,
+        conversationId: deviceCurrentTask.conversationId || activeConversationId,
       }),
     });
     const data = await res.json();
