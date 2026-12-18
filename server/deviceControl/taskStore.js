@@ -59,7 +59,7 @@ function getTask(id, sessionId) {
 function pendingForChat(sessionId, scope) {
   pruneOldTasks();
   return [...tasks.values()]
-    .filter(task => scope && task.sessionId === sessionId && task.chatScope === scope &&
+    .filter(task => scope && !task.parentTaskId && task.sessionId === sessionId && task.chatScope === scope &&
       task.status === "awaiting_confirmation" && task.pendingConfirmation)
     .map(task => {
       const { confirmationId, action, params } = task.pendingConfirmation;

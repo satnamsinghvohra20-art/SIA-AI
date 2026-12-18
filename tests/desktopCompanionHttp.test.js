@@ -654,6 +654,12 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   }
   assert.equal(approvalSnapshot?.status, "awaiting_confirmation");
   assert.equal(approvalSnapshot.pendingConfirmation?.action, "window_control");
+  const restoredPlanApprovals = (await fetch(`${base}/api/history?conversationId=${encodeURIComponent(approvalConversation.id)}`, {
+    headers: { Cookie: cookie },
+    cache: "no-store",
+  }).then((response) => response.json())).pendingApprovals;
+  assert.equal(restoredPlanApprovals.length, 1, "a compound task should restore one approval card, not both parent and child tasks");
+  assert.equal(restoredPlanApprovals[0].taskId, approvalPlan.taskId);
 
   const declineResponse = await fetch(`${base}/api/device/confirm`, {
     method: "POST",

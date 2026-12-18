@@ -634,6 +634,8 @@ function applyGoalPlanResult(task, report) {
   const awaiting = report?.awaitingConfirmation;
   task.finalAnswer = report?.summary || "SIA could not confirm the compound task result. Check the device before retrying.";
   if (awaiting?.taskId && awaiting.pendingConfirmation) {
+    const childTask = deviceTasks.getTask(awaiting.taskId, task.sessionId);
+    if (childTask) childTask.parentTaskId = task.id;
     task.status = "awaiting_confirmation";
     task.planChildTaskId = awaiting.taskId;
     task.pendingConfirmation = awaiting.pendingConfirmation;
@@ -1681,6 +1683,11 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
   }
 
   try {
+    const conversationScope = conversationId
+      ? getConversationScope(req, res, conversationId)
+      : null;
+    if (conversationId && !conversationScope) return;
+
     // Media requests typed or spoken from the Device Control panel must be
     // routed to Media Studio instead of being sent to the computer-action agent.
     const mediaSnapshot = await dispatchDeviceMediaIntent(instruction, {
@@ -1689,10 +1696,8 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     });
     if (mediaSnapshot) {
       if (conversationId) {
-        const memorySessionId = getConversationScope(req, res, conversationId);
-        if (!memorySessionId) return;
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", instruction);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaSnapshot.finalAnswer);
+        await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
+        await appendConversationMessage(req, conversationId, conversationScope, "assistant", mediaSnapshot.finalAnswer);
       }
       return res.json(mediaSnapshot);
     }
@@ -1702,11 +1707,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
     if (whatsAppRequest.recognized) {
       if (background === true) {
-        let chatScope = null;
-        if (conversationId) {
-          chatScope = getConversationScope(req, res, conversationId);
-          if (!chatScope) return;
-        }
+        const chatScope = conversationScope;
         const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
         task.requestId = req.requestId;
         task.chatScope = chatScope;
@@ -1751,8 +1752,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       // model, or a later approval is still being handled.
       let chatScope = null;
       if (conversationId) {
-        chatScope = getConversationScope(req, res, conversationId);
-        if (!chatScope) return;
+        chatScope = conversationScope;
       }
       const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
       task.requestId = req.requestId;
