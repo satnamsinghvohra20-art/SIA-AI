@@ -37,12 +37,13 @@ const {
 const { runCouncilConsensus, runSuperBlend, getCouncilConfig } = require("./consensusEngine");
 const { processUploadedFile, validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
 const mcpClient = require("./plugins/mcpClient");
-const { getModelByIdSync, matchBestModelFrom300, getAllModels, getLiveModelIds } = require("./modelsCatalog");
+const { getModelByIdSync, matchBestModelFrom300, getAllModels, getLiveModelIds, getModelCatalogSummary } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
 const { validateChatMessage } = require("./chatValidation");
 const { getChatError } = require("./chatErrors");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
+const { getServerCpuTelemetry } = require("./serverTelemetry");
 const { tryFastDispatch } = require("./fastDispatcher");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
@@ -197,6 +198,7 @@ app.get("/api/health", (_req, res) => {
     persistence: memoryPersistence.getStatus() === "connected" ? "configured" : getPersistenceStatus(),
     memoryDatabase: memoryPersistence.getStatus(),
     processMemoryMB: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
+    ...getServerCpuTelemetry(),
   };
   if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
   res.json(health);
@@ -249,16 +251,14 @@ app.get("/api/models", async (req, res) => {
     res.json({
       categories: MODEL_REGISTRY,
       models: all,
-      total: all.length,
-      catalogAvailable: all.some((model) => model.metadataSource === "openrouter"),
+      ...getModelCatalogSummary(all),
     });
   } catch (err) {
     logStructuredEvent("model_catalog", { action: "refresh", status: "unavailable", code: "MODEL_CATALOG_UNAVAILABLE" });
     res.json({
       categories: MODEL_REGISTRY,
       models: [],
-      total: 0,
-      catalogAvailable: false,
+      ...getModelCatalogSummary([]),
     });
   }
 });

@@ -58,13 +58,40 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.ok(port && health, `SIA health route should become available. Output: ${startupOutput}`);
   assert.equal(health.status, 200);
   const healthData = await health.json();
-  assert.deepEqual({ ...healthData, processMemoryMB: undefined }, { status: "healthy", persistence: "configured", memoryDatabase: "disabled", revision: "test-commit-revision", processMemoryMB: undefined });
+  assert.deepEqual({
+    ...healthData,
+    processMemoryMB: undefined,
+    serverCpuPercent: undefined,
+    serverCpuSampleMs: undefined,
+    serverCpuMeasuredAt: undefined,
+    serverCpuProcessorCount: undefined,
+    serverCpuScope: undefined,
+  }, {
+    status: "healthy",
+    persistence: "configured",
+    memoryDatabase: "disabled",
+    revision: "test-commit-revision",
+    processMemoryMB: undefined,
+    serverCpuPercent: undefined,
+    serverCpuSampleMs: undefined,
+    serverCpuMeasuredAt: undefined,
+    serverCpuProcessorCount: undefined,
+    serverCpuScope: undefined,
+  });
   assert.equal(typeof healthData.processMemoryMB, "number");
   assert.ok(healthData.processMemoryMB > 0);
+  assert.equal(healthData.serverCpuScope, "node_process");
+  assert.ok(healthData.serverCpuPercent === null || Number.isFinite(healthData.serverCpuPercent));
+  assert.ok(healthData.serverCpuProcessorCount > 0);
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  const sampledHealth = await fetch(`${base}/api/health`).then((response) => response.json());
+  assert.ok(Number.isFinite(sampledHealth.serverCpuPercent));
+  assert.ok(sampledHealth.serverCpuSampleMs >= 500);
+  assert.equal(typeof sampledHealth.serverCpuMeasuredAt, "string");
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /id="media-studio-btn"/);
-  const mediaScript = await fetch(`${base}/app.js?v=2.7.61`);
+  const mediaScript = await fetch(`${base}/app.js?v=2.7.62`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);

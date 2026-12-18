@@ -563,11 +563,31 @@ function getModelByIdSync(id) {
   return fallback ? curatedFallbackEntry(fallback) : null;
 }
 
+function summarizeModelCatalog(models, checkedAt = null) {
+  const entries = Array.isArray(models) ? models : [];
+  const liveTotal = entries.filter((model) => model?.metadataSource === "openrouter").length;
+  const curatedFallbackTotal = entries.filter((model) => model?.metadataSource === "curated-fallback").length;
+  return {
+    total: entries.length,
+    liveTotal,
+    curatedFallbackTotal,
+    catalogAvailable: liveTotal > 0,
+    catalogCheckedAt: checkedAt,
+  };
+}
+
+function getModelCatalogSummary(models = dynamicModelsCache) {
+  const checkedAt = lastFetchTime ? new Date(lastFetchTime).toISOString() : null;
+  return summarizeModelCatalog(models, checkedAt);
+}
+
 module.exports = {
   getAllModels,
   buildModelCatalog,
   getLiveModelIds,
   getModelByIdSync,
+  getModelCatalogSummary,
+  summarizeModelCatalog,
   matchBestModelFrom300,
   CURATED_MODELS,
   PROVIDER_ICONS,

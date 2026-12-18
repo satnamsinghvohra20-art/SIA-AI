@@ -743,23 +743,47 @@ let activeCategoryFilter = "all";
 let selectedCustomModelId = null;
 
 function loadModels() {
-  fetch("/api/models", { credentials: "same-origin" })
+  fetch("/api/models", { credentials: "same-origin", cache: "no-store" })
     .then((r) => {
       if (r.status === 401) return null;
       if (!r.ok) throw new Error("Model catalog request failed.");
       return r.json();
     })
     .then((data) => {
-      if (!data) return;
+      if (!data) {
+        const hudModels = document.getElementById("hud-models");
+        if (hudModels) {
+          hudModels.textContent = "Unavailable";
+          hudModels.title = "The SIA model catalog could not be read.";
+        }
+        if (modelsCountBadge) {
+          modelsCountBadge.textContent = "Catalog Unavailable";
+          modelsCountBadge.title = "The SIA model catalog could not be read.";
+        }
+        return;
+      }
+      const previousOverride = overrideSelect ? overrideSelect.value : "";
+      const previousLiveAgent = liveAgentSelect ? liveAgentSelect.value : "";
       allCategoriesMap = data.categories || data;
       allModelsList = data.models || [];
 
-      const catalogAvailable = data.catalogAvailable !== false;
+      const catalogAvailable = data.catalogAvailable === true;
       const totalCount = Number.isFinite(data.total) ? data.total : allModelsList.length;
+      const liveTotal = Number.isFinite(data.liveTotal) ? data.liveTotal : 0;
+      const curatedFallbackTotal = Number.isFinite(data.curatedFallbackTotal) ? data.curatedFallbackTotal : 0;
+      const checkedAt = typeof data.catalogCheckedAt === "string" ? new Date(data.catalogCheckedAt) : null;
       const hudModels = document.getElementById("hud-models");
-      if (hudModels) hudModels.textContent = catalogAvailable ? `${totalCount} MODELS` : "Unavailable";
+      if (hudModels) {
+        hudModels.textContent = catalogAvailable ? `${liveTotal} LIVE` : "Unavailable";
+        hudModels.title = catalogAvailable
+          ? `OpenRouter confirmed ${liveTotal} models${curatedFallbackTotal ? `; ${curatedFallbackTotal} SIA-curated fallback choice${curatedFallbackTotal === 1 ? "" : "s"} are not part of that live count` : ""}. Checked ${checkedAt && Number.isFinite(checkedAt.getTime()) ? checkedAt.toLocaleString() : "time unavailable"}.`
+          : `No live OpenRouter catalog was confirmed. ${totalCount} SIA catalog choice${totalCount === 1 ? "" : "s"} may be curated fallbacks.`;
+      }
       if (modelsCountBadge) {
-        modelsCountBadge.textContent = catalogAvailable ? `${totalCount} Models Listed` : "Catalog Unavailable";
+        modelsCountBadge.textContent = catalogAvailable
+          ? `${liveTotal} Live${curatedFallbackTotal ? ` · ${curatedFallbackTotal} Fallback` : ""}`
+          : "Live Catalog Unavailable";
+        modelsCountBadge.title = hudModels?.title || "";
       }
 
       // Populate model overrides from the current catalog response.
@@ -781,7 +805,7 @@ function loadModels() {
 
         if (allModelsList.length > 0) {
           const modelGroup = document.createElement("optgroup");
-          modelGroup.label = `🌐 ${allModelsList.length} AI Models`;
+          modelGroup.label = `🌐 ${allModelsList.length} SIA model choices`;
           allModelsList.forEach((m) => {
             const opt = document.createElement("option");
             opt.value = `model:${m.id}`;
@@ -790,6 +814,9 @@ function loadModels() {
             modelGroup.appendChild(opt);
           });
           overrideSelect.appendChild(modelGroup);
+        }
+        if (previousOverride && Array.from(overrideSelect.options).some((option) => option.value === previousOverride)) {
+          overrideSelect.value = previousOverride;
         }
       }
 
@@ -810,7 +837,7 @@ function loadModels() {
 
         if (allModelsList.length > 0) {
           const modelGroup = document.createElement("optgroup");
-          modelGroup.label = `🌐 ${allModelsList.length} Models`;
+          modelGroup.label = `🌐 ${allModelsList.length} SIA model choices`;
           allModelsList.forEach((m) => {
             const opt = document.createElement("option");
             opt.value = `model:${m.id}`;
@@ -819,16 +846,27 @@ function loadModels() {
           });
           liveAgentSelect.appendChild(modelGroup);
         }
+        if (previousLiveAgent && Array.from(liveAgentSelect.options).some((option) => option.value === previousLiveAgent)) {
+          liveAgentSelect.value = previousLiveAgent;
+        }
       }
 
       renderModelCards();
     })
     .catch(() => {
       const hudModels = document.getElementById("hud-models");
-      if (hudModels) hudModels.textContent = "Unavailable";
-      if (modelsCountBadge) modelsCountBadge.textContent = "Catalog Unavailable";
+      if (hudModels) {
+        hudModels.textContent = "Unavailable";
+        hudModels.title = "The SIA model catalog request failed; live counts are unavailable.";
+      }
+      if (modelsCountBadge) {
+        modelsCountBadge.textContent = "Catalog Unavailable";
+        modelsCountBadge.title = hudModels?.title || "The SIA model catalog request failed.";
+      }
     });
 }
+
+setInterval(loadModels, 15 * 60 * 1000);
 
 function renderModelCards() {
   if (!modelsGrid) return;
@@ -4244,31 +4282,41 @@ async function updateHiltronTelemetry() {
   const hudAlertText = document.getElementById("hud-alert-text");
   if (!hudMemory) return;
 
-  const t0 = performance.now();
   try {
-    const [healthRes, sentinelRes] = await Promise.all([
-      fetch("/api/health").catch(() => null),
-      fetch("/api/sentinel/status").catch(() => null),
+    const healthStartedAt = performance.now();
+    const [healthResult, sentinelData] = await Promise.all([
+      fetch("/api/health", { cache: "no-store" }).then(async (response) => ({
+        response,
+        data: response.ok ? await response.json() : null,
+        rttMs: Math.round(performance.now() - healthStartedAt),
+      })).catch(() => null),
+      fetch("/api/sentinel/status").then((response) => response.ok ? response.json().catch(() => null) : null).catch(() => null),
     ]);
-    const latency = Math.round(performance.now() - t0);
-    if (hudLatency) hudLatency.textContent = healthRes?.ok ? `${latency}ms` : "Offline";
+    const healthRes = healthResult?.response;
+    if (hudLatency) hudLatency.textContent = healthRes?.ok ? `${healthResult.rttMs}ms` : "Offline";
 
     if (healthRes && healthRes.ok) {
-      const data = await healthRes.json();
+      const data = healthResult.data;
       if (hudServerStatus) hudServerStatus.textContent = data.status === "healthy" ? "ONLINE" : "DEGRADED";
-      hudMemory.textContent = Number.isFinite(data.processMemoryMB) ? `${data.processMemoryMB} MB` : "Unavailable";
+      if (hudMemory) hudMemory.textContent = Number.isFinite(data.processMemoryMB) ? `${data.processMemoryMB.toFixed(1)} MB` : "Unavailable";
+      if (hudCpu) {
+        const measuredAtMs = typeof data.serverCpuMeasuredAt === "string" ? Date.parse(data.serverCpuMeasuredAt) : NaN;
+        const sampleAgeMs = Number.isFinite(measuredAtMs) ? Date.now() - measuredAtMs : Infinity;
+        const freshSample = Number.isFinite(data.serverCpuPercent) && Number.isFinite(data.serverCpuSampleMs) && sampleAgeMs >= 0 && sampleAgeMs <= 30_000;
+        hudCpu.textContent = freshSample ? `${data.serverCpuPercent.toFixed(1)}%` : "Measuring";
+        hudCpu.title = freshSample
+          ? `SIA Node process CPU over ${data.serverCpuSampleMs} ms, normalized across ${data.serverCpuProcessorCount} available logical processor(s). Sampled ${Math.round(sampleAgeMs / 1000)} seconds ago.`
+          : "Waiting for a fresh measured SIA Node process CPU sample.";
+      }
     } else {
       if (hudServerStatus) hudServerStatus.textContent = "OFFLINE";
-      hudMemory.textContent = "Unavailable";
+      if (hudMemory) hudMemory.textContent = "Unavailable";
+      if (hudCpu) hudCpu.textContent = "Unavailable";
     }
 
-    if (sentinelRes && sentinelRes.ok) {
-      const sData = await sentinelRes.json();
-      const report = sData.report;
+    if (sentinelData) {
+      const report = sentinelData.report;
       if (report) {
-        if (hudCpu && report.cpuLoad !== undefined) {
-          hudCpu.textContent = `${report.cpuLoad}%`;
-        }
         if (hudBatteryItem && hudBattery) {
           if (report.batteryLevel !== null && report.batteryLevel !== undefined) {
             hudBattery.textContent = `${report.batteryLevel}%`;

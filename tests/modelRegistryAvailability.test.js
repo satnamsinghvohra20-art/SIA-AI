@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { MODEL_REGISTRY, getModelForCategory, getModelRegistryAvailability } = require("../server/modelRegistry");
-const { CURATED_MODELS, buildModelCatalog } = require("../server/modelsCatalog");
+const { CURATED_MODELS, buildModelCatalog, summarizeModelCatalog } = require("../server/modelsCatalog");
 
 function currentRegistryIds() {
   return new Set(Object.values(MODEL_REGISTRY).flatMap((entry) => [entry.model, entry.freeModel]));
@@ -104,6 +104,24 @@ test("catalog fallback marks curated metadata and avoids presenting guessed name
   assert.equal(model.context, "Unknown");
   assert.equal(model.description, "");
   assert.equal(model.metadataSource, "curated-fallback");
+});
+
+test("model catalog summary separates live provider models from SIA-only fallback choices", () => {
+  const checkedAt = "2026-12-18T00:00:00.000Z";
+  const summary = summarizeModelCatalog([
+    { id: "provider/live-model", metadataSource: "openrouter" },
+    { id: "provider/another-live-model", metadataSource: "openrouter" },
+    { id: "openrouter/auto", metadataSource: "curated-fallback" },
+  ], checkedAt);
+
+  assert.deepEqual(summary, {
+    total: 3,
+    liveTotal: 2,
+    curatedFallbackTotal: 1,
+    catalogAvailable: true,
+    catalogCheckedAt: checkedAt,
+  });
+  assert.equal(summarizeModelCatalog([{ metadataSource: "curated-fallback" }]).catalogAvailable, false);
 });
 
 test("category routing labels expose the exact selected model ID", () => {
