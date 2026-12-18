@@ -1073,13 +1073,22 @@ async function mediaControl({ action = "play_pause" } = {}, { runImpl = run, pla
     if (result.code === "NO_MEDIA_SESSION") {
       throw new Error("No active Windows media player was found. Open or start music or video in a player, then try again.");
     }
+    if (result.code === "MEDIA_ACTION_UNVERIFIED") {
+      throw new Error("Windows accepted the media request, but SIA could not confirm that playback changed. Check the player before retrying to avoid repeating the action.");
+    }
+    if (result.code === "MEDIA_ACTION_REJECTED") {
+      throw new Error("The current Windows media player rejected the request.");
+    }
+    if (result.code === "MEDIA_CONTROL_UNAVAILABLE") {
+      throw new Error("SIA could not verify the Windows media request. Check playback before retrying to avoid repeating the action.");
+    }
     if (!result.ok) {
-      throw new Error("Windows could not confirm that the current media player accepted the request.");
+      throw new Error("SIA could not verify that playback changed. Check the player before retrying.");
     }
     return {
       success: true,
       accepted: true,
-      verified: Boolean(result.verified),
+      verified: true,
       action: act,
       player: result.appId || null,
       playbackStatus: result.after || null,

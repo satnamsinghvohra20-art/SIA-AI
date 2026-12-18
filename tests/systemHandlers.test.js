@@ -487,20 +487,31 @@ test("media controls surface command failure and reject actions that cannot be p
     platform: "win32",
     runImpl: async (_command, args) => {
       script = args.at(-1);
-      return JSON.stringify({ ok: true, code: "MEDIA_ACTION_ACCEPTED", action: "next", appId: "Spotify", before: "Playing", after: "Playing", verified: false });
+      return JSON.stringify({ ok: true, accepted: true, code: "MEDIA_ACTION_VERIFIED", action: "next", appId: "Spotify", before: "Playing", after: "Playing", verified: true });
     },
   });
-  assert.deepEqual(result, { success: true, accepted: true, verified: false, action: "next", player: "Spotify", playbackStatus: "Playing" });
+  assert.deepEqual(result, { success: true, accepted: true, verified: true, action: "next", player: "Spotify", playbackStatus: "Playing" });
   assert.match(script, /TrySkipNextAsync\(\)/);
   assert.match(script, /GetCurrentSession\(\)/);
+  assert.match(script, /TryGetMediaPropertiesAsync\(\)/);
+  assert.match(script, /MEDIA_ACTION_UNVERIFIED/);
+  assert.match(script, /Get-SiaTrackIdentity/);
   await assert.rejects(system.mediaControl({ action: "play_pause" }, {
     platform: "win32",
     runImpl: async () => JSON.stringify({ ok: false, code: "NO_MEDIA_SESSION" }),
   }), /No active Windows media player/);
   await assert.rejects(system.mediaControl({ action: "next" }, {
     platform: "win32",
+    runImpl: async () => JSON.stringify({ ok: false, accepted: true, code: "MEDIA_ACTION_UNVERIFIED" }),
+  }), /accepted the media request.*Check the player before retrying/i);
+  await assert.rejects(system.mediaControl({ action: "next" }, {
+    platform: "win32",
     runImpl: async () => JSON.stringify({ ok: false, code: "MEDIA_ACTION_REJECTED" }),
-  }), /could not confirm/);
+  }), /media player rejected the request/i);
+  await assert.rejects(system.mediaControl({ action: "next" }, {
+    platform: "win32",
+    runImpl: async () => JSON.stringify({ ok: false, accepted: true, code: "MEDIA_CONTROL_UNAVAILABLE" }),
+  }), /Check playback before retrying/i);
   await assert.rejects(system.mediaControl({ action: "play_pause" }, {
     platform: "win32",
     runImpl: async () => "OK",
