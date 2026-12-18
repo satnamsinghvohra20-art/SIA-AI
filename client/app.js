@@ -4021,7 +4021,7 @@ async function executeDeviceInstruction(instruction) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, background: true }),
+      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId }),
     });
     const data = await res.json();
 
@@ -4035,6 +4035,17 @@ async function executeDeviceInstruction(instruction) {
       deviceLogLine(data.error || "Something went wrong.", "error");
       deviceRunBtn.disabled = false;
       deviceInstruction.disabled = false;
+      return;
+    }
+
+    if (data.mediaIntent) {
+      clearDeviceWorkingLine();
+      const logKind = data.status === "error" ? "error" : "final";
+      deviceLogLine(data.finalAnswer || "I routed this request to SIA Media Studio.", logKind);
+      deviceInstruction.value = "";
+      deviceRunBtn.disabled = false;
+      deviceInstruction.disabled = false;
+      await openMediaStudioFromIntent(data.mediaIntent);
       return;
     }
 

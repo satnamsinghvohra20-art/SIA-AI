@@ -52,6 +52,7 @@ const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/tra
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { prepareMediaIntent } = require("./mediaIntent");
+const { dispatchDeviceMediaIntent } = require("./deviceControl/mediaDispatch");
 const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
@@ -1619,7 +1620,7 @@ app.get("/api/device/actions", (req, res) => {
 
 // Starts a new device-control loop task from a natural-language instruction.
 app.post("/api/device/command", deviceLimiter, async (req, res) => {
-  const { instruction, background = false } = req.body || {};
+  const { instruction, background = false, conversationId } = req.body || {};
   if (!instruction || typeof instruction !== "string") {
     return res.status(400).json({ error: "instruction (string) is required" });
   }
@@ -1628,6 +1629,22 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
   }
 
   try {
+    // Media requests typed or spoken from the Device Control panel must be
+    // routed to Media Studio instead of being sent to the computer-action agent.
+    const mediaSnapshot = await dispatchDeviceMediaIntent(instruction, {
+      mediaProvider,
+      ownerId: req.ownerId,
+    });
+    if (mediaSnapshot) {
+      if (conversationId) {
+        const memorySessionId = getConversationScope(req, res, conversationId);
+        if (!memorySessionId) return;
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", instruction);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaSnapshot.finalAnswer);
+      }
+      return res.json(mediaSnapshot);
+    }
+
     // Messaging is one approval-gated action even when the request contains
     // conjunctions that could otherwise make the goal planner split it.
     const whatsAppRequest = parseWhatsAppMessageRequest(instruction);

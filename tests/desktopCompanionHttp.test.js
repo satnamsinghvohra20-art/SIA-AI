@@ -20,6 +20,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       OPENROUTER_API_KEY: "",
       NEON_DATABASE_URL: "",
       DATABASE_URL: "",
+      SIA_MEDIA_PROVIDER: "runway",
       SIA_DATA_DIR: dataDir,
       RAILWAY_SERVICE_ID: "desktop-test-service",
       HOST: "127.0.0.1",
@@ -60,6 +61,19 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     : [login.headers.get("set-cookie")])
     .map((value) => value.split(";")[0]).join("; ");
   assert.ok(cookie.includes("sia_session="));
+
+  const deviceImageResponse = await fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction: "GENERATE IMAGE OF LION" }),
+  });
+  assert.equal(deviceImageResponse.status, 200);
+  const deviceImage = await deviceImageResponse.json();
+  assert.equal(deviceImage.status, "done");
+  assert.equal(deviceImage.mediaIntent.kind, "image");
+  assert.equal(deviceImage.mediaIntent.action, "generate");
+  assert.match(deviceImage.finalAnswer, /SIA Media Studio/);
+  assert.equal(deviceImage.log.length, 1);
 
   const disconnectedResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",

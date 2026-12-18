@@ -181,6 +181,8 @@ async function main() {
       SIA_PASSWORD: "browser-smoke-only-password",
       SESSION_SECRET: "browser-smoke-only-session-secret",
       OPENROUTER_API_KEY: "",
+      SIA_MEDIA_PROVIDER: "runway",
+      RUNWAYML_API_SECRET: "",
       NEON_DATABASE_URL: "",
       DATABASE_URL: "",
       ANDROID_PAIR_TOKEN: "browser-smoke-only-pair-token",
@@ -330,11 +332,34 @@ async function main() {
     const remainingChats = await devtools.evaluate(`fetch("/api/conversations", { credentials: "same-origin" }).then((response) => response.json()).then((data) => data.conversations.length)`);
     if (remainingChats !== 0) throw new Error(`The temporary chat remained after deletion (${remainingChats} chats found).`);
 
+    await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
+    await waitForPageValue(devtools, `(() => {
+      const overlay = document.getElementById("device-overlay");
+      return overlay && !overlay.hidden ? true : null;
+    })()`, "Device Control");
+    await devtools.evaluate(`(() => {
+      const input = document.getElementById("device-instruction");
+      input.value = "GENERATE IMAGE OF LION";
+      document.getElementById("device-form").requestSubmit();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `(() => {
+      const overlay = document.getElementById("media-overlay");
+      const prompt = document.getElementById("media-prompt");
+      const status = document.getElementById("media-job-status")?.textContent || "";
+      return overlay && !overlay.hidden && prompt?.value === "GENERATE IMAGE OF LION"
+        && /configure a media provider/i.test(status) ? true : null;
+    })()`, "Device Control to Media Studio handoff");
+    const mediaStatus = await devtools.evaluate(`document.getElementById("media-job-status").textContent`);
+    if (!/configure a media provider/i.test(mediaStatus)) {
+      throw new Error(`The smoke test should remain cost-free and report the unconfigured provider; received: ${mediaStatus}`);
+    }
+
     await delay(250);
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, and chat deletion verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, and Device Control to Media Studio routing verified.`);
   } finally {
     devtools?.close();
     await stopProcess(chrome);

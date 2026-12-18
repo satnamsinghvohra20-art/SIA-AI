@@ -80,8 +80,9 @@ supported.
 ## Media generation
 
 The default no-key Pollinations mode supports new images only, up to 768px,
-and can be rate-limited. In chat, a detected image-generation request starts
-automatically in free mode and opens the ready result in Media Studio. In
+and can be rate-limited. In chat or from the Device Control panel, a detected
+image-generation request starts automatically in free mode and opens the ready
+result in Media Studio. In
 Runway mode, chat fills the Media Studio prompt but waits for the user to press
 Generate, which may spend provider credits. Media Studio also supports manual
 generation in the selected mode. Video generation and uploaded-media editing
