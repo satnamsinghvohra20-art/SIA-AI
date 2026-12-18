@@ -1111,10 +1111,14 @@ async function startTask({
   onStep = null,
   requestId = null,
   background = false,
+  existingTask = null,
   invokeModel = null,
   executeActionImpl = executeAction,
 } = {}) {
-  const task = taskStore.createTask(sessionId, instruction, ownerId);
+  const task = existingTask || taskStore.createTask(sessionId, instruction, ownerId);
+  if (task.sessionId !== sessionId || task.instruction !== instruction) {
+    throw new Error("The existing device task does not match this request.");
+  }
   task.chatScope = chatScope;
   task.requestId = requestId;
   task.messages = [

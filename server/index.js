@@ -1659,6 +1659,60 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     }
 
     const compound = goalPlanner.isCompoundGoal(instruction);
+    if (background === true && !compound) {
+      // Keep the Device Control panel responsive while deterministic PC work
+      // waits for its companion. The browser polls this same task record, so
+      // a slow or disconnected desktop can report a real result or timeout
+      // without leaving the initial command request pending indefinitely.
+      const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
+      task.requestId = req.requestId;
+      setImmediate(() => {
+        (async () => {
+          try {
+            const fastResult = await tryFastDispatch(instruction, {
+              sessionId: req.sessionId,
+              ownerId: req.ownerId,
+            });
+            if (fastResult?.matched) {
+              const steps = (fastResult.steps || []).map((step) => {
+                const rawResult = typeof step.result === "object" && step.result !== null
+                  ? step.result
+                  : { value: step.result };
+                return {
+                  type: "action",
+                  action: step.action,
+                  params: step.params,
+                  result: { ...rawResult, ok: actionResultSucceeded(rawResult) },
+                };
+              });
+              const overallOk = fastResult.ok !== false && steps.every((step) => step.result.ok);
+              task.log.push(...steps);
+              task.status = overallOk ? "done" : "error";
+              task.finalAnswer = fastResult.answer || (overallOk ? "Command executed successfully, sir." : "Command encountered an error.");
+              task.log.push({ type: overallOk ? "final" : "error", content: task.finalAnswer });
+              return;
+            }
+
+            await deviceAgent.startTask({
+              sessionId: req.sessionId,
+              ownerId: req.ownerId,
+              instruction,
+              requestId: req.requestId,
+              existingTask: task,
+              background: false,
+            });
+          } catch {
+            if (task.status === "running") {
+              task.status = "error";
+              task.finalAnswer = "SIA could not confirm whether the PC action completed. Check the PC before retrying.";
+              task.log.push({ type: "error", content: task.finalAnswer });
+            }
+          }
+        })();
+      });
+      return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
+    }
+
     const fastResult = !compound && await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
     if (fastResult && fastResult.matched) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "fast_dispatch", status: "matched" });

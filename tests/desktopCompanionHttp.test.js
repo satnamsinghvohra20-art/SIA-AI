@@ -387,6 +387,56 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
   const credential = await credentialPromise;
 
+  // Device Control starts PC work as a pollable task instead of holding the
+  // initial HTTP request open until the companion finishes the action.
+  let backgroundActionCount = 0;
+  const backgroundActionPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("background calculator action did not reach the paired companion")), 3000);
+    const onMessage = (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.action !== "open_app" || message.params?.app !== "calculator") return;
+      backgroundActionCount += 1;
+      ws.off("message", onMessage);
+      clearTimeout(timeout);
+      resolve(message);
+    };
+    ws.on("message", onMessage);
+  });
+  const backgroundResponsePromise = fetch(`${base}/api/device/command`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction: "open calculator", background: true }),
+  });
+  const backgroundAction = await backgroundActionPromise;
+  const earlyResponse = await Promise.race([
+    backgroundResponsePromise,
+    new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+  ]);
+  assert.ok(earlyResponse, "Device Control should return a task id without waiting for the PC action result");
+  assert.equal(earlyResponse.status, 200);
+  const backgroundTask = await earlyResponse.json();
+  assert.equal(backgroundTask.status, "running");
+  ws.send(JSON.stringify({
+    id: backgroundAction.id,
+    ok: true,
+    result: { opened: "Calculator", verifiedWindow: true },
+  }));
+  let backgroundResult = null;
+  const backgroundDeadline = Date.now() + 3000;
+  while (Date.now() < backgroundDeadline) {
+    const statusResponse = await fetch(`${base}/api/device/task/${encodeURIComponent(backgroundTask.taskId)}`, {
+      headers: { Cookie: cookie },
+      cache: "no-store",
+    });
+    assert.equal(statusResponse.status, 200);
+    backgroundResult = await statusResponse.json();
+    if (backgroundResult.status !== "running") break;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  assert.equal(backgroundResult?.status, "done");
+  assert.match(backgroundResult.finalAnswer, /opened calculator/i);
+  assert.equal(backgroundActionCount, 1, "the task poll must not resend the PC action");
+
   // A paired desktop with Ollama can answer hosted inference requests too.
   // Keep this integration test independent of external AI providers while
   // still exercising the new server-to-companion inference path.

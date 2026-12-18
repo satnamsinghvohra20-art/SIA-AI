@@ -121,6 +121,29 @@ test("background device tasks return promptly and expose the verified final snap
   assert.ok(finalSnapshot.log.some((entry) => entry.type === "action" && entry.action === "get_system_info"));
 });
 
+test("device agent continues a pre-created task without changing its pollable id", async () => {
+  const sessionId = "precreated-task-session";
+  const task = taskStore.createTask(sessionId, "Open Calculator.");
+  let executedActions = 0;
+  const result = await startTask({
+    sessionId,
+    instruction: task.instruction,
+    existingTask: task,
+    executeActionImpl: async (name, args) => {
+      executedActions += 1;
+      assert.equal(name, "open_app");
+      assert.equal(args.app, "calculator");
+      return { ok: true, result: { opened: "Calculator", verifiedWindow: true } };
+    },
+  });
+
+  assert.equal(result.taskId, task.id);
+  assert.equal(taskStore.getTask(task.id, sessionId), task);
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /Opened calculator/i);
+  assert.equal(executedActions, 1);
+});
+
 test("device agent uses the paired local Ollama model after cloud model failure", async (t) => {
   const originalConnected = desktopBridge.isConnected;
   const originalSend = desktopBridge.sendCommand;
