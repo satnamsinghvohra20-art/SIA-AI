@@ -1108,7 +1108,7 @@ async function refreshMediaProviderStatus() {
   }
 }
 
-function openMediaStudioFromIntent(intent) {
+async function openMediaStudioFromIntent(intent) {
   if (!intent || !["image", "video"].includes(intent.kind) || !["generate", "edit"].includes(intent.action)) return;
   mediaKindSelect.value = intent.kind;
   mediaActionSelect.value = intent.action;
@@ -1117,8 +1117,19 @@ function openMediaStudioFromIntent(intent) {
   mediaPrompt.value = String(intent.prompt || "").slice(0, 1000);
   mediaResult.hidden = true;
   mediaOverlay.hidden = false;
-  refreshMediaProviderStatus();
+  const statusRequest = refreshMediaProviderStatus();
   setTimeout(() => mediaPrompt.focus(), 30);
+  await statusRequest;
+  if (intent.error) {
+    mediaJobStatus.textContent = String(intent.error);
+    return;
+  }
+  if (intent.taskId && intent.ready === true) {
+    showMediaOutput(intent.taskId, intent.kind);
+    mediaJobStatus.textContent = intent.free
+      ? "Your image is ready. View it here or download a copy."
+      : "Your media result is ready. View it here or download a copy.";
+  }
 }
 
 function showMediaOutput(taskId, kind) {
@@ -2633,6 +2644,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
 
     if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
     addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag);
+    if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
     if (data.pendingConfirmation?.confirmationId && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
       const review = stillListening() && assistantBubble
@@ -3374,6 +3386,7 @@ composer.addEventListener("submit", async (e) => {
       const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
       const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
       addAssistantMessage(data.answer, data.routing, true);
+      if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
       refreshConversationList().catch(() => {});
 
       // Append perspectives below the message
@@ -3514,7 +3527,7 @@ composer.addEventListener("submit", async (e) => {
           currentRouting = { ...(currentRouting || {}), model: eventData.model, modelLabel };
           modelNameSpan.textContent = `${modelLabel} · ${category}`;
         } else if (eventName === "media_intent") {
-          openMediaStudioFromIntent(eventData);
+          openMediaStudioFromIntent(eventData).catch(() => {});
         } else if (eventName === "dag_init") {
           let dagContainer = streamMsgEl.querySelector(".dag-container");
           if (!dagContainer) {

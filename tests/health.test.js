@@ -356,6 +356,38 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(mediaChatBody, /SIA_MEDIA_PROVIDER=runway/);
   assert.match(mediaChatBody, /may charge credits/);
 
+  const directMediaChat = await fetch(`${base}/api/chat`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "GENERATE IMAGE OF LION" }),
+  });
+  assert.equal(directMediaChat.status, 200);
+  const directMediaResult = await directMediaChat.json();
+  assert.equal(directMediaResult.mediaIntent.kind, "image");
+  assert.equal(directMediaResult.mediaIntent.action, "generate");
+  assert.equal(directMediaResult.routing.category, "media_generation");
+  assert.match(directMediaResult.answer, /SIA Media Studio/);
+
+  const consensusMediaChat = await fetch(`${base}/api/chat/consensus`, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "GENERATE IMAGE OF LION" }),
+  });
+  assert.equal(consensusMediaChat.status, 200);
+  const consensusMediaResult = await consensusMediaChat.json();
+  assert.equal(consensusMediaResult.mediaIntent.kind, "image");
+  assert.equal(consensusMediaResult.routing.category, "media_generation");
+
+  const voiceMediaChat = await fetch(`${base}/api/voice-command`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Sia-Password": "test-only-password" },
+    body: JSON.stringify({ text: "GENERATE IMAGE OF LION", sessionId: "media-voice-test" }),
+  });
+  assert.equal(voiceMediaChat.status, 200);
+  const voiceMediaResult = await voiceMediaChat.json();
+  assert.equal(voiceMediaResult.mediaIntent.kind, "image");
+  assert.equal(voiceMediaResult.routing.category, "media_generation");
+
   const excessiveChatRequests = [];
   for (let i = 0; i < 61; i += 1) {
     excessiveChatRequests.push(await fetch(`${base}/api/chat`, {

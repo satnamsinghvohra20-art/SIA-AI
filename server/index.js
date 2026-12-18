@@ -51,7 +51,7 @@ const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./rout
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
-const { detectMediaIntent, buildMediaIntentAnswer } = require("./mediaIntent");
+const { prepareMediaIntent } = require("./mediaIntent");
 const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
@@ -301,6 +301,27 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   const ownerId = auth.getOwnerId();
 
   try {
+    const mediaReply = await prepareMediaIntent(text, mediaProvider, ownerId);
+    if (mediaReply) {
+      await brain.appendMessage(sid, "user", text);
+      await brain.appendMessage(sid, "assistant", mediaReply.answer);
+      return res.json({
+        ok: !mediaReply.error,
+        reply: mediaReply.answer,
+        answer: mediaReply.answer,
+        mediaIntent: mediaReply.intent,
+        routing: {
+          category: "media_generation",
+          classifiedBy: "sia_media_intent",
+          model: "sia-media-studio",
+          modelLabel: "🎨 SIA Media Studio",
+          why: mediaReply.generated
+            ? "Recognized and generated the requested free image."
+            : "Recognized the media request and routed it to SIA Media Studio.",
+        },
+      });
+    }
+
     // Device actions and external messages keep their execution and approval
     // routes even when a chat model is selected for ordinary replies.
     const whatsAppRequest = parseWhatsAppMessageRequest(text);
@@ -800,9 +821,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   });
 
   try {
-    const mediaIntent = detectMediaIntent(userText);
-    if (mediaIntent) {
-      const answer = buildMediaIntentAnswer(mediaIntent, mediaProvider);
+    const mediaReply = await prepareMediaIntent(userText, mediaProvider, req.ownerId);
+    if (mediaReply) {
+      const answer = mediaReply.answer;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
       sendEvent("routing", {
@@ -810,11 +831,13 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         classifiedBy: "sia_media_intent",
         model: "sia-media-studio",
         modelLabel: "🎨 SIA Media Studio",
-        why: `Recognized a ${mediaIntent.action} ${mediaIntent.kind} request and routed it to the media controls.`,
+        why: mediaReply.generated
+          ? "Recognized and generated the requested free image."
+          : `Recognized a ${mediaReply.intent.action} ${mediaReply.intent.kind} request and routed it to the media controls.`,
       });
-      sendEvent("media_intent", mediaIntent);
+      sendEvent("media_intent", mediaReply.intent);
       sendEvent("token", { content: answer });
-      sendEvent("done", { ok: true, answer, mediaIntent });
+      sendEvent("done", { ok: !mediaReply.error, answer, mediaIntent: mediaReply.intent });
       return res.end();
     }
 
@@ -1173,6 +1196,26 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
 
   try {
     if (!prepareResend(req, res, memorySessionId)) return;
+    const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
+    if (mediaReply) {
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer);
+      return res.json({
+        ok: !mediaReply.error,
+        answer: mediaReply.answer,
+        userMessageId: req.userMessageId,
+        mediaIntent: mediaReply.intent,
+        routing: {
+          category: "media_generation",
+          classifiedBy: "sia_media_intent",
+          model: "sia-media-studio",
+          modelLabel: "🎨 SIA Media Studio",
+          why: mediaReply.generated
+            ? "Recognized and generated the requested free image."
+            : "Routed the media request to SIA Media Studio instead of the text model council.",
+        },
+      });
+    }
     const persistedHistory = chatContext(req, memorySessionId, message);
     const result = await runCouncilConsensus({ message, history: persistedHistory, requestId: req.requestId });
 
@@ -1323,6 +1366,27 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
   try {
     if (!prepareResend(req, res, memorySessionId)) return;
+
+    const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
+    if (mediaReply) {
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer);
+      return res.json({
+        ok: !mediaReply.error,
+        answer: mediaReply.answer,
+        userMessageId: req.userMessageId,
+        mediaIntent: mediaReply.intent,
+        routing: {
+          category: "media_generation",
+          classifiedBy: "sia_media_intent",
+          model: "sia-media-studio",
+          modelLabel: "🎨 SIA Media Studio",
+          why: mediaReply.generated
+            ? "Recognized and generated the requested free image."
+            : "Recognized the media request and routed it to the media controls.",
+        },
+      });
+    }
 
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });

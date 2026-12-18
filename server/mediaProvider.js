@@ -104,7 +104,9 @@ function createMediaProvider({
 
     let response;
     try {
-      response = await fetchImpl(url, { signal: AbortSignal.timeout(90_000), headers: { Accept: "image/jpeg" } });
+      // Keep the request machine-readable so the free endpoint returns its
+      // JSON rate-limit errors instead of an image-shaped promotional card.
+      response = await fetchImpl(url, { signal: AbortSignal.timeout(90_000), headers: { Accept: "*/*" } });
     } catch {
       throw new MediaProviderError("The free image service could not be reached. Try again later.", 502, "FREE_IMAGE_UNAVAILABLE");
     }

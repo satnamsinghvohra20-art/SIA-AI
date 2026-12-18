@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { detectMediaIntent, buildMediaIntentAnswer } = require("../server/mediaIntent");
+const { detectMediaIntent, buildMediaIntentAnswer, prepareMediaIntent } = require("../server/mediaIntent");
 
 test("chat media intent recognizes image, video, and edit requests", () => {
   assert.deepEqual(detectMediaIntent("Make me a lion image"), {
@@ -12,6 +12,40 @@ test("chat media intent recognizes image, video, and edit requests", () => {
   assert.deepEqual(detectMediaIntent("Edit this photo and remove the background"), {
     kind: "image", action: "edit", prompt: "Edit this photo and remove the background",
   });
+  assert.deepEqual(detectMediaIntent("GENERATE IMAGE OF LION"), {
+    kind: "image", action: "generate", prompt: "GENERATE IMAGE OF LION",
+  });
+});
+
+test("free image chat requests generate immediately and return the ready task", async () => {
+  let submitted;
+  const provider = {
+    freeMode: true,
+    submit: async (input, ownerId) => {
+      submitted = { input, ownerId };
+      return { id: "free-image-task", ready: true, free: true, estimatedCost: { credits: 0 } };
+    },
+  };
+  const result = await prepareMediaIntent("GENERATE IMAGE OF LION", provider, "owner-1");
+  assert.deepEqual(submitted, {
+    input: { kind: "image", action: "generate", prompt: "GENERATE IMAGE OF LION", ratio: "1024:1024" },
+    ownerId: "owner-1",
+  });
+  assert.equal(result.generated, true);
+  assert.equal(result.intent.taskId, "free-image-task");
+  assert.equal(result.intent.ready, true);
+  assert.match(result.answer, /generated your image/i);
+});
+
+test("free image provider failures are reported without claiming a result", async () => {
+  const result = await prepareMediaIntent("Generate a tiger image", {
+    freeMode: true,
+    submit: async () => { throw new Error("The free image service is rate-limiting requests."); },
+  }, "owner-1");
+  assert.equal(result.generated, false);
+  assert.equal(result.intent.generated, false);
+  assert.match(result.answer, /could not generate it.*rate-limiting/i);
+  assert.doesNotMatch(result.answer, /generated your image/i);
 });
 
 test("normal discussion about creating media stays in ordinary chat", () => {

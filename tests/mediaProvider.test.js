@@ -41,8 +41,10 @@ test("media requests validate prompts, file MIME types, and size bounds", () => 
 
 test("free mode supports no-key image generation and returns a ready downloadable image", async () => {
   let requestedUrl;
-  const provider = createMediaProvider({ fetchImpl: async (url) => {
+  let requestedHeaders;
+  const provider = createMediaProvider({ fetchImpl: async (url, options) => {
     requestedUrl = new URL(url);
+    requestedHeaders = options.headers;
     return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/jpeg" } });
   } });
   assert.equal(provider.configured, true);
@@ -50,6 +52,7 @@ test("free mode supports no-key image generation and returns a ready downloadabl
   assert.equal(provider.freeMode, true);
   const submitted = await provider.submit({ kind: "image", action: "generate", prompt: "a calm landscape", ratio: "1920:1088" }, "owner-a");
   assert.equal(requestedUrl.hostname, "image.pollinations.ai");
+  assert.equal(requestedHeaders.Accept, "*/*", "rate limits should be returned as machine-readable responses, not image banners");
   assert.equal(decodeURIComponent(requestedUrl.pathname.split("/").at(-1)), "a calm landscape");
   assert.equal(requestedUrl.searchParams.get("safe"), "true");
   assert.deepEqual(submitted.estimatedCost, { credits: 0 });
