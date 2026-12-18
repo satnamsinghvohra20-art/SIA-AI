@@ -21,7 +21,11 @@ test("media intent recognizes plural and casual image and video wording", () => 
   for (const [prompt, kind, action] of [
     ["Make me some images of a lion", "image", "generate"],
     ["Create a few pics of my dog", "image", "generate"],
+    ["Make a simple geometric blue star icon", "image", "generate"],
+    ["Design a profile avatar for SIA", "image", "generate"],
+    ["Create a green banner for my shop", "image", "generate"],
     ["Edit these photos and remove the background", "image", "edit"],
+    ["Remove the background from this image", "image", "edit"],
     ["Generate short videos of a mountain", "video", "generate"],
     ["Make some animations for the launch", "video", "generate"],
   ]) {

@@ -1,7 +1,7 @@
 const CREATE_VERBS = /\b(create|generate|make|draw|design|paint|illustrate|produce|render|animate)\b/i;
 const EDIT_VERBS = /\b(edit|modify|retouch|redesign|change|transform|replace|remove|add to)\b/i;
 const VIDEO_WORDS = /\b(videos?|clips?|animations?|movies?|footage|reels?)\b/i;
-const IMAGE_WORDS = /\b(images?|pics?|pictures?|photos?|photographs?|artwork|illustrations?|drawings?|logos?|posters?|wallpapers?|thumbnails?)\b/i;
+const IMAGE_WORDS = /\b(images?|pics?|pictures?|photos?|photographs?|artwork|illustrations?|drawings?|logos?|icons?|graphics?|avatars?|stickers?|emojis?|posters?|wallpapers?|backgrounds?|banners?|covers?|thumbnails?)\b/i;
 
 function detectMediaIntent(input) {
   const prompt = typeof input === "string" ? input.trim() : "";

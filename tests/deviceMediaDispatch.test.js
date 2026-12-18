@@ -61,6 +61,28 @@ test("Device Control routes plural image requests to Media Studio", async () => 
   assert.equal(result.mediaIntent.taskId, "plural-free-image");
 });
 
+test("Device Control recognizes an icon request and returns the generated media task", async () => {
+  let submitted;
+  const result = await dispatchDeviceMediaIntent("Make a simple geometric blue star icon", {
+    ownerId: "owner-1",
+    mediaProvider: {
+      freeMode: true,
+      submit: async (input, ownerId) => {
+        submitted = { input, ownerId };
+        return { id: "free-icon-task", ready: true, free: true };
+      },
+    },
+  });
+
+  assert.equal(submitted.input.kind, "image");
+  assert.equal(submitted.input.action, "generate");
+  assert.equal(submitted.input.prompt, "Make a simple geometric blue star icon");
+  assert.equal(submitted.ownerId, "owner-1");
+  assert.equal(result.status, "done");
+  assert.equal(result.mediaIntent.taskId, "free-icon-task");
+  assert.equal(result.mediaIntent.ready, true);
+});
+
 test("non-media Device Control instructions remain with the device agent", async () => {
   const result = await dispatchDeviceMediaIntent("Open Calculator", {
     mediaProvider: { submit: async () => assert.fail("must not submit media") },
