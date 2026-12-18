@@ -9,7 +9,7 @@ const { getActiveWindowSummary } = require("../server/deviceControl/handlers/scr
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("../server/deviceControl/companionProtocol");
 const { captureScreenForAnalysis } = require("./screenCapture");
 const { installStartupAfterPairing } = require("./installStartupAfterPairing");
-const { warm: warmWindowsControls } = require("../server/deviceControl/powershellRunner");
+const { warm: warmWindowsControls, close: closeWindowsControls } = require("../server/deviceControl/powershellRunner");
 const allowed = require("./actionPolicy");
 const { createLocalOllamaInference } = require("./localModel");
 const invokeLocalModel = createLocalOllamaInference();
@@ -45,13 +45,29 @@ let reconnectTimer = null;
 let reconnectDelay = 1000;
 let stopped = false;
 
+function stopAgent() {
+  if (stopped) return;
+  stopped = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (activeSocket && activeSocket.readyState !== WebSocket.CLOSED && activeSocket.readyState !== WebSocket.CLOSING) {
+    activeSocket.terminate();
+  }
+  closeWindowsControls();
+}
+
+process.once("SIGINT", stopAgent);
+process.once("SIGTERM", stopAgent);
+
 async function saveCredential(nextCredential) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const tempPath = `${statePath}.${process.pid}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify({ origin, sessionId, ownerId, credential: nextCredential }), { mode: 0o600 });
   fs.renameSync(tempPath, statePath);
   credential = nextCredential;
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && process.env.SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART !== "1") {
     try {
       await installStartupAfterPairing();
       console.log("SIA Desktop Companion will reconnect after Windows sign-in.");
@@ -130,7 +146,7 @@ function connect() {
   });
   ws.on("unexpected-response", (_request, response) => {
     if (response.statusCode === 401) {
-      stopped = true;
+      stopAgent();
       console.error("SIA rejected the companion credential. Pair this PC again from the same SIA browser session.");
     }
     // ws leaves the handshake pending when this listener handles an HTTP
@@ -144,7 +160,7 @@ function connect() {
     if (activeSocket === ws) activeSocket = null;
     if (stopped) return;
     if (code === 4001) {
-      stopped = true;
+      stopAgent();
       console.error(`SIA replaced this companion connection: ${reason.toString()}`);
       return;
     }
