@@ -42,7 +42,9 @@ function stepSucceeded(result) {
 function failureText(result, fallback) {
   const nested = result && typeof result === "object" ? result.result : null;
   const error = result?.error || nested?.error;
-  return error ? `${fallback}: ${error}` : `${fallback}; the action reported that it did not complete.`;
+  return error
+    ? `The action did not complete: ${error}`
+    : `${fallback}; the action reported that it did not complete.`;
 }
 
 function nativeAppLaunchIntent(value) {

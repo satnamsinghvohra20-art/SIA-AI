@@ -154,6 +154,18 @@ test("deterministic safe PC tasks route to the requested action with truthful re
     assert.equal(failedAction.ok, false);
     assert.match(failedAction.answer, /device unavailable/);
 
+    patchAction("set_volume", async () => ({ success: false, error: "device unavailable" }));
+    const failedMute = await tryFastDispatch("mute volume");
+    assert.equal(failedMute.ok, false);
+    assert.match(failedMute.answer, /did not complete.*device unavailable/i);
+    assert.doesNotMatch(failedMute.answer, /Muted volume/);
+
+    patchAction("media_control", async () => ({ success: false, error: "No active media player." }));
+    const failedPlayback = await tryFastDispatch("next track");
+    assert.equal(failedPlayback.ok, false);
+    assert.match(failedPlayback.answer, /did not complete.*No active media player/i);
+    assert.doesNotMatch(failedPlayback.answer, /Skipped to next track/);
+
     assert.ok(calls.some(([action, params]) => action === "open_app" && params.app === "calculator"));
     assert.ok(calls.some(([action, params]) => action === "open_url" && params.url.includes("blue%20orchid")));
   } finally {
