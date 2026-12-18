@@ -1110,6 +1110,9 @@ async function refreshMediaProviderStatus() {
 
 async function openMediaStudioFromIntent(intent) {
   if (!intent || !["image", "video"].includes(intent.kind) || !["generate", "edit"].includes(intent.action)) return;
+  // Media tasks launched from Device Control should leave the device panel
+  // and show their result in the same tab instead of hiding it behind a modal.
+  closeDevicePanel();
   mediaKindSelect.value = intent.kind;
   mediaActionSelect.value = intent.action;
   mediaUpload.value = "";
@@ -1144,6 +1147,9 @@ function showMediaOutput(taskId, kind) {
     preview = document.createElement("img");
     preview.alt = "SIA generated image";
   }
+  preview.addEventListener("error", () => {
+    mediaJobStatus.textContent = "SIA received the media result, but could not load its preview. Try downloading it or generate it again.";
+  }, { once: true });
   preview.src = url;
   const download = document.createElement("a");
   download.href = url;

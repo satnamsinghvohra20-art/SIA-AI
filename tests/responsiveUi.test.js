@@ -41,8 +41,8 @@ test("server dashboard starts without invented telemetry and names its scope", (
   assert.match(appSource, /data\.serverCpuPercent/);
   assert.match(appSource, /data\.catalogAvailable === true/);
   assert.match(appSource, /data\.liveTotal/);
-  assert.match(html, /app\.js\?v=2\.7\.64/);
-  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.64"));
+  assert.match(html, /app\.js\?v=2\.7\.65/);
+  assert.ok(html.indexOf("fileDownload.js?v=1.0.0") < html.indexOf("app.js?v=2.7.65"));
 });
 
 test("file picker exposes the tabular formats the server can parse", () => {

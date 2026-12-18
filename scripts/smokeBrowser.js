@@ -163,6 +163,52 @@ async function closeBrowser(devtools) {
   }
 }
 
+async function mockReadyMediaHandoff(devtools) {
+  const image = Buffer.from("R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=", "base64").toString("base64");
+  const json = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
+  devtools.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const url = new URL(request.url);
+    let response;
+    if (url.pathname === "/api/device/command") {
+      response = {
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+        body: json({
+          status: "done",
+          finalAnswer: "The test image is ready in SIA Media Studio.",
+          mediaIntent: {
+            kind: "image", action: "generate", prompt: "SMOKE TEST RED PANDA",
+            ready: true, generated: true, free: true, taskId: "smoke-ready-image",
+          },
+        }),
+      };
+    } else if (url.pathname === "/api/media/config") {
+      response = {
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+        body: json({ configured: true, provider: "Pollinations free", freeMode: true }),
+      };
+    } else if (url.pathname === "/api/media/tasks/smoke-ready-image/download") {
+      response = {
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "image/gif" }],
+        body: image,
+      };
+    }
+    const command = response
+      ? devtools.send("Fetch.fulfillRequest", { requestId, ...response })
+      : devtools.send("Fetch.continueRequest", { requestId });
+    command.catch(() => {});
+  });
+  await devtools.send("Fetch.enable", {
+    patterns: [
+      { urlPattern: "*://*/api/device/command*", requestStage: "Request" },
+      { urlPattern: "*://*/api/media/config*", requestStage: "Request" },
+      { urlPattern: "*://*/api/media/tasks/smoke-ready-image/download*", requestStage: "Request" },
+    ],
+  });
+}
+
 async function removeScratchDirectory(directory) {
   await fs.rm(directory, { recursive: true, force: true, maxRetries: 30, retryDelay: 1000 });
 }
@@ -366,11 +412,39 @@ async function main() {
       throw new Error("The Device Control image request was not saved to the active chat history.");
     }
 
+    // Exercise the ready-image UI without sending a generation request to a
+    // third-party service. The API dispatch path is covered by server tests.
+    await mockReadyMediaHandoff(devtools);
+    await devtools.evaluate(`document.getElementById("media-close-btn").click(); true`);
+    await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
+    await waitForPageValue(devtools, `(() => {
+      const overlay = document.getElementById("device-overlay");
+      return overlay && !overlay.hidden ? true : null;
+    })()`, "Device Control for ready-image handoff");
+    await devtools.evaluate(`(() => {
+      const input = document.getElementById("device-instruction");
+      input.value = "SMOKE TEST RED PANDA";
+      document.getElementById("device-form").requestSubmit();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `(() => {
+      const media = document.getElementById("media-overlay");
+      const device = document.getElementById("device-overlay");
+      const image = document.querySelector("#media-result img");
+      return media && !media.hidden && device?.hidden
+        && document.getElementById("media-prompt")?.value === "SMOKE TEST RED PANDA"
+        && !document.getElementById("media-result")?.hidden && image ? true : null;
+    })()`, "Device Control to ready Media Studio result handoff");
+    await waitForPageValue(devtools, `(() => {
+      const image = document.querySelector("#media-result img");
+      return image?.complete && image.naturalWidth === 1 ? true : null;
+    })()`, "the generated media preview to load");
+
     await delay(250);
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control to Media Studio routing, and media chat-history persistence verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control media routing, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);
