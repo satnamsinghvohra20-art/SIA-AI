@@ -2568,7 +2568,13 @@ function handleLiveSpeechResult(text, isFinal = false) {
   const pauseDuration = isFinal ? LIVE_FINAL_PAUSE_MS : LIVE_INTERIM_PAUSE_MS;
   silenceTimer = setTimeout(() => {
     if (isLiveModeActive && !isLiveMuted && text.trim().length > 0 && liveState === "LISTENING") {
-      if (liveSegmentRecorder && liveSegmentHadVoice) return;
+      // The browser's speech result is a stronger pause signal than the audio
+      // meter. Stop the backup recording here so steady room noise cannot keep
+      // the meter above threshold and leave Live Voice listening forever.
+      if (liveSegmentRecorder && liveSegmentHadVoice) {
+        stopLiveSpeechSegment();
+        return;
+      }
       dispatchLiveConversation(text.trim());
     }
   }, pauseDuration);

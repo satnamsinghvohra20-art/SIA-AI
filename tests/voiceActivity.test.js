@@ -72,12 +72,14 @@ test("a delayed recording ignores playback and name-only input even after the ec
 test("browser final results wait for the ongoing recording and mute releases a pending transcription", () => {
   const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
   const sent = [];
+  let recorderStops = 0;
   const request = new AbortController();
   const context = vm.createContext({
     isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", silenceTimer: null,
     SiaVoiceActivity: voiceActivity, lastSiaReplyEchoUntil: 0, liveUserCaption: {},
     LIVE_FINAL_PAUSE_MS: 1200, setTimeout: fn => fn, clearTimeout() {}, window: { clearTimeout() {} },
     liveSegmentRecorder: {}, liveSegmentHadVoice: true,
+    stopLiveSpeechSegment: () => { recorderStops += 1; },
     dispatchLiveConversation: text => sent.push(text),
     liveSegmentTranscribing: request, liveListenResumeTimer: null, recognition: null,
   });
@@ -85,6 +87,7 @@ test("browser final results wait for the ongoing recording and mute releases a p
   context.handleLiveSpeechResult("Open", true);
   context.silenceTimer();
   assert.deepEqual(sent, []);
+  assert.equal(recorderStops, 1, "a recognized pause must stop backup recording even if the audio meter stays active");
   context.liveSegmentRecorder = null;
   context.handleLiveSpeechResult("Open calendar", true);
   context.silenceTimer();
