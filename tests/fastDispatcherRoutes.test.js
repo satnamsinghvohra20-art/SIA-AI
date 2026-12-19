@@ -17,6 +17,7 @@ test("pre-model fast routing is limited to single safe deterministic commands", 
     "restore Notepad",
     "set volume to 35",
     "next track",
+    "How much RAM does this PC have?",
   ]) {
     assert.equal(isSafeDeterministicFastIntent(instruction), true, instruction);
   }
@@ -133,6 +134,7 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       ["increase volume by 12", "adjust_volume"],
       ["take screenshot", "take_screenshot"],
       ["system info", "get_system_info"],
+      ["How much RAM does this PC have?", "get_system_info"],
       ["play/pause", "media_control"],
       ["next track", "media_control"],
       ["previous track", "media_control"],

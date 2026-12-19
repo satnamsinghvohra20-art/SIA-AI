@@ -291,6 +291,31 @@ function isLowestPriceCartRequest(instruction = "") {
 }
 
 function localToolsForInstruction(instruction, tools) {
+  const sourceInstruction = String(instruction || "");
+  const text = sourceInstruction.toLowerCase();
+  const has = (pattern) => pattern.test(text);
+  const explicitMessagingChannel = has(/\b(?:whatsapp|instagram|telegram|sms|signal|messenger)\b/i);
+  const textRecipientRequest = /\bsend\s+(?:a\s+)?text(?:\s+message)?\b/i.test(sourceInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+(?!(?:on|in|into|from|of|about|with|box|field|screen|page|file|document|the|to)\b)[\p{L}\p{N}]/iu.test(sourceInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(sourceInstruction);
+  const replyToPersonRequest = has(/\breply\s+to\s+[\p{L}\p{N}]/iu);
+  const reminderRequest = has(/\bremind(?:er)?\b/i);
+  const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
+    || (has(/\boutlook\b/i) && !has(/\b(?:calendar|schedule|appointment|event)\b/i)));
+  const messagingReadIntent = explicitMessagingChannel && has(/\b(?:read|show|check|review|summari[sz]e|list|find|search|latest|recent|unread|incoming|who\s+(?:messaged|sent))\b/i);
+  const messagingWriteIntent = !reminderRequest && !emailRequest && (
+    (explicitMessagingChannel && has(/\b(?:send|reply|forward|message|text|dm)\b/i))
+    || textRecipientRequest
+    || replyToPersonRequest
+    || (!explicitMessagingChannel && has(/\b(?:send|reply|forward|dm)\b/i) && has(/\b(?:message|text|to\s+[\p{L}\p{N}])/iu))
+  );
+  const mobileMessageRequest = textRecipientRequest && !explicitMessagingChannel && !emailRequest;
+  const mobileRequest = has(/\b(?:android|mobile|paired\s+phone)\b/i)
+    || has(/\b(?:on|in|using|use|from|via|through|control)\s+(?:(?:my|the|a|an)\s+)?phone\b/i)
+    || mobileMessageRequest;
+  const pageTargetAction = has(/\b(?:item|result|entry|option|menu|form|field|button|link|checkbox|dropdown|radio\s+button|control)\b/i)
+    && has(/\b(?:open|choose|pick|select|activate|expand|collapse|fill|complete|upload|attach|download|submit|toggle|click|tap|press|type|enter|write|paste|save|find|locate)\b/i);
+
   if (isLowestPriceCartRequest(instruction)) {
     const needed = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
     return tools.filter((tool) => needed.has(tool?.function?.name));
@@ -310,65 +335,73 @@ function localToolsForInstruction(instruction, tools) {
     return tools.filter((tool) => tool?.function?.name === "open_app");
   }
 
-  const text = String(instruction || "").toLowerCase();
   const selected = new Set();
   const add = (...names) => names.forEach((name) => selected.add(name));
-  const has = (pattern) => pattern.test(text);
 
   const openAppRequest = has(/\b(?:open|launch|start|switch\s+to|bring\s+up|pull\s+up|go\s+to|visit)\b/i);
   const closeAppRequest = has(/\b(?:close|exit|quit|kill)\b/i);
   const screenRequest = has(/\b(?:screen|window|page|tab|visible|see|read|inspect|check|look\s+at)\b/i);
-  const reminderRequest = has(/\b(?:remind(?:er)?)\b/i);
   const explicitCalendarRequest = has(/\b(?:calendar|schedule|appointment|event|remind(?:er)?)\b/i);
-  const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
-    || (has(/\boutlook\b/i) && !explicitCalendarRequest));
-  const explicitMessagingChannel = has(/\b(?:whatsapp|instagram|telegram|sms|signal|messenger)\b/i);
-  const sourceInstruction = String(instruction || "");
-  const textRecipientRequest = /\bsend\s+(?:a\s+)?text(?:\s+message)?\b/i.test(sourceInstruction)
-    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+(?!(?:on|in|into|from|of|about|with|box|field|screen|page|file|document|the|to)\b)[\p{L}\p{N}]/iu.test(sourceInstruction)
-    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(sourceInstruction);
-  const replyToPersonRequest = has(/\breply\s+to\s+[\p{L}\p{N}]/iu);
-  const messagingRequest = !reminderRequest && (explicitMessagingChannel || (!emailRequest && (
-    has(/\b(?:message|messages|dm)\b/i) || textRecipientRequest || replyToPersonRequest
-  )));
+  const messagingRequest = messagingReadIntent || messagingWriteIntent;
   const calendarRequest = explicitCalendarRequest
     || (!emailRequest && has(/\bmeeting\b/i));
   const searchFieldInput = has(/\b(?:type|fill|enter)\b/i)
     && has(/\b(?:search\s+(?:box|field|bar)|search\s+input|input\s+field|text\s+box)\b/i);
+  const systemInfoRequest = has(/\b(?:system\s+(?:info(?:rmation)?|status|diagnostic)|hardware\s+diagnostic|ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system)\b/i)
+    && (has(/\b(?:pc|computer|laptop|device|machine|system|my)\b/i)
+      || has(/\b(?:show|check|get|report)\b/i));
+  const systemLockRequest = has(/\block\s+(?:(?:the|my|this)\s+)?(?:pc|computer|laptop|screen|workstation)\b/i);
+  const alarmRequest = has(/\b(?:alarm|timer)\b/i)
+    && has(/\b(?:set|create|change|cancel|delete|start|stop|turn\s+on|turn\s+off|open|adjust)\b/i);
+  const platformSearchRequest = has(/\b(?:youtube|spotify|netflix|twitch|soundcloud|prime\s+video|amazon|flipkart|ebay|reddit|twitter|linkedin|github|maps|wikipedia|tiktok|discord|telegram|opentable|croma|reliance\s+digital)\b/i)
+    && has(/\b(?:search|find|look\s+up|play|open|browse)\b/i);
+  const browserWorkflowRequest = has(/\b(?:book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay)\b/i)
+    && has(/\b(?:website|site|browser|page|form|button|service|account|flight|hotel|table|appointment|bill|opentable|booking\.com|makemytrip)\b/i);
   const webRequest = has(/\b(?:web|website|webpage|internet|browser|tab|url|site|google)\b/i)
-    || (!emailRequest && !calendarRequest && !searchFieldInput && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
+    || (!emailRequest && !calendarRequest && !searchFieldInput && !pageTargetAction && !platformSearchRequest && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
   const fileRequest = has(/\b(?:files?|folders?|directories|documents?|downloads?)\b/i)
-    || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?)\b/i);
-  const mobileRequest = has(/\b(?:android|phone|mobile|paired\s+phone)\b/i);
+    || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?|notes?|text\s+files?)\b/i);
   const settingsRequest = has(/\b(?:settings?|preferences|bluetooth|wi-?fi|wireless|dark\s+mode|light\s+mode|theme|wallpaper|airplane\s+mode|hotspot|location\s+services|notifications?|permissions?|camera\s+access)\b/i)
     && has(/\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b/i);
   const cameraCaptureRequest = has(/\b(?:take|capture|snap|record|film)\b/i)
     && has(/\b(?:photo|picture|selfie|camera|video)\b/i);
   const streamingServiceRequest = has(/\b(?:youtube|spotify|netflix|twitch|soundcloud|prime\s+video)\b/i)
     && has(/\b(?:play|search|find|open)\b/i);
+  const genericUiRequest = pageTargetAction || alarmRequest || browserWorkflowRequest;
 
-  if (webRequest) {
+  if (webRequest && !mobileRequest) {
     add("open_app", "open_url", "search_web", "ui_read_screen", "verify_action_result");
     if (has(/\b(?:click|tap|press|button|select)\b/i)) add("ui_click", "ground_ui_element");
     if (has(/\b(?:type|enter|fill|write|compose)\b/i)) add("ui_type", "ui_press_key");
     if (has(/\bscroll\b/i)) add("ui_scroll");
   }
 
-  if (openAppRequest) add("open_app");
+  if (openAppRequest && !mobileRequest && !pageTargetAction) add("open_app");
   if (closeAppRequest) add("close_app");
   if (has(/\b(?:minimi[sz]e|maximi[sz]e|restore|show\s+desktop|minimi[sz]e\s+all|close\s+(?:the\s+)?window)\b/i)) add("window_control");
   if (has(/\b(?:running\s+apps|open\s+windows|active\s+apps|what\s+apps\s+are\s+open)\b/i)) add("list_running_apps");
 
-  if (screenRequest) add("ui_read_screen", "read_screen_text", "verify_action_result");
+  if (screenRequest && !systemLockRequest) {
+    if (mobileRequest) add("mobile_read_screen");
+    else add("ui_read_screen", "read_screen_text", "verify_action_result");
+  }
 
   if (messagingRequest) {
-    add("ui_read_screen", "read_screen_messages", "ui_click", "ui_type", "ui_press_key", "ground_ui_element", "verify_action_result");
-    if (has(/\bwhatsapp\b/i)) add("open_app", "send_whatsapp_message", "read_whatsapp_messages");
-    if (has(/\binstagram\b/i)) add("open_app", "send_instagram_message");
+    if (messagingReadIntent && !mobileRequest) add("ui_read_screen", "read_screen_messages", "verify_action_result");
+    if (messagingWriteIntent && !mobileRequest) add("ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ground_ui_element", "verify_action_result");
+    if (has(/\bwhatsapp\b/i)) {
+      if (!mobileRequest) add("open_app");
+      if (messagingWriteIntent) add("send_whatsapp_message", "read_whatsapp_messages");
+      if (messagingReadIntent && !mobileRequest) add("read_whatsapp_messages");
+    }
+    if (has(/\binstagram\b/i)) {
+      if (!mobileRequest) add("open_app");
+      if (messagingWriteIntent) add("send_instagram_message");
+    }
   }
 
   if (emailRequest || calendarRequest) {
-    add("open_app", "open_url", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "verify_action_result");
+    if (!mobileRequest) add("open_app", "open_url", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "verify_action_result");
     const emailIntegrationPattern = /(?:gmail|email|e-mail|outlook|inbox|mail)/i;
     const calendarIntegrationPattern = /(?:calendar|meeting|schedule|appointment|event)/i;
     const emailWriteIntent = emailRequest && (has(/\b(?:send|compose|draft|reply|forward)\b/i) || has(/\bemail\s+(?:me|the|a|an|to)\b/i) || has(/\bemail\s+(?!from\b|in\b|about\b|with\b|for\b|address\b|messages?\b)[\p{L}\p{N}_-]+/iu));
@@ -412,6 +445,14 @@ function localToolsForInstruction(instruction, tools) {
   if (cameraCaptureRequest && !mobileRequest) {
     add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
   }
+  if (systemInfoRequest) add("get_system_info");
+  if (genericUiRequest && !mobileRequest) {
+    add("ui_read_screen", "verify_action_result", "ui_click", "ground_ui_element");
+    if (browserWorkflowRequest) add("search_web", "open_url");
+    if (has(/\b(?:fill|complete|type|enter|write|paste|provide)\b/i)) add("ui_type");
+    if (has(/\b(?:press|submit|enter)\b/i)) add("ui_press_key");
+    if (has(/\bscroll\b/i)) add("ui_scroll");
+  }
 
   if (has(/\b(?:volume|mute|unmute|sound)\b/i)) add("set_volume", "adjust_volume");
   const mediaTask = has(/\b(?:music|song|track|media|playback|next\s+track|previous\s+track|stop\s+music|pause\s+music|resume\s+music|play\/pause|pause|resume)\b/i);
@@ -421,9 +462,15 @@ function localToolsForInstruction(instruction, tools) {
     add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
     if (has(/\bplay\b/i)) add("media_control");
   }
+  if (platformSearchRequest && !webRequest && !mobileRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
+  }
+  if (alarmRequest && !mobileRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
+  }
   if (has(/\b(?:screenshot|screen\s+capture)\b/i)) add("take_screenshot");
   if (has(/\b(?:brightness|dim\s+screen|brighten\s+screen)\b/i)) add("set_brightness");
-  if (has(/\b(?:lock\s+(?:pc|computer|screen|workstation))\b/i)) add("lock_workstation");
+  if (systemLockRequest) add("lock_workstation");
   if (has(/\b(?:clipboard|copy\s+.+\s+to)\b/i)) add("clipboard_control");
   if (has(/\b(?:system\s+(?:info|status|diagnostic)|hardware\s+diagnostic|battery|cpu|memory\s+usage)\b/i)) add("get_system_info");
   if (has(/\b(?:shut\s*down|shutdown|restart\s+(?:the\s+)?(?:pc|computer|machine)|sleep\s+(?:the\s+)?(?:pc|computer|machine))\b/i)) add("system_power");
@@ -432,7 +479,9 @@ function localToolsForInstruction(instruction, tools) {
     add("run_command", "run_script");
   }
 
-  if (!reminderRequest && has(/\b(?:call|dial|phone|ring)\b/i)) add("place_call", "mobile_open_app", "mobile_press_key", "mobile_read_screen");
+  const phoneCallRequest = has(/\b(?:call|dial|ring)\b/i)
+    || /^(?:(?:hey|hi|sia|okay|ok|please)[,\s]+)*phone\s+[\p{L}\p{N}]/iu.test(sourceInstruction);
+  if (!reminderRequest && phoneCallRequest) add("place_call", "mobile_open_app", "mobile_press_key", "mobile_read_screen");
 
   if (isLowestPriceCartRequest(instruction)) {
     add("search_web", "open_url", "ui_read_screen", "add_to_cart");
@@ -644,6 +693,10 @@ function getSimpleOpenAppTarget(instruction) {
     /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:open|launch|start|bring up|pull up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
   );
   if (!match || /\b(?:and|then|after|before|to|with|because|while|but|also)\b/i.test(match[1])) return "";
+  // A mobile target must be opened through the paired phone actions, not the
+  // desktop app launcher. Keep this check ahead of app-name normalization,
+  // which otherwise treats the entire suffix as a fuzzy app name.
+  if (/\b(?:on|in|using|via|through)\s+(?:(?:my|the|a|an)\s+)?(?:android|phone|mobile|paired\s+phone)\b/i.test(match[1])) return "";
   return normalizeAppIntentName(match[1]);
 }
 

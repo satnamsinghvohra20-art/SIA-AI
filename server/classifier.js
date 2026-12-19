@@ -228,18 +228,22 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(?:run|execute|open)\s+(?:a\s+)?(?:powershell|cmd)(?:\.exe)?\b/i,
   /\b(run|check)\s+(git\s+status|git\s+log|npm\s+test|ipconfig|my\s+ip|disk\s+space|battery|system\s+info|system\s+status|running\s+apps|processes)\b/i,
   /\b(git\s+status|ipconfig|ping\s+[a-z0-9.\-]+)\b/i,
-  /\b(create|make|write|save|read|cat|delete|remove|move|rename|list|show)\s+(a\s+)?(file|folder|directory|dir|files|clipboard)\b/i,
+  /\b(create|make|write|save|read|cat|delete|remove|move|rename|list|show)\s+(?:(?:a|an|the|my)\s+)?(?:file|folder|directory|dir|files|clipboard|note|notes|text\s+file|document)\b/i,
   /\b(write|save)\s+.+\s+(to|in|into)\s+(file\s+)?[a-z0-9_.\-\\/:~]+/i,
   /\b(send|text|message|dm|tell)\s+(a\s+)?(whatsapp|instagram|email|message|text|to)\b/i,
   /\b(send|tell)\s+.+\s+on\s+(whatsapp|instagram)\b/i,
   /\b(call|dial|phone|ring)\s+([a-z0-9+\s]+)/i,
-  /\b(read|view|check|inspect|show|tell\s+me)\s+(my\s+)?(screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows)\b/i,
+  /\b(read|view|check|inspect|show|tell\s+me)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|unread|last)\s+)?(screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows)\b/i,
   /\b(what\s+is|what's)\s+(on\s+my|on\s+the|in\s+my)\s+(screen|clipboard)\b/i,
   /\b(take|capture)\s+(a\s+)?(screenshot|screen\s+capture)\b/i,
   /\b(set\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume|volume\s+to|volume\s+up|volume\s+down|volume\s+\d+|mute|unmute|increase\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume)\b/i,
   /\b(set\s+brightness|brightness\s+to|brightness\s+\d+|dim\s+screen|brighten\s+screen|max\s+brightness)\b/i,
+  /\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b.*\b(?:settings?|preferences|bluetooth|wi-?fi|wireless|dark\s+mode|light\s+mode|theme|wallpaper|airplane\s+mode|hotspot|location\s+services|notifications?|permissions?|camera\s+access)\b/i,
+  /\b(?:take|capture|snap|record|film)\b.*\b(?:photo|picture|selfie|camera|video)\b/i,
+  /\b(?:set|create|change|cancel|delete|start|stop|turn\s+on|turn\s+off|adjust)\b.*\b(?:alarm|timer)\b/i,
+  /\b(?:book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay)\b.*\b(?:website|site|browser|page|form|button|service|account|flight|hotel|table|appointment|bill)\b/i,
   /\b(maximize|minimize|restore)\s+(this\s+|active\s+|all\s+)?(window|windows)\b/i,
-  /\b(show\s+desktop|go\s+to\s+desktop|lock\s+screen|lock\s+pc|lock\s+computer|lock\s+workstation)\b/i,
+  /\b(show\s+desktop|go\s+to\s+desktop|lock\s+(?:(?:the|my|this)\s+)?(?:screen|pc|computer|laptop|workstation))\b/i,
   /\b(shutdown|shut\s+down|restart\s+my|restart\s+computer|sleep\s+pc)\b/i,
   /^(?:please\s+)?(?:click|tap)\s+(?:on\s+)?(?:the\s+)?[a-z0-9_.-]+/i,
   /^(?:please\s+)?press\s+(?:the\s+)?(?:enter|return|escape|tab|space|backspace|delete|ctrl|control|alt|shift|win|windows|f(?:[1-9]|1[0-2]))\b/i,
@@ -248,11 +252,35 @@ const DEVICE_CONTROL_PATTERNS = [
   /\bscroll\s+(up|down)\b/i,
   /\b(search|find|google|browse|look\s+up)\s+(on|in|for)\s+(edge|chrome|google|youtube|spotify|amazon|flipkart|reddit|wikipedia|web|maps|internet)\b/i,
   /\b(search\s+web|search\s+the\s+web|browse\s+to)\b/i,
+  /\b(?:choose|pick|select|open|activate|expand|collapse|fill|complete|upload|attach|download|submit|toggle)\b.*\b(?:button|link|item|result|entry|option|menu|form|field|checkbox|dropdown|tab|page|website|screen|window)\b/i,
+  /\b(?:how\s+much|how\s+many|what(?:\s+is|'s)?|show|check|tell\s+me|get|report)\b.*\b(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system|system\s+info(?:rmation)?|system\s+status)\b.*\b(?:this|my|the)?\s*(?:pc|computer|laptop|device|machine|system)?\b/i,
   /\b(not\s+open|not\s+opened|didn't\s+open|did\s+not\s+open|haven't\s+opened|have\s+not\s+opened|can't\s+see|cannot\s+see|open\s+it|open\s+again|do\s+it\s+again|try\s+again)\b/i,
   /\b(whatsapp|youtube|instagram|spotify|flipkart|amazon|netflix)\s+(is\s+not|not|again|please|now)\b/i,
 ];
 
-const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find)\b/i;
+const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|snap|record|film|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find|choose|pick|select|fill|complete|upload|attach|download|submit|toggle|enable|disable|connect|disconnect|configure|change|adjust)\b/i;
+
+function isExplicitSystemInfoRequest(value) {
+  const text = String(value || "");
+  const metric = /\b(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system|system\s+info(?:rmation)?|system\s+status)\b/i.test(text);
+  const host = /\b(?:this|my|the)\s+(?:pc|computer|laptop|device|machine|system)\b/i.test(text);
+  const personalMetric = /\b(?:my|this)\s+(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system)\b/i.test(text);
+  const directAction = /\b(?:show|check|get|report)\b/i.test(text);
+  return metric && (host || personalMetric || directAction);
+}
+
+function isExplicitPersonalIntegrationRequest(value) {
+  const text = String(value || "");
+  if (/^\s*how\s+(?:do|can|should|would)\s+(?:i|you)\b/i.test(text)) return false;
+  const mailTarget = /\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail)\b/i.test(text);
+  const mailAction = /\b(?:send|reply|forward|read|search|find|check|show|list|archive|delete|mark|latest|recent|unread|today|from|subject)\b/i.test(text);
+  if (mailTarget && mailAction && !/^\s*what(?:\s+is|'s)\s+(?:an?\s+)?(?:e-?mail|mail)\b/i.test(text)) return true;
+
+  const calendarTarget = /\b(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(text);
+  const calendarAction = /\b(?:schedule|create|add|update|change|reschedule|cancel|delete|check|show|list|find|read|book|remind|upcoming|latest|today|tomorrow|this\s+week|next)\b/i.test(text)
+    || /\bwhat(?:\s+is|'s)\b/i.test(text);
+  return calendarTarget && calendarAction && !/^\s*what(?:\s+is|'s)\s+(?:a|an|the)?\s*calendar\b/i.test(text);
+}
 
 function normalizeDeviceRequest(value) {
   return String(value || "").trim()
@@ -273,10 +301,14 @@ function heuristicClassify(text) {
   const lower = text.toLowerCase().trim();
   const normalizedRequest = normalizeDeviceRequest(lower);
   const informational = isInformationalQuestion(lower) || isInformationalQuestion(normalizedRequest);
-  const canRouteDevice = !informational && DEVICE_COMMAND_PREFIX.test(normalizedRequest) || isExplicitScreenRequest(lower);
+  const explicitSystemInfo = isExplicitSystemInfoRequest(lower);
+  const explicitPersonalIntegration = isExplicitPersonalIntegrationRequest(lower);
+  const canRouteDevice = (!informational && DEVICE_COMMAND_PREFIX.test(normalizedRequest))
+    || isExplicitScreenRequest(lower) || explicitSystemInfo || explicitPersonalIntegration;
 
   // 1. Regex detection for explicit device-control requests
   if (canRouteDevice) {
+    if (explicitSystemInfo || explicitPersonalIntegration) return "device_control";
     for (const pattern of DEVICE_CONTROL_PATTERNS) {
       if (pattern.test(normalizedRequest)) {
         return "device_control";

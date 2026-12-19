@@ -9,7 +9,7 @@ const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
-const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
+const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$|^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
 
 /**
  * FAST-PATH DETERMINISTIC TASK DISPATCHER
@@ -178,7 +178,7 @@ function isSafeDeterministicFastIntent(rawText) {
     /^(?:type\s+.+|press\s+(?:the\s+)?[a-z0-9+_-]+(?:\s+key)?|scroll\s+(?:up|down)(?:\s+\d+)?)$/i,
     /^(?:mute(?:\s+(?:the\s+)?(?:volume|sound))?|unmute(?:\s+(?:the\s+)?(?:volume|sound))?|set\s+(?:the\s+)?volume\s+(?:to\s+)?\d+%?|volume\s+(?:to\s+)?\d+%?|volume\s+(?:up|down)|turn\s+(?:the\s+)?volume\s+(?:up|down)|(?:increase|raise|decrease|lower)\s+(?:the\s+)?volume(?:\s+by\s+\d+%?)?)$/i,
     /^(?:take\s+(?:a\s+)?screenshot|capture\s+screen|screenshot)$/i,
-    /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i,
+    systemInfoCommand,
     /^(?:show\s+desktop|minimi[sz]e(?:\s+(?:(?:the|my)\s+)?(?:this|that|active|current)\s+(?:window|app|application))?|minimi[sz]e\s+(?:(?:the|my)\s+)?window|maximi[sz]e\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|restore\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|minimi[sz]e|maximi[sz]e|restore)$/i,
     /^(?:minimi[sz]e|maximi[sz]e|restore)\s+(?:(?:the|my)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s._-]*(?:\s+(?:window|app|application))?$/iu,
     /^(?:lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation)|lock\s+(?:my|the|this)\s+machine)$/i,

@@ -806,6 +806,75 @@ test("local task routing separates screen text and search-field typing from mess
   assert.ok(!searchTyping.includes("send_whatsapp_message"));
 });
 
+test("local task routing covers natural UI choices, mobile targets, system facts, and notes", () => {
+  const tools = [
+    "open_app", "mobile_open_app", "mobile_open_url", "mobile_tap", "mobile_type", "mobile_read_screen", "mobile_press_key", "place_call",
+    "get_system_info", "lock_workstation", "write_file", "search_web", "open_url", "ui_read_screen",
+    "read_screen_text", "verify_action_result", "ui_click", "ground_ui_element", "ui_type", "ui_press_key",
+    "ui_scroll", "send_whatsapp_message", "read_whatsapp_messages", "read_screen_messages",
+  ].map((name) => ({ type: "function", function: { name } }));
+
+  const lock = localToolsForInstruction("Lock the screen", tools).map((tool) => tool.function.name);
+  assert.deepEqual(lock, ["lock_workstation"]);
+
+  const systemInfo = localToolsForInstruction("How much RAM does this PC have?", tools).map((tool) => tool.function.name);
+  assert.ok(systemInfo.includes("get_system_info"));
+  assert.ok(!systemInfo.includes("search_web"));
+  assert.ok(!systemInfo.includes("open_url"));
+
+  const note = localToolsForInstruction("Create a note called ideas.txt with these ideas", tools).map((tool) => tool.function.name);
+  assert.ok(note.includes("write_file"));
+  assert.ok(!note.includes("search_web"));
+
+  const chooseResult = localToolsForInstruction("Choose the second result in Chrome", tools).map((tool) => tool.function.name);
+  assert.ok(chooseResult.includes("ui_read_screen"));
+  assert.ok(chooseResult.includes("ui_click"));
+  assert.ok(chooseResult.includes("ground_ui_element"));
+  assert.ok(chooseResult.includes("verify_action_result"));
+  assert.ok(!chooseResult.includes("search_web"));
+  assert.ok(!chooseResult.includes("open_app"));
+
+  const fillForm = localToolsForInstruction("Open the second item and fill in the form with my name", tools).map((tool) => tool.function.name);
+  assert.ok(fillForm.includes("ui_click"));
+  assert.ok(fillForm.includes("ui_type"));
+  assert.ok(!fillForm.includes("open_app"));
+
+  const androidApp = localToolsForInstruction("Open WhatsApp on my Android phone", tools).map((tool) => tool.function.name);
+  assert.ok(androidApp.includes("mobile_open_app"));
+  assert.ok(!androidApp.includes("open_app"));
+  assert.ok(!androidApp.includes("place_call"));
+
+  const phoneSearch = localToolsForInstruction("Search Amazon on my phone", tools).map((tool) => tool.function.name);
+  assert.ok(phoneSearch.includes("mobile_open_url"));
+  assert.ok(!phoneSearch.includes("open_app"));
+  assert.ok(!phoneSearch.includes("search_web"));
+  assert.ok(!phoneSearch.includes("ui_read_screen"));
+
+  const readWhatsApp = localToolsForInstruction("Read my latest WhatsApp messages", tools).map((tool) => tool.function.name);
+  assert.ok(readWhatsApp.includes("read_whatsapp_messages"));
+  assert.ok(!readWhatsApp.includes("send_whatsapp_message"));
+  const readPhoneWhatsApp = localToolsForInstruction("Read my latest WhatsApp messages on my Android phone", tools).map((tool) => tool.function.name);
+  assert.ok(readPhoneWhatsApp.includes("mobile_read_screen"));
+  assert.ok(!readPhoneWhatsApp.includes("read_whatsapp_messages"));
+  assert.ok(!readPhoneWhatsApp.includes("send_whatsapp_message"));
+
+  const amazonPhoneCase = localToolsForInstruction("Search Amazon for a phone case", tools).map((tool) => tool.function.name);
+  assert.ok(amazonPhoneCase.includes("open_app"));
+  assert.ok(amazonPhoneCase.includes("ui_read_screen"));
+  assert.ok(!amazonPhoneCase.includes("search_web"));
+  assert.ok(!amazonPhoneCase.includes("mobile_open_app"));
+
+  const alarm = localToolsForInstruction("Set an alarm for 7 AM", tools).map((tool) => tool.function.name);
+  assert.ok(alarm.includes("open_app"));
+  assert.ok(alarm.includes("ui_read_screen"));
+  assert.ok(!alarm.includes("search_web"));
+
+  const restaurant = localToolsForInstruction("Book a table on OpenTable", tools).map((tool) => tool.function.name);
+  assert.ok(restaurant.includes("search_web"));
+  assert.ok(restaurant.includes("open_url"));
+  assert.ok(restaurant.includes("ui_click"));
+});
+
 test("local system tasks select the requested control instead of unrelated tools", () => {
   const tools = ["open_app", "window_control", "list_running_apps", "media_control", "set_volume", "adjust_volume", "take_screenshot", "lock_workstation", "run_command"]
     .map((name) => ({ type: "function", function: { name } }));
