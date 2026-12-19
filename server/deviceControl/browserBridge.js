@@ -7,6 +7,7 @@ const pairings = new Map();
 const devices = new Map();
 const pending = new Map();
 const COMMAND_TIMEOUT_MS = 60_000;
+const CONTACT_LOOKUP_TIMEOUT_MS = 18_000;
 
 function createPairing(sessionId) {
   if (!sessionId) throw new Error("No SIA session is available.");
@@ -84,10 +85,11 @@ function sendCommand(sessionId, type, params = {}) {
   }
   const id = randomUUID();
   return new Promise((resolve, reject) => {
+    const timeoutMs = type === "resolve_whatsapp_contact" ? CONTACT_LOOKUP_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error("SIA Companion timed out while performing the browser action."));
-    }, COMMAND_TIMEOUT_MS);
+    }, timeoutMs);
     pending.set(id, { socket: ws, resolve, reject, timer: timeout });
     ws.send(JSON.stringify({ id, type, params }));
   });

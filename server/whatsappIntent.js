@@ -54,11 +54,11 @@ function rememberContactClarification(sessionId, value) {
 }
 
 function cleanMessage(value) {
-  return String(value || "").replace(/^(?:[:,-]\s*)/, "").replace(/(["'])([\s\S]*)\1$/, "$2").trim();
+  return String(value || "").replace(/^(?:[.,:;!?-]\s*)/, "").replace(/(["'])([\s\S]*)\1$/, "$2").trim();
 }
 
 function cleanRecipient(value) {
-  return String(value || "").replace(/^to\s+/i, "").replace(/[,:;]+$/, "").trim()
+  return String(value || "").replace(/^to\s+/i, "").replace(/[,:;.!?]+$/, "").trim()
     .replace(/^(?:"([\s\S]*)"|'([\s\S]*)'|“([\s\S]*)”|‘([\s\S]*)’)$/u, (_, double, single, curlyDouble, curlySingle) => double ?? single ?? curlyDouble ?? curlySingle);
 }
 
@@ -128,13 +128,15 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   }
 
   const taskConnector = /\s+(?:and\s+then|then|after\s+that|and\s+also|and)\s+(?=(?:open|launch|start|play|search|find|send|text|message|call|create|delete|run|take|lock|close)\b)/i;
-  const hasExplicitMessageBoundary = /:|,|\b(?:saying|that)\b|^(?:"[^"]+"|'[^']+')\s/.test(remainder);
+  const hasExplicitMessageBoundary = /:|\b(?:saying|that)\b|^(?:"[^"]+"|'[^']+')\s/.test(remainder)
+    || (/^to\s+/i.test(remainder) && /(?:,|[.!?])\s+\S/u.test(remainder));
   if (!hasExplicitMessageBoundary && taskConnector.test(remainder)) return { recognized: false };
 
   let recipient = "";
   let message = "";
   const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)\s*(?::|,)?\s+(.+)$/iu);
-  const explicitSeparator = remainder.match(/^(?:to\s+)?(.+?)\s*(?::|,|[.!?]\s+|\s+(?:saying|that)\s+)(.+)$/iu);
+  const explicitSeparator = remainder.match(/^to\s+(.+?)\s*(?::|,|[.!?]\s+|\s+(?:saying|that)\s+)(.+)$/iu)
+    || remainder.match(/^(?:to\s+)?(.+?)\s*(?::|\s+(?:saying|that)\s+)(.+)$/iu);
 
   if (quotedName) {
     recipient = (quotedName[1] || quotedName[2] || quotedName[3] || quotedName[4]).trim();
@@ -227,9 +229,11 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
 
   const parsed = parseWhatsAppMessageRequest(instruction);
   if (parsed.recognized && sessionId) pendingContactClarifications.delete(sessionId);
-  if (!parsed.contactResolutionRequired) return parsed;
+  const hasDirectRecipientAndMessage = parsed.recognized && parsed.to && parsed.message && !parsed.number;
+  if (!parsed.contactResolutionRequired && !hasDirectRecipientAndMessage) return parsed;
 
   if (!sessionId || !browserBridge.isConnected(sessionId)) {
+    if (hasDirectRecipientAndMessage) return parsed;
     return {
       recognized: true,
       error: "I need the connected WhatsApp Companion to match a multi-word recipient against your contacts. Connect it, or say ‘to [contact name], message [text]’ with a comma or colon. No message was sent.",
@@ -238,7 +242,7 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
 
   try {
     const result = await browserBridge.sendCommand(sessionId, "resolve_whatsapp_contact", {
-      candidates: parsed.contactSearchCandidates,
+      candidates: parsed.contactResolutionRequired ? parsed.contactSearchCandidates : [parsed.to],
     });
     if (result?.available === false) {
       return {
@@ -248,10 +252,12 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
     }
     if (result?.ambiguous) {
       const matches = [...new Set(Array.isArray(result.matches) ? result.matches : [])].slice(0, 4);
-      const matchedName = matches[0] || parsed.contactSearchCandidates.at(-1) || "that name";
-      const contextual = parseWhatsAppMessageRequest(instruction, { contactName: matchedName });
+      const matchedName = matches[0] || parsed.contactSearchCandidates?.at(-1) || "that name";
+      const contextual = parsed.contactResolutionRequired
+        ? parseWhatsAppMessageRequest(instruction, { contactName: matchedName })
+        : parsed;
       if (sessionId && contextual.recognized && contextual.to && contextual.message && !contextual.error) {
-        rememberContactClarification(sessionId, { to: matchedName, message: contextual.message });
+        rememberContactClarification(sessionId, { to: parsed.contactResolutionRequired ? matchedName : parsed.to, message: contextual.message });
         const sameDisplayedName = matches.length <= 1;
         return {
           recognized: true,
@@ -271,11 +277,13 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
     if (!result?.contact) {
       return {
         recognized: true,
-        error: "I couldn't match the recipient to a WhatsApp contact. Check the name, or say ‘to [contact name], message [text]’ with a comma or colon. No message was sent.",
+        error: `I couldn't find “${parsed.contactResolutionRequired ? "that recipient" : parsed.to}” in your WhatsApp contacts. Check the displayed name, or tell me the exact contact. No message was sent.`,
       };
     }
 
-    const resolved = parseWhatsAppMessageRequest(instruction, { contactName: result.contact });
+    const resolved = parsed.contactResolutionRequired
+      ? parseWhatsAppMessageRequest(instruction, { contactName: result.contact })
+      : { ...parsed, to: result.contact };
     if (!resolved.recognized || resolved.error || resolved.contactResolutionRequired) {
       return {
         recognized: true,

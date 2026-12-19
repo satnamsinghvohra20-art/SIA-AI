@@ -50,6 +50,12 @@ function findContactDirectoryField(root = document) {
     el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid"),
   ].filter(Boolean).join(" ")));
 }
+function findChatListSearchField(root = document) {
+  const fields = [...root.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
+  return fields.find((el) => /search\s+or\s+start\s+a\s+new\s+chat/i.test([
+    el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid"),
+  ].filter(Boolean).join(" ")));
+}
 function contactDirectoryRoot() {
   const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
   if (dialogs.length) return dialogs[0];
@@ -111,6 +117,26 @@ function writeSearchField(field, value) {
   field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
   field.dispatchEvent(new Event("change", { bubbles: true }));
 }
+function contactMatches(name, rows) {
+  return { contact: name, ambiguous: rows.length > 1, matches: rows.length > 1 ? [...new Set(rows.map(() => name))] : [name] };
+}
+async function searchContactNames(field, candidates, getRoot, waitMs) {
+  const originalQuery = field.isContentEditable ? field.innerText : field.value;
+  try {
+    for (const name of candidates) {
+      writeSearchField(field, name);
+      const rows = await waitFor(() => {
+        const root = getRoot();
+        const matches = root ? contactRowsFor(name, root) : [];
+        return matches.length ? matches : null;
+      }, waitMs);
+      if (rows?.length) return contactMatches(name, rows);
+    }
+    return null;
+  } finally {
+    writeSearchField(field, originalQuery || "");
+  }
+}
 function exactContactRows(name) {
   const directory = contactDirectoryRoot();
   const root = directory || document.querySelector("#pane-side");
@@ -121,25 +147,26 @@ async function resolveContact(candidates) {
   const names = [...new Set((Array.isArray(candidates) ? candidates : [])
     .map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8);
   if (!names.length) return { contact: "", ambiguous: false, matches: [] };
+
+  // Search the current chat list first. A saved contact may already have a
+  // conversation but not appear in WhatsApp's New chat directory.
+  const chatList = document.querySelector("#pane-side");
+  if (chatList) {
+    for (const name of names) {
+      const rows = contactRowsFor(name, chatList);
+      if (rows.length) return contactMatches(name, rows);
+    }
+    const chatSearch = findChatListSearchField();
+    if (chatSearch) {
+      const result = await searchContactNames(chatSearch, names, () => document.querySelector("#pane-side"), 350);
+      if (result) return result;
+    }
+  }
+
   const field = await openContactSearch();
   if (!field) throw new Error("Could not open WhatsApp contact search.");
-  const originalQuery = field.isContentEditable ? field.innerText : field.value;
-  try {
-    for (const name of names) {
-      writeSearchField(field, name);
-      const matches = await waitFor(() => {
-        const rows = exactContactRows(name);
-        return rows.length ? rows : null;
-      }, 700);
-      if (!matches?.length) continue;
-      if (matches.length > 1) return { contact: "", ambiguous: true, matches: [...new Set(matches.map((match) => match.name))] };
-      return { contact: matches[0].name, ambiguous: false, matches: [matches[0].name] };
-    }
-    return { contact: "", ambiguous: false, matches: [] };
-  } finally {
-    if (originalQuery) writeSearchField(field, originalQuery);
-    else writeSearchField(field, "");
-  }
+  const result = await searchContactNames(field, names, () => contactDirectoryRoot() || document.querySelector("#pane-side"), 500);
+  return result || { contact: "", ambiguous: false, matches: [] };
 }
 async function openContactSearch() {
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);

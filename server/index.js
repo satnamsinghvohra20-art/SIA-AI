@@ -45,7 +45,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { getServerCpuTelemetry } = require("./serverTelemetry");
 const { tryFastDispatch } = require("./fastDispatcher");
-const { resolveWhatsAppMessageRequest } = require("./whatsappIntent");
+const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
@@ -898,15 +898,29 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
     // WhatsApp is an external action, so its structured approval path must win
     // even when a model/category override is selected in the UI.
-    const whatsAppRequest = await resolveWhatsAppMessageRequest(userText, sessionId);
-    if (files.length === 0 && whatsAppRequest.recognized) {
+    const directWhatsAppIntent = files.length === 0 ? parseWhatsAppMessageRequest(userText) : { recognized: false };
+    const needsWhatsAppContactLookup = directWhatsAppIntent.recognized && directWhatsAppIntent.contactResolutionRequired;
+    if (needsWhatsAppContactLookup) {
       sendEvent("routing", {
         category: "device_control",
         classifiedBy: "whatsapp_intent",
         model: "approval-gated-whatsapp",
-        modelLabel: "WhatsApp Action · approval required",
-        why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
+        modelLabel: "WhatsApp contact lookup",
+        why: "SIA separated the contact search from the message and is checking the open WhatsApp tab before asking for send approval.",
       });
+      sendEvent("token", { content: "Checking the contact in your existing WhatsApp tab…" });
+    }
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(userText, sessionId);
+    if (files.length === 0 && whatsAppRequest.recognized) {
+      if (!needsWhatsAppContactLookup) {
+        sendEvent("routing", {
+          category: "device_control",
+          classifiedBy: "whatsapp_intent",
+          model: "approval-gated-whatsapp",
+          modelLabel: "WhatsApp Action · approval required",
+          why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
+        });
+      }
       const snapshot = await deviceAgent.startTask({
         sessionId,
         chatScope: memorySessionId,

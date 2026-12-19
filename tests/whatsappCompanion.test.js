@@ -9,7 +9,7 @@ const scripts = [
   path.join(__dirname, "..", "browser-companion", "firefox", "whatsapp-content.js"),
 ];
 
-function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, nestedDirectoryRows = false } = {}) {
+function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames, chatSearchQuery = "", nestedDirectoryRows = false } = {}) {
   let onMessage;
   let searchOpen = false;
   let newChatOpen = false;
@@ -72,7 +72,8 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
   const newChatButton = new Element({ attributes: { "aria-label": "New chat" }, text: "New chat" });
   newChatButton.tagName = "BUTTON";
   const sendButton = new Element({ attributes: { "aria-label": "Send" } });
-  const searchField = new HTMLInputElement({ attributes: { "data-testid": "chat-list-search" } });
+  const searchField = new HTMLInputElement({ attributes: { "aria-label": "Search or start a new chat" } });
+  searchField.value = chatSearchQuery;
   const directorySearchField = new HTMLInputElement({ attributes: { "aria-label": "Search name, number or @username" } });
   const directoryActions = ["New group", "New contact", "New community"].map((name) => {
     const button = new Element({ attributes: { "aria-label": name }, text: name });
@@ -88,6 +89,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
     return { row, button };
   });
   const contactRows = recentContactNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
+  const chatSearchRows = chatSearchNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
   const directoryRoot = {
     querySelectorAll(selector) {
       if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') return newChatOpen && directory ? [directorySearchField] : [];
@@ -104,13 +106,14 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
   const composer = new Element({ attributes: { "aria-label": "Message" } });
   const outgoingMessage = new Element();
   const sidePane = {
-    querySelectorAll: () => contactRows.filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
+    querySelectorAll: () => (searchField.value ? chatSearchRows : contactRows)
+      .filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
   };
   const document = {
     activeElement: null,
     querySelectorAll(selector) {
       if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') {
-        return newChatOpen && directory ? [directorySearchField, ...(searchOpen ? [searchField] : [])] : searchOpen ? [searchField] : [];
+        return [searchField, ...(newChatOpen && directory ? [directorySearchField] : [])];
       }
       if (selector === '[contenteditable="true"]') return [composer];
       if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
@@ -159,6 +162,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
     },
     wasSent: () => sent,
     wasContactSelected: () => contactSelected,
+    chatSearchQuery: () => searchField.value,
   };
 }
 
@@ -197,6 +201,25 @@ for (const scriptPath of scripts) {
     });
     assert.equal(page.wasContactSelected(), false);
     assert.equal(page.wasSent(), false);
+  });
+
+  test(`${browser} WhatsApp companion searches existing chats and restores the user's chat-list query`, async () => {
+    const page = makePage(scriptPath, ["Girish Bhal"], {
+      directory: true,
+      recentContactNames: [],
+      chatSearchNames: ["Girish Bhal"],
+      chatSearchQuery: "Existing search",
+    });
+    const result = await page.resolveContacts(["Girish Bhal SIA contact lookup test", "Girish Bhal", "Girish"]);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      contact: "Girish Bhal",
+      ambiguous: false,
+      matches: ["Girish Bhal"],
+    });
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
+    assert.equal(page.chatSearchQuery(), "Existing search");
   });
 
   test(`${browser} WhatsApp companion treats nested accessible labels as one contact row`, async () => {

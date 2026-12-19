@@ -506,6 +506,10 @@ for (const browserName of ["edge", "firefox"]) {
       [2, "SIA_WA_READY"],
       [2, "SIA_WA_RESOLVE_CONTACT"],
     ]);
+    assert.deepEqual(harness.updatedTabs, [
+      { tabId: 2, changes: { active: true } },
+      { tabId: 1, changes: { active: true } },
+    ], "contact lookup should briefly foreground the existing WhatsApp tab, then restore SIA");
     assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
   });
 }

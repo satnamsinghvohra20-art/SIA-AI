@@ -161,8 +161,8 @@ async function repair(sessionId) {
   if (target?.tab?.id) api.tabs.sendMessage(target.tab.id, { type: "SIA_REPAIR" }).catch(() => {});
 }
 
-async function waitForReady(tabId) {
-  const end = Date.now() + 20000;
+async function waitForReady(tabId, timeoutMs = 20000) {
+  const end = Date.now() + timeoutMs;
   let injected = false;
   while (Date.now() < end) {
     let tab;
@@ -298,7 +298,10 @@ async function resolveWhatsAppContact(params) {
   }
   const [activeTab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   try {
-    await waitForReady(target.id);
+    // WhatsApp Web throttles and sometimes suspends background tabs. Bring
+    // its already-open tab forward for the read-only lookup, then restore SIA.
+    if (!target.active) await api.tabs.update(target.id, { active: true });
+    await waitForReady(target.id, 8000);
     const result = await api.tabs.sendMessage(target.id, {
       type: "SIA_WA_RESOLVE_CONTACT",
       candidates: Array.isArray(params.candidates) ? params.candidates.slice(0, 8) : [],

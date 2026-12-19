@@ -26,6 +26,11 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
     to: "anuj",
     message: "Hello.",
   });
+  assert.deepEqual(parseWhatsAppMessageRequest("Send WhatsApp message to Anuj: Hi Anuj, this is a test message from SIA."), {
+    recognized: true,
+    to: "Anuj",
+    message: "Hi Anuj, this is a test message from SIA.",
+  });
   assert.deepEqual(parseWhatsAppMessageRequest("Send a WhatsApp message to Anuj. Hey bro."), {
     recognized: true,
     to: "Anuj",
@@ -56,6 +61,10 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
     contactResolutionRequired: true,
     contactSearchCandidates: ["Anuj Singh hello there", "Anuj Singh hello", "Anuj Singh", "Anuj"],
   });
+  const greetingComma = parseWhatsAppMessageRequest("Send WhatsApp message Anuj Hi Anuj, this is a test message from SIA.");
+  assert.equal(greetingComma.recognized, true);
+  assert.equal(greetingComma.contactResolutionRequired, true, "a comma inside the message greeting must not be mistaken for the name/message boundary");
+  assert.ok(greetingComma.contactSearchCandidates.includes("Anuj"));
   assert.deepEqual(parseWhatsAppMessageRequest('Open WhatsApp and message "Anuj Singh": Hey bro.'), {
     recognized: true,
     to: "Anuj Singh",
@@ -100,6 +109,70 @@ test("multi-word WhatsApp recipients are resolved against the connected WhatsApp
     "resolve_whatsapp_contact",
     { candidates: ["Anuj Singh Hey bro", "Anuj Singh Hey", "Anuj Singh", "Anuj"] },
   ]]);
+});
+
+test("WhatsApp contact resolution separates the actual contact name from a greeting and its comma", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  const requests = [];
+  browserBridge.isConnected = (sessionId) => sessionId === "greeting-comma-test";
+  browserBridge.sendCommand = async (...args) => {
+    requests.push(args);
+    return { contact: "Anuj", ambiguous: false, matches: ["Anuj"] };
+  };
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+  });
+
+  const result = await resolveWhatsAppMessageRequest(
+    "Send WhatsApp message Anuj Hi Anuj, this is a test message from SIA.",
+    "greeting-comma-test",
+  );
+  assert.deepEqual(result, { recognized: true, to: "Anuj", message: "Hi Anuj, this is a test message from SIA." });
+  assert.equal(requests[0][1], "resolve_whatsapp_contact");
+  assert.ok(requests[0][2].candidates.includes("Anuj"));
+});
+
+test("explicit WhatsApp recipient and message are verified against contacts before approval", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  let request;
+  browserBridge.isConnected = (sessionId) => sessionId === "explicit-recipient-test";
+  browserBridge.sendCommand = async (...args) => {
+    request = args;
+    return { contact: "Anuj", ambiguous: false, matches: ["Anuj"] };
+  };
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+  });
+
+  const result = await resolveWhatsAppMessageRequest(
+    "Send WhatsApp message to Anuj: Hi Anuj, this is a test message from SIA.",
+    "explicit-recipient-test",
+  );
+  assert.deepEqual(result, { recognized: true, to: "Anuj", message: "Hi Anuj, this is a test message from SIA." });
+  assert.deepEqual(request, ["explicit-recipient-test", "resolve_whatsapp_contact", { candidates: ["Anuj"] }]);
+});
+
+test("ambiguous WhatsApp contacts are not approved as a recipient guess", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  browserBridge.isConnected = (sessionId) => sessionId === "ambiguous-explicit-test";
+  browserBridge.sendCommand = async () => ({ contact: "", ambiguous: true, matches: ["Anuj", "Anuj Singh"] });
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+  });
+
+  const result = await resolveWhatsAppMessageRequest(
+    "Send WhatsApp message to Anuj: Hi Anuj, this is a test message from SIA.",
+    "ambiguous-explicit-test",
+  );
+  assert.equal(result.to, undefined);
+  assert.match(result.error, /Anuj, Anuj Singh/);
+  assert.match(result.error, /No message was sent/);
 });
 
 test("voice-style WhatsApp tasks resolve the contact and show the exact message for approval", async (t) => {
@@ -259,6 +332,7 @@ test("compact WhatsApp request pauses for approval, then reports only the verifi
   browserBridge.isConnected = (sessionId) => sessionId === "whatsapp-intent-test";
   browserBridge.sendCommand = async (...args) => {
     browserCommands.push(args);
+    if (args[1] === "resolve_whatsapp_contact") return { contact: "anuj", ambiguous: false, matches: ["anuj"] };
     return { sent: true, verified: true, reusedTab: true };
   };
   mobileBridge.isDeviceConnected = () => false;
@@ -275,7 +349,7 @@ test("compact WhatsApp request pauses for approval, then reports only the verifi
   assert.equal(first.status, "awaiting_confirmation");
   assert.equal(first.pendingConfirmation.action, "send_whatsapp_message");
   assert.deepEqual(first.pendingConfirmation.params, { to: "anuj", message: "hello." });
-  assert.equal(browserCommands.length, 0, "the message must not send before approval");
+  assert.equal(browserCommands.length, 1, "contact lookup is allowed before approval, but the message must not send");
 
   const decision = {
     sessionId: "whatsapp-intent-test",
@@ -287,11 +361,10 @@ test("compact WhatsApp request pauses for approval, then reports only the verifi
   assert.match(duplicate.error, /isn't waiting/);
   assert.equal(completed.status, "done");
   assert.equal(completed.finalAnswer, "Confirmed the WhatsApp message to anuj was sent.");
-  assert.deepEqual(browserCommands, [[
-    "whatsapp-intent-test",
-    "send_whatsapp",
-    { to: "anuj", message: "hello." },
-  ]]);
+  assert.deepEqual(browserCommands, [
+    ["whatsapp-intent-test", "resolve_whatsapp_contact", { candidates: ["anuj"] }],
+    ["whatsapp-intent-test", "send_whatsapp", { to: "anuj", message: "hello." }],
+  ]);
 });
 
 test("polite recipient-first WhatsApp request asks approval before sending", async (t) => {
@@ -302,6 +375,7 @@ test("polite recipient-first WhatsApp request asks approval before sending", asy
   browserBridge.isConnected = (sessionId) => sessionId === "spoken-whatsapp-test";
   browserBridge.sendCommand = async (...args) => {
     commands.push(args);
+    if (args[1] === "resolve_whatsapp_contact") return { contact: "Anuj", ambiguous: false, matches: ["Anuj"] };
     return { sent: true, verified: true, reusedTab: true };
   };
   mobileBridge.isDeviceConnected = () => false;
@@ -317,7 +391,7 @@ test("polite recipient-first WhatsApp request asks approval before sending", asy
   });
   assert.equal(pending.status, "awaiting_confirmation");
   assert.deepEqual(pending.pendingConfirmation.params, { to: "Anuj", message: "I am running late." });
-  assert.equal(commands.length, 0, "the message must not send before approval");
+  assert.equal(commands.length, 1, "contact lookup may run before approval; sending must wait");
 
   const completed = await confirmPending({
     sessionId: "spoken-whatsapp-test",
@@ -326,11 +400,10 @@ test("polite recipient-first WhatsApp request asks approval before sending", asy
     approved: true,
   });
   assert.equal(completed.status, "done");
-  assert.deepEqual(commands, [[
-    "spoken-whatsapp-test",
-    "send_whatsapp",
-    { to: "Anuj", message: "I am running late." },
-  ]]);
+  assert.deepEqual(commands, [
+    ["spoken-whatsapp-test", "resolve_whatsapp_contact", { candidates: ["Anuj"] }],
+    ["spoken-whatsapp-test", "send_whatsapp", { to: "Anuj", message: "I am running late." }],
+  ]);
 });
 
 test("WhatsApp intent reports disconnected companion without invoking a model", async (t) => {
