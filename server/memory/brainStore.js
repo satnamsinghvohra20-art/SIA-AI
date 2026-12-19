@@ -6,6 +6,7 @@ const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
 const { logStructuredEvent } = require("../structuredLogger");
+const { mergeTaskPlaybook, formatTaskPlaybook } = require("./taskPlaybook");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
@@ -235,6 +236,7 @@ function defaultState() {
     memory_forget_before: null,
     recent_messages: [],
     blockers: [],
+    task_playbook: mergeTaskPlaybook(),
     last_updated: new Date().toISOString(),
   };
 }
@@ -273,7 +275,13 @@ function readState(sessionId = DEFAULT_SESSION) {
   }
   try {
     const raw = fs.readFileSync(p, "utf-8");
-    return JSON.parse(raw);
+    const state = JSON.parse(raw);
+    const taskPlaybook = mergeTaskPlaybook(state.task_playbook);
+    if (JSON.stringify(taskPlaybook) !== JSON.stringify(state.task_playbook)) {
+      state.task_playbook = taskPlaybook;
+      writeState(sessionId, state);
+    }
+    return state;
   } catch (err) {
     // Corrupt/unreadable state should never crash the app — fall back clean
     // and log the failure into the fresh state's blockers so it's visible.
@@ -498,6 +506,11 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
 function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessionId, excludeMessageId } = {}) {
   const state = readState(sessionId);
   const contextMessages = [];
+
+  contextMessages.push({
+    role: "system",
+    content: `[SIA TASK PLAYBOOK — standing user preferences; follow for every task, subject to safety rules and required approvals]\n${formatTaskPlaybook(state.task_playbook)}`,
+  });
 
   const knowledgeBlock = knowledgeGraph.formatKnowledgeForPrompt(knowledgeSessionId);
   if (knowledgeBlock) {

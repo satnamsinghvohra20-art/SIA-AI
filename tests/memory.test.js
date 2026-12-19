@@ -47,6 +47,24 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
   assert.equal(context.filter((message) => message.role === "user").length, 8, "model context caps raw history at eight messages");
   assert.match(context.map((m) => m.content).join("\n"), /PostgreSQL archive/, "older relevant facts are retrieved from the full archive");
 
+  const playbook = context.find((message) => message.role === "system" && message.content.includes("SIA TASK PLAYBOOK"));
+  assert.ok(playbook, "the standing playbook is included in model context");
+  assert.match(playbook.content, /To do:/);
+  assert.match(playbook.content, /To ask:/);
+  assert.match(playbook.content, /Never do:/);
+  assert.match(brain.readState("memory-test-a").task_playbook.never_do.join(" "), /Never claim an action succeeded/);
+
+  const legacyId = "memory-test-legacy";
+  const legacyDir = path.join(dataDir, "sessions", legacyId);
+  await fs.mkdir(legacyDir, { recursive: true });
+  await fs.writeFile(path.join(legacyDir, "brain-state.json"), JSON.stringify({
+    current_task: { id: null, goal: null, status: "idle", started_at: null },
+    plan: [], decisions_log: [], chat_summary: "", memory_forget_before: null,
+    recent_messages: [], blockers: [], last_updated: new Date().toISOString(),
+  }));
+  const migrated = brain.readState(legacyId);
+  assert.match(migrated.task_playbook.to_do.join(" "), /Use an already open matching app/);
+  assert.match(await fs.readFile(path.join(legacyDir, "brain-state.json"), "utf8"), /task_playbook/);
   graph.addFact("memory-test-a", "user_preference", "tone", "concise");
   assert.match(graph.formatKnowledgeForPrompt("memory-test-a"), /concise/);
   assert.doesNotMatch(graph.formatKnowledgeForPrompt("memory-test-b") || "", /concise/);
