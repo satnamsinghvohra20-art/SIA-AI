@@ -151,6 +151,14 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const browserActions = [];
   browserWs.on("message", (raw) => {
     const message = JSON.parse(raw.toString());
+    if (message.type === "resolve_whatsapp_contact") {
+      browserWs.send(JSON.stringify({
+        id: message.id,
+        ok: true,
+        result: { contact: "Anuj", ambiguous: false, matches: ["Anuj"], available: true },
+      }));
+      return;
+    }
     if (message.type !== "send_whatsapp") return;
     browserActions.push(message);
     browserWs.send(JSON.stringify({

@@ -93,6 +93,8 @@ function connect(data) {
           result = await openOrReuseSiteTab(command.params || {});
         } else if (command.type === "send_whatsapp") {
           result = await sendViaWhatsApp(command.params || {});
+        } else if (command.type === "resolve_whatsapp_contact") {
+          result = await resolveWhatsAppContact(command.params || {});
         } else if (command.type === "SIA_DEVICE_ACTION") {
           result = await runPageAction(command.params || {});
         } else {
@@ -251,6 +253,21 @@ async function sendViaWhatsApp(params) {
       await api.tabs.update(originalActiveId, { active: true }).catch(() => {});
     }
   }
+}
+
+async function resolveWhatsAppContact(params) {
+  const tabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
+  const target = tabs.find((tab) => tab.active) || tabs[0];
+  if (!target || !Number.isInteger(target.id)) {
+    return { contact: "", ambiguous: false, matches: [], available: false };
+  }
+  await waitForReady(target.id);
+  const result = await api.tabs.sendMessage(target.id, {
+    type: "SIA_WA_RESOLVE_CONTACT",
+    candidates: Array.isArray(params.candidates) ? params.candidates.slice(0, 8) : [],
+  });
+  if (!result || result.error) throw new Error(result?.error || "WhatsApp contact search did not respond.");
+  return { ...result, available: true };
 }
 
 function updateTabAndWait(tabId, update) {

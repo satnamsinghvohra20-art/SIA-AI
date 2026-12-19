@@ -10,7 +10,7 @@ function composer() {
 }
 async function waitFor(fn, timeout) {
   const end = Date.now() + (timeout || 15000);
-  while (Date.now() < end) { const value = fn(); if (value) return value; await sleep(300); }
+  while (Date.now() < end) { const value = fn(); if (value) return value; await sleep(100); }
   return null;
 }
 function fill(el, value) {
@@ -29,8 +29,8 @@ async function fillAndVerify(el, value) {
   const expected = normalizeMessage(value);
   return Boolean(await waitFor(() => normalizeMessage(el.innerText) === expected ? true : null, 2500));
 }
-function findContactSearchField() {
-  const fields = [...document.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
+function findContactSearchField(root = document) {
+  const fields = [...root.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
   return fields.find((el) => {
     const label = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid")].filter(Boolean).join(" ");
     return /search|contact|new chat/i.test(label);
@@ -49,24 +49,84 @@ function controlLabel(el) {
     item.innerText,
   ]).filter(Boolean).join(" ").trim();
 }
+function writeSearchField(field, value) {
+  if (field.isContentEditable) {
+    fill(field, value);
+    return;
+  }
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  if (setter) setter.call(field, value); else field.value = value;
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+function exactContactRows(name) {
+  const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  const expected = normalized(name);
+  const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
+  const roots = dialogs.length ? dialogs : [document.querySelector("#pane-side")].filter(Boolean);
+  const matches = [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]))]
+    .filter(isVisible)
+    .filter((row) => {
+      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
+      return labels.some((value) => normalized(value) === expected);
+    });
+  return [...new Set(matches.map((row) => {
+    const actionable = row.matches('[data-testid="cell-frame-container"]')
+      ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
+    return { row: actionable, name: String(name || "").trim() };
+  }))];
+}
+async function resolveContact(candidates) {
+  const names = [...new Set((Array.isArray(candidates) ? candidates : [])
+    .map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8);
+  if (!names.length) return { contact: "", ambiguous: false, matches: [] };
+  const field = await openContactSearch();
+  if (!field) throw new Error("Could not open WhatsApp contact search.");
+  const originalQuery = field.isContentEditable ? field.innerText : field.value;
+  try {
+    for (const name of names) {
+      writeSearchField(field, name);
+      const matches = await waitFor(() => {
+        const rows = exactContactRows(name);
+        return rows.length ? rows : null;
+      }, 700);
+      if (!matches?.length) continue;
+      if (matches.length > 1) return { contact: "", ambiguous: true, matches: [...new Set(matches.map((match) => match.name))] };
+      return { contact: matches[0].name, ambiguous: false, matches: [matches[0].name] };
+    }
+    return { contact: "", ambiguous: false, matches: [] };
+  } finally {
+    if (originalQuery) writeSearchField(field, originalQuery);
+    else writeSearchField(field, "");
+  }
+}
 async function openContactSearch() {
-  let field = findContactSearchField();
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);
+  let field = dialog ? findContactSearchField(dialog) : null;
   if (field) return field;
 
-  // WhatsApp sometimes exposes the Search name only on an SVG/icon inside the
-  // clickable control. Include those descendants when resolving its label.
   const controls = [...document.querySelectorAll('button,[role="button"],[tabindex="0"],[data-testid]')].filter(isVisible);
+  // Use New chat's directory so saved contacts outside the recent chat list
+  // are searchable as well.
+  const newChat = controls.find((el) => /new.?chat|new.?conversation|start.?new.?chat/i.test(controlLabel(el)));
+  if (newChat) {
+    newChat.click();
+    field = await waitFor(() => {
+      const currentDialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);
+      return currentDialog ? findContactSearchField(currentDialog) : findContactSearchField();
+    }, 3000);
+    if (field) return field;
+  }
+
+  field = findContactSearchField();
+  if (field) return field;
+
+  // Some WhatsApp layouts expose only the Search button before New chat.
   const search = controls.find((el) => /(?:\bsearch\b|search[-_ ]?(?:outline|icon))/i.test(controlLabel(el)));
   if (search) {
     search.click();
     field = await waitFor(findContactSearchField, 2500);
-    if (field) return field;
-  }
-
-  const newChat = controls.find((el) => /new.?chat|new.?conversation|start.?new.?chat/i.test(controlLabel(el)));
-  if (newChat) {
-    newChat.click();
-    field = await waitFor(findContactSearchField, 5000);
     if (field) return field;
   }
   return null;
@@ -75,9 +135,10 @@ async function chooseContact(name) {
   const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
   const expected = normalized(name);
   const matchingRows = () => {
-    // WhatsApp renders regular chats in #pane-side, but contact search results
-    // may live in a separate dialog. Search both without matching the whole app.
-    const roots = [document.querySelector("#pane-side"), ...document.querySelectorAll('[role="dialog"]')].filter(Boolean);
+    // The New chat dialog contains the full contact directory. Prefer it over
+    // sidebar chats to avoid confusing a contact with a recent conversation.
+    const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
+    const roots = dialogs.length ? dialogs : [document.querySelector("#pane-side")].filter(Boolean);
     const matches = [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]))]
       .filter(isVisible)
       .filter((row) => {
@@ -195,6 +256,10 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message && message.type === "SIA_WA_SEND") {
     send(message.params).then(respond).catch((error) => respond({ sent: false, verified: false, error: error.message }));
+    return true;
+  }
+  if (message && message.type === "SIA_WA_RESOLVE_CONTACT") {
+    resolveContact(message.candidates).then(respond).catch((error) => respond({ contact: "", ambiguous: false, matches: [], error: error.message }));
     return true;
   }
 });

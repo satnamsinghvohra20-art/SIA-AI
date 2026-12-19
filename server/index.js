@@ -45,7 +45,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { getServerCpuTelemetry } = require("./serverTelemetry");
 const { tryFastDispatch } = require("./fastDispatcher");
-const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+const { resolveWhatsAppMessageRequest } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
@@ -325,9 +325,9 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
 
     // Device actions and external messages keep their execution and approval
     // routes even when a chat model is selected for ordinary replies.
-    const whatsAppRequest = parseWhatsAppMessageRequest(text);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(text, sid);
     if (whatsAppRequest.recognized) {
-      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId });
+      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId, parsedWhatsAppRequest: whatsAppRequest });
       const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       const answer = awaitingConfirmation
         ? "Review the WhatsApp recipient and message, then approve to send it."
@@ -898,7 +898,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
     // WhatsApp is an external action, so its structured approval path must win
     // even when a model/category override is selected in the UI.
-    const whatsAppRequest = parseWhatsAppMessageRequest(userText);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(userText, sessionId);
     if (files.length === 0 && whatsAppRequest.recognized) {
       sendEvent("routing", {
         category: "device_control",
@@ -913,6 +913,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         ownerId: req.ownerId,
         instruction: userText,
         requestId: req.requestId,
+        parsedWhatsAppRequest: whatsAppRequest,
       });
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
@@ -1445,7 +1446,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
-    const whatsAppRequest = parseWhatsAppMessageRequest(message);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(message, sessionId);
     if (whatsAppRequest.recognized) {
       const snapshot = await deviceAgent.startTask({
         sessionId,
@@ -1453,6 +1454,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         ownerId: req.ownerId,
         instruction: message,
         requestId: req.requestId,
+        parsedWhatsAppRequest: whatsAppRequest,
       });
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       const answer = awaitingApproval
@@ -1704,7 +1706,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
     // Messaging is one approval-gated action even when the request contains
     // conjunctions that could otherwise make the goal planner split it.
-    const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(instruction, req.sessionId);
     if (whatsAppRequest.recognized) {
       if (background === true) {
         const chatScope = conversationScope;
@@ -1723,6 +1725,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
                 instruction,
                 requestId: req.requestId,
                 existingTask: task,
+                parsedWhatsAppRequest: whatsAppRequest,
               });
               if (task.status === "done" || task.status === "error") {
                 await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
@@ -1741,6 +1744,7 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
         ownerId: req.ownerId,
         instruction,
         requestId: req.requestId,
+        parsedWhatsAppRequest: whatsAppRequest,
       });
       return res.json(snapshot);
     }

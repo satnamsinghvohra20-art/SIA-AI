@@ -12,7 +12,7 @@ const { logStructuredEvent } = require("../structuredLogger");
 const desktopBridge = require("./desktopBridge");
 const browserBridge = require("./browserBridge");
 const mobileBridge = require("./mobileBridge");
-const { parseWhatsAppMessageRequest } = require("../whatsappIntent");
+const { resolveWhatsAppMessageRequest } = require("../whatsappIntent");
 const { splitCompoundClauses, startsQuestion } = require("../taskClauses");
 const { formatUptime, normalizeAppName, resolveApp, WEB_SERVICES } = require("./handlers/system");
 
@@ -1529,6 +1529,7 @@ async function startTask({
   existingTask = null,
   invokeModel = null,
   executeActionImpl = executeAction,
+  parsedWhatsAppRequest = null,
 } = {}) {
   const task = existingTask || taskStore.createTask(sessionId, instruction, ownerId);
   if (task.sessionId !== sessionId || task.instruction !== instruction) {
@@ -1541,7 +1542,7 @@ async function startTask({
     { role: "system", content: includeShoppingPolicy ? `${SYSTEM_PROMPT}\n\n${PRICE_COMPARISON_PROMPT}` : SYSTEM_PROMPT },
     { role: "user", content: instruction },
   ];
-  const whatsAppRequest = parseWhatsAppMessageRequest(instruction);
+  const whatsAppRequest = parsedWhatsAppRequest || await resolveWhatsAppMessageRequest(instruction, sessionId);
   if (whatsAppRequest.recognized) {
     if (whatsAppRequest.error) {
       task.status = "error";

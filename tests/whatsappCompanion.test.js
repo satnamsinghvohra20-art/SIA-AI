@@ -9,7 +9,7 @@ const scripts = [
   path.join(__dirname, "..", "browser-companion", "firefox", "whatsapp-content.js"),
 ];
 
-function makePage(scriptPath) {
+function makePage(scriptPath, contactNames = ["Anuj"]) {
   let onMessage;
   let searchOpen = false;
   let contactSelected = false;
@@ -40,7 +40,7 @@ function makePage(scriptPath) {
     dispatchEvent() { return true; }
     click() {
       if (this === searchButton) searchOpen = true;
-      if (this === contactRow) contactSelected = true;
+      if (contactRows.includes(this)) contactSelected = true;
       if (this === sendButton) {
         sent = true;
         outgoingMessage.innerText = composer.innerText;
@@ -57,12 +57,12 @@ function makePage(scriptPath) {
   const searchButton = new Element({ children: [searchIcon] });
   const sendButton = new Element({ attributes: { "aria-label": "Send" } });
   const searchField = new HTMLInputElement({ attributes: { "data-testid": "chat-list-search" } });
-  const contactRow = new Element({ attributes: { "data-testid": "cell-frame-container" }, text: "Anuj" });
+  const contactRows = contactNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
   const header = new Element({ text: "Anuj" });
   const composer = new Element({ attributes: { "aria-label": "Message" } });
   const outgoingMessage = new Element();
   const sidePane = {
-    querySelectorAll: () => searchField.value.toLowerCase() === "anuj" ? [contactRow] : [],
+    querySelectorAll: () => contactRows.filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
   };
   const document = {
     activeElement: null,
@@ -110,7 +110,11 @@ function makePage(scriptPath) {
     send(params) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_SEND", params }, {}, resolve));
     },
+    resolveContacts(candidates) {
+      return new Promise((resolve) => onMessage({ type: "SIA_WA_RESOLVE_CONTACT", candidates }, {}, resolve));
+    },
     wasSent: () => sent,
+    wasContactSelected: () => contactSelected,
   };
 }
 
@@ -123,5 +127,18 @@ for (const scriptPath of scripts) {
     assert.equal(result.sent, true);
     assert.equal(result.verified, true);
     assert.equal(page.wasSent(), true);
+  });
+
+  test(`${browser} WhatsApp companion resolves a multi-word contact without opening a chat`, async () => {
+    const page = makePage(scriptPath, ["Anuj", "Anuj Singh"]);
+    const result = await page.resolveContacts(["Anuj Singh Hey bro", "Anuj Singh Hey", "Anuj Singh", "Anuj"]);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      contact: "Anuj Singh",
+      ambiguous: false,
+      matches: ["Anuj Singh"],
+    });
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
   });
 }

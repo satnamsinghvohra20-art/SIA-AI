@@ -2,6 +2,8 @@
 
 This browser extension connects the signed-in SIA page to the browser companion. Before a browser task, it searches for an already-open tab for the requested site and focuses/reuses it; if that site is not open, it creates a new tab. WhatsApp tasks reuse an existing WhatsApp Web tab, or open one when none exists. Other tabs are left alone. It can also read visible page listings and interact with visible browser controls after you approve access to that specific site in the extension popup.
 
+For WhatsApp messages, SIA can search the signed-in WhatsApp Web contact picker to resolve a spoken multi-word name. Contact matching runs in the browser and returns only the exact matching name (or an ambiguity result) to SIA; it does not upload the contact list. SIA shows the resolved name and exact message for approval before sending.
+
 ## Supported browsers
 
 The Chromium package uses a Manifest V3 service worker and is intended for Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. The Firefox folder is a separate Manifest V3 package. Automated checks verify each manifest and all referenced files; an installed live-browser smoke test has not been performed in this checkout. Safari requires a separately signed Safari Web Extension package and is not included.
