@@ -394,6 +394,7 @@ function localToolsForInstruction(instruction, tools) {
   const mediaTask = has(/\b(?:music|song|track|media|playback|next\s+track|previous\s+track|stop\s+music|pause\s+music|resume\s+music|play\/pause|pause|resume)\b/i);
   if (mediaTask) add("media_control");
   if (has(/\bplay\s+/i) && !mediaTask) add("open_app");
+  if (has(/\b(?:youtube|spotify|netflix|twitch)\b/i) && has(/\b(?:play|search|find|open)\b/i)) add("open_app");
   if (has(/\b(?:screenshot|screen\s+capture)\b/i)) add("take_screenshot");
   if (has(/\b(?:brightness|dim\s+screen|brighten\s+screen)\b/i)) add("set_brightness");
   if (has(/\b(?:lock\s+(?:pc|computer|screen|workstation))\b/i)) add("lock_workstation");

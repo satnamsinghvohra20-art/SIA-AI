@@ -757,6 +757,7 @@ test("local system tasks select the requested control instead of unrelated tools
   assert.deepEqual(localToolsForInstruction("Minimize the Calculator window", tools).map((tool) => tool.function.name), ["window_control"]);
   assert.deepEqual(localToolsForInstruction("Show me the active apps", tools).map((tool) => tool.function.name), ["list_running_apps"]);
   assert.deepEqual(localToolsForInstruction("Play Free Fire", tools).map((tool) => tool.function.name), ["open_app"]);
+  assert.deepEqual(localToolsForInstruction("Play a song on YouTube", tools).map((tool) => tool.function.name), ["open_app", "media_control"]);
   assert.deepEqual(localToolsForInstruction("Pause the music", tools).map((tool) => tool.function.name), ["media_control"]);
   assert.deepEqual(localToolsForInstruction("Mute the volume", tools).map((tool) => tool.function.name), ["set_volume", "adjust_volume"]);
   assert.ok(!localToolsForInstruction("take a screenshot", tools).some((tool) => tool.function.name === "run_command"));
