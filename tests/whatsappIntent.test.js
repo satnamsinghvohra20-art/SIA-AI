@@ -59,7 +59,7 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
   assert.deepEqual(parseWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there."), {
     recognized: true,
     contactResolutionRequired: true,
-    contactSearchCandidates: ["Anuj Singh hello there", "Anuj Singh hello", "Anuj Singh", "Anuj"],
+    contactSearchCandidates: ["Anuj Singh"],
   });
   const greetingComma = parseWhatsAppMessageRequest("Send WhatsApp message Anuj Hi Anuj, this is a test message from SIA.");
   assert.equal(greetingComma.recognized, true);
@@ -85,6 +85,43 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
   assert.equal(parseWhatsAppMessageRequest("tell me a short joke").recognized, false);
 });
 
+test("incomplete WhatsApp requests never turn wording or a phone number into a message", async (t) => {
+  const lookup = t.mock.method(browserBridge, "sendCommand", async () => ({}));
+  t.mock.method(browserBridge, "isConnected", () => true);
+  for (const request of [
+    "Send a WhatsApp message to Anuj",
+    "Send WhatsApp message to Anuj.",
+    "Send WhatsApp message to Anuj Singh:",
+    "Send WhatsApp message to ‘Anuj Singh’",
+    "Send WhatsApp message to +91 98765 43210",
+    "Send WhatsApp message to +123",
+    "Send a message to Anuj on WhatsApp",
+    "Send a WhatsApp message to Anuj on WhatsApp.",
+  ]) {
+    const result = await resolveWhatsAppMessageRequest(request, "incomplete-message");
+    assert.equal(result.recognized, true, request);
+    assert.match(result.error || "", /include.*message/i, request);
+    assert.equal(result.to, undefined);
+    assert.equal(result.message, undefined);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test("WhatsApp preserves the full greeting and polite message endings without searching for the body", async (t) => {
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const lookup = t.mock.method(browserBridge, "sendCommand", async (_id, _action, params) => ({ contact: params.candidates[0] }));
+  for (const [request, name, body] of [
+    ["Sia, send a WhatsApp message to Anuj Hi Anuj, this is a test message from SIA.", "Anuj", "Hi Anuj, this is a test message from SIA."],
+    ["Send WhatsApp message to Anuj Singh Hey Anuj, call me when you can.", "Anuj Singh", "Hey Anuj, call me when you can."],
+    ["Send WhatsApp message to Anuj: call me if possible", "Anuj", "call me if possible"],
+    ["Send WhatsApp message to Anuj: I said 'thank you'", "Anuj", "I said 'thank you'"],
+  ]) {
+    const result = await resolveWhatsAppMessageRequest(request, "complete-message");
+    assert.deepEqual(result, { recognized: true, to: name, message: body });
+    assert.deepEqual(lookup.mock.calls.at(-1).arguments[2].candidates, [name]);
+  }
+});
+
 test("multi-word WhatsApp recipients are resolved against the connected WhatsApp contact search", async (t) => {
   const originalBrowserConnected = browserBridge.isConnected;
   const originalSendCommand = browserBridge.sendCommand;
@@ -107,7 +144,7 @@ test("multi-word WhatsApp recipients are resolved against the connected WhatsApp
   assert.deepEqual(requests, [[
     "contact-lookup-test",
     "resolve_whatsapp_contact",
-    { candidates: ["Anuj Singh Hey bro", "Anuj Singh Hey", "Anuj Singh", "Anuj"] },
+    { candidates: ["Anuj Singh"] },
   ]]);
 });
 
@@ -291,14 +328,16 @@ test("a name-only WhatsApp clarification is checked against the signed-in contac
     if (args[1] === "resolve_whatsapp_contact" && args[2].candidates[0] === "Anuj Singh") {
       return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
     }
-    return { contact: "", ambiguous: true, matches: ["Anuj Singh", "Anuj Singh"] };
+    return { contact: "", ambiguous: true, matches: ["Anuj", "Anuj Singh"] };
   };
   t.after(() => {
     browserBridge.isConnected = originalBrowserConnected;
     browserBridge.sendCommand = originalSendCommand;
   });
 
-  await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "ambiguous-name-followup-test");
+  const pending = await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj hello there.", "ambiguous-name-followup-test");
+  assert.match(pending.error, /Reply with the exact contact name/);
+  assert.deepEqual(commands[0][2].candidates, ["Anuj"]);
   const clarified = await resolveWhatsAppMessageRequest("Anuj Singh", "ambiguous-name-followup-test");
   assert.deepEqual(clarified, { recognized: true, to: "Anuj Singh", message: "hello there." });
   assert.deepEqual(commands[1], [

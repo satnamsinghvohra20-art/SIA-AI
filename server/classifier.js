@@ -339,7 +339,7 @@ function isExplicitPersonalIntegrationRequest(value) {
     || /^\s*what\s+do\s+i\s+have\b[\s\S]{0,80}\b(?:on|in)\s+(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(request);
 }
 
-function normalizeDeviceRequest(value) {
+function normalizeDeviceRequest(value, { preserveEnding = false } = {}) {
   let text = String(value || "").trim()
     .replace(/^(?:hey\s+)?(?:sia|see\s+ya|seeya|shia|sierra)[,:\s-]*/i, "")
     .trim();
@@ -368,6 +368,9 @@ function normalizeDeviceRequest(value) {
   const normalizedVerb = firstWordMatch && SPOKEN_VERB_FORMS[firstWordMatch[1].toLowerCase()];
   if (normalizedVerb) text = normalizedVerb + text.slice(firstWordMatch[0].length);
 
+  // The end of a dictated message belongs to the recipient, including
+  // wording such as "when you can" and "if possible".
+  if (preserveEnding) return text;
   return text
     .replace(/\s+(?:when(?:ever)?\s+you\s+(?:can|get\s+a\s+chance|have\s+(?:a\s+)?moment)|if\s+possible|if\s+you\s+don['’]?t\s+mind)[.!?]*$/i, "")
     .trim();

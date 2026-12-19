@@ -54,7 +54,7 @@ function rememberContactClarification(sessionId, value) {
 }
 
 function cleanMessage(value) {
-  return String(value || "").replace(/^(?:[.,:;!?-]\s*)/, "").replace(/(["'])([\s\S]*)\1$/, "$2").trim();
+  return String(value || "").trim().replace(/^(?:[.,:;!?-]\s*)/, "").replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
 }
 
 function cleanRecipient(value) {
@@ -86,7 +86,11 @@ function contactSearchCandidates(remainder) {
 }
 
 function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
-  const text = normalizeDeviceRequest(instruction);
+  const text = normalizeDeviceRequest(instruction, { preserveEnding: true });
+  const missingMessage = { recognized: true, error: "Please include the message you want sent to this WhatsApp contact." };
+  if (/^(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+[^,:;!?]+\s+(?:on|via|through)\s+whatsapp[.!?]*$/iu.test(text)) {
+    return missingMessage;
+  }
   const messageToContact = text.match(MESSAGE_TO_CONTACT_ON_WHATSAPP);
   if (messageToContact) {
     const to = cleanRecipient(messageToContact.groups.to);
@@ -114,9 +118,7 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   }
 
   const recipientFirstMissing = text.match(RECIPIENT_FIRST_MISSING_MESSAGE);
-  if (recipientFirstMissing) {
-    return { recognized: true, error: "Please include the message you want sent to this WhatsApp contact." };
-  }
+  if (recipientFirstMissing) return missingMessage;
 
   const match = text.match(MESSAGE_REQUEST);
   const openAndMessageMatch = text.match(OPEN_WHATSAPP_MESSAGE_REQUEST);
@@ -125,6 +127,11 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   let remainder = (match?.[1] || openAndMessageMatch?.[1] || "").trim();
   if (!remainder) {
     return { recognized: true, error: "Tell me the WhatsApp contact and the message to send." };
+  }
+  const target = remainder.replace(/^to\s+/i, "").trim();
+  if (/^(?:"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+()\d.\s-]+)[.!?:,]*$/u.test(target) ||
+      /^[^,:;!?]+[,:]$/u.test(target) || (/^to\s+/i.test(remainder) && !/\s/.test(target) && !/[:,]/.test(target))) {
+    return missingMessage;
   }
 
   const taskConnector = /\s+(?:and\s+then|then|after\s+that|and\s+also|and)\s+(?=(?:open|launch|start|play|search|find|send|text|message|call|create|delete|run|take|lock|close)\b)/i;
@@ -135,12 +142,22 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   let recipient = "";
   let message = "";
   const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)\s*(?::|,)?\s+(.+)$/iu);
+  // In voice transcripts the first comma often follows "Hi [name]".
+  // Check only the complete name before the greeting, never a shorter
+  // contact or a name that includes part of the dictated message.
+  const greeting = target.match(/^([\p{L}\p{M}\p{N}'’()-]+(?:\s+[\p{L}\p{M}\p{N}'’()-]+){0,7}?)\s+(?:hi|hey|hello|namaste)\b/iu);
   const explicitSeparator = remainder.match(/^to\s+(.+?)\s*(?::|,|[.!?]\s+|\s+(?:saying|that)\s+)(.+)$/iu)
     || remainder.match(/^(?:to\s+)?(.+?)\s*(?::|\s+(?:saying|that)\s+)(.+)$/iu);
 
   if (quotedName) {
     recipient = (quotedName[1] || quotedName[2] || quotedName[3] || quotedName[4]).trim();
     message = quotedName[5].trim();
+  } else if (greeting && !/\b(?:saying|that)$/i.test(greeting[1]) && (/^to\s+/i.test(remainder) || target.split(/\s+/).length >= 3)) {
+    if (!contactName) return { recognized: true, contactResolutionRequired: true, contactSearchCandidates: [greeting[1]] };
+    if (greeting[1].toLocaleLowerCase() === contactName.toLocaleLowerCase()) {
+      const resolved = matchingContactPrefix(remainder, contactName);
+      if (resolved) ({ to: recipient, message } = resolved);
+    }
   } else if (explicitSeparator) {
     recipient = explicitSeparator[1].trim();
     message = explicitSeparator[2].trim();
@@ -152,7 +169,7 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
     if (candidates.length) {
       return { recognized: true, contactResolutionRequired: true, contactSearchCandidates: candidates };
     }
-    const firstWord = remainder.match(/^(\S+)\s+([\s\S]+)$/u);
+    const firstWord = target.match(/^(\S+)\s+([\s\S]+)$/u);
     if (firstWord) {
       recipient = firstWord[1].trim();
       message = firstWord[2].trim();
