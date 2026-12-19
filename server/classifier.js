@@ -309,21 +309,34 @@ function isExplicitSystemInfoRequest(value) {
   return metric && (host || personalMetric || directAction);
 }
 
+function startsIntegrationAction(value, actions, targets) {
+  const text = normalizeDeviceRequest(value);
+  return new RegExp(`^(?:${actions})\\b[\\s\\S]{0,180}\\b(?:${targets})\\b`, "i").test(text);
+}
+
 function isExplicitPersonalIntegrationRequest(value) {
   const text = String(value || "");
   if (/^\s*how\s+(?:do|can|should|would)\s+(?:i|you)\b/i.test(text)) return false;
-  const mailTarget = /\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail|newsletters?)\b/i.test(text);
-  const mailAction = /\b(?:send|reply|forward|read|search|find|check|show|list|summari[sz]e|archive|delete|mark|latest|recent|unread|today|from|subject)\b/i.test(text);
-  if (mailTarget && mailAction && !/^\s*what(?:\s+is|'s)\s+(?:an?\s+)?(?:e-?mail|mail)\b/i.test(text)) return true;
+  const mailTargets = "emails?|e-mails?|gmail|inbox|outlook|mail|newsletters?";
+  const mailActions = "send|reply|forward|read|search|find|check|show|list|summari[sz]e|archive|delete|mark|get|latest|recent|unread|today";
+  const mailTask = startsIntegrationAction(text, mailActions, mailTargets)
+    || /^\s*(?:what(?:\s+is|'s|\s+are)|which)\b[\s\S]{0,80}\b(?:latest|recent|unread)\b[\s\S]{0,80}\b(?:emails?|e-mails?|gmail|inbox|outlook|mail)\b/i.test(normalizeDeviceRequest(text))
+    || /^\s*who\s+(?:sent|emailed)\b[\s\S]{0,160}\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail)\b/i.test(normalizeDeviceRequest(text));
+  if (mailTask) return true;
 
-  const messagingTarget = /\b(?:whatsapp|instagram|telegram|signal|messenger|messages?|chats?)\b/i.test(text);
-  const messagingAction = /\b(?:send|reply|forward|read|search|find|check|show|list|summari[sz]e|latest|recent|unread|incoming|who\s+(?:messaged|sent))\b/i.test(text);
-  if (messagingTarget && messagingAction) return true;
+  const messagingTargets = "whatsapp|instagram|telegram|signal|messenger|messages?|chats?";
+  const messagingActions = "send|reply|forward|read|search|find|check|show|list|summari[sz]e|latest|recent|unread|incoming";
+  const request = normalizeDeviceRequest(text);
+  const messagingTask = startsIntegrationAction(text, messagingActions, messagingTargets)
+    || /^\s*who\s+(?:messaged|sent)\b[\s\S]{0,120}\b(?:whatsapp|instagram|telegram|signal|messenger|messages?|chats?)\b/i.test(request)
+    || /^\s*(?:what|which)\b[\s\S]{0,100}\b(?:latest|recent|unread|incoming)\s+(?:messages?|chats?)\b[\s\S]{0,80}\b(?:whatsapp|instagram|telegram|signal|messenger)\b/i.test(request);
+  if (messagingTask) return true;
 
-  const calendarTarget = /\b(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(text);
-  const calendarAction = /\b(?:schedule|create|add|update|change|reschedule|cancel|delete|check|show|list|find|read|book|remind|upcoming|latest|today|tomorrow|this\s+week|next)\b/i.test(text)
-    || /\bwhat(?:\s+is|'s)\b/i.test(text);
-  return calendarTarget && calendarAction && !/^\s*what(?:\s+is|'s)\s+(?:a|an|the)?\s*calendar\b/i.test(text);
+  const calendarTargets = "calendar|meetings?|appointments?|events?";
+  const calendarActions = "schedule|create|add|update|change|reschedule|cancel|delete|check|show|list|find|read|book|remind|upcoming|latest|today|tomorrow|this\\s+week|next";
+  return startsIntegrationAction(text, calendarActions, calendarTargets)
+    || /^\s*what(?:\s+is|'s)\s+(?:on|in)\b[\s\S]{0,80}\b(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(request)
+    || /^\s*what\s+do\s+i\s+have\b[\s\S]{0,80}\b(?:on|in)\s+(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(request);
 }
 
 function normalizeDeviceRequest(value) {

@@ -146,6 +146,29 @@ test("email how-to questions remain advice instead of triggering inbox actions",
   assert.equal(result.method, "heuristic");
 });
 
+test("voice checks and general chat questions do not become messaging actions from distant keywords", async () => {
+  for (const prompt of [
+    "Sia microphone verification. Please answer in chat exactly VOICE CHECK OK. Do not run any device action.",
+    "Can you tell me why people check their chat history?",
+  ]) {
+    const result = await classify(prompt);
+    assert.notEqual(result.category, "device_control", `${prompt} should stay a conversational request`);
+    assert.equal(result.method, "heuristic");
+  }
+});
+
+test("short retrieval requests still route to the matching personal integration", async () => {
+  for (const prompt of [
+    "Latest WhatsApp messages",
+    "What are my latest emails?",
+    "Upcoming meetings on my calendar",
+  ]) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should reach the connected integration`);
+    assert.equal(result.method, "heuristic");
+  }
+});
+
 test("relative volume commands route to device control", async () => {
   for (const prompt of ["increase the volume by 10%", "lower volume by 5", "turn the volume down", "set the volume to 42%"]) {
     const result = await classify(prompt);
