@@ -36,6 +36,7 @@ test("system app launch routes to the paired PC when only Railway revision metad
 
   const result = await system.openApp({ app: "calculator" }, { sessionId: "revision-session", ownerId: "revision-owner" });
   assert.deepEqual(result, { opened: "Calculator", verifiedWindow: true });
+  assert.equal(system.resolveApp("Free Fire MAX"), "free fire");
 });
 
 test("Linux screenshot reports a clear error when ImageMagick is missing", async () => {
@@ -178,6 +179,54 @@ test("Windows Calculator restores and focuses its visible packaged window when g
     for (const name of envNames) {
       if (originalEnv[name] === undefined) delete process.env[name];
       else process.env[name] = originalEnv[name];
+    }
+  }
+});
+
+test("Windows Free Fire launch uses its installed Start app and requires a visible game window", async () => {
+  const envNames = HOSTED_ENVIRONMENT_MARKERS;
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    let script;
+    let options;
+    const result = await system.openApp({ app: "Free Fire MAX" }, {
+      platform: "win32",
+      runImpl: async (_command, args, runOptions) => {
+        script = args.at(-1);
+        options = runOptions;
+        return JSON.stringify({
+          code: "WINDOW_VISIBLE",
+          opened: "Free Fire MAX x NARUTO",
+          windowTitle: "Free Fire MAX x NARUTO",
+          verifiedWindow: true,
+        });
+      },
+    });
+    assert.deepEqual(result, {
+      opened: "Free Fire MAX x NARUTO",
+      mode: "windows_start_app",
+      verifiedWindow: true,
+      windowTitle: "Free Fire MAX x NARUTO",
+    });
+    assert.equal(options.timeout, 45_000);
+    assert.match(script, /Get-StartApps/);
+    assert.match(script, /Free\\s\+Fire/);
+    assert.match(script, /Start-Process -FilePath \$appId/);
+    assert.match(script, /MainWindowTitle -match 'Free\\s\+Fire'/);
+
+    await assert.rejects(system.openApp({ app: "free fire" }, {
+      platform: "win32",
+      runImpl: async () => JSON.stringify({ code: "APP_NOT_FOUND" }),
+    }), /not registered in this PC's Windows Start apps/i);
+    await assert.rejects(system.openApp({ app: "free fire" }, {
+      platform: "win32",
+      runImpl: async () => JSON.stringify({ code: "LAUNCH_UNVERIFIED", verifiedWindow: false }),
+    }), /could not verify a visible Free Fire window/i);
+  } finally {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
   }
 });
@@ -534,6 +583,8 @@ test("window controls verify the target and report native command failures", asy
   assert.equal(result.success, true);
   assert.match(script, /\$title = 'Satnam''s SIA'/);
   assert.match(script, /No open window matched/);
+  assert.match(script, /FindTopLevelWindow\(\$title\)/);
+  assert.match(script, /EnumWindows\(EnumWindowsCallback callback/);
   assert.match(script, /ShowWindowAsync/);
   assert.match(script, /IsZoomed/);
 
@@ -543,7 +594,7 @@ test("window controls verify the target and report native command failures", asy
     runImpl: async (_command, args) => { closeScript = args.at(-1); return "OK"; },
   });
   assert.deepEqual(closed, { success: true, action: "close", target: "Notepad", verified: true });
-  assert.match(closeScript, /CloseMainWindow\(\)/);
+  assert.match(closeScript, /PostMessage\(\$hwnd, 0x0010/);
   assert.match(closeScript, /target window is still open/);
   assert.doesNotMatch(closeScript, /Stop-Process -Force|taskkill/);
 
@@ -618,6 +669,7 @@ test("Windows restore only succeeds after the target window is visible and no lo
   assert.equal(result.target, "Calculator");
   assert.equal(result.verified, true);
   assert.match(script, /ShowWindowAsync\(\$hwnd, 9\)/);
+  assert.match(script, /FindTopLevelWindow\(\$title\)/);
   assert.match(script, /IsIconic\(\$hwnd\)/);
   assert.match(script, /IsWindowVisible\(\$hwnd\)/);
   assert.match(script, /Windows did not restore the target window to a visible state/);

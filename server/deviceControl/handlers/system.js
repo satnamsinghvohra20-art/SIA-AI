@@ -89,7 +89,15 @@ const APP_MAP = {
   },
 };
 
-const APP_NAME_ALIASES = Object.freeze({ calculater: "calculator", "whats app": "whatsapp", "what's app": "whatsapp" });
+const APP_NAME_ALIASES = Object.freeze({
+  calculater: "calculator",
+  "whats app": "whatsapp",
+  "what's app": "whatsapp",
+  freefire: "free fire",
+  "free fire max": "free fire",
+  "free fire max x naruto": "free fire",
+});
+const WINDOWS_START_APP_ALIASES = Object.freeze({ "free fire": "^Free\\s+Fire(?:\\s|$)" });
 const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 const calculatorWindowPollIntervalMs = 300;
 
@@ -196,6 +204,7 @@ function resolveApp(appName) {
   const table = APP_MAP[PLATFORM] || {};
   const key = normalizeAppName(appName);
   if (Object.hasOwn(table, key)) return table[key];
+  if ((PLATFORM === "win32" || isHostedRuntime()) && Object.hasOwn(WINDOWS_START_APP_ALIASES, key)) return key;
   // A hosted Linux service can be paired with a Windows PC or Mac.
   // Only the companion may resolve the name to a local executable.
   if (isHostedRuntime() && !Object.hasOwn(WEB_SERVICES, key) &&
@@ -645,6 +654,49 @@ async function openApp({ app, query }, {
         break;
       }
     }
+  }
+
+  if (platform === "win32" && !isHostedRuntime() && Object.hasOwn(WINDOWS_START_APP_ALIASES, name)) {
+    const appNamePattern = WINDOWS_START_APP_ALIASES[name].replace(/'/g, "''");
+    const script = `
+$ErrorActionPreference = 'Stop'
+$app = Get-StartApps | Where-Object { $_.Name -match '${appNamePattern}' } | Select-Object -First 1
+if ($null -eq $app) {
+  $result = [pscustomobject]@{ code = 'APP_NOT_FOUND' }
+} else {
+  $appId = [string]$app.AppID
+  if ($appId -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+    Start-Process -FilePath $appId -ErrorAction Stop | Out-Null
+  } else {
+    Start-Process -FilePath 'explorer.exe' -ArgumentList @('shell:AppsFolder\\' + $appId) -ErrorAction Stop | Out-Null
+  }
+  $deadline = [DateTime]::UtcNow.AddSeconds(25)
+  $window = $null
+  do {
+    $window = Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match 'Free\\s+Fire' } | Select-Object -First 1
+    if ($window) { break }
+    Start-Sleep -Milliseconds 500
+  } while ([DateTime]::UtcNow -lt $deadline)
+  if ($window) {
+    $result = [pscustomobject]@{ code = 'WINDOW_VISIBLE'; opened = $app.Name; windowTitle = $window.MainWindowTitle; verifiedWindow = $true }
+  } else {
+    $result = [pscustomobject]@{ code = 'LAUNCH_UNVERIFIED'; opened = $app.Name; verifiedWindow = $false }
+  }
+}
+$result | ConvertTo-Json -Compress
+`;
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+    const jsonLine = String(output || "").split(/\r?\n/).find((line) => line.trim().startsWith("{"));
+    let launch;
+    try { launch = JSON.parse(jsonLine || ""); }
+    catch { throw new Error("Windows returned an unreadable Free Fire launch result."); }
+    if (launch.code === "APP_NOT_FOUND") {
+      throw new Error("Free Fire is not registered in this PC's Windows Start apps. Install it through Google Play Games, then retry.");
+    }
+    if (launch.code !== "WINDOW_VISIBLE" || launch.verifiedWindow !== true || !launch.windowTitle) {
+      throw new Error("Windows accepted the Free Fire launch request, but SIA could not verify a visible Free Fire window. Check the PC before retrying.");
+    }
+    return { opened: launch.opened, mode: "windows_start_app", verifiedWindow: true, windowTitle: launch.windowTitle };
   }
 
   // Windows' `calc` alias can return a process ID while the packaged app
@@ -1127,9 +1179,8 @@ async function windowControl({ action = "minimize", title = null } = {}, { runIm
     const selectTargetScript = t
       ? `
 $title = '${titleLiteral}'
-$p = Get-Process | Where-Object { ((([string]$_.MainWindowTitle).IndexOf($title, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or (([string]$_.ProcessName).IndexOf($title, [StringComparison]::OrdinalIgnoreCase) -ge 0)) -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
-if (-not $p) { throw "No open window matched '$title'." }
-$hwnd = $p.MainWindowHandle
+$hwnd = [WinUtil]::FindTopLevelWindow($title)
+if ($hwnd -eq [IntPtr]::Zero) { throw "No open window matched '$title'." }
 `
       : `
 $hwnd = [WinUtil]::GetForegroundWindow()
@@ -1137,16 +1188,15 @@ if ($hwnd -eq [IntPtr]::Zero) { throw 'No active window was found.' }
 `;
     const actionScript = act === "close"
       ? `
-$targetProcess = Get-Process | Where-Object { $_.MainWindowHandle -eq $hwnd } | Select-Object -First 1
-if (-not $targetProcess) { throw 'No process owns the target window.' }
-if (-not $targetProcess.CloseMainWindow()) { throw 'The target window did not accept a close request.' }
-$targetProcessId = $targetProcess.Id
+$targetProcessId = [WinUtil]::GetWindowProcessId($hwnd)
+if ($targetProcessId -eq 0) { throw 'No process owns the target window.' }
+if (-not [WinUtil]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'The target window did not accept a close request.' }
 $deadline = [DateTime]::UtcNow.AddSeconds(3)
 do {
   Start-Sleep -Milliseconds 150
-  $remainingProcess = Get-Process -Id $targetProcessId -ErrorAction SilentlyContinue
-} while ($remainingProcess -and [DateTime]::UtcNow -lt $deadline)
-if ($remainingProcess) { throw 'The target window is still open; it may have unsaved changes or a confirmation prompt.' }
+  $windowStillOpen = [WinUtil]::IsWindow($hwnd)
+} while ($windowStillOpen -and [DateTime]::UtcNow -lt $deadline)
+if ($windowStillOpen) { throw 'The target window is still open; it may have unsaved changes or a confirmation prompt.' }
 `
       : `
 if (-not [WinUtil]::IsWindow($hwnd)) { throw 'The target window is no longer available.' }
@@ -1164,14 +1214,52 @@ ${act === "minimize"
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition '
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 public class WinUtil {
+  public delegate bool EnumWindowsCallback(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
+  static string NormalizeName(string value) {
+    var normalized = new StringBuilder();
+    foreach (char c in value) if (Char.IsLetterOrDigit(c)) normalized.Append(Char.ToLowerInvariant(c));
+    return normalized.ToString();
+  }
+  public static uint GetWindowProcessId(IntPtr hWnd) {
+    uint processId;
+    GetWindowThreadProcessId(hWnd, out processId);
+    return processId;
+  }
+  public static IntPtr FindTopLevelWindow(string title) {
+    IntPtr match = IntPtr.Zero;
+    string requested = NormalizeName(title);
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindow(hWnd)) return true;
+      int length = GetWindowTextLength(hWnd);
+      var text = new StringBuilder(Math.Max(length + 1, 2));
+      GetWindowText(hWnd, text, text.Capacity);
+      uint processId;
+      GetWindowThreadProcessId(hWnd, out processId);
+      string processName = "";
+      try { processName = Process.GetProcessById((int)processId).ProcessName; } catch { }
+      if (NormalizeName(text.ToString()).Contains(requested) || NormalizeName(processName).Contains(requested)) {
+        match = hWnd;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return match;
+  }
 }';
 ${selectTargetScript}
 ${actionScript}

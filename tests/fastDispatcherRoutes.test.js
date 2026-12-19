@@ -210,6 +210,7 @@ test("hosted minimize and lock commands reach the paired PC and surface connecti
   desktopBridge.isConnected = (sessionId, ownerId) => sessionId === "hosted-window-session" && ownerId === "hosted-window-owner";
   desktopBridge.sendCommand = async (sessionId, action, params, ownerId) => {
     sent.push({ sessionId, action, params, ownerId });
+    if (action === "open_app") return { opened: "Free Fire MAX x NARUTO", verifiedWindow: true };
     return action === "window_control"
       ? { success: true, action: "minimize", verified: true }
       : { success: true, requestAccepted: true, verified: false };
@@ -219,13 +220,17 @@ test("hosted minimize and lock commands reach the paired PC and surface connecti
     const context = { sessionId: "hosted-window-session", ownerId: "hosted-window-owner" };
     const minimized = await tryFastDispatch("minimise active window", context);
     const locked = await tryFastDispatch("lock my screen", context);
+    const freeFire = await tryFastDispatch("open free fire", context);
     assert.equal(minimized.ok, true);
     assert.equal(minimized.steps[0].action, "window_control");
     assert.equal(locked.ok, true);
     assert.equal(locked.steps[0].action, "lock_workstation");
+    assert.equal(freeFire.ok, true);
+    assert.equal(freeFire.steps[0].action, "open_app");
     assert.deepEqual(sent, [
       { ...context, action: "window_control", params: { action: "minimize" } },
       { ...context, action: "lock_workstation", params: {} },
+      { ...context, action: "open_app", params: { app: "free fire", query: undefined } },
     ]);
 
     desktopBridge.isConnected = () => false;
