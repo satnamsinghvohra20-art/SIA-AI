@@ -68,6 +68,9 @@ function createBackgroundHarness({ tabs }) {
         if (message.type === "SIA_SESSION_STATUS") {
           return { sessionId: tabs.find((tab) => tab.id === tabId)?.sessionId || "" };
         }
+        if (message.type === "SIA_SESSION_CONNECTION_STATUS") {
+          return { connected: false, sessionId: message.sessionId };
+        }
         throw new Error("Unexpected tab message.");
       },
       async create() { createdTabs += 1; throw new Error("Reconnect must not create a tab."); },
@@ -245,6 +248,12 @@ test("browser companion popup can reconnect through an existing SIA tab without 
   assert.equal(harness.createdTabs, 0);
   assert.deepEqual(harness.tabMessages.map((entry) => [entry.tabId, entry.message.type]), [[7, "SIA_REPAIR"]]);
   assert.equal(harness.sockets.length, 1);
+  const matchingState = await harness.send({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: "live-session" });
+  assert.equal(matchingState.connected, true);
+  assert.equal(matchingState.sessionId, "live-session");
+  const otherState = await harness.send({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: "another-session" });
+  assert.equal(otherState.connected, false);
+  assert.equal(otherState.sessionId, "another-session");
 });
 
 test("browser companion answers server heartbeats on its WebSocket", async () => {
@@ -325,6 +334,7 @@ test("Edge and Firefox content scripts return their paired session and share con
       Math,
       clearTimeout,
       setTimeout,
+      setInterval() { return 1; },
     });
 
     const listener = listeners[0];
@@ -345,6 +355,54 @@ test("Edge and Firefox content scripts return their paired session and share con
     assert.equal(status.sessionId, `session-${browser}`);
     assert.equal(fetchCount, 1, `${browser} should reuse the in-flight pairing request`);
     assert.equal(pairCount, 1, `${browser} should establish one socket connection`);
+  }
+});
+
+test("Edge and Firefox content scripts re-pair when their session socket disappears", async () => {
+  for (const browser of ["edge", "firefox"]) {
+    const listeners = [];
+    let fetchCount = 0;
+    let pairCount = 0;
+    let connected = true;
+    let connectionCheck;
+    const api = {
+      runtime: {
+        onMessage: { addListener(listener) { listeners.push(listener); } },
+        async sendMessage(message) {
+          if (message.type === "SIA_PAIR") {
+            pairCount += 1;
+            return { ok: true };
+          }
+          if (message.type === "SIA_SESSION_CONNECTION_STATUS") {
+            return { connected, sessionId: message.sessionId };
+          }
+          throw new Error("Unexpected runtime message: " + message.type);
+        },
+      },
+    };
+    const script = fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8");
+    vm.runInNewContext(script, {
+      browser: api,
+      window: {},
+      location: { origin: "https://sia-production-b745073e.up.railway.app" },
+      fetch: async () => {
+        fetchCount += 1;
+        return { ok: true, async json() { return { sessionId: `session-${browser}-${fetchCount}`, pairToken: "one-time-token" }; } };
+      },
+      console,
+      Promise,
+      Math,
+      clearTimeout,
+      setTimeout,
+      setInterval(callback, delay) { assert.equal(delay, 10_000); connectionCheck = callback; return 1; },
+    });
+
+    for (let i = 0; i < 10 && pairCount === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(pairCount, 1, `${browser} should initially pair`);
+    connected = false;
+    await connectionCheck();
+    assert.equal(pairCount, 2, `${browser} should establish a fresh session when its socket is lost`);
+    assert.equal(fetchCount, 2, `${browser} should request a fresh one-time pairing token`);
   }
 });
 

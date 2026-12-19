@@ -24,6 +24,11 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ connected: Boolean(active), sessionId: active ? active[0] : "" });
     return false;
   }
+  if (message && message.type === "SIA_SESSION_CONNECTION_STATUS") {
+    const connection = connections.get(message.sessionId);
+    sendResponse({ connected: connection?.readyState === WebSocket.OPEN, sessionId: message.sessionId || "" });
+    return false;
+  }
   if (message && message.type === "SIA_RECONNECT") {
     reconnectCompanion().then(sendResponse).catch((error) => sendResponse({ connected: false, error: error.message }));
     return true;

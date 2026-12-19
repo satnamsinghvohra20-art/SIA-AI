@@ -6,6 +6,7 @@
   let retryTimer = null;
   let pairingPromise = null;
   let pairedSessionId = "";
+  let connectionCheckPromise = null;
 
   function scheduleRetry() {
     if (retryTimer) return;
@@ -44,6 +45,24 @@
     });
     return pairingPromise;
   }
+
+  function checkConnection() {
+    if (retryTimer) return Promise.resolve({ ok: false, retrying: true });
+    if (connectionCheckPromise) return connectionCheckPromise;
+    connectionCheckPromise = (async () => {
+      if (!pairedSessionId) return pair();
+      try {
+        const state = await api.runtime.sendMessage({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: pairedSessionId });
+        if (state?.connected) return { ok: true, sessionId: pairedSessionId };
+      } catch (_) {
+        // A restarted extension worker can lose its socket map. Re-pair below.
+      }
+      return pair();
+    })().finally(() => {
+      connectionCheckPromise = null;
+    });
+    return connectionCheckPromise;
+  }
   api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message && message.type === "SIA_REPAIR") {
       if (retryTimer) clearTimeout(retryTimer);
@@ -57,5 +76,6 @@
     }
   });
   pair();
+  setInterval(checkConnection, 10_000);
 })();
 

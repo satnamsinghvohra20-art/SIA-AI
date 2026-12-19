@@ -31,7 +31,7 @@ The Firefox package contains its own background worker and content scripts. Fire
 
 The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. It accesses retailer pages only after you approve the active site in the popup; it sends visible page text needed for the task to SIA's hosted service.
 
-The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. Opening the popup attempts to reconnect through an already-open SIA tab and does not create another tab. If it still says disconnected, refresh that existing SIA tab and retry **Reconnect to SIA**. While connected, the server sends a WebSocket heartbeat every 20 seconds and the companion responds; Chromium documents that WebSocket traffic can reset a Manifest V3 service worker's idle timer on recent versions.
+The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its own paired session every 10 seconds and requests a fresh pairing if the extension worker has lost that session. Opening the popup also attempts to reconnect through an already-open SIA tab and does not create another tab. After updating the unpacked extension files, click **Reload** on the extension and refresh the existing SIA tab once.
 
 ## Android companion
 
