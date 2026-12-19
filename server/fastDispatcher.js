@@ -712,6 +712,20 @@ async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
 
+  // "My calendar" is an account/service request, not the literal name of an
+  // installed app. Ask which calendar provider instead of searching Start
+  // apps or opening an unrelated web search when AI routing is unavailable.
+  if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) {
+    return {
+      matched: true,
+      ok: true,
+      answer: "Which calendar should I open: Google Calendar or Outlook?",
+      result: { ok: true, clarificationNeeded: true },
+      steps: [],
+      category: "clarification",
+    };
+  }
+
   if (needsApprovalBeforeFastDispatch(text)) {
     return { matched: false, deferredForApproval: true };
   }

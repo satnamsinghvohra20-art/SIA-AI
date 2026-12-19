@@ -37,6 +37,14 @@ test("hosted WhatsApp navigation reuses the browser first and falls back only to
   assert.deepEqual(seen, [[ctx.sessionId, "SIA_OPEN_URL", { url: "https://web.whatsapp.com/", reuseOnly: true }]]);
 });
 
+test("ambiguous personal calendar requests ask which service instead of launching an unrelated app", async () => {
+  const result = await tryFastDispatch("open my calendar");
+  assert.equal(result.matched, true);
+  assert.equal(result.category, "clarification");
+  assert.match(result.answer, /Google Calendar or Outlook/i);
+  assert.deepEqual(result.steps, []);
+});
+
 test("deterministic safe PC tasks route to the requested action with truthful results", async () => {
   const envNames = ["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"];
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
@@ -221,16 +229,20 @@ test("hosted minimize and lock commands reach the paired PC and surface connecti
     const minimized = await tryFastDispatch("minimise active window", context);
     const locked = await tryFastDispatch("lock my screen", context);
     const freeFire = await tryFastDispatch("open free fire", context);
+    const installedApp = await tryFastDispatch("open Obsidian", context);
     assert.equal(minimized.ok, true);
     assert.equal(minimized.steps[0].action, "window_control");
     assert.equal(locked.ok, true);
     assert.equal(locked.steps[0].action, "lock_workstation");
     assert.equal(freeFire.ok, true);
     assert.equal(freeFire.steps[0].action, "open_app");
+    assert.equal(installedApp.ok, true);
+    assert.equal(installedApp.steps[0].action, "open_app");
     assert.deepEqual(sent, [
       { ...context, action: "window_control", params: { action: "minimize" } },
       { ...context, action: "lock_workstation", params: {} },
       { ...context, action: "open_app", params: { app: "free fire", query: undefined } },
+      { ...context, action: "open_app", params: { app: "obsidian", query: undefined } },
     ]);
 
     desktopBridge.isConnected = () => false;

@@ -136,7 +136,12 @@ function connect() {
         });
       } else {
         if (!allowed.has(msg.action) || !ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
-        result = await ACTIONS[msg.action].handler(msg.params || {}, {});
+        result = await ACTIONS[msg.action].handler(msg.params || {}, {
+          platform: os.platform(),
+          sessionId,
+          ownerId,
+          isDesktopCompanion: true,
+        });
         if (result?.success === false || result?.ok === false || result?.error) throw new Error(result.error || "The local action failed.");
       }
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: msg.id, ok: true, result }));

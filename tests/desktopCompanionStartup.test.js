@@ -28,6 +28,12 @@ test("desktop companion startup uses the saved local pairing and system certific
   assert.equal(detachedChild, true);
 });
 
+test("desktop action handlers receive explicit local companion context", () => {
+  const agentSource = fs.readFileSync(path.join(__dirname, "..", "desktop-companion", "agent.js"), "utf8");
+  assert.match(agentSource, /isDesktopCompanion:\s*true/);
+  assert.match(agentSource, /platform:\s*os\.platform\(\)/);
+});
+
 test("system CA option is selected only on supported Node versions", () => {
   assert.equal(supportsSystemCa("22.14.0"), false);
   assert.equal(supportsSystemCa("22.15.0"), true);

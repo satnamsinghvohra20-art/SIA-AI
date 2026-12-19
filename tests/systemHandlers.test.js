@@ -37,6 +37,10 @@ test("system app launch routes to the paired PC when only Railway revision metad
   const result = await system.openApp({ app: "calculator" }, { sessionId: "revision-session", ownerId: "revision-owner" });
   assert.deepEqual(result, { opened: "Calculator", verifiedWindow: true });
   assert.equal(system.resolveApp("Free Fire MAX"), "free fire");
+  assert.equal(system.resolveApp("Obsidian"), null);
+  assert.equal(system.resolveApp("Obsidian", { isDesktopCompanion: true }), "obsidian");
+  assert.equal(system.resolveApp("notepad.exe"), null);
+  assert.equal(system.resolveApp("Free Fire and send a message"), null);
 });
 
 test("Linux screenshot reports a clear error when ImageMagick is missing", async () => {
@@ -187,11 +191,14 @@ test("Windows Free Fire launch uses its installed Start app and requires a visib
   const envNames = HOSTED_ENVIRONMENT_MARKERS;
   const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
   envNames.forEach((name) => delete process.env[name]);
+  process.env.RAILWAY_GIT_COMMIT_SHA = "test-hosted-marker";
   try {
     let script;
     let options;
     const result = await system.openApp({ app: "Free Fire MAX" }, {
       platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
       runImpl: async (_command, args, runOptions) => {
         script = args.at(-1);
         options = runOptions;
@@ -217,12 +224,61 @@ test("Windows Free Fire launch uses its installed Start app and requires a visib
 
     await assert.rejects(system.openApp({ app: "free fire" }, {
       platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
       runImpl: async () => JSON.stringify({ code: "APP_NOT_FOUND" }),
     }), /not registered in this PC's Windows Start apps/i);
     await assert.rejects(system.openApp({ app: "free fire" }, {
       platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
       runImpl: async () => JSON.stringify({ code: "LAUNCH_UNVERIFIED", verifiedWindow: false }),
     }), /could not verify a visible Free Fire window/i);
+  } finally {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("Windows local companion opens any safe exact Start app and verifies its visible window", async () => {
+  const envNames = HOSTED_ENVIRONMENT_MARKERS;
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  process.env.RAILWAY_GIT_COMMIT_SHA = "test-hosted-marker";
+  try {
+    let script;
+    const result = await system.openApp({ app: "Obsidian" }, {
+      platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
+      runImpl: async (_command, args) => {
+        script = args.at(-1);
+        return JSON.stringify({
+          code: "WINDOW_VISIBLE",
+          opened: "Obsidian",
+          windowTitle: "Obsidian",
+          verifiedWindow: true,
+        });
+      },
+    });
+    assert.deepEqual(result, {
+      opened: "Obsidian",
+      mode: "windows_start_app",
+      verifiedWindow: true,
+      windowTitle: "Obsidian",
+    });
+    assert.match(script, /Get-StartApps/);
+    assert.match(script, /\^obsidian\$/i);
+    assert.match(script, /MainWindowTitle -match \$titlePattern/);
+
+    await assert.rejects(system.openApp({ app: "Not installed app" }, {
+      platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
+      runImpl: async () => JSON.stringify({ code: "APP_NOT_FOUND" }),
+    }), /couldn't find an installed Windows app named/i);
   } finally {
     for (const [name, value] of Object.entries(originalEnv)) {
       if (value === undefined) delete process.env[name];

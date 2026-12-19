@@ -110,6 +110,22 @@ function normalizeAppName(appName) {
   return APP_NAME_ALIASES[key] || key;
 }
 
+function isSafeWindowsStartAppName(value) {
+  const name = String(value || "").trim();
+  if (!name || name.length > 80 || /[\\/:]/.test(name) || /\.(?:com|net|org|io|in|co|ai)$/i.test(name)) return false;
+  // These phrases describe a requested object or personal resource, not an
+  // installed app label. Leave them to the planner or file/browser tools.
+  if (/^(?:a|an)\s+/i.test(name) || /\bprivate\s+link\b/i.test(name)) return false;
+  if (/^(?:my|your)\s+(?:calendar|mail|email|messages|files|photos|pictures|browser|music|documents|downloads|computer|pc|phone|settings)\b/i.test(name)) return false;
+  if (/\b(?:then|after|before|while|because)\b|\band\s+(?:then|open|launch|send|type|search|find|play|click|buy|order)\b|\bto\s+(?:type|search|find|play|click|buy|order)\b/i.test(name)) return false;
+  if (/\.(?:exe|com|bat|cmd|ps1|msi|dll)$/i.test(name)) return false;
+  return /^[\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]*$/u.test(name);
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 async function inspectCalculatorWindow({ runImpl = run, activate = false } = {}) {
   const activateWindow = activate ? `
 $source = @'
@@ -200,11 +216,13 @@ const WEB_SERVICES = {
   weather: "https://www.google.com/search?q=weather+today",
 };
 
-function resolveApp(appName) {
+function resolveApp(appName, { isDesktopCompanion = false } = {}) {
   const table = APP_MAP[PLATFORM] || {};
   const key = normalizeAppName(appName);
   if (Object.hasOwn(table, key)) return table[key];
   if ((PLATFORM === "win32" || isHostedRuntime()) && Object.hasOwn(WINDOWS_START_APP_ALIASES, key)) return key;
+  const localWindowsDesktop = isDesktopCompanion || (PLATFORM === "win32" && !isHostedRuntime());
+  if (localWindowsDesktop && !Object.hasOwn(WEB_SERVICES, key) && isSafeWindowsStartAppName(key)) return key;
   // A hosted Linux service can be paired with a Windows PC or Mac.
   // Only the companion may resolve the name to a local executable.
   if (isHostedRuntime() && !Object.hasOwn(WEB_SERVICES, key) &&
@@ -319,18 +337,19 @@ function runRaw(cmd, args = [], opts = {}) {
   });
 }
 
-async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null, ownerId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow } = {}) {
+async function openUrl({ url, browser = "default", reuseOnly = false }, { sessionId = null, ownerId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow, isDesktopCompanion = false } = {}) {
   const fullUrl = normalizeUrl(url);
   const b = String(browser || "default").toLowerCase();
+  const hostedServer = isHostedRuntime() && !isDesktopCompanion;
 
   // Railway cannot control the browser running on the user's device directly.
   // Route URL work through the connected companion, which reuses a matching
   // open site tab and creates a tab only when that site is not already open.
-  if (sessionId && browserBridge.isConnected(sessionId)) {
+  if (!isDesktopCompanion && sessionId && browserBridge.isConnected(sessionId)) {
     return browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", { url: fullUrl, reuseOnly });
   }
   const whatsappHome = fullUrl === "https://web.whatsapp.com/";
-  if (isHostedRuntime()) {
+  if (hostedServer) {
     if (whatsappHome && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
       return desktopBridge.sendCommand(sessionId, "open_url", { url: fullUrl, reuseOnly: true }, ownerId);
     }
@@ -365,14 +384,14 @@ async function openUrl({ url, browser = "default", reuseOnly = false }, { sessio
   return { openedUrl: fullUrl, browser: "Browser", launchRequested: true };
 }
 
-async function searchWeb({ query, engine = "google" }, { sessionId = null } = {}) {
+async function searchWeb({ query, engine = "google" }, { sessionId = null, ownerId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow, isDesktopCompanion = false } = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("Search query is required");
   const eng = String(engine || "google").toLowerCase();
   const searchUrl = eng.includes("bing")
     ? `https://www.bing.com/search?q=${encodeURIComponent(q)}`
     : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-  return openUrl({ url: searchUrl, browser: "edge" }, { sessionId });
+  return openUrl({ url: searchUrl, browser: "edge" }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
 }
 
 function buildDeepServiceUrl(serviceName, query) {
@@ -640,7 +659,9 @@ async function openApp({ app, query }, {
   runImpl = run,
   waitImpl = wait,
   calculatorWindowTimeoutMs = 15_000,
+  isDesktopCompanion = false,
 } = {}) {
+  const localDesktop = isDesktopCompanion || !isHostedRuntime();
   let name = normalizeAppName(app);
   let explicitQuery = query ? String(query).trim() : "";
 
@@ -656,7 +677,7 @@ async function openApp({ app, query }, {
     }
   }
 
-  if (platform === "win32" && !isHostedRuntime() && Object.hasOwn(WINDOWS_START_APP_ALIASES, name)) {
+  if (platform === "win32" && localDesktop && Object.hasOwn(WINDOWS_START_APP_ALIASES, name)) {
     const appNamePattern = WINDOWS_START_APP_ALIASES[name].replace(/'/g, "''");
     const script = `
 $ErrorActionPreference = 'Stop'
@@ -702,7 +723,7 @@ $result | ConvertTo-Json -Compress
   // Windows' `calc` alias can return a process ID while the packaged app
   // window never appears. Activate the installed AUMID and require visible
   // window confirmation before reporting Calculator as opened.
-  if (platform === "win32" && name === "calculator" && !isHostedRuntime()) {
+  if (platform === "win32" && name === "calculator" && localDesktop) {
     // Packaged Calculator is hosted in ApplicationFrameHost. WScript.AppActivate
     // can return false for it even when its top-level window is visible, so
     // inspect that window directly and restore/focus it before launching again.
@@ -750,24 +771,24 @@ $result | ConvertTo-Json -Compress
   if (name === "whatsapp" || name === "whatsapp web") {
     if (explicitQuery) throw new Error("Use the WhatsApp message command with a recipient and review the message before sending.");
     const url = "https://web.whatsapp.com/";
-    const opened = await openUrl({ url, reuseOnly: true }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl });
+    const opened = await openUrl({ url, reuseOnly: true }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
     return { ...opened, opened: "WhatsApp", url, reused: Boolean(opened?.reused || opened?.reusedTab) };
   }
 
   // 2. Check if the app or web service is already open before spawning a new instance
   // A hosted server cannot inspect the owner's desktop. The browser/desktop
   // companions handle reuse on the owner's machine instead.
-  if (!explicitQuery && !isHostedRuntime()) {
-    const alreadyFocused = await focusExistingWindow(name);
+  if (!explicitQuery && localDesktop) {
+    const alreadyFocused = await focusImpl(name, { platform, runImpl });
     if (alreadyFocused) {
-      return { opened: app, mode: "existing_window_focused", alreadyOpen: true };
+      return { opened: app, mode: "existing_window_focused", alreadyOpen: true, verifiedWindow: true };
     }
   }
 
   // 3. Check if it's a direct URL or domain name
   if (name.startsWith("http://") || name.startsWith("https://") || name.includes(".com") || name.includes(".org") || name.includes(".net") || name.includes(".io") || name.includes(".in") || name.includes(".co") || name.includes(".ai")) {
     const directUrl = name.startsWith("http") ? name : `https://${name}`;
-    return openUrl({ url: directUrl }, { sessionId });
+    return openUrl({ url: directUrl }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
   }
 
   // 4. Check if it's a known web service or deep service URL
@@ -776,14 +797,69 @@ $result | ConvertTo-Json -Compress
 
   if (deepUrl || webUrl) {
     const targetUrl = deepUrl || webUrl;
-    await openUrl({ url: targetUrl, reuseOnly: !explicitQuery }, { sessionId });
-    return { opened: app, mode: "website_opened", url: targetUrl };
+    const result = await openUrl({ url: targetUrl, reuseOnly: !explicitQuery }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
+    return { opened: app, mode: "website_opened", url: targetUrl, verified: result?.verified === true || result?.reused === true || result?.reusedTab === true };
+  }
+
+  // Resolve safe, user-facing Windows app names through installed Start apps.
+  // This extends native app coverage without accepting executable paths or
+  // shell text, and reports success only after a visible window is confirmed.
+  const windowsApps = APP_MAP["win32"] || {};
+  const useWindowsStartApp = platform === "win32" && localDesktop &&
+    !Object.hasOwn(windowsApps, name) && !Object.hasOwn(WEB_SERVICES, name) &&
+    isSafeWindowsStartAppName(name);
+  if (useWindowsStartApp) {
+    const appNamePattern = WINDOWS_START_APP_ALIASES[name] || `^${escapeRegExp(name)}$`;
+    const escapedPattern = appNamePattern.replace(/'/g, "''");
+    const script = `
+$ErrorActionPreference = 'Stop'
+$startApps = @(Get-StartApps | Where-Object { $_.Name -match '${escapedPattern}' })
+if ($startApps.Count -eq 0) {
+  $result = [pscustomobject]@{ code = 'APP_NOT_FOUND' }
+} elseif ($startApps.Count -gt 1) {
+  $result = [pscustomobject]@{ code = 'APP_AMBIGUOUS'; matches = @($startApps | Select-Object -ExpandProperty Name -First 5) }
+} else {
+  $app = $startApps[0]
+  $appId = [string]$app.AppID
+  if ($appId -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+    Start-Process -FilePath $appId -ErrorAction Stop | Out-Null
+  } else {
+    Start-Process -FilePath 'explorer.exe' -ArgumentList @('shell:AppsFolder\' + $appId) -ErrorAction Stop | Out-Null
+  }
+  $titlePattern = [regex]::Escape([string]$app.Name)
+  $deadline = [DateTime]::UtcNow.AddSeconds(25)
+  $window = $null
+  do {
+    $window = Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -match $titlePattern } | Select-Object -First 1
+    if ($window) { break }
+    Start-Sleep -Milliseconds 500
+  } while ([DateTime]::UtcNow -lt $deadline)
+  if ($window) {
+    $result = [pscustomobject]@{ code = 'WINDOW_VISIBLE'; opened = $app.Name; windowTitle = $window.MainWindowTitle; verifiedWindow = $true }
+  } else {
+    $result = [pscustomobject]@{ code = 'LAUNCH_UNVERIFIED'; opened = $app.Name; verifiedWindow = $false }
+  }
+}
+$result | ConvertTo-Json -Compress
+`;
+    const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 45_000 });
+    const jsonLine = String(output || "").split(/\r?\n/).find((line) => line.trim().startsWith("{"));
+    let launch;
+    try { launch = JSON.parse(jsonLine || ""); }
+    catch { throw new Error(`Windows returned an unreadable launch result for ${app}.`); }
+    if (launch.code === "APP_NOT_FOUND") throw new Error(`I couldn't find an installed Windows app named “${app}”.`);
+    if (launch.code === "APP_AMBIGUOUS") throw new Error(`More than one installed Windows app matches “${app}”: ${(launch.matches || []).join(", ")}. Use the full app name.`);
+    if (launch.code !== "WINDOW_VISIBLE" || launch.verifiedWindow !== true || !launch.windowTitle) {
+      throw new Error(`Windows accepted the launch request for “${app}”, but SIA could not verify its visible window. Check the PC before retrying.`);
+    }
+    return { opened: launch.opened, mode: "windows_start_app", verifiedWindow: true, windowTitle: launch.windowTitle };
   }
 
   // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)
-  const desktopTarget = resolveApp(name);
-  if (isHostedRuntime()) {
-    if (desktopTarget && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
+  const desktopTarget = resolveApp(name, { isDesktopCompanion });
+  if (!localDesktop) {
+    const companionTarget = desktopTarget || (isSafeWindowsStartAppName(name) && !Object.hasOwn(WEB_SERVICES, name) ? name : null);
+    if (companionTarget && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
       const params = { app: name, query: explicitQuery || undefined };
       return ownerId
         ? desktopBridge.sendCommand(sessionId, "open_app", params, ownerId)
@@ -846,7 +922,7 @@ $result | ConvertTo-Json -Compress
   }
 
   const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(explicitQuery || app)}`;
-  await openUrl({ url: searchUrl }, { sessionId });
+  await openUrl({ url: searchUrl }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
   return { opened: app, mode: "web_search_fallback", url: searchUrl };
 }
 
