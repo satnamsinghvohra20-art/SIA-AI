@@ -302,7 +302,7 @@ function localToolsForInstruction(instruction, tools) {
     || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(normalizedInstruction);
   const replyToPersonRequest = has(/\breply\s+to\s+[\p{L}\p{N}]/iu);
   const reminderRequest = has(/\bremind(?:er)?\b/i);
-  const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
+  const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail|newsletter)\b/i)
     || (has(/\boutlook\b/i) && !has(/\b(?:calendar|schedule|appointment|event)\b/i)));
   const messagingReadIntent = explicitMessagingChannel && has(/\b(?:read|show|check|review|summari[sz]e|list|find|search|latest|recent|unread|incoming|who\s+(?:messaged|sent))\b/i);
   const messagingWriteIntent = !reminderRequest && !emailRequest && (
@@ -322,7 +322,8 @@ function localToolsForInstruction(instruction, tools) {
     const needed = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
     return tools.filter((tool) => needed.has(tool?.function?.name));
   }
-  if (supportedSimpleOpenAppTarget(instruction)) {
+  const explicitDesktopFolderTask = /\b(?:desktop|downloads?|documents?|file\s+explorer|this\s+pc|onedrive)\b/i.test(text);
+  if (supportedSimpleOpenAppTarget(instruction) && !explicitDesktopFolderTask) {
     return tools.filter((tool) => tool?.function?.name === "open_app");
   }
 
@@ -362,9 +363,14 @@ function localToolsForInstruction(instruction, tools) {
   const webRequest = has(/\b(?:web|website|webpage|internet|browser|tab|url|site|google)\b/i)
     || (!emailRequest && !calendarRequest && !searchFieldInput && !pageTargetAction && !platformSearchRequest && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
   const fileRequest = has(/\b(?:files?|folders?|directories|documents?|downloads?)\b/i)
-    || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?|notes?|text\s+files?)\b/i);
+    || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?|notes?|text\s+files?)\b/i)
+    || has(/\b(?:move|rename|delete|remove|copy|open|read|create|save|list|find)\b.{0,80}\b[\w.-]+\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|json|png|jpe?g|webp|mp[34])\b/i);
+  const desktopFileRequest = fileRequest
+    && has(/\b(?:open|read|create|make|write|save|rename|move|delete|remove|copy|list|find)\b/i)
+    && has(/\b(?:desktop|downloads?|documents?|file\s+explorer|this\s+pc|onedrive)\b/i);
   const settingsRequest = has(/\b(?:settings?|preferences|bluetooth|wi-?fi|wireless|dark\s+mode|light\s+mode|theme|wallpaper|airplane\s+mode|hotspot|location\s+services|notifications?|permissions?|camera\s+access)\b/i)
-    && has(/\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b/i);
+    && has(/\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b/i)
+    || /\bturn\s+(?:the\s+)?(?:bluetooth|wi-?fi|wireless|airplane\s+mode|hotspot)\s+(?:on|off)\b/i.test(text);
   const cameraCaptureRequest = has(/\b(?:take|capture|snap|record|film)\b/i)
     && has(/\b(?:photo|picture|selfie|camera|video)\b/i);
   const streamingServiceRequest = has(/\b(?:youtube|spotify|netflix|twitch|soundcloud|prime\s+video)\b/i)
@@ -404,7 +410,7 @@ function localToolsForInstruction(instruction, tools) {
 
   if (emailRequest || calendarRequest) {
     if (!mobileRequest) add("open_app", "open_url", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "verify_action_result");
-    const emailIntegrationPattern = /(?:gmail|email|e-mail|outlook|inbox|mail)/i;
+    const emailIntegrationPattern = /(?:gmail|email|e-mail|outlook|inbox|mail|newsletter)/i;
     const calendarIntegrationPattern = /(?:calendar|meeting|schedule|appointment|event)/i;
     const emailWriteIntent = emailRequest && (has(/\b(?:send|compose|draft|reply|forward)\b/i) || has(/\bemail\s+(?:me|the|a|an|to)\b/i) || has(/\bemail\s+(?!from\b|in\b|about\b|with\b|for\b|address\b|messages?\b)[\p{L}\p{N}_-]+/iu));
     const emailDeleteIntent = emailRequest && has(/\b(?:delete|trash|archive)\b/i);
@@ -430,13 +436,17 @@ function localToolsForInstruction(instruction, tools) {
     }
   }
 
-  if (fileRequest) {
+  if (fileRequest && !desktopFileRequest) {
     if (has(/\b(?:list|find|show)\b/i)) add("list_dir");
     if (has(/\bread\b/i)) add("read_file", "list_dir");
     if (has(/\b(?:create|make)\b/i) && has(/\b(?:folder|directory)\b/i)) add("create_folder");
     if (has(/\b(?:create|make|write|save)\b/i) && has(/\b(?:file|document|note)\b/i)) add("write_file");
     if (has(/\b(?:move|rename)\b/i)) add("move_file");
     if (has(/\b(?:delete|remove)\b/i)) add("delete_file");
+  }
+
+  if (desktopFileRequest && !mobileRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
   }
 
   if (mobileRequest) add("mobile_tap", "mobile_swipe", "mobile_type", "mobile_open_app", "mobile_press_key", "mobile_read_screen", "mobile_notify", "mobile_open_url");

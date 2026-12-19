@@ -804,6 +804,14 @@ test("local settings, camera, and streaming tasks receive the controls needed to
   assert.ok(streaming.includes("ui_click"));
   assert.ok(streaming.includes("media_control"));
   assert.ok(streaming.includes("verify_action_result"));
+
+  const turnedOnBluetooth = localToolsForInstruction("Turn Bluetooth on", tools).map((tool) => tool.function.name);
+  assert.ok(turnedOnBluetooth.includes("open_app"));
+  assert.ok(turnedOnBluetooth.includes("ui_read_screen"));
+  assert.ok(turnedOnBluetooth.includes("ui_click"));
+
+  const nextTrack = localToolsForInstruction("Play the next track", tools).map((tool) => tool.function.name);
+  assert.deepEqual(nextTrack, ["media_control"]);
 });
 
 test("local task routing separates screen text and search-field typing from messaging and web search", () => {
@@ -843,6 +851,18 @@ test("local task routing covers natural UI choices, mobile targets, system facts
   const note = localToolsForInstruction("Create a note called ideas.txt with these ideas", tools).map((tool) => tool.function.name);
   assert.ok(note.includes("write_file"));
   assert.ok(!note.includes("search_web"));
+
+  const movePcFile = localToolsForInstruction("Move report.docx to Documents", tools.concat([
+    { type: "function", function: { name: "move_file" } },
+  ])).map((tool) => tool.function.name);
+  assert.ok(movePcFile.includes("open_app"));
+  assert.ok(movePcFile.includes("ui_read_screen"));
+  assert.ok(movePcFile.includes("ui_click"));
+  assert.ok(!movePcFile.includes("move_file"));
+
+  const openDownloadedPdf = localToolsForInstruction("Open the latest PDF in Downloads", tools).map((tool) => tool.function.name);
+  assert.ok(openDownloadedPdf.includes("open_app"));
+  assert.ok(openDownloadedPdf.includes("ui_read_screen"));
 
   const chooseResult = localToolsForInstruction("Choose the second result in Chrome", tools).map((tool) => tool.function.name);
   assert.ok(chooseResult.includes("ui_read_screen"));
@@ -923,6 +943,9 @@ test("local email and calendar tasks retain only matching integration tools", ()
   assert.ok(!calendar.includes("drive_search_files"));
   const sendEmail = localToolsForInstruction("Send an email to Alex", tools).map((tool) => tool.function.name);
   assert.ok(sendEmail.includes("gmail_send_email"));
+  const archiveNewsletter = localToolsForInstruction("Archive the latest newsletter", tools).map((tool) => tool.function.name);
+  assert.ok(archiveNewsletter.includes("gmail_search_emails"));
+  assert.ok(!archiveNewsletter.includes("gmail_send_email"));
   const schedule = localToolsForInstruction("Schedule a meeting tomorrow", tools).map((tool) => tool.function.name);
   assert.ok(schedule.includes("google_calendar_create_event"));
   const reminder = localToolsForInstruction("Remind me tomorrow to call the dentist", tools).map((tool) => tool.function.name);

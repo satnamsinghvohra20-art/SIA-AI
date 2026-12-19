@@ -128,6 +128,35 @@ test("relative volume commands route to device control", async () => {
   }
 });
 
+test("everyday file, media, settings, messaging, shopping, and clipboard commands route deterministically", async () => {
+  for (const prompt of [
+    "Move report.docx to Documents",
+    "Delete the temporary file",
+    "Turn Bluetooth on",
+    "Play the next track",
+    "Who messaged me on WhatsApp?",
+    "Archive the latest newsletter",
+    "Find the cheapest iPhone 15 Pro Max and add it to my cart",
+    "Copy the current webpage URL to my clipboard",
+    "Swipe down on my Android phone",
+  ]) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control");
+    assert.equal(result.method, "heuristic");
+  }
+});
+
+test("device routing does not turn writing or how-to questions into file or inbox actions", async () => {
+  for (const prompt of [
+    "Write a story about taking notes",
+    "How do I archive a newsletter?",
+    "How do I turn Bluetooth on?",
+  ]) {
+    const result = await classify(prompt);
+    assert.notEqual(result.category, "device_control");
+  }
+});
+
 test("routing matches whole keywords and keeps code generation separate from PC commands", async () => {
   const cases = [
     ["OCR this image", "vision_fast"],

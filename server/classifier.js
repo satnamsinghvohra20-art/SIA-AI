@@ -237,6 +237,14 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(read|view|check|inspect|show|tell\s+me)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|unread|last)\s+)?(screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows)\b/i,
   /\b(what\s+is|what's)\s+(on\s+my|on\s+the|in\s+my)\s+(screen|clipboard)\b/i,
   /\b(take|capture)\s+(a\s+)?(screenshot|screen\s+capture)\b/i,
+  /\b(?:move|rename|delete|remove|copy|open|read|create|save|list|find)\s+(?:(?:the|my|a|an|temporary|downloaded|latest|recent|new|old|this|that)\s+)*(?:[\w.-]{1,50}\s+)?(?:files?|folders?|directories|documents?|pdfs?|spreadsheets?|presentations?|photos?|images?)\b/i,
+  /\b(?:create|make|write|save)\s+(?:(?:the|my|a|an)\s+)?notes?\b/i,
+  /\b(?:move|rename|delete|remove|copy|open|read|create|save)\b.{0,100}\b[\w.-]+\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|json|png|jpe?g|webp|mp[34])\b/i,
+  /\b(?:next|previous|prev)\s+(?:track|song)\b|\b(?:play\s+)?(?:the\s+)?(?:next|previous|prev)\s+(?:track|song)\b/i,
+  /\bturn\s+(?:the\s+)?(?:bluetooth|wi-?fi|wireless|airplane\s+mode|hotspot)\s+(?:on|off)\b/i,
+  /\b(?:cheapest|lowest|least|best|cheaper)\b.{0,120}\b(?:cart|basket|bag)\b|\b(?:add|put)\b.{0,100}\b(?:to|in|into)\s+(?:my\s+)?(?:cart|basket|bag)\b/i,
+  /\b(?:copy|save)\b.{0,100}\b(?:url|link|address)\b.{0,60}\b(?:clipboard|copy)\b/i,
+  /\bswipe\s+(?:up|down|left|right)\b.{0,80}\b(?:phone|android|mobile)\b/i,
   /\b(set\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume|volume\s+to|volume\s+up|volume\s+down|volume\s+\d+|mute|unmute|increase\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume)\b/i,
   /\b(set\s+brightness|brightness\s+to|brightness\s+\d+|dim\s+screen|brighten\s+screen|max\s+brightness)\b/i,
   /\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b.*\b(?:settings?|preferences|bluetooth|wi-?fi|wireless|dark\s+mode|light\s+mode|theme|wallpaper|airplane\s+mode|hotspot|location\s+services|notifications?|permissions?|camera\s+access)\b/i,
@@ -296,9 +304,13 @@ function isExplicitSystemInfoRequest(value) {
 function isExplicitPersonalIntegrationRequest(value) {
   const text = String(value || "");
   if (/^\s*how\s+(?:do|can|should|would)\s+(?:i|you)\b/i.test(text)) return false;
-  const mailTarget = /\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail)\b/i.test(text);
+  const mailTarget = /\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail|newsletters?)\b/i.test(text);
   const mailAction = /\b(?:send|reply|forward|read|search|find|check|show|list|summari[sz]e|archive|delete|mark|latest|recent|unread|today|from|subject)\b/i.test(text);
   if (mailTarget && mailAction && !/^\s*what(?:\s+is|'s)\s+(?:an?\s+)?(?:e-?mail|mail)\b/i.test(text)) return true;
+
+  const messagingTarget = /\b(?:whatsapp|instagram|telegram|signal|messenger|messages?|chats?)\b/i.test(text);
+  const messagingAction = /\b(?:send|reply|forward|read|search|find|check|show|list|summari[sz]e|latest|recent|unread|incoming|who\s+(?:messaged|sent))\b/i.test(text);
+  if (messagingTarget && messagingAction) return true;
 
   const calendarTarget = /\b(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(text);
   const calendarAction = /\b(?:schedule|create|add|update|change|reschedule|cancel|delete|check|show|list|find|read|book|remind|upcoming|latest|today|tomorrow|this\s+week|next)\b/i.test(text)
