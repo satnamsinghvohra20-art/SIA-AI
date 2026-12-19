@@ -315,13 +315,14 @@ function localToolsForInstruction(instruction, tools) {
   const add = (...names) => names.forEach((name) => selected.add(name));
   const has = (pattern) => pattern.test(text);
 
-  const openAppRequest = has(/\b(?:open|launch|start|switch\s+to|bring\s+up|go\s+to|visit)\b/i);
+  const openAppRequest = has(/\b(?:open|launch|start|switch\s+to|bring\s+up|pull\s+up|go\s+to|visit)\b/i);
   const closeAppRequest = has(/\b(?:close|exit|quit|kill)\b/i);
   const screenRequest = has(/\b(?:screen|window|page|tab|visible|see|read|inspect|check|look\s+at)\b/i);
   const messagingRequest = has(/\b(?:whatsapp|instagram|message|messages|dm|text|send|reply|contact)\b/i);
-  const explicitCalendarRequest = has(/\b(?:calendar|schedule|appointment|event)\b/i);
-  const emailRequest = has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
-    || (has(/\boutlook\b/i) && !explicitCalendarRequest);
+  const reminderRequest = has(/\b(?:remind(?:er)?)\b/i);
+  const explicitCalendarRequest = has(/\b(?:calendar|schedule|appointment|event|remind(?:er)?)\b/i);
+  const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
+    || (has(/\boutlook\b/i) && !explicitCalendarRequest));
   const calendarRequest = explicitCalendarRequest
     || (!emailRequest && has(/\bmeeting\b/i));
   const webRequest = has(/\b(?:web|website|webpage|internet|browser|tab|url|site|google)\b/i)
@@ -356,7 +357,7 @@ function localToolsForInstruction(instruction, tools) {
     const calendarIntegrationPattern = /(?:calendar|meeting|schedule|appointment|event)/i;
     const emailWriteIntent = emailRequest && (has(/\b(?:send|compose|draft|reply|forward)\b/i) || has(/\bemail\s+(?:me|the|a|an|to)\b/i) || has(/\bemail\s+(?!from\b|in\b|about\b|with\b|for\b|address\b|messages?\b)[\p{L}\p{N}_-]+/iu));
     const emailDeleteIntent = emailRequest && has(/\b(?:delete|trash|archive)\b/i);
-    const calendarWriteIntent = calendarRequest && has(/\b(?:create|add|schedule|book|update|change|reschedule|cancel|delete|remove|respond)\b/i);
+    const calendarWriteIntent = calendarRequest && has(/\b(?:create|add|schedule|book|update|change|reschedule|cancel|delete|remove|respond|remind(?:er)?)\b/i);
     for (const tool of tools) {
       const name = tool?.function?.name;
       if (!name || Object.hasOwn(ACTIONS, name)) continue;
@@ -614,7 +615,7 @@ function normalizeAppIntentName(value) {
 
 function getSimpleOpenAppTarget(instruction) {
   const match = String(instruction || "").trim().match(
-    /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:open|launch|start|bring up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
+    /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:open|launch|start|bring up|pull up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
   );
   if (!match || /\b(?:and|then|after|before|to|with|because|while|but|also)\b/i.test(match[1])) return "";
   return normalizeAppIntentName(match[1]);

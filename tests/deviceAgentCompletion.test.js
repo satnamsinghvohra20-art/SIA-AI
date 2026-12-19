@@ -718,6 +718,7 @@ test("local app requests use only the app-opening tool when paired with a genera
     .map((name) => ({ type: "function", function: { name } }));
   const selected = localToolsForInstruction("Sia, could you please open the calculator for me?", tools);
   assert.deepEqual(selected.map((tool) => tool.function.name), ["open_app"]);
+  assert.deepEqual(localToolsForInstruction("Sia, could you pull up the calculator?", tools).map((tool) => tool.function.name), ["open_app"]);
   assert.deepEqual(localToolsForInstruction("open calculator and tell me a joke", tools).map((tool) => tool.function.name), ["open_app"]);
   const screenTask = localToolsForInstruction("open calculator and tell me what is on my screen", tools).map((tool) => tool.function.name);
   assert.ok(screenTask.includes("open_app"));
@@ -783,6 +784,12 @@ test("local email and calendar tasks retain only matching integration tools", ()
   assert.ok(sendEmail.includes("gmail_send_email"));
   const schedule = localToolsForInstruction("Schedule a meeting tomorrow", tools).map((tool) => tool.function.name);
   assert.ok(schedule.includes("google_calendar_create_event"));
+  const reminder = localToolsForInstruction("Remind me tomorrow to call the dentist", tools).map((tool) => tool.function.name);
+  assert.ok(reminder.includes("google_calendar_create_event"));
+  assert.ok(!reminder.includes("gmail_send_email"));
+  const emailReminder = localToolsForInstruction("Remind me tomorrow to send an email to Alex", tools).map((tool) => tool.function.name);
+  assert.ok(emailReminder.includes("google_calendar_create_event"));
+  assert.ok(!emailReminder.includes("gmail_send_email"));
   const combined = localToolsForInstruction("Schedule a meeting tomorrow and email Alex the invite", tools).map((tool) => tool.function.name);
   assert.ok(combined.includes("google_calendar_create_event"));
   assert.ok(combined.includes("gmail_send_email"));
