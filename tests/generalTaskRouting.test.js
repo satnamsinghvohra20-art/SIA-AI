@@ -16,6 +16,20 @@ test("explicit device actions still enter device control", async () => {
   assert.equal(result.method, "heuristic");
 });
 
+test("direct commands for apps outside the common-name list enter device control", async () => {
+  for (const prompt of [
+    "Open Genshin Impact",
+    "Sia, please launch Krita for me",
+    "Switch to Proton Mail",
+    "Bring up Blender",
+    "Visit Steam",
+  ]) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should reach the device agent`);
+    assert.equal(result.method, "heuristic");
+  }
+});
+
 test("ordinary explanations and questions that mention action words do not become device tasks", async () => {
   const prompts = [
     "How do I open a business bank account?",

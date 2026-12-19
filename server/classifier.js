@@ -217,6 +217,10 @@ const DEVICE_APP_ACTION_PATTERN = new RegExp(
 
 const DEVICE_CONTROL_PATTERNS = [
   DEVICE_APP_ACTION_PATTERN,
+  // Keep direct app/site/game commands working when the target is not in our
+  // common-name allowlist. The device agent can resolve an installed target
+  // on the paired PC or ask a focused follow-up if it cannot.
+  /^(?:please\s+)?(?:open|launch|start|switch\s+to|bring\s+up|go\s+to|visit|close|exit|quit|kill)\s+(?:(?:the|my|a|an)\s+)?(?!by\b|source\b)[\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]{0,60}(?:\s+for\s+me(?:\s+please)?|\s+please)?[.!?]*$/iu,
   /\b(?:open|launch|start|close|switch\s+to)\s+(?:the|my|a|an)\s+.{1,48}\b(?:app|application|program|software|browser|website|webpage|tab|window|file|folder|directory|document)\b/i,
   /\b(?:play|pause|stop|resume)\s+.+\s+(?:on|in)\s+(?:youtube|spotify|netflix)\b/i,
   /\b(order|buy|purchase|shop\s+for|add\s+to\s+cart|checkout)\b/i,
@@ -248,7 +252,7 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(whatsapp|youtube|instagram|spotify|flipkart|amazon|netflix)\s+(is\s+not|not|again|please|now)\b/i,
 ];
 
-const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|order|buy|purchase|shop|add\s+to\s+cart|checkout|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find)\b/i;
+const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find)\b/i;
 
 function normalizeDeviceRequest(value) {
   return String(value || "").trim()

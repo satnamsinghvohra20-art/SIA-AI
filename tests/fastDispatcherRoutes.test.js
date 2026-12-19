@@ -11,6 +11,8 @@ const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastD
 test("pre-model fast routing is limited to single safe deterministic commands", () => {
   for (const instruction of [
     "open calculator",
+    "open Genshin Impact",
+    "launch Krita",
     "minimize Notepad window",
     "restore Notepad",
     "set volume to 35",
@@ -117,6 +119,8 @@ test("deterministic safe PC tasks route to the requested action with truthful re
   try {
     const cases = [
       ["open calculator", "open_app"],
+      ["open Genshin Impact", "open_app"],
+      ["launch Krita", "open_app"],
       ["open https://example.com", "open_url"],
       ["search for blue orchid on google", "open_url"],
       ["play jazz on spotify", "open_app"],
