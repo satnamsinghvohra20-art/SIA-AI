@@ -9,12 +9,13 @@ const scripts = [
   path.join(__dirname, "..", "browser-companion", "firefox", "whatsapp-content.js"),
 ];
 
-function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames, chatSearchQuery = "", nestedDirectoryRows = false } = {}) {
+function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames, chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text, initialOutgoingMessages = [] } = {}) {
   let onMessage;
   let searchOpen = false;
   let newChatOpen = false;
   let contactSelected = false;
   let sent = false;
+  let outgoingMessages = [];
 
   class Element {
     constructor({ attributes = {}, text = "", children = [] } = {}) {
@@ -57,7 +58,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
       if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) contactSelected = true;
       if (this === sendButton) {
         sent = true;
-        outgoingMessage.innerText = composer.innerText;
+        outgoingMessages.push(new Element({ text: renderOutgoing(composer.innerText) }));
       }
     }
   }
@@ -67,6 +68,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
     set value(value) { this._value = value; }
   }
   class HTMLTextAreaElement extends HTMLInputElement {}
+  outgoingMessages = initialOutgoingMessages.map((text) => new Element({ text: renderOutgoing(text) }));
   const searchIcon = new Element({ attributes: { "data-icon": "search" } });
   const searchButton = new Element({ children: [searchIcon] });
   const newChatButton = new Element({ attributes: { "aria-label": "New chat" }, text: "New chat" });
@@ -104,7 +106,6 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
   directoryActions.forEach((button) => { button.parentElement = directoryRoot; });
   const header = new Element({ text: "Anuj" });
   const composer = new Element({ attributes: { "aria-label": "Message" } });
-  const outgoingMessage = new Element();
   const sidePane = {
     querySelectorAll: () => (searchField.value ? chatSearchRows : contactRows)
       .filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
@@ -118,7 +119,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
       if (selector === '[contenteditable="true"]') return [composer];
       if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
       if (selector === 'button,[role="button"]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
-      if (selector === "#main .message-out") return sent ? [outgoingMessage] : [];
+      if (selector === "#main .message-out") return outgoingMessages;
       return [];
     },
     querySelector(selector) {
@@ -177,6 +178,18 @@ for (const scriptPath of scripts) {
     assert.equal(page.wasSent(), true);
   });
 
+  test(`${browser} WhatsApp verifies a new bubble despite nonbreaking spaces and line wraps`, async () => {
+    const message = "Hi Anuj, this is a test message from SIA.";
+    const page = makePage(scriptPath, ["Anuj"], {
+      initialOutgoingMessages: [message],
+      renderOutgoing: (text) => text.replace(" ", "\u00a0").replace("this is", "this\nis"),
+    });
+    const result = await page.send({ to: "Anuj", message });
+
+    assert.equal(result.sent, true);
+    assert.equal(result.verified, true);
+    assert.equal(page.wasSent(), true);
+  });
   test(`${browser} WhatsApp companion resolves a multi-word contact without opening a chat`, async () => {
     const page = makePage(scriptPath, ["Anuj", "Anuj Singh"]);
     const result = await page.resolveContacts(["Anuj Singh Hey bro", "Anuj Singh Hey", "Anuj Singh", "Anuj"]);

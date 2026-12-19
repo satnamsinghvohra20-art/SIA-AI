@@ -6,7 +6,7 @@ const api = globalThis.browser || globalThis.chrome;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
 function normalizeMessage(value) {
-  return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\r\n?/g, "\n").replace(/[\t ]+\n/g, "\n").trim();
+  return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").replace(/\s+/g, " ").trim();
 }
 function composer() {
   return [...document.querySelectorAll('[contenteditable="true"]')].filter(isVisible)
@@ -295,10 +295,12 @@ async function send(params) {
   const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
     .find((el) => /^(send)$/i.test(el.getAttribute("aria-label") || el.title || "")));
   if (!sendButton) throw new Error("WhatsApp Send button is unavailable; the message was not sent.");
+  const previousOutgoing = new Set([...document.querySelectorAll("#main .message-out")]);
+  const expectedMessage = normalizeMessage(params.message);
   sendButton.click();
   const verified = await waitFor(() => [...document.querySelectorAll("#main .message-out")]
-    .filter(isVisible).some((el) => normalizeMessage(el.innerText).includes(normalizeMessage(params.message))), 12000);
-  if (!verified) throw new Error("WhatsApp did not verify the sent message. Check the chat before retrying.");
+    .filter(isVisible).some((el) => !previousOutgoing.has(el) && normalizeMessage(el.innerText).includes(expectedMessage)), 12000);
+  if (!verified) throw new Error("WhatsApp may have sent the message, but SIA could not verify it in the chat. Check the conversation before retrying to avoid a duplicate.");
   return { sent: true, verified: true };
 }
 api.runtime.onMessage.addListener((message, sender, respond) => {
