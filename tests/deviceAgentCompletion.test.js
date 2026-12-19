@@ -714,14 +714,23 @@ test("local shopping fallback gets only the tools needed for compare and cart", 
 });
 
 test("local app requests use only the app-opening tool when paired with a general question", () => {
-  const tools = ["open_app", "open_url", "search_web", "ui_read_screen", "submit_order"]
+  const tools = ["open_app", "open_url", "search_web", "ui_read_screen", "read_screen_text", "read_screen_messages", "send_whatsapp_message", "read_whatsapp_messages", "submit_order", "run_command"]
     .map((name) => ({ type: "function", function: { name } }));
   const selected = localToolsForInstruction("Sia, could you please open the calculator for me?", tools);
   assert.deepEqual(selected.map((tool) => tool.function.name), ["open_app"]);
   assert.deepEqual(localToolsForInstruction("open calculator and tell me a joke", tools).map((tool) => tool.function.name), ["open_app"]);
-  assert.strictEqual(localToolsForInstruction("open calculator and tell me what is on my screen", tools), tools);
-  assert.strictEqual(localToolsForInstruction("open calculator and send a WhatsApp message to Anuj", tools), tools);
-  assert.strictEqual(localToolsForInstruction("open calculator, then open notepad and tell me a joke", tools), tools);
+  const screenTask = localToolsForInstruction("open calculator and tell me what is on my screen", tools).map((tool) => tool.function.name);
+  assert.ok(screenTask.includes("open_app"));
+  assert.ok(screenTask.includes("read_screen_text"));
+  assert.ok(!screenTask.includes("run_command"));
+  assert.ok(!screenTask.includes("submit_order"));
+  const messageTask = localToolsForInstruction("open calculator and send a WhatsApp message to Anuj", tools).map((tool) => tool.function.name);
+  assert.ok(messageTask.includes("open_app"));
+  assert.ok(messageTask.includes("send_whatsapp_message"));
+  assert.ok(messageTask.includes("read_whatsapp_messages"));
+  assert.ok(!messageTask.includes("run_command"));
+  assert.ok(!messageTask.includes("submit_order"));
+  assert.deepEqual(localToolsForInstruction("open calculator, then open notepad and tell me a joke", tools).map((tool) => tool.function.name), ["open_app"]);
   assert.deepEqual(toolsForTaskTurn("open calculator and tell me a joke", tools, new Map()), [tools[0]]);
   assert.deepEqual(toolsForTaskTurn("open calculator and tell me a joke", tools, new Map([["open_app:{\"app\":\"calculator\"}", { ok: true }]])), []);
   assert.equal(answerOnlyFollowup("open calculator and tell me a joke"), "tell me a joke");
@@ -733,6 +742,50 @@ test("local app requests use only the app-opening tool when paired with a genera
   );
   assert.deepEqual(answeredTurn.map((message) => message.role), ["system", "user"]);
   assert.equal(answeredTurn[1].content, "tell me a joke");
+});
+
+test("local browser tasks get a focused tool set for sequential actions", () => {
+  const tools = ["open_app", "open_url", "search_web", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "verify_action_result", "submit_order", "run_command", "delete_file"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const selected = localToolsForInstruction("Open Edge and search the web for the current weather in Ulhasnagar.", tools).map((tool) => tool.function.name);
+  assert.deepEqual(selected, ["open_app", "open_url", "search_web", "ui_read_screen", "verify_action_result"]);
+});
+
+test("local system tasks select the requested control instead of unrelated tools", () => {
+  const tools = ["open_app", "window_control", "list_running_apps", "media_control", "set_volume", "adjust_volume", "take_screenshot", "lock_workstation", "run_command"]
+    .map((name) => ({ type: "function", function: { name } }));
+  assert.deepEqual(localToolsForInstruction("Minimize the Calculator window", tools).map((tool) => tool.function.name), ["window_control"]);
+  assert.deepEqual(localToolsForInstruction("Show me the active apps", tools).map((tool) => tool.function.name), ["list_running_apps"]);
+  assert.deepEqual(localToolsForInstruction("Play Free Fire", tools).map((tool) => tool.function.name), ["open_app"]);
+  assert.deepEqual(localToolsForInstruction("Pause the music", tools).map((tool) => tool.function.name), ["media_control"]);
+  assert.deepEqual(localToolsForInstruction("Mute the volume", tools).map((tool) => tool.function.name), ["set_volume", "adjust_volume"]);
+  assert.ok(!localToolsForInstruction("take a screenshot", tools).some((tool) => tool.function.name === "run_command"));
+});
+
+test("local email and calendar tasks retain only matching integration tools", () => {
+  const tools = [
+    "open_url", "ui_read_screen", "gmail_search_emails", "gmail_send_email",
+    "google_calendar_list_events", "google_calendar_create_event", "drive_search_files", "run_command",
+  ].map((name) => ({ type: "function", function: { name, description: name.replace(/_/g, " ") } }));
+  const email = localToolsForInstruction("Search my Gmail for the latest meeting invite", tools).map((tool) => tool.function.name);
+  assert.ok(email.includes("gmail_search_emails"));
+  assert.ok(!email.includes("gmail_send_email"));
+  assert.ok(!email.includes("google_calendar_create_event"));
+  assert.ok(!email.includes("drive_search_files"));
+  assert.ok(!email.includes("run_command"));
+  const calendar = localToolsForInstruction("Check my calendar for today's meetings", tools).map((tool) => tool.function.name);
+  assert.ok(calendar.includes("google_calendar_list_events"));
+  assert.ok(!calendar.includes("google_calendar_create_event"));
+  assert.ok(!calendar.includes("gmail_send_email"));
+  assert.ok(!calendar.includes("drive_search_files"));
+  const sendEmail = localToolsForInstruction("Send an email to Alex", tools).map((tool) => tool.function.name);
+  assert.ok(sendEmail.includes("gmail_send_email"));
+  const schedule = localToolsForInstruction("Schedule a meeting tomorrow", tools).map((tool) => tool.function.name);
+  assert.ok(schedule.includes("google_calendar_create_event"));
+  const combined = localToolsForInstruction("Schedule a meeting tomorrow and email Alex the invite", tools).map((tool) => tool.function.name);
+  assert.ok(combined.includes("google_calendar_create_event"));
+  assert.ok(combined.includes("gmail_send_email"));
+  assert.ok(!combined.includes("run_command"));
 });
 
 test("device agent includes price-comparison policy only for shopping tasks", async () => {

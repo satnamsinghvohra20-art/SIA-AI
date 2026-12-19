@@ -1,6 +1,6 @@
 const { callOpenRouterWithTools, isFreeTierAccount } = require("../openrouterClient");
 const { randomUUID } = require("crypto");
-const { toToolDefinitions } = require("./actionRegistry");
+const { ACTIONS, toToolDefinitions } = require("./actionRegistry");
 const { executeAction } = require("./executor");
 const taskStore = require("./taskStore");
 const { MODEL_REGISTRY, getModelForCategory } = require("../modelRegistry");
@@ -299,11 +299,10 @@ function localToolsForInstruction(instruction, tools) {
     return tools.filter((tool) => tool?.function?.name === "open_app");
   }
 
-  // A compound app launch followed by a general knowledge question only
-  // needs the app-opening tool. Sending the entire device catalog to small
-  // local models makes this common fallback path much slower and can prevent
-  // the model from returning any tool call at all. Keep the full tool set for
-  // questions that need live device/browser state or another action.
+  // Keep the local fallback's tool context focused on the request. The full
+  // catalog includes dozens of desktop, mobile, file, messaging, shopping,
+  // and integration tools; sending it for a routine browser task can make a
+  // small local model time out before it returns its first action.
   const clauses = splitCompoundClauses(instruction);
   const appClauses = clauses.filter((clause) => supportedSimpleOpenAppTarget(clause));
   const answerOnlyClauses = clauses.filter(isGeneralAnswerQuestion);
@@ -311,7 +310,126 @@ function localToolsForInstruction(instruction, tools) {
     return tools.filter((tool) => tool?.function?.name === "open_app");
   }
 
-  return tools;
+  const text = String(instruction || "").toLowerCase();
+  const selected = new Set();
+  const add = (...names) => names.forEach((name) => selected.add(name));
+  const has = (pattern) => pattern.test(text);
+
+  const openAppRequest = has(/\b(?:open|launch|start|switch\s+to|bring\s+up|go\s+to|visit)\b/i);
+  const closeAppRequest = has(/\b(?:close|exit|quit|kill)\b/i);
+  const screenRequest = has(/\b(?:screen|window|page|tab|visible|see|read|inspect|check|look\s+at)\b/i);
+  const messagingRequest = has(/\b(?:whatsapp|instagram|message|messages|dm|text|send|reply|contact)\b/i);
+  const explicitCalendarRequest = has(/\b(?:calendar|schedule|appointment|event)\b/i);
+  const emailRequest = has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
+    || (has(/\boutlook\b/i) && !explicitCalendarRequest);
+  const calendarRequest = explicitCalendarRequest
+    || (!emailRequest && has(/\bmeeting\b/i));
+  const webRequest = has(/\b(?:web|website|webpage|internet|browser|tab|url|site|google)\b/i)
+    || (!emailRequest && !calendarRequest && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
+  const fileRequest = has(/\b(?:files?|folders?|directories|documents?|downloads?)\b/i)
+    || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?)\b/i);
+  const mobileRequest = has(/\b(?:android|phone|mobile|paired\s+phone)\b/i);
+
+  if (webRequest) {
+    add("open_app", "open_url", "search_web", "ui_read_screen", "verify_action_result");
+    if (has(/\b(?:click|tap|press|button|select)\b/i)) add("ui_click", "ground_ui_element");
+    if (has(/\b(?:type|enter|fill|write|compose)\b/i)) add("ui_type", "ui_press_key");
+    if (has(/\bscroll\b/i)) add("ui_scroll");
+  }
+
+  if (openAppRequest) add("open_app");
+  if (closeAppRequest) add("close_app");
+  if (has(/\b(?:minimi[sz]e|maximi[sz]e|restore|show\s+desktop|minimi[sz]e\s+all|close\s+(?:the\s+)?window)\b/i)) add("window_control");
+  if (has(/\b(?:running\s+apps|open\s+windows|active\s+apps|what\s+apps\s+are\s+open)\b/i)) add("list_running_apps");
+
+  if (screenRequest) add("ui_read_screen", "read_screen_text", "verify_action_result");
+
+  if (messagingRequest) {
+    add("ui_read_screen", "read_screen_messages", "ui_click", "ui_type", "ui_press_key", "ground_ui_element", "verify_action_result");
+    if (has(/\bwhatsapp\b/i)) add("open_app", "send_whatsapp_message", "read_whatsapp_messages");
+    if (has(/\binstagram\b/i)) add("open_app", "send_instagram_message");
+  }
+
+  if (emailRequest || calendarRequest) {
+    add("open_app", "open_url", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "verify_action_result");
+    const emailIntegrationPattern = /(?:gmail|email|e-mail|outlook|inbox|mail)/i;
+    const calendarIntegrationPattern = /(?:calendar|meeting|schedule|appointment|event)/i;
+    const emailWriteIntent = emailRequest && (has(/\b(?:send|compose|draft|reply|forward)\b/i) || has(/\bemail\s+(?:me|the|a|an|to)\b/i) || has(/\bemail\s+(?!from\b|in\b|about\b|with\b|for\b|address\b|messages?\b)[\p{L}\p{N}_-]+/iu));
+    const emailDeleteIntent = emailRequest && has(/\b(?:delete|trash|archive)\b/i);
+    const calendarWriteIntent = calendarRequest && has(/\b(?:create|add|schedule|book|update|change|reschedule|cancel|delete|remove|respond)\b/i);
+    for (const tool of tools) {
+      const name = tool?.function?.name;
+      if (!name || Object.hasOwn(ACTIONS, name)) continue;
+      const description = tool?.function?.description || "";
+      const identity = `${name} ${description}`;
+      const isEmailTool = emailRequest && emailIntegrationPattern.test(identity);
+      const isCalendarTool = calendarRequest && calendarIntegrationPattern.test(identity);
+      if (!isEmailTool && !isCalendarTool) continue;
+      if (isEmailTool) {
+        const writeTool = /\b(?:send|compose|draft|reply|forward)\b/i.test(identity);
+        const deleteTool = /\b(?:delete|trash|archive)\b/i.test(identity);
+        if ((writeTool && !emailWriteIntent) || (deleteTool && !emailDeleteIntent)) continue;
+      }
+      if (isCalendarTool) {
+        const mutationTool = /\b(?:create|add|update|change|reschedule|cancel|delete|remove|respond)\b/i.test(identity);
+        if (mutationTool && !calendarWriteIntent) continue;
+      }
+      selected.add(name);
+    }
+  }
+
+  if (fileRequest) {
+    if (has(/\b(?:list|find|show)\b/i)) add("list_dir");
+    if (has(/\bread\b/i)) add("read_file", "list_dir");
+    if (has(/\b(?:create|make)\b/i) && has(/\b(?:folder|directory)\b/i)) add("create_folder");
+    if (has(/\b(?:create|make|write|save)\b/i) && has(/\b(?:file|document|note)\b/i)) add("write_file");
+    if (has(/\b(?:move|rename)\b/i)) add("move_file");
+    if (has(/\b(?:delete|remove)\b/i)) add("delete_file");
+  }
+
+  if (mobileRequest) add("mobile_tap", "mobile_swipe", "mobile_type", "mobile_open_app", "mobile_press_key", "mobile_read_screen", "mobile_notify", "mobile_open_url");
+  if (has(/\bswipe\b/i)) add("mobile_swipe");
+
+  if (has(/\b(?:volume|mute|unmute|sound)\b/i)) add("set_volume", "adjust_volume");
+  const mediaTask = has(/\b(?:music|song|track|media|playback|next\s+track|previous\s+track|stop\s+music|pause\s+music|resume\s+music|play\/pause|pause|resume)\b/i);
+  if (mediaTask) add("media_control");
+  if (has(/\bplay\s+/i) && !mediaTask) add("open_app");
+  if (has(/\b(?:screenshot|screen\s+capture)\b/i)) add("take_screenshot");
+  if (has(/\b(?:brightness|dim\s+screen|brighten\s+screen)\b/i)) add("set_brightness");
+  if (has(/\b(?:lock\s+(?:pc|computer|screen|workstation))\b/i)) add("lock_workstation");
+  if (has(/\b(?:clipboard|copy\s+.+\s+to)\b/i)) add("clipboard_control");
+  if (has(/\b(?:system\s+(?:info|status|diagnostic)|hardware\s+diagnostic|battery|cpu|memory\s+usage)\b/i)) add("get_system_info");
+  if (has(/\b(?:shut\s*down|shutdown|restart\s+(?:the\s+)?(?:pc|computer|machine)|sleep\s+(?:the\s+)?(?:pc|computer|machine))\b/i)) add("system_power");
+
+  if (has(/\b(?:run\s+command|execute\s+command|run\s+script|execute\s+script|terminal\s+command|powershell\s+command)\b/i)) {
+    add("run_command", "run_script");
+  }
+
+  if (has(/\b(?:call|dial|phone|ring)\b/i)) add("place_call", "mobile_open_app", "mobile_press_key", "mobile_read_screen");
+
+  if (isLowestPriceCartRequest(instruction)) {
+    add("search_web", "open_url", "ui_read_screen", "add_to_cart");
+  } else if (has(/\b(?:cart|basket|checkout|buy|purchase|order|shopping|retailer|price|cheapest|lowest)\b/i)) {
+    add("search_web", "open_url", "ui_read_screen");
+    if (has(/\b(?:cart|basket|checkout|buy|purchase|order)\b/i)) add("add_to_cart");
+    if (has(/\b(?:place\s+order|submit\s+order|checkout|purchase|buy)\b/i)) add("submit_order");
+  }
+
+  if (has(/\b(?:click|tap|type|press|scroll|swipe|fill|select)\b/i)) {
+    if (has(/\b(?:click|tap|select)\b/i)) add("ui_click", "ground_ui_element");
+    if (has(/\btype\b|\bfill\b/i)) add("ui_type");
+    if (has(/\bpress\b/i)) add("ui_press_key");
+    if (has(/\bscroll\b/i)) add("ui_scroll");
+  }
+
+  if (!selected.size) {
+    // Device-agent follow-ups such as "do that" can rely on chat context.
+    // Offer a small set of read-only/general UI tools, never the full catalog
+    // of messaging, file, shell, purchase, and power actions by default.
+    add("ui_read_screen", "read_screen_text", "search_web", "open_url", "verify_action_result");
+  }
+
+  return tools.filter((tool) => selected.has(tool?.function?.name));
 }
 
 function toolsForTaskTurn(instruction, tools, confirmedOpenApps = new Map()) {
