@@ -412,6 +412,23 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(oldDecision.status, 400);
   assert.equal(browserActions.length, 3, "editing the original instruction revokes its pending approval");
 
+  const foreground = (await (await post("/api/conversations", {})).json()).conversation;
+  const instruction = "Send WhatsApp message Anuj: Foreground test.";
+  const pending = await (await post("/api/device/command", { instruction, conversationId: foreground.id })).json();
+  assert.equal(pending.status, "awaiting_confirmation");
+  assert.equal(pending.conversationId, foreground.id);
+  const beforeDecision = await history(foreground.id);
+  assert.equal(beforeDecision.pendingApprovals[0].taskId, pending.taskId);
+  assert.deepEqual(beforeDecision.messages.map(m => m.content), [instruction]);
+  const decline = { taskId: pending.taskId, confirmationId: pending.pendingConfirmation.confirmationId, approved: false };
+  assert.equal((await post("/api/device/confirm", { ...decline, conversationId: editChat.id })).status, 400);
+  assert.equal((await post("/api/device/confirm", { ...decline, conversationId: foreground.id })).status, 200);
+  const afterDecision = await history(foreground.id);
+  assert.equal(afterDecision.pendingApprovals.length, 0);
+  assert.deepEqual(afterDecision.messages.map(m => m.role), ["user", "assistant"]);
+  assert.match(afterDecision.messages[1].content, /did not send/);
+  assert.equal(browserActions.length, 3);
+
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });
   await new Promise((resolve) => {

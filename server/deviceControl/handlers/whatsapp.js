@@ -45,15 +45,15 @@ async function sendWhatsappMessage({ to, message, number: requestedNumber }, con
       message,
       ...(number ? { number } : {}),
     });
-    if (!result.sent || !result.verified) {
-      throw new Error("The Edge companion could not verify the WhatsApp message as sent.");
+    if (result?.sent !== true || result?.verified !== true) {
+      throw new Error("The browser companion could not verify the WhatsApp message as sent. Check the chat before retrying to avoid a duplicate.");
     }
     return {
       to: recipient,
       message,
       status: "sent",
       verified: true,
-      method: "Existing WhatsApp Web tab",
+      method: result.reusedTab ? "Existing WhatsApp Web tab" : "WhatsApp Web",
       reusedTab: Boolean(result.reusedTab),
     };
   }

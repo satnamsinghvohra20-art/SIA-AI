@@ -406,6 +406,29 @@ test("polite recipient-first WhatsApp request asks approval before sending", asy
   ]);
 });
 
+test("a WhatsApp follow-up belongs only to the original chat and can be cancelled", async (t) => {
+  const session = "same-device";
+  const lookups = [];
+  t.mock.method(browserBridge, "isConnected", id => id === session);
+  t.mock.method(browserBridge, "sendCommand", async (id, type) => {
+    lookups.push([id, type]);
+    return { ambiguous: true, matches: ["Anuj", "Anuj"] };
+  });
+  const ask = (text, scope) => resolveWhatsAppMessageRequest(text, session, scope);
+  const request = "Send WhatsApp message to Anuj: First chat only.";
+  const phone = "+91 98765 43210";
+  assert.match((await ask(request, "chat-a")).error, /multiple WhatsApp contacts/i);
+  assert.deepEqual(await ask(phone, "chat-b"), { recognized: false });
+  assert.equal((await ask(phone, "chat-a")).message, "First chat only.");
+  await ask(request, "chat-a");
+  assert.match((await ask("cancel", "chat-a")).error, /cancelled/);
+  assert.deepEqual(await ask(phone, "chat-a"), { recognized: false });
+  const explicit = await ask("Send WhatsApp message to +91 98765 43210: Hi.", "chat-b");
+  assert.equal(explicit.number, "919876543210");
+  assert.equal(explicit.message, "Hi.");
+  assert.deepEqual(lookups, [[session, "resolve_whatsapp_contact"], [session, "resolve_whatsapp_contact"]]);
+});
+
 test("WhatsApp intent reports disconnected companion without invoking a model", async (t) => {
   const originalBrowserConnected = browserBridge.isConnected;
   const originalMobileConnected = mobileBridge.isDeviceConnected;

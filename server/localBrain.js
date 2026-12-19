@@ -5,6 +5,7 @@
 const http = require("http");
 const { logStructuredEvent } = require("./structuredLogger");
 const { createLocalOllamaInference } = require("../desktop-companion/localModel");
+const { isPlaybookMessage } = require("./memory/taskPlaybook");
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "127.0.0.1";
 const OLLAMA_PORT = Number(process.env.OLLAMA_PORT) || 11434;
@@ -166,9 +167,11 @@ async function generateLocalFallback({ message, history = [] } = {}, dependencie
 
   if (isOllamaUp) {
     try {
+      const playbook = Array.isArray(history) && history.find(isPlaybookMessage);
       const generated = await generate({
         prompt: buildLocalPrompt({ message, history }),
-        system: "You are Sia. Use previous turns only to resolve context; earlier assistant claims can be wrong, so follow the current request and correct them when needed. If asked for an exact phrase or constrained answer, return only the requested content. Describe microphone and device-control availability from the current input and connected tools; do not make blanket claims that Sia cannot use a microphone or perform device actions. Be accurate, state specific limits plainly, and never claim an action succeeded unless verified.",
+        system: "You are Sia. Use previous turns only to resolve context; earlier assistant claims can be wrong, so follow the current request and correct them when needed. If asked for an exact phrase or constrained answer, return only the requested content. Describe microphone and device-control availability from the current input and connected tools; do not make blanket claims that Sia cannot use a microphone or perform device actions. Be accurate, state specific limits plainly, and never claim an action succeeded unless verified."
+          + (playbook ? "\n\n" + playbook.content : ""),
       });
       const response = typeof generated === "string" ? generated : generated?.answer;
       if (response && response.trim().length > 0) {

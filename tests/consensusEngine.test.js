@@ -37,9 +37,10 @@ test("consensus runs specialists concurrently and synthesizes their perspectives
   t.after(restore);
   const progress = [];
   const { engine, calls } = setup();
+  const saved = require("../server/memory/taskPlaybook").playbookMessage({ to_ask: ["Ask about the guest list."] });
   const result = await engine.runCouncilConsensus({
     message: "Plan a safe migration",
-    history: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i}` })),
+    history: [saved, ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i}` }))],
     onProgress: (update) => progress.push(update.status),
   });
   assert.equal(result.consensusCount, 3);
@@ -48,6 +49,9 @@ test("consensus runs specialists concurrently and synthesizes their perspectives
   assert.equal(calls[0].messages.filter((message) => message.role !== "system").length, 5);
   assert.equal(calls[0].messages.at(-1).content, "Plan a safe migration");
   assert.equal(calls[3].messages[0].content, "Sia identity for tests");
+  for (const { messages } of calls) {
+    assert.deepEqual(messages.filter(m => m.content.includes("Ask about the guest list.")), [saved]);
+  }
   assert.ok(progress.includes("dispatching"));
   assert.ok(progress.includes("synthesizing"));
 });

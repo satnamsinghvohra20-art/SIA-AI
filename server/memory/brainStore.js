@@ -6,7 +6,7 @@ const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
 const { logStructuredEvent } = require("../structuredLogger");
-const { mergeTaskPlaybook, formatTaskPlaybook } = require("./taskPlaybook");
+const { mergeTaskPlaybook, playbookMessage } = require("./taskPlaybook");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
@@ -275,11 +275,14 @@ function readState(sessionId = DEFAULT_SESSION) {
   }
   try {
     const raw = fs.readFileSync(p, "utf-8");
-    const state = JSON.parse(raw);
-    const taskPlaybook = mergeTaskPlaybook(state.task_playbook);
-    if (JSON.stringify(taskPlaybook) !== JSON.stringify(state.task_playbook)) {
-      state.task_playbook = taskPlaybook;
-      writeState(sessionId, state);
+    const saved = JSON.parse(raw);
+    const state = { ...defaultState(), ...saved, task_playbook: mergeTaskPlaybook(saved.task_playbook) };
+    if (JSON.stringify(state.task_playbook) !== JSON.stringify(saved.task_playbook)) {
+      // A failed migration write must not discard a readable conversation.
+      try { writeState(sessionId, state); }
+      catch (error) {
+        logStructuredEvent("memory.state", { action: "migrate", status: "failed", code: error?.code || "STATE_MIGRATION_FAILED" });
+      }
     }
     return state;
   } catch (err) {
@@ -503,14 +506,16 @@ async function foldIntoSummary(existingSummary, overflowMessages) {
   }
 }
 
+// Device tasks need the active chat's preferences without exposing its transcript.
+// A task may start before the first message has created a state file.
+function getTaskPlaybook(sessionId) {
+  if (!sessionId || !SESSION_ID_PATTERN.test(sessionId) || !fs.existsSync(statePath(sessionId))) return mergeTaskPlaybook();
+  return readState(sessionId).task_playbook;
+}
+
 function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessionId, excludeMessageId } = {}) {
   const state = readState(sessionId);
-  const contextMessages = [];
-
-  contextMessages.push({
-    role: "system",
-    content: `[SIA TASK PLAYBOOK — standing user preferences; follow for every task, subject to safety rules and required approvals]\n${formatTaskPlaybook(state.task_playbook)}`,
-  });
+  const contextMessages = [playbookMessage(state.task_playbook)];
 
   const knowledgeBlock = knowledgeGraph.formatKnowledgeForPrompt(knowledgeSessionId);
   if (knowledgeBlock) {
@@ -553,6 +558,7 @@ module.exports = {
   readHistory,
   searchHistory,
   getContextForModel,
+  getTaskPlaybook,
   defaultState,
   knowledgeGraph,
 };

@@ -24,7 +24,10 @@ test("a device result and a normal question both reach the answer without passin
       ? { matched: true, ok: true, answer: "Private device details" } : { matched: false },
     routeImpl: async ({ message, history, sessionId, ownerId }) => {
       assert.equal(message, "tell me how many days are in a leap year");
-      assert.deepEqual(history, []);
+      assert.equal(history.length, 1);
+      assert.equal(history[0].role, "system");
+      assert.match(history[0].content, /SIA TASK PLAYBOOK/);
+      assert.doesNotMatch(history[0].content, /Private device details/);
       assert.equal(sessionId, "session");
       assert.equal(ownerId, "owner");
       return { answer: "366 days" };

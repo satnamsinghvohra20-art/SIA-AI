@@ -65,6 +65,23 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
   const migrated = brain.readState(legacyId);
   assert.match(migrated.task_playbook.to_do.join(" "), /Use an already open matching app/);
   assert.match(await fs.readFile(path.join(legacyDir, "brain-state.json"), "utf8"), /task_playbook/);
+  const partialDir = path.join(dataDir, "sessions", "partial");
+  await fs.mkdir(partialDir);
+  const partialPath = path.join(partialDir, "brain-state.json");
+  await fs.writeFile(partialPath, JSON.stringify({
+    recent_messages: [{ role: "user", content: "Keep this previous turn." }],
+    task_playbook: { to_ask: ["Ask before moving my meeting."] },
+  }));
+  // Refuse only the temporary migration file, leaving the source readable.
+  await fs.mkdir(partialPath + ".tmp");
+  const partial = brain.readState("partial");
+  assert.equal(partial.recent_messages[0].content, "Keep this previous turn.");
+  assert.deepEqual(partial.plan, []);
+  assert.ok(partial.task_playbook.never_do.length);
+  await fs.rmdir(partialPath + ".tmp");
+  assert.ok(brain.getTaskPlaybook("partial").to_ask.includes("Ask before moving my meeting."));
+  assert.ok(!brain.getTaskPlaybook(legacyId).to_ask.includes("Ask before moving my meeting."));
+  assert.equal(brain.readState("partial").recent_messages[0].content, "Keep this previous turn.");
   graph.addFact("memory-test-a", "user_preference", "tone", "concise");
   assert.match(graph.formatKnowledgeForPrompt("memory-test-a"), /concise/);
   assert.doesNotMatch(graph.formatKnowledgeForPrompt("memory-test-b") || "", /concise/);

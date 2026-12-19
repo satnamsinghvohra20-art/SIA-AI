@@ -2103,7 +2103,7 @@ let isLiveMuted = false;
 let liveAudioCtx = null;
 let liveAnalyser = null;
 let liveMicStream = null;
-let liveAnimFrame = null;
+let liveMeterTimer = null;
 let liveSegmentRecorder = null;
 let liveSegmentChunks = [];
 let liveSegmentSilenceTimer = null;
@@ -2168,6 +2168,7 @@ function startLiveSpeechSegment() {
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(liveMicStream, { mimeType }) : new MediaRecorder(liveMicStream);
+    const segmentTurn = liveTurn;
     liveSegmentRecorder = recorder;
     const capturedAt = Date.now();
     liveSegmentChunks = [];
@@ -2193,12 +2194,12 @@ function startLiveSpeechSegment() {
       liveSegmentNativeFinal = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (!hadVoice || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+      if (!hadVoice || segmentTurn !== liveTurn || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
 
       // Keep browser speech recognition as the free path when it finalizes
       // the utterance. Transcribe the recorded audio only when it did not.
-      if (nativeFinal && nativeText) {
+      if (!discard && nativeFinal && nativeText) {
         dispatchLiveConversation(nativeText, null, capturedAt);
         return;
       }
@@ -2372,7 +2373,7 @@ async function startMicVisualizer() {
     liveMicNoVoiceNoticeShown = false;
     setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
     function checkEnergy() {
-      if (!isLiveModeActive) return;
+      if (!isLiveModeActive || requestId !== liveMicRequestId) return;
       let squareSum = 0;
       if (typeof liveAnalyser.getFloatTimeDomainData === "function") {
         liveAnalyser.getFloatTimeDomainData(dataArray);
@@ -2429,7 +2430,12 @@ async function startMicVisualizer() {
             }
             // Speech resumed after a pause. The previous final result may
             // describe only the first half of this instruction.
-            if (Date.now() - liveSegmentLastVoiceAt > 350) liveSegmentNativeFinal = false;
+            if (Date.now() - liveSegmentLastVoiceAt > 350) {
+              liveSegmentNativeFinal = false;
+              // A final result from the first phrase has its own timer. It
+              // must not stop the recorder in the middle of the next phrase.
+              if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+            }
             liveSegmentLastVoiceAt = Date.now();
             if (liveSegmentRecorder && !liveSegmentHadVoice) {
               liveSegmentHadVoice = true;
@@ -2446,7 +2452,8 @@ async function startMicVisualizer() {
         }
       }
 
-      liveAnimFrame = requestAnimationFrame(checkEnergy);
+      // Silence detection must continue when SIA has focused another tab.
+      liveMeterTimer = window.setTimeout(checkEnergy, 25);
     }
     checkEnergy();
   } catch (error) {
@@ -2469,9 +2476,9 @@ function stopMicVisualizer() {
   liveMicRequestId += 1;
   stopLiveSpeechSegment(true);
   liveSegmentVoiceFrames = 0;
-  if (liveAnimFrame) {
-    cancelAnimationFrame(liveAnimFrame);
-    liveAnimFrame = null;
+  if (liveMeterTimer) {
+    window.clearTimeout(liveMeterTimer);
+    liveMeterTimer = null;
   }
   if (liveMicStream) {
     liveMicStream.getTracks().forEach((t) => t.stop());
@@ -3084,15 +3091,51 @@ function renderKnowledgeData(k) {
   }
 }
 
-async function loadKnowledgeGraph() {
-  try {
-    const res = await fetch("/api/memory/knowledge");
-    const data = await res.json();
-    if (data.ok && data.knowledge) {
-      renderKnowledgeData(data.knowledge);
+function renderTaskPlaybook(container, playbook) {
+  const sections = [["to_do", "To do"], ["to_ask", "To ask"], ["never_do", "Never do"]];
+  if (!sections.every(([key]) => Array.isArray(playbook?.[key]))) {
+    container.textContent = "Task preferences are unavailable. Reopen Memory Graph to retry.";
+    return;
+  }
+  container.replaceChildren();
+  for (const [key, title] of sections) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = title;
+    const count = document.createElement("span");
+    count.textContent = playbook[key].length;
+    summary.append(count);
+    const list = document.createElement("ul");
+    for (const line of playbook[key]) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      list.append(item);
     }
-  } catch (err) {
-    console.error("Failed to load knowledge graph:", err);
+    details.append(summary, list);
+    container.append(details);
+  }
+}
+
+let knowledgeLoadId = 0;
+async function loadKnowledgeGraph() {
+  const loadId = ++knowledgeLoadId;
+  const conversationId = activeConversationId;
+  const container = document.getElementById("task-playbook");
+  if (container) container.textContent = "Loading task preferences…";
+  for (const panel of [knowledgeUserCard, knowledgeProjectsCard, knowledgeContactsCard, knowledgeFactsList]) {
+    panel?.replaceChildren();
+  }
+  try {
+    const res = await fetch("/api/memory/knowledge?" + new URLSearchParams({ conversationId }));
+    const data = await res.json();
+    if (loadId !== knowledgeLoadId || conversationId !== activeConversationId) return;
+    if (!res.ok || !data.ok || !data.knowledge) throw new Error("Memory unavailable");
+    if (container) renderTaskPlaybook(container, data.taskPlaybook);
+    renderKnowledgeData(data.knowledge);
+  } catch {
+    if (container && loadId === knowledgeLoadId && conversationId === activeConversationId) {
+      container.textContent = "SIA couldn't load this chat’s memory. Reopen Memory Graph to retry.";
+    }
   }
 }
 

@@ -239,7 +239,7 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /const LIVE_FINAL_PAUSE_MS = 1_200/);
   assert.match(app, /const LIVE_INTERIM_PAUSE_MS = 2_500/);
   assert.match(app, /liveSegmentNativeFinal = Boolean\(final && !interim\)/);
-  assert.match(app, /if \(nativeFinal && nativeText\) \{\s*dispatchLiveConversation\(nativeText, null, capturedAt\)/);
+  assert.match(app, /if \(!discard && nativeFinal && nativeText\) \{\s*dispatchLiveConversation\(nativeText, null, capturedAt\)/);
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
   assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\("\/api\/voice\/transcribe"/);
   assert.match(app, /I caught only part of that request\. Please repeat the full task\./);

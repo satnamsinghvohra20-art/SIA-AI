@@ -248,6 +248,7 @@ test("offline text fallback keeps conversation context and reports the actual pr
   const localBrain = require("../server/localBrain");
   const originalFallback = localBrain.generateLocalFallback;
   let fallbackInput;
+  const saved = require("../server/memory/taskPlaybook").playbookMessage({ to_do: ["Confirm the release date."] });
   process.env.SIA_FREE_ONLY = "true";
   localBrain.generateLocalFallback = async (input) => {
     fallbackInput = input;
@@ -263,6 +264,7 @@ test("offline text fallback keeps conversation context and reports the actual pr
       returnMetadata: true,
       messages: [
         { role: "system", content: "Sia system prompt" },
+        saved,
         { role: "user", content: "The launch is on April 22." },
         { role: "assistant", content: "I have noted the date." },
         { role: "user", content: "When is the launch?" },
@@ -271,10 +273,10 @@ test("offline text fallback keeps conversation context and reports the actual pr
 
     assert.equal(fallbackInput.message, "When is the launch?");
     assert.deepEqual(fallbackInput.history, [
-      { role: "system", content: "Sia system prompt" },
+      saved,
       { role: "user", content: "The launch is on April 22." },
       { role: "assistant", content: "I have noted the date." },
-    ].filter((message) => message.role !== "system"));
+    ]);
     assert.equal(result.model, "ollama/local");
     assert.equal(result.modelLabel, "Ollama Local SLM (Offline)");
     assert.ok(result.latencyMs >= 20);

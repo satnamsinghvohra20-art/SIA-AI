@@ -9,6 +9,8 @@ const { splitCompoundClauses, startsQuestion } = require("./taskClauses");
 const { getChatError } = require("./chatErrors");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+const { getTaskPlaybook } = require("./memory/brainStore");
+const { playbookMessage } = require("./memory/taskPlaybook");
 
 // Exact two-operand integer requests can be answered without model quota.
 function simpleArithmetic(text) {
@@ -111,7 +113,8 @@ class GoalPlanner {
           let answer = simpleArithmetic(step.command);
           try {
             if (answer === null) {
-              const reply = await this.route({ message: step.command, history: [], sessionId, ownerId });
+              const history = [playbookMessage(getTaskPlaybook(chatScope || sessionId))];
+              const reply = await this.route({ message: step.command, history, sessionId, ownerId });
               answer = reply?.answer?.trim();
               if (!answer) throw new Error("Empty answer");
             }

@@ -1,26 +1,23 @@
-const fs = require("fs");
-const path = require("path");
-
-const PLAYBOOK_PATH = path.join(__dirname, "taskPlaybook.json");
+const defaults = require("./taskPlaybook.json");
 const SECTIONS = ["to_do", "to_ask", "never_do"];
+const HEADER = "[SIA TASK PLAYBOOK — standing user preferences subject to safety rules and required approvals]";
 
 function readDefaultTaskPlaybook() {
-  const parsed = JSON.parse(fs.readFileSync(PLAYBOOK_PATH, "utf8"));
   return Object.fromEntries(SECTIONS.map((section) => [
     section,
-    Array.isArray(parsed[section])
-      ? [...new Set(parsed[section].filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()))]
+    Array.isArray(defaults[section])
+      ? [...new Set(defaults[section].filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()))]
       : [],
   ]));
 }
 
 function mergeTaskPlaybook(saved) {
-  const defaults = readDefaultTaskPlaybook();
+  const base = readDefaultTaskPlaybook();
   return Object.fromEntries(SECTIONS.map((section) => {
     const existing = Array.isArray(saved?.[section])
       ? saved[section].filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim())
       : [];
-    return [section, [...new Set([...existing, ...defaults[section]])]];
+    return [section, [...new Set([...existing, ...base[section]])]];
   }));
 }
 
@@ -30,4 +27,12 @@ function formatTaskPlaybook(playbook) {
   return SECTIONS.map((section) => `${titles[section]}:\n${merged[section].map((item) => `- ${item}`).join("\n")}`).join("\n\n");
 }
 
-module.exports = { readDefaultTaskPlaybook, mergeTaskPlaybook, formatTaskPlaybook };
+function playbookMessage(playbook) {
+  return { role: "system", content: `${HEADER}\n${formatTaskPlaybook(playbook)}` };
+}
+
+function isPlaybookMessage(entry) {
+  return entry?.role === "system" && typeof entry.content === "string" && entry.content.startsWith(HEADER + "\n");
+}
+
+module.exports = { readDefaultTaskPlaybook, mergeTaskPlaybook, formatTaskPlaybook, playbookMessage, isPlaybookMessage };

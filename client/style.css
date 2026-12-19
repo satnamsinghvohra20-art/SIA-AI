@@ -2340,11 +2340,41 @@ form.chat-history-row button {
   max-width: 860px;
 }
 
+.knowledge-modal .models-modal-header { flex-wrap: wrap; }
+.knowledge-modal .models-modal-title { flex: 1 1 260px; }
+.knowledge-modal .knowledge-section { min-width: 0; overflow-wrap: anywhere; }
+.task-playbook {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.task-playbook details + details { border-top: 1px solid var(--border); }
+.task-playbook summary { cursor: pointer; padding: 11px 14px; font-weight: 600; }
+.task-playbook summary::marker, .task-playbook li::marker { color: var(--accent); }
+.task-playbook summary span {
+  float: right;
+  padding: 0 8px;
+  border-radius: 10px;
+  font: 12px/21px var(--mono);
+  background: var(--panel);
+  color: var(--accent);
+}
+.task-playbook ul { margin: 0; padding: 0 18px 14px 36px; }
+.task-playbook li + li { margin-top: 8px; }
+
 .knowledge-content-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   padding: 16px 0;
+}
+
+@media (max-width: 680px) {
+  .knowledge-content-grid { grid-template-columns: 1fr; gap: 10px; }
+  .knowledge-modal .models-modal-title { flex-basis: calc(100% - 64px); }
+  .knowledge-modal #knowledge-close-btn { order: -1; }
 }
 
 .knowledge-section.full-width {

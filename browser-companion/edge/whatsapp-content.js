@@ -6,11 +6,13 @@ const api = globalThis.browser || globalThis.chrome;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
 function normalizeMessage(value) {
-  return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").replace(/\s+/g, " ").trim();
+  return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").trim();
 }
 function composer() {
-  return [...document.querySelectorAll('[contenteditable="true"]')].filter(isVisible)
-    .find((el) => /message/i.test((el.getAttribute("aria-label") || "") + " " + (el.getAttribute("data-tab") || "")));
+  const footer = document.querySelector("#main footer");
+  if (!footer) return null;
+  const fields = [...footer.querySelectorAll('[contenteditable="true"]')].filter(isVisible);
+  return fields.length === 1 ? fields[0] : null;
 }
 async function waitFor(fn, timeout) {
   const end = Date.now() + (timeout || 15000);
@@ -266,17 +268,47 @@ function activeRecipientMatches(expected) {
   const header = document.querySelector("#main header, [data-testid='conversation-info-header']");
   if (!header) return false;
   const name = String(expected || "").trim().toLocaleLowerCase();
-  const candidates = [
-    ...[...header.querySelectorAll("[title], [aria-label]")].flatMap((el) => [el.getAttribute("title"), el.getAttribute("aria-label")]),
-    ...String(header.innerText || "").split("\n")
-  ].map((value) => String(value || "").replace(/\s+/g, " ").trim().toLocaleLowerCase()).filter(Boolean);
-  if (candidates.includes(name)) return true;
+  // A group subtitle can list the requested person. Only the conversation
+  // title identifies the destination, never a member list or toolbar label.
+  const title = header.querySelector('[data-testid="conversation-info-header-chat-title"]');
+  const value = String(title?.innerText || header.innerText || "").trim().split("\n")[0]
+    .replace(/\s+/g, " ").trim().toLocaleLowerCase();
+  if (!value || !name) return false;
+  if (value === name) return true;
   const digits = name.replace(/\D/g, "");
-  return digits.length >= 7 && candidates.some((value) => value.replace(/\D/g, "").includes(digits));
+  return digits.length >= 7 && /^[+()\d.\s-]+$/.test(name) &&
+    /^[+()\d.\s-]+$/.test(value) && value.replace(/\D/g, "") === digits;
+}
+function bubbleId(row) {
+  return row.getAttribute("data-id") || row.closest("[data-id]")?.getAttribute("data-id")
+    || row.querySelector("[data-id]")?.getAttribute("data-id");
+}
+function bubbleText(row) {
+  const body = row.querySelector('[data-testid="msg-text"], [data-pre-plain-text] .selectable-text, .selectable-text.copyable-text');
+  // Rendering can wrap words across lines. The editable draft is checked
+  // separately, preserving the user's original spaces and newlines.
+  return normalizeMessage((body || row).innerText).replace(/\s+/g, " ");
+}
+function sentStatus(row) {
+  const labels = [...row.querySelectorAll("[data-icon], [data-testid], [aria-label]")].flatMap(el =>
+    ["data-icon", "data-testid", "aria-label"].map(key => (el.getAttribute(key) || "").trim()));
+  if (labels.some(value => /^(?:msg-(?:time|error)|pending|sending|failed|not sent)$/i.test(value))) return false;
+  return labels.some(value => /^(?:msg-(?:check|dblcheck)(?:-ack)?|sent|delivered|read)$/i.test(value));
+}
+function sendControl() {
+  const footer = document.querySelector("#main footer");
+  if (!footer) return null;
+  return [...footer.querySelectorAll('button,[role="button"]')].filter(isVisible)
+    .find(el => !el.disabled && el.getAttribute("aria-disabled") !== "true" &&
+      (/^send$/i.test(el.getAttribute("aria-label") || el.title || "") || el.querySelector('[data-icon="send"]')));
 }
 async function send(params) {
-  if (!String(params.message || "").trim()) throw new Error("Message cannot be empty.");
-  const recipient = String(params.to || "").trim();
+  const expected = normalizeMessage(params.message);
+  if (!expected) throw new Error("Message cannot be empty.");
+  // A phone number may have been supplied specifically to disambiguate
+  // identical display names. Never fall back to that name in this case.
+  const recipient = String(params.number || params.to || "").trim();
+  if (!recipient) throw new Error("A WhatsApp recipient is required.");
   if (!activeRecipientMatches(recipient) && !params.number) {
     await chooseContact(recipient);
     const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
@@ -286,34 +318,52 @@ async function send(params) {
   }
   const field = await waitFor(composer);
   if (!field) throw new Error("Could not find WhatsApp's message field.");
+  if (!activeRecipientMatches(recipient)) throw new Error("The open chat changed. Nothing was typed or sent.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   if (!await fillAndVerify(field, params.message)) {
     const actualLength = Array.from(normalizeMessage(field.innerText)).length;
     const expectedLength = Array.from(normalizeMessage(params.message)).length;
     throw new Error(`WhatsApp composer contains ${actualLength} characters but the requested message has ${expectedLength}. Nothing was sent; the draft was left visible so it can be checked safely.`);
   }
-  const sendButton = await waitFor(() => [...document.querySelectorAll('button,[role="button"]')].filter(isVisible)
-    .find((el) => /^(send)$/i.test(el.getAttribute("aria-label") || el.title || "")));
+  const sendButton = await waitFor(sendControl);
   if (!sendButton) throw new Error("WhatsApp Send button is unavailable; the message was not sent.");
-  const previousOutgoing = new Set([...document.querySelectorAll("#main .message-out")]);
-  const expectedMessage = normalizeMessage(params.message);
+  if (!activeRecipientMatches(recipient) || composer() !== field || normalizeMessage(field.innerText) !== expected) {
+    throw new Error("The WhatsApp chat or draft changed. SIA stopped before clicking Send.");
+  }
+  const previousOutgoing = new Set(document.querySelectorAll("#main .message-out"));
+  const previousIds = new Set([...previousOutgoing].map(bubbleId).filter(Boolean));
+  const expectedMessage = expected.replace(/\s+/g, " ");
+  const matching = row => bubbleText(row) === expectedMessage;
+  const oldCount = [...previousOutgoing].filter(matching).length;
   sendButton.click();
-  const verified = await waitFor(() => [...document.querySelectorAll("#main .message-out")]
-    .filter(isVisible).some((el) => !previousOutgoing.has(el) && normalizeMessage(el.innerText).includes(expectedMessage)), 12000);
+  const verified = await waitFor(() => {
+    if (!activeRecipientMatches(recipient)) return false;
+    const rows = [...document.querySelectorAll("#main .message-out")];
+    const latest = rows.at(-1);
+    if (!latest || previousOutgoing.has(latest) || !isVisible(latest)) return false;
+    const id = bubbleId(latest);
+    if (id ? previousIds.has(id) : rows.filter(matching).length <= oldCount) return false;
+    return matching(latest) && sentStatus(latest);
+  }, 12000);
   if (!verified) throw new Error("WhatsApp may have sent the message, but SIA could not verify it in the chat. Check the conversation before retrying to avoid a duplicate.");
   return { sent: true, verified: true };
 }
+let busy = false;
 api.runtime.onMessage.addListener((message, sender, respond) => {
   if (message && message.type === "SIA_WA_READY") {
     respond({ ready: document.readyState !== "loading" && !!document.querySelector("#app") });
     return false;
   }
-  if (message && message.type === "SIA_WA_SEND") {
-    send(message.params).then(respond).catch((error) => respond({ sent: false, verified: false, error: error.message }));
-    return true;
-  }
-  if (message && message.type === "SIA_WA_RESOLVE_CONTACT") {
-    resolveContact(message.candidates).then(respond).catch((error) => respond({ contact: "", ambiguous: false, matches: [], error: error.message }));
+  if (message?.type === "SIA_WA_SEND" || message?.type === "SIA_WA_RESOLVE_CONTACT") {
+    const sending = message.type === "SIA_WA_SEND";
+    const empty = sending ? { sent: false, verified: false } : { contact: "", ambiguous: false, matches: [] };
+    if (busy) {
+      respond({ ...empty, error: "WhatsApp is handling another request. Wait for its result before retrying." });
+      return false;
+    }
+    busy = true;
+    const operation = sending ? send(message.params) : resolveContact(message.candidates);
+    operation.finally(() => { busy = false; }).then(respond, error => respond({ ...empty, error: error.message }));
     return true;
   }
 });

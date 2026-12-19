@@ -1,5 +1,6 @@
 const { callOpenRouter, isFreeTierAccount, refreshAccountTier } = require("./openrouterClient");
 const siaIdentity = require("./siaIdentity");
+const { isPlaybookMessage, playbookMessage } = require("./memory/taskPlaybook");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
 
@@ -59,6 +60,8 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
   const cfg = getCouncilConfig();
   const councilModels = modelsOverride || cfg.models;
   const synthesisModel = cfg.synthesisModel;
+  const playbook = history.find(isPlaybookMessage) || playbookMessage();
+  const recent = history.filter((entry) => !isPlaybookMessage(entry)).slice(-4);
   const tStartAll = Date.now();
 
   if (onProgress) onProgress({ status: "dispatching", models: councilModels });
@@ -72,7 +75,8 @@ async function runCouncilConsensus({ message, history = [], onProgress, modelsOv
           role: "system",
           content: `You are an elite specialist in Sia's Multi-Model Fusion Council. Focus on your strength (${specialty}). Give your sharpest, highest-signal, accurate answer (under 180 words unless code is requested).`,
         },
-        ...history.slice(-4),
+        playbook,
+        ...recent,
         { role: "user", content: message },
       ];
 
@@ -142,6 +146,7 @@ TASK: Write a coherent answer using the specialist perspectives:
       model: synthesisModel,
       messages: [
         { role: "system", content: siaIdentity.systemPrompt() },
+        playbook,
         { role: "user", content: synthesisUserPrompt },
       ],
       max_tokens: 750,

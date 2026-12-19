@@ -191,6 +191,9 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   assert.deepEqual(requests[1][2].tools, [], "after the app opens, the remaining answer turn no longer offers open_app");
   assert.deepEqual(requests[1][2].messages.map((message) => message.role), ["system", "user"]);
   assert.equal(requests[1][2].messages[1].content, "tell me the launch succeeded");
+  for (const request of requests) {
+    assert.equal(request[2].messages[0].content.split("SIA TASK PLAYBOOK").length, 2);
+  }
 });
 
 test("device agent directly handles a supported simple app launch", async (t) => {
@@ -1040,6 +1043,9 @@ test("device agent includes price-comparison policy only for shopping tasks", as
 
   const general = await inspectPrompt("Open Calculator and tell me a short joke.");
   const shopping = await inspectPrompt("Find the cheapest laptop and add it to my cart.");
+  for (const prompt of [general, shopping]) {
+    assert.match(prompt, /To do:[\s\S]+To ask:[\s\S]+Never do:/);
+  }
   assert.doesNotMatch(general, /For requests to find and add the lowest-priced item/);
   assert.match(shopping, /For requests to find and add the lowest-priced item/);
 });

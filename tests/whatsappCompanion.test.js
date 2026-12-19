@@ -9,11 +9,16 @@ const scripts = [
   path.join(__dirname, "..", "browser-companion", "firefox", "whatsapp-content.js"),
 ];
 
-function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames, chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text, initialOutgoingMessages = [] } = {}) {
+function makePage(scriptPath, contactNames = ["Anuj"], {
+  directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames,
+  chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text,
+  initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false,
+  beforeSend, afterSend, fastClock = false, initialRecipient,
+} = {}) {
   let onMessage;
   let searchOpen = false;
   let newChatOpen = false;
-  let contactSelected = false;
+  let contactSelected = Boolean(initialRecipient);
   let sent = false;
   let outgoingMessages = [];
 
@@ -58,7 +63,10 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
       if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) contactSelected = true;
       if (this === sendButton) {
         sent = true;
-        outgoingMessages.push(new Element({ text: renderOutgoing(composer.innerText) }));
+        const id = reuseMessageId ? 0 : outgoingMessages.length;
+        outgoingMessages.push(bubble(composer.innerText, id));
+        composer.innerText = "";
+        afterSend?.({ header, composer });
       }
     }
   }
@@ -68,7 +76,14 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
     set value(value) { this._value = value; }
   }
   class HTMLTextAreaElement extends HTMLInputElement {}
-  outgoingMessages = initialOutgoingMessages.map((text) => new Element({ text: renderOutgoing(text) }));
+  function bubble(text, id) {
+    const body = new Element({ text: renderOutgoing(text) });
+    const marker = new Element({ attributes: { "data-icon": statusIcon } });
+    const row = new Element({ attributes: { "data-id": String(id) }, text: body.innerText + "\n12:45", children: [marker] });
+    row.querySelector = selector => selector.includes("selectable-text") ? body : null;
+    return row;
+  }
+  outgoingMessages = initialOutgoingMessages.map(bubble);
   const searchIcon = new Element({ attributes: { "data-icon": "search" } });
   const searchButton = new Element({ children: [searchIcon] });
   const newChatButton = new Element({ attributes: { "aria-label": "New chat" }, text: "New chat" });
@@ -104,8 +119,18 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
   directorySearchField.parentElement = directoryRoot;
   directoryRows.forEach(({ row, button }) => { row.parentElement = directoryRoot; if (row !== button) button.parentElement = row; });
   directoryActions.forEach((button) => { button.parentElement = directoryRoot; });
-  const header = new Element({ text: "Anuj" });
+  const header = new Element({ text: initialRecipient || "Anuj" });
   const composer = new Element({ attributes: { "aria-label": "Message" } });
+  const footer = {
+    querySelectorAll(selector) {
+      if (selector.includes("contenteditable")) return [composer];
+      if (selector.includes("button")) {
+        beforeSend?.({ header, composer });
+        return [sendButton];
+      }
+      return [];
+    },
+  };
   const sidePane = {
     querySelectorAll: () => (searchField.value ? chatSearchRows : contactRows)
       .filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
@@ -118,12 +143,13 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
       }
       if (selector === '[contenteditable="true"]') return [composer];
       if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
-      if (selector === 'button,[role="button"]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
+      if (selector === 'button,[role="button"]') return [searchButton, ...footer.querySelectorAll(selector)];
       if (selector === "#main .message-out") return outgoingMessages;
       return [];
     },
     querySelector(selector) {
       if (selector === "#pane-side") return sidePane;
+      if (selector === "#main footer") return footer;
       if (selector.includes("#main header") || selector.includes("conversation-info-header")) return contactSelected ? header : null;
       return null;
     },
@@ -146,9 +172,9 @@ function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, rece
     PointerEvent: class {},
     MouseEvent: class {},
     KeyboardEvent: class {},
-    setTimeout,
+    setTimeout: fastClock ? (fn) => queueMicrotask(fn) : setTimeout,
     clearTimeout,
-    Date,
+    Date: fastClock ? { now: (() => { let time = 0; return () => time += 250; })() } : Date,
     URL,
   };
   context.globalThis = context;
@@ -189,6 +215,61 @@ for (const scriptPath of scripts) {
     assert.equal(result.sent, true);
     assert.equal(result.verified, true);
     assert.equal(page.wasSent(), true);
+  });
+
+  for (const [label, options] of [
+    ["recipient", { beforeSend: ({ header }) => { header.innerText = "Different chat"; } }],
+    ["recipient shown only in a group subtitle", { beforeSend: ({ header }) => { header.innerText = "Different group\nAnuj"; } }],
+    ["draft", { beforeSend: ({ composer }) => { composer.innerText += " extra"; } }],
+    ["line breaks", { beforeSend: ({ composer }) => { composer.innerText = "Hello there"; } }],
+  ]) {
+    test(`${browser} stops before Send if the ${label} changed`, async () => {
+      const page = makePage(scriptPath, ["Anuj"], { ...options, fastClock: true });
+      const result = await page.send({ to: "Anuj", message: "Hello\nthere" });
+      assert.equal(page.wasSent(), false);
+      assert.equal(result.verified, false);
+      assert.match(result.error, /changed/i);
+    });
+  }
+
+  for (const [label, options] of [
+    ["partial match", { renderOutgoing: text => "Other " + text }],
+    ["rendered copy of an old bubble", { initialOutgoingMessages: ["Hello"], reuseMessageId: true }],
+    ["pending clock", { statusIcon: "msg-time" }],
+    ["failed send", { statusIcon: "msg-error" }],
+    ["unrecognized status", { statusIcon: "" }],
+    ["different chat", { afterSend: ({ header }) => { header.innerText = "Different chat"; } }],
+  ]) {
+    test(`${browser} doesn't confirm a ${label} as a successful send`, async () => {
+      const page = makePage(scriptPath, ["Anuj"], { ...options, fastClock: true });
+      const result = await page.send({ to: "Anuj", message: "Hello" });
+      assert.equal(page.wasSent(), true);
+      assert.equal(result.verified, false);
+      assert.match(result.error, /before retrying/i);
+    });
+  }
+
+  test(`${browser} a phone number must match the whole number in the header`, async () => {
+    const page = makePage(scriptPath, [], { initialRecipient: "+91 1234567890", fastClock: true });
+    const result = await page.send({ to: "1234567", number: "1234567", message: "Hello" });
+    assert.equal(page.wasSent(), false);
+    assert.equal(result.verified, false);
+  });
+  test(`${browser} a disambiguating number takes precedence over the displayed name`, async () => {
+    const params = { to: "Anuj", number: "911234567890", message: "Hello" };
+    const wrong = makePage(scriptPath, [], { initialRecipient: "Anuj", fastClock: true });
+    assert.equal((await wrong.send(params)).verified, false);
+    assert.equal(wrong.wasSent(), false);
+    const right = makePage(scriptPath, [], { initialRecipient: "+91 12345 67890", statusIcon: "msg-dblcheck" });
+    assert.equal((await right.send(params)).verified, true);
+  });
+  test(`${browser} a concurrent request cannot change the chat during a send`, async () => {
+    const page = makePage(scriptPath);
+    const first = page.send({ to: "Anuj", message: "Hello" });
+    const second = await page.send({ to: "Anuj", message: "Other message" });
+    assert.equal(second.verified, false);
+    assert.match(second.error, /another request/);
+    assert.equal((await first).verified, true);
   });
   test(`${browser} WhatsApp companion resolves a multi-word contact without opening a chat`, async () => {
     const page = makePage(scriptPath, ["Anuj", "Anuj Singh"]);

@@ -171,13 +171,26 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   return { recognized: true, to: recipient, message };
 }
 
-async function resolveWhatsAppMessageRequest(instruction, sessionId) {
+function clarificationKey(sessionId, chatScope) {
+  return JSON.stringify([sessionId, chatScope || sessionId]);
+}
+
+function clearWhatsAppClarification(sessionId, chatScope) {
+  pendingContactClarifications.delete(clarificationKey(sessionId, chatScope));
+}
+
+async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope = null) {
   prunePendingClarifications();
-  const pendingClarification = sessionId ? pendingContactClarifications.get(sessionId) : null;
+  const key = clarificationKey(sessionId, chatScope);
+  const pendingClarification = sessionId ? pendingContactClarifications.get(key) : null;
   if (pendingClarification) {
+    if (/^(?:cancel(?: (?:it|that|the message))?|stop|no|never\s*mind|forget it|(?:do not|don['’]t) send(?: it)?)[.!?]*$/i.test(normalizeDeviceRequest(instruction).trim())) {
+      pendingContactClarifications.delete(key);
+      return { recognized: true, error: "I cancelled the pending WhatsApp request. Nothing was sent." };
+    }
     const phone = phoneNumberFromClarification(instruction);
     if (phone) {
-      pendingContactClarifications.delete(sessionId);
+      pendingContactClarifications.delete(key);
       return {
         recognized: true,
         to: pendingClarification.to,
@@ -202,8 +215,11 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
       }
       try {
         const result = await browserBridge.sendCommand(sessionId, "resolve_whatsapp_contact", { candidates: [clarifiedName] });
+        if (pendingContactClarifications.get(key) !== pendingClarification || pendingClarification.expiresAt <= Date.now()) {
+          return { recognized: true, error: "That WhatsApp request is no longer active. Nothing was sent." };
+        }
         if (result?.contact && !result.ambiguous) {
-          pendingContactClarifications.delete(sessionId);
+          pendingContactClarifications.delete(key);
           return { recognized: true, to: result.contact, message: pendingClarification.message };
         }
         const names = [...new Set(Array.isArray(result?.matches) ? result.matches : [])];
@@ -224,11 +240,17 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
         };
       }
     }
-    pendingContactClarifications.delete(sessionId);
+    pendingContactClarifications.delete(key);
   }
 
   const parsed = parseWhatsAppMessageRequest(instruction);
-  if (parsed.recognized && sessionId) pendingContactClarifications.delete(sessionId);
+  if (parsed.recognized && parsed.to && parsed.message) {
+    const number = phoneNumberFromClarification(parsed.to);
+    if (number) return { ...parsed, number };
+    if (looksLikeUnqualifiedPhone(parsed.to)) {
+      return { recognized: true, error: "Include the full WhatsApp number starting with + and the country code. Nothing was sent." };
+    }
+  }
   const hasDirectRecipientAndMessage = parsed.recognized && parsed.to && parsed.message && !parsed.number;
   if (!parsed.contactResolutionRequired && !hasDirectRecipientAndMessage) return parsed;
 
@@ -257,7 +279,7 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
         ? parseWhatsAppMessageRequest(instruction, { contactName: matchedName })
         : parsed;
       if (sessionId && contextual.recognized && contextual.to && contextual.message && !contextual.error) {
-        rememberContactClarification(sessionId, { to: parsed.contactResolutionRequired ? matchedName : parsed.to, message: contextual.message });
+        rememberContactClarification(key, { to: parsed.contactResolutionRequired ? matchedName : parsed.to, message: contextual.message });
         const sameDisplayedName = matches.length <= 1;
         return {
           recognized: true,
@@ -321,4 +343,4 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
   }
 }
 
-module.exports = { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest };
+module.exports = { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification };

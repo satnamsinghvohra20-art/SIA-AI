@@ -272,7 +272,7 @@ async function sendViaWhatsApp(params) {
     if (!target || !Number.isInteger(target.id)) throw new Error("Could not open a WhatsApp tab.");
   }
   try {
-    if (reuseWhatsApp && number && !String(target.url).includes("phone=" + number)) {
+    if (reuseWhatsApp && number && new URL(target.url).searchParams.get("phone") !== number) {
       await updateTabAndWait(target.id, { url: destination, active: true });
     } else if (reuseWhatsApp) {
       await api.tabs.update(target.id, { active: true });

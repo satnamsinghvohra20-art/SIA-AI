@@ -43,6 +43,8 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   const result = await generateLocalFallback({
     message: "What did I say about the launch date?",
     history: [
+      require("../server/memory/taskPlaybook").playbookMessage({ never_do: ["Never assume a release date."] }),
+      { role: "system", content: "Unrelated system context" },
       { role: "user", content: "The launch date is April 22." },
       { role: "assistant", content: "I noted April 22." },
     ],
@@ -58,6 +60,9 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.match(request.prompt, /The launch date is April 22/);
   assert.match(request.prompt, /What did I say about the launch date/);
   assert.match(request.system, /current request/);
+  assert.match(request.system, /Never assume a release date/);
+  assert.doesNotMatch(request.system, /Unrelated system context/);
+  assert.doesNotMatch(request.prompt, /SIA TASK PLAYBOOK/);
   assert.match(request.system, /earlier assistant claims can be wrong/);
   assert.match(request.system, /return only the requested content/);
   assert.match(request.system, /do not make blanket claims that Sia cannot use a microphone/);

@@ -1,6 +1,7 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
 const { createSpendBudget, parseDailyLimit } = require("./spendBudget");
+const { isPlaybookMessage } = require("./memory/taskPlaybook");
 const { logStructuredEvent } = require("./structuredLogger");
 let spendBudget = createSpendBudget();
 
@@ -321,7 +322,7 @@ function localFallbackRequestFromMessages(messages) {
     throw new Error("The offline fallback cannot process image, audio, or other non-text attachments. Reconnect an AI model and retry.");
   }
   const history = list.slice(0, latestUserIndex).filter((message) =>
-    message && ["user", "assistant"].includes(message.role),
+    message && (["user", "assistant"].includes(message.role) || isPlaybookMessage(message)),
   );
   return { message: current, history };
 }

@@ -7,6 +7,8 @@ const taskStore = require("./taskStore");
 const { MODEL_REGISTRY, getModelForCategory } = require("../modelRegistry");
 const { actionResultSucceeded } = require("./resultStatus");
 const { systemPrompt: buildIdentityPrompt } = require("../siaIdentity");
+const { getTaskPlaybook } = require("../memory/brainStore");
+const { playbookMessage } = require("../memory/taskPlaybook");
 const { logModelCompletion } = require("../modelTelemetry");
 const { logStructuredEvent } = require("../structuredLogger");
 const desktopBridge = require("./desktopBridge");
@@ -1060,6 +1062,7 @@ async function stepLoop(task, {
   const tools = await toToolDefinitions();
   let steps = 0;
   const confirmedOpenApps = new Map();
+  const playbook = playbookMessage(getTaskPlaybook(task.chatScope || task.sessionId));
   const priceCartState = task.priceCartState || initPriceCartState(task);
   if (priceCartState) task.priceCartState = priceCartState;
 
@@ -1069,7 +1072,14 @@ async function stepLoop(task, {
     let message;
     const modelStartedAt = Date.now();
     const turnTools = toolsForTaskTurn(task.instruction, tools, confirmedOpenApps);
-    const turnMessages = messagesForTaskTurn(task.messages, task.instruction, confirmedOpenApps);
+    // Compact prompts and answer-only follow-ups replace the original system
+    // message. Attach preferences after that step, once per model request.
+    const turnMessages = [...messagesForTaskTurn(task.messages, task.instruction, confirmedOpenApps)];
+    if (turnMessages[0]?.role === "system") {
+      turnMessages[0] = { ...turnMessages[0], content: turnMessages[0].content + "\n\n" + playbook.content };
+    } else {
+      turnMessages.unshift(playbook);
+    }
     try {
       message = invokeModel
         ? await invokeModel({ model, messages: turnMessages, tools: turnTools })
@@ -1543,7 +1553,7 @@ async function startTask({
     { role: "system", content: includeShoppingPolicy ? `${SYSTEM_PROMPT}\n\n${PRICE_COMPARISON_PROMPT}` : SYSTEM_PROMPT },
     { role: "user", content: instruction },
   ];
-  const whatsAppRequest = parsedWhatsAppRequest || await resolveWhatsAppMessageRequest(instruction, sessionId);
+  const whatsAppRequest = parsedWhatsAppRequest || await resolveWhatsAppMessageRequest(instruction, sessionId, chatScope);
   if (whatsAppRequest.recognized) {
     if (whatsAppRequest.error) {
       task.status = "error";

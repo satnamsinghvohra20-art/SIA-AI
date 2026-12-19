@@ -183,7 +183,7 @@ async function writeFakeMicrophoneAudio(filePath) {
   wav.writeUInt32LE(sampleCount * 2, 40);
   for (let index = 0; index < sampleCount; index += 1) {
     const seconds = index / sampleRate;
-    const inSpeechWindow = seconds >= 0.9 && seconds < 1.8;
+    const inSpeechWindow = (seconds >= 0.9 && seconds < 1.8) || (seconds >= 2.45 && seconds < 3.15);
     const sample = inSpeechWindow
       ? Math.round(Math.sin(2 * Math.PI * 440 * seconds) * 5_000)
       : 0;
@@ -207,7 +207,7 @@ async function mockReadyMediaHandoff(devtools, voiceState = null) {
       response = {
         responseCode: 200,
         responseHeaders: [{ name: "Content-Type", value: "application/json" }],
-        body: json({ text: "open calculator" }),
+        body: json({ text: voiceState.transcript || "open calculator" }),
       };
     } else if (url.pathname === "/api/device/command") {
       let payload = {};
@@ -423,6 +423,25 @@ async function main() {
     })()`, "a newly created chat");
     if (!created.id) throw new Error("SIA did not create a chat from the new-chat button.");
 
+    await devtools.evaluate(`document.getElementById("knowledge-btn").click(); true`);
+    const preferences = await waitForPageValue(devtools, `(() => {
+      const panel = document.querySelector("#task-playbook");
+      const sections = [...panel.querySelectorAll("details")];
+      if (!panel.offsetWidth || sections.length !== 3) return null;
+      return sections.map(section => {
+        const summary = section.querySelector("summary");
+        summary.click();
+        const items = [...section.querySelectorAll("li")];
+        return { label: summary.firstChild.textContent, count: Number(summary.querySelector("span").textContent),
+          shown: items.filter(item => item.offsetHeight > 0 && item.textContent.trim()).length };
+      });
+    })()`, "the active chat's task preferences");
+    if (preferences.some(({ label, count, shown }, index) =>
+      label !== ["To do", "To ask", "Never do"][index] || !count || count !== shown)) {
+      throw new Error("The task preference lists are missing items or did not expand.");
+    }
+    await devtools.evaluate(`document.getElementById("knowledge-close-btn").click(); true`);
+
     await devtools.evaluate(`document.getElementById("chat-history-btn").click(); true`);
     await waitForPageValue(devtools, `(() => {
       const list = document.getElementById("chat-history-list");
@@ -527,11 +546,47 @@ async function main() {
       return image?.complete && image.naturalWidth === 1 ? true : null;
     })()`, "the generated media preview to load");
 
+    // Exercise actual MediaRecorder, pause detection, chat dispatch and
+    // persisted reply. Only the transcript and loudspeaker are simulated.
+    voiceState.transcript = "Open my calendar";
+    await devtools.evaluate(`(() => {
+      document.getElementById("media-close-btn").click();
+      liveSpeechFallbackActive = true;
+      window.smokeReplies = [];
+      speakText = (text, button, done) => {
+        window.smokeReplies.push(text);
+        window.setTimeout(done, 100);
+      };
+      document.getElementById("live-voice-btn").click();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `(() => {
+      if (!liveSegmentRecorder || !liveSegmentHadVoice || Date.now() - liveSegmentLastVoiceAt < 120) return null;
+      // Simulate the browser finalizing only the first part of a request.
+      liveSegmentNativeFinal = true;
+      lastSpokenText = "Open";
+      handleLiveSpeechResult("Open", true);
+      return true;
+    })()`, "the first pause inside the live request");
+    const spoken = await waitForPageValue(devtools, `(() => {
+      if (!window.smokeReplies.length || liveState !== "LISTENING") return null;
+      document.getElementById("live-end-btn").click();
+      return window.smokeReplies;
+    })()`, "Live Voice to reply and resume listening");
+    if (voiceState.transcriptionRequests.length !== 2 || spoken.length !== 1 || !/Which calendar should I open/i.test(spoken[0])) {
+      throw new Error("Live Voice did not route the full request exactly once and ask which calendar to open.");
+    }
+    const liveHistory = await devtools.evaluate(`fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId))
+      .then(response => response.json()).then(data => data.messages.slice(-2))`);
+    if (liveHistory[0]?.content !== voiceState.transcript || liveHistory[1]?.content !== spoken[0]) {
+      throw new Error("The complete Live Voice request and answer were not saved together.");
+    }
+
     await delay(250);
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control media routing, automatic fake-audio microphone capture and task handoff, chat-history persistence, and ready-image preview verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);

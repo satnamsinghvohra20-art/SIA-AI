@@ -35,7 +35,7 @@ test("standalone voice device tasks save the transcript and confirmed result", a
     { role: "user", content: "Sia, open Calculator" },
     { role: "assistant", content: "Opened Calculator." },
   ]);
-  assert.ok(spoken.includes("Opened Calculator."));
+  assert.deepEqual(spoken, ["Opened Calculator."]);
   assert.equal(flushCount, 1, "the completed voice turn should be flushed to configured persistent memory");
 });
 
@@ -116,6 +116,33 @@ test("standalone voice answers and saves ordinary questions with recalled contex
     { role: "assistant", content: "Why did the calendar break up? It needed more dates." },
   ]);
   assert.equal(spoken.at(-1), messages[1].content);
+});
+
+test("standalone voice preserves names and speaks one device result even when history fails", async () => {
+  const spoken = [];
+  const events = [];
+  const tasks = [];
+  let attempts = 0;
+  const handleCommand = createVoiceCommandHandler({
+    transcribeAudio: async text => text,
+    speakText: async text => spoken.push(text),
+    classifyText: async () => ({ category: "device_control" }),
+    deviceAgentImpl: {
+      startTask: async input => {
+        tasks.push(input.instruction);
+        input.onStep?.({ type: "action", action: "open_app", result: { ok: true, result: { success: false } } });
+        return { status: "error", finalAnswer: "The window could not be verified." };
+      },
+    },
+    brainStore: { appendMessage: async () => { attempts++; throw new Error("private path"); } },
+    logEvent: (name, data) => events.push([name, data]),
+  });
+  await handleCommand("Hey Sia!");
+  await handleCommand("Siam travel notes");
+  assert.deepEqual(tasks, ["Siam travel notes"]);
+  assert.equal(attempts, 1);
+  assert.deepEqual(spoken, ["The window could not be verified."]);
+  assert.ok(events.some(([name]) => name === "memory.persistence"));
 });
 
 test("empty voice transcripts do not create a blank chat turn", async () => {

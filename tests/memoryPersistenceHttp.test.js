@@ -201,6 +201,18 @@ test("chat history and knowledge memory survive a server restart on persistent s
   const knowledge = await fetch(`${server.base}/api/memory/knowledge`, { headers: { Cookie: cookie } });
   assert.equal(knowledge.status, 200);
   const knowledgeResult = await knowledge.json();
+  const scoped = "?conversationId=" + encodeURIComponent(conversation.id);
+  const preferences = await fetch(server.base + "/api/memory/knowledge" + scoped, { headers: { Cookie: cookie } });
+  assert.match(preferences.headers.get("cache-control"), /no-store/);
+  const restoredBrain = await (await fetch(server.base + "/api/brain" + scoped, { headers: { Cookie: cookie } })).json();
+  assert.deepEqual((await preferences.json()).taskPlaybook, restoredBrain.task_playbook);
+  assert.deepEqual(restoredBrain.task_playbook, backup.conversations[0].state.task_playbook);
+  assert.ok(restoredBrain.task_playbook.never_do.length);
+  const unknownChat = "?conversationId=00000000-0000-0000-0000-000000000000";
+  for (const endpoint of ["/api/memory/knowledge", "/api/brain"]) {
+    assert.equal((await fetch(server.base + endpoint + unknownChat, { headers: { Cookie: cookie } })).status, 404);
+    assert.equal((await fetch(server.base + endpoint + scoped)).status, 401);
+  }
   assert.equal(knowledgeResult.knowledge.projects["Orchid archive"], "Keep this memory after refresh.");
   assert.equal(cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1], originalSessionId);
 });

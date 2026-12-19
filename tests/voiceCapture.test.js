@@ -96,6 +96,30 @@ test("microphone recorder stops after speech is followed by the configured silen
   assert.ok((await fs.promises.stat(outputFile)).size > 0);
 });
 
+test("a split WAV header and silent samples don't trigger a voice request", async (t) => {
+  const outputFile = path.join(os.tmpdir(), `sia-vad-header-${Date.now()}-${Math.random()}.wav`);
+  t.after(() => fs.promises.rm(outputFile, { force: true }));
+  const input = new PassThrough();
+  const task = recordUntilSilence({
+    outputFile,
+    recorderFactory: () => ({
+      record: () => ({ stream: () => input, stop: () => input.end() }),
+    }),
+  });
+  const wav = Buffer.alloc(44 + 320);
+  wav.write("RIFF");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.write("data", 36);
+  wav.writeUInt32LE(320, 40);
+  input.write(wav.subarray(0, 8));
+  input.write(wav.subarray(8, 42));
+  input.end(wav.subarray(42));
+  assert.equal(await task, null);
+  await assert.rejects(fs.promises.stat(outputFile), { code: "ENOENT" });
+});
+
 test("microphone recorder stops at the maximum duration and removes empty recordings", async () => {
   const outputFile = path.join(os.tmpdir(), `sia-vad-empty-${Date.now()}-${Math.random()}.wav`);
   const input = new PassThrough();

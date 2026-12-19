@@ -26,7 +26,7 @@ const VOICE_SESSION_ID = process.env.VOICE_SESSION_ID || "voice-loop";
 function cleanWakePrefix(raw) {
   if (!raw) return "";
   return raw
-    .replace(/^(hey\s+sia|hi\s+sia|ok\s+sia|sia|hey\s+jarvis|jarvis)[,\s:]*/i, "")
+    .replace(/^(?:(?:hey|hi|ok)\s+)?(?:sia|jarvis)(?=$|[,\s:.!?])[,\s:.!?]*/i, "")
     .trim();
 }
 
@@ -55,9 +55,9 @@ function createVoiceCommandHandler({
   };
 
   const saveTurn = async (userText, assistantText) => {
-    await brainStore.appendMessage(sessionId, "user", userText);
-    await brainStore.appendMessage(sessionId, "assistant", assistantText);
     try {
+      await brainStore.appendMessage(sessionId, "user", userText);
+      await brainStore.appendMessage(sessionId, "assistant", assistantText);
       await flushMemory();
     } catch (error) {
       logEvent("memory.persistence", {
@@ -77,30 +77,18 @@ function createVoiceCommandHandler({
         return;
       }
 
-      const cleanedText = cleanWakePrefix(rawText) || rawText;
+      const cleanedText = cleanWakePrefix(rawText);
+      if (!cleanedText) return;
       // Never write the microphone transcript or user command into server logs.
       logEvent("voice.command", { action: "transcription", status: "received" });
 
       const classification = await classifyText(cleanedText);
       if (classification.category === "device_control") {
-        await safeSpeak("Right away.");
+        // Step callbacks aren't awaited by the device loop. Speaking from
+        // them can overlap the final reply or leak into the next recording.
         const snapshot = await deviceAgentImpl.startTask({
           sessionId,
           instruction: cleanedText,
-          onStep: async (entry) => {
-            if (entry.type === "action" && entry.result?.ok) {
-              const actionName = entry.action.replace(/_/g, " ");
-              if (entry.action === "open_url") {
-                await safeSpeak("Opening in your browser.");
-              } else if (entry.action === "search_web") {
-                await safeSpeak("Searching the web.");
-              } else {
-                await safeSpeak(`${actionName} completed.`);
-              }
-            } else if (entry.type === "action" && entry.result?.error) {
-              await safeSpeak("A step had an issue. Check the SIA task result for details.");
-            }
-          },
         });
 
         const reply = snapshot.finalAnswer || (snapshot.status === "awaiting_confirmation"
@@ -126,15 +114,7 @@ function createVoiceCommandHandler({
       });
       if (rawText) {
         const failureReply = "I couldn't complete that request because a SIA service failed. Check the SIA status and task details before retrying.";
-        try {
-          await saveTurn(rawText, failureReply);
-        } catch (saveError) {
-          logEvent("voice.history", {
-            action: "save",
-            status: "failed",
-            code: saveError?.code || "VOICE_HISTORY_SAVE_FAILED",
-          });
-        }
+        await saveTurn(rawText, failureReply);
         await safeSpeak(failureReply);
       }
     }

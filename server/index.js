@@ -45,7 +45,7 @@ const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { getServerCpuTelemetry } = require("./serverTelemetry");
 const { tryFastDispatch } = require("./fastDispatcher");
-const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest } = require("./whatsappIntent");
+const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification } = require("./whatsappIntent");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
@@ -694,6 +694,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
       return res.status(404).json({ error: "Conversation not found." });
     }
     brain.eraseConversation(scope);
+    clearWhatsAppClarification(req.sessionId, scope);
     for (const id of deviceTasks.forgetChat(req.sessionId, scope)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(scope);
     await memoryPersistence.flush();
@@ -910,7 +911,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       });
       sendEvent("token", { content: "Checking the contact in your existing WhatsApp tab…" });
     }
-    const whatsAppRequest = await resolveWhatsAppMessageRequest(userText, sessionId);
+    const whatsAppRequest = files.length ? { recognized: false } : await resolveWhatsAppMessageRequest(userText, sessionId, memorySessionId);
     if (files.length === 0 && whatsAppRequest.recognized) {
       if (!needsWhatsAppContactLookup) {
         sendEvent("routing", {
@@ -1369,8 +1370,11 @@ app.get("/api/memory/export", (req, res) => {
 });
 
 app.get("/api/memory/knowledge", (req, res) => {
+  const scope = getConversationScope(req, res, req.query.conversationId);
+  if (!scope) return;
+  res.set("Cache-Control", "no-store, private");
   const knowledge = knowledgeGraph.readKnowledge(req.sessionId);
-  res.json({ ok: true, knowledge });
+  res.json({ ok: true, knowledge, taskPlaybook: brain.getTaskPlaybook(scope) });
 });
 
 app.post("/api/memory/knowledge", (req, res) => {
@@ -1460,7 +1464,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     // 1. Try goal planning and deterministic dispatch before model inference.
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
-    const whatsAppRequest = await resolveWhatsAppMessageRequest(message, sessionId);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(message, sessionId, memorySessionId);
     if (whatsAppRequest.recognized) {
       const snapshot = await deviceAgent.startTask({
         sessionId,
@@ -1643,6 +1647,7 @@ app.post("/api/conversations/:conversationId/edit", async (req, res) => {
 
   try {
     const { message, previousFirstPrompt } = brain.replaceRecentUserMessage(memorySessionId, messageId, content);
+    clearWhatsAppClarification(req.sessionId, memorySessionId);
     for (const id of deviceTasks.forgetChat(req.sessionId, memorySessionId)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(memorySessionId);
     conversations.touch(req.sessionId, req.params.conversationId, "user", content, { previousFirstPrompt });
@@ -1662,6 +1667,7 @@ app.delete("/api/memory/context", async (req, res) => {
   if (!memorySessionId) return;
   try {
     const state = await brain.forgetConversationContext(memorySessionId);
+    clearWhatsAppClarification(req.sessionId, memorySessionId);
     semanticCache.clearScope(memorySessionId);
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
@@ -1674,7 +1680,10 @@ app.delete("/api/memory/context", async (req, res) => {
 
 // Brain state
 app.get("/api/brain", (req, res) => {
-  res.json(brain.readState(req.sessionId));
+  const scope = getConversationScope(req, res, req.query.conversationId);
+  if (!scope) return;
+  res.set("Cache-Control", "no-store, private");
+  res.json(brain.readState(scope));
 });
 
 // --- Device Control ---
@@ -1704,6 +1713,21 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       : null;
     if (conversationId && !conversationScope) return;
 
+    // Foreground callers need the same history and approval scope as the
+    // background panel. Legacy commands without a chat stay ephemeral.
+    const finishCommand = async (snapshot) => {
+      if (conversationScope) {
+        const task = deviceTasks.getTask(snapshot.taskId, req.sessionId);
+        if (task) task.conversationId = conversationId;
+        await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
+        if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
+          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer);
+        }
+        return res.json({ ...snapshot, conversationId, userMessageId: req.userMessageId });
+      }
+      return res.json(snapshot);
+    };
+
     // Media requests typed or spoken from the Device Control panel must be
     // routed to Media Studio instead of being sent to the computer-action agent.
     const mediaSnapshot = await dispatchDeviceMediaIntent(instruction, {
@@ -1711,16 +1735,12 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       ownerId: req.ownerId,
     });
     if (mediaSnapshot) {
-      if (conversationId) {
-        await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
-        await appendConversationMessage(req, conversationId, conversationScope, "assistant", mediaSnapshot.finalAnswer);
-      }
-      return res.json(mediaSnapshot);
+      return await finishCommand(mediaSnapshot);
     }
 
     // Messaging is one approval-gated action even when the request contains
     // conjunctions that could otherwise make the goal planner split it.
-    const whatsAppRequest = await resolveWhatsAppMessageRequest(instruction, req.sessionId);
+    const whatsAppRequest = await resolveWhatsAppMessageRequest(instruction, req.sessionId, conversationScope);
     if (whatsAppRequest.recognized) {
       if (background === true) {
         const chatScope = conversationScope;
@@ -1755,12 +1775,13 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
 
       const snapshot = await deviceAgent.startTask({
         sessionId: req.sessionId,
+        chatScope: conversationScope,
         ownerId: req.ownerId,
         instruction,
         requestId: req.requestId,
         parsedWhatsAppRequest: whatsAppRequest,
       });
-      return res.json(snapshot);
+      return await finishCommand(snapshot);
     }
 
     const compound = goalPlanner.isCompoundGoal(instruction);
@@ -1869,14 +1890,14 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
         ],
         pendingConfirmation: null,
       };
-      return res.json(snapshot);
+      return await finishCommand(snapshot);
     }
 
     // 2. Autonomous Multi-Action Goal Planner (Auto-DAG)
     if (compound) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "compound_goal", status: "matched" });
       const plan = goalPlanner.decompose(instruction);
-      const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId });
+      const planResult = await goalPlanner.executeDAG(plan, { sessionId: req.sessionId, ownerId: req.ownerId, chatScope: conversationScope });
       const steps = (planResult.executedNodes || []).map((n) => {
         const rawRes = typeof n.result === "object" && n.result !== null ? n.result : { value: n.result };
         if (rawRes.awaitingConfirmation && planResult.awaitingConfirmation?.pendingConfirmation) {
@@ -1914,18 +1935,19 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
         ],
         pendingConfirmation: planResult.awaitingConfirmation?.pendingConfirmation || null,
       };
-      return res.json(snapshot);
+      return await finishCommand(snapshot);
     }
 
     // 3. Fall back to LLM Tool Loop (with offline sovereign fallback)
     const snapshot = await deviceAgent.startTask({
       sessionId: req.sessionId,
+      chatScope: conversationScope,
       ownerId: req.ownerId,
       instruction,
       requestId: req.requestId,
       background: background === true,
     });
-    res.json(snapshot);
+    return await finishCommand(snapshot);
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "device_command", status: "failed", code: err?.code || "DEVICE_COMMAND_FAILED" });
     res.status(500).json({ error: "Something went wrong starting that device task." });
@@ -1945,6 +1967,9 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
     const memorySessionId = chatId ? getConversationScope(req, res, chatId) : null;
     if (chatId && !memorySessionId) return;
 
+    if (task && (task.chatScope || null) !== memorySessionId) {
+      return res.status(400).json({ error: "Open the original chat to review this action." });
+    }
     if (task?.planChildTaskId) {
       if (task.pendingConfirmation?.confirmationId !== confirmationId) {
         return res.status(400).json({ error: "Confirmation id doesn't match the pending action." });
