@@ -775,6 +775,8 @@ test("Windows restore only succeeds after the target window is visible and no lo
   assert.equal(result.verified, true);
   assert.match(script, /ShowWindowAsync\(\$hwnd, 9\)/);
   assert.match(script, /FindTopLevelWindow\(\$title\)/);
+  assert.match(script, /Get-Process -ErrorAction SilentlyContinue/);
+  assert.match(script, /MainWindowTitle\.IndexOf\(\$title, \[StringComparison\]::OrdinalIgnoreCase\)/);
   assert.match(script, /IsIconic\(\$hwnd\)/);
   assert.match(script, /IsWindowVisible\(\$hwnd\)/);
   assert.match(script, /Windows did not restore the target window to a visible state/);

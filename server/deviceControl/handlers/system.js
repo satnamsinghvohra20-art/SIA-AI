@@ -1306,6 +1306,17 @@ async function windowControl({ action = "minimize", title = null } = {}, { runIm
       ? `
 $title = '${titleLiteral}'
 $hwnd = [WinUtil]::FindTopLevelWindow($title)
+if ($hwnd -eq [IntPtr]::Zero) {
+  # Some packaged Windows apps (including Calculator) expose their window
+  # title through the owning process even when EnumWindows/GetWindowText
+  # doesn't return it. Use that same visible title as a fallback target.
+  $processWindow = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.MainWindowHandle -ne [IntPtr]::Zero -and
+    -not [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -and
+    $_.MainWindowTitle.IndexOf($title, [StringComparison]::OrdinalIgnoreCase) -ge 0
+  } | Select-Object -First 1
+  if ($processWindow) { $hwnd = $processWindow.MainWindowHandle }
+}
 if ($hwnd -eq [IntPtr]::Zero) { throw "No open window matched '$title'." }
 `
       : `
