@@ -418,6 +418,7 @@ function localToolsForInstruction(instruction, tools) {
   }
 
   if (has(/\b(?:click|tap|type|press|scroll|swipe|fill|select)\b/i)) {
+    add("ui_read_screen", "verify_action_result");
     if (has(/\b(?:click|tap|select)\b/i)) add("ui_click", "ground_ui_element");
     if (has(/\btype\b|\bfill\b/i)) add("ui_type");
     if (has(/\bpress\b/i)) add("ui_press_key");

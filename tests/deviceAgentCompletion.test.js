@@ -752,6 +752,20 @@ test("local browser tasks get a focused tool set for sequential actions", () => 
   assert.deepEqual(selected, ["open_app", "open_url", "search_web", "ui_read_screen", "verify_action_result"]);
 });
 
+test("local UI tasks can inspect targets and verify the requested interaction", () => {
+  const tools = ["ui_read_screen", "verify_action_result", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "ui_scroll", "run_command"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const click = localToolsForInstruction("Click the Save button", tools).map((tool) => tool.function.name);
+  assert.ok(click.includes("ui_read_screen"));
+  assert.ok(click.includes("ground_ui_element"));
+  assert.ok(click.includes("verify_action_result"));
+  assert.ok(!click.includes("run_command"));
+  const typing = localToolsForInstruction("Type my search into the field", tools).map((tool) => tool.function.name);
+  assert.ok(typing.includes("ui_read_screen"));
+  assert.ok(typing.includes("ui_type"));
+  assert.ok(typing.includes("verify_action_result"));
+});
+
 test("local system tasks select the requested control instead of unrelated tools", () => {
   const tools = ["open_app", "window_control", "list_running_apps", "media_control", "set_volume", "adjust_volume", "take_screenshot", "lock_workstation", "run_command"]
     .map((name) => ({ type: "function", function: { name } }));
