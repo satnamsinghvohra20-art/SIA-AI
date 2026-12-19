@@ -236,12 +236,12 @@ const WEB_SERVICES = {
   weather: "https://www.google.com/search?q=weather+today",
 };
 
-function resolveApp(appName, { isDesktopCompanion = false } = {}) {
-  const table = APP_MAP[PLATFORM] || {};
+function resolveApp(appName, { isDesktopCompanion = false, platform = PLATFORM } = {}) {
+  const table = APP_MAP[platform] || {};
   const key = normalizeAppName(appName);
   if (Object.hasOwn(table, key)) return table[key];
-  if ((PLATFORM === "win32" || isHostedRuntime()) && Object.hasOwn(WINDOWS_START_APP_ALIASES, key)) return key;
-  const localWindowsDesktop = isDesktopCompanion || (PLATFORM === "win32" && !isHostedRuntime());
+  if ((platform === "win32" || isHostedRuntime()) && Object.hasOwn(WINDOWS_START_APP_ALIASES, key)) return key;
+  const localWindowsDesktop = isDesktopCompanion || (platform === "win32" && !isHostedRuntime());
   if (localWindowsDesktop && !Object.hasOwn(WEB_SERVICES, key) && isSafeWindowsStartAppName(key)) return key;
   // A hosted Linux service can be paired with a Windows PC or Mac.
   // Only the companion may resolve the name to a local executable.
@@ -877,7 +877,7 @@ $result | ConvertTo-Json -Compress
   }
 
   // 5. Check for native Desktop application (e.g. calc, notepad, cmd, explorer)
-  const desktopTarget = resolveApp(name, { isDesktopCompanion });
+  const desktopTarget = resolveApp(name, { isDesktopCompanion, platform });
   if (!localDesktop) {
     const companionTarget = desktopTarget || (isSafeWindowsStartAppName(name) && !Object.hasOwn(WEB_SERVICES, name) ? name : null);
     if (companionTarget && sessionId && desktopBridge.isConnected(sessionId, ownerId)) {
@@ -891,9 +891,9 @@ $result | ConvertTo-Json -Compress
 
   if (desktopTarget) {
     try {
-      if (PLATFORM === "darwin") {
+      if (platform === "darwin") {
         if (!await launchDetached("open", ["-a", desktopTarget])) throw new Error("The macOS app launcher could not start.");
-      } else if (PLATFORM === "win32") {
+      } else if (platform === "win32") {
         const escapedTarget = desktopTarget.replace(/'/g, "''");
         const processName = path.basename(desktopTarget).replace(/\.exe$/i, "").replace(/'/g, "''");
         const processNames = [processName, ...(WINDOWS_APP_PROCESS_ALIASES[name] || [])]
@@ -956,7 +956,7 @@ $result | ConvertTo-Json -Compress
   }
 
   // 6. Last attempt: try generic start in Windows or search on Google
-  if (PLATFORM === "win32") {
+  if (platform === "win32") {
     try {
       const escapedName = name.replace(/'/g, "''");
       await run("powershell.exe", [
