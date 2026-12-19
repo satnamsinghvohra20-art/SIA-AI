@@ -1157,8 +1157,8 @@ if (-not [WinUtil]::IsWindow($hwnd)) { throw 'The target window is no longer ava
 ${act === "minimize"
   ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $minimized = [WinUtil]::IsIconic($hwnd) } while (-not $minimized -and [DateTime]::UtcNow -lt $deadline); if (-not $minimized) { throw 'Windows did not minimize the target window.' }"
   : act === "maximize"
-    ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $maximized = [WinUtil]::IsZoomed($hwnd) } while (-not $maximized -and [DateTime]::UtcNow -lt $deadline); if (-not $maximized) { throw 'Windows did not maximize the target window.' }"
-    : "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $restored = -not [WinUtil]::IsIconic($hwnd) } while (-not $restored -and [DateTime]::UtcNow -lt $deadline); if (-not $restored) { throw 'Windows did not restore the target window.' }"}
+    ? "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $maximized = [WinUtil]::IsZoomed($hwnd) -and [WinUtil]::IsWindowVisible($hwnd) } while (-not $maximized -and [DateTime]::UtcNow -lt $deadline); if (-not $maximized) { throw 'Windows did not maximize the visible target window.' }"
+    : "$deadline = [DateTime]::UtcNow.AddSeconds(3); do { Start-Sleep -Milliseconds 50; $restored = (-not [WinUtil]::IsIconic($hwnd)) -and [WinUtil]::IsWindowVisible($hwnd) } while (-not $restored -and [DateTime]::UtcNow -lt $deadline); if (-not $restored) { throw 'Windows did not restore the target window to a visible state.' }"}
 `;
     const script = `
 $ErrorActionPreference = 'Stop'
@@ -1170,6 +1170,7 @@ public class WinUtil {
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }';
 ${selectTargetScript}

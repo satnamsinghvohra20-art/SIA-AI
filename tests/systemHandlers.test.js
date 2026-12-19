@@ -607,6 +607,22 @@ test("Windows minimize waits for a verified state and allows slow PowerShell sta
   assert.match(script, /Windows did not minimize the target window/);
 });
 
+test("Windows restore only succeeds after the target window is visible and no longer minimized", async () => {
+  let script;
+  const result = await system.windowControl({ action: "restore", title: "Calculator" }, {
+    platform: "win32",
+    runImpl: async (_command, args) => { script = args.at(-1); return "OK"; },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.action, "restore");
+  assert.equal(result.target, "Calculator");
+  assert.equal(result.verified, true);
+  assert.match(script, /ShowWindowAsync\(\$hwnd, 9\)/);
+  assert.match(script, /IsIconic\(\$hwnd\)/);
+  assert.match(script, /IsWindowVisible\(\$hwnd\)/);
+  assert.match(script, /Windows did not restore the target window to a visible state/);
+});
+
 test("workstation lock returns failure instead of reporting a silent lock", async () => {
   let script;
   let options;
