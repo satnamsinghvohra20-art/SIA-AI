@@ -168,7 +168,7 @@ async function generateLocalFallback({ message, history = [] } = {}, dependencie
     try {
       const generated = await generate({
         prompt: buildLocalPrompt({ message, history }),
-        system: "You are Sia. Use previous turns only to resolve context, focus on the current request, be accurate, and state limits plainly. Do not claim an action succeeded unless verified.",
+        system: "You are Sia. Use previous turns only to resolve context; earlier assistant claims can be wrong, so follow the current request and correct them when needed. If asked for an exact phrase or constrained answer, return only the requested content. Describe microphone and device-control availability from the current input and connected tools; do not make blanket claims that Sia cannot use a microphone or perform device actions. Be accurate, state specific limits plainly, and never claim an action succeeded unless verified.",
       });
       const response = typeof generated === "string" ? generated : generated?.answer;
       if (response && response.trim().length > 0) {

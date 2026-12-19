@@ -58,6 +58,9 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.match(request.prompt, /The launch date is April 22/);
   assert.match(request.prompt, /What did I say about the launch date/);
   assert.match(request.system, /current request/);
+  assert.match(request.system, /earlier assistant claims can be wrong/);
+  assert.match(request.system, /return only the requested content/);
+  assert.match(request.system, /do not make blanket claims that Sia cannot use a microphone/);
   assert.equal(result.answer, "You said April 22.");
   assert.ok(result.routing.latencyMs >= 20);
   assert.doesNotMatch(result.routing.why, /0ms/);

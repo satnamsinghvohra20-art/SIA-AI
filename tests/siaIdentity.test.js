@@ -17,4 +17,7 @@ test("SIA identity includes creator and requested character preferences with hon
   assert.match(prompt, /Ask a thoughtful follow-up or one concise clarifying question/);
   assert.match(prompt, /Check names, dates, quantities, and task details before acting/);
   assert.match(prompt, /ask about deadlines, budget, or desired outcome/);
+  assert.match(prompt, /Treat earlier assistant claims as fallible/);
+  assert.match(prompt, /Describe microphone and device-control availability from the current session and connected tools/);
+  assert.match(prompt, /return only the requested content without an unrelated disclaimer/);
 });
