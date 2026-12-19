@@ -306,16 +306,34 @@ function localToolsForInstruction(instruction, tools) {
   // questions that need live device/browser state or another action.
   const clauses = splitCompoundClauses(instruction);
   const appClauses = clauses.filter((clause) => supportedSimpleOpenAppTarget(clause));
-  const liveStateOrActionTerms = /\b(?:my screen|this screen|screen|window|browser|website|webpage|tab|file|folder|clipboard|system|device|computer|\bpc\b|current(?:ly)?|latest|today|weather|news|price|stock|time|date|volume|brightness|running apps|open windows|whatsapp|message|email|calendar|song|music|media|call|cart|order|buy|purchase|click|type|search|send|read|write|delete|create|move|rename|close|run|execute|lock|screenshot)\b/i;
-  const answerOnlyClauses = clauses.filter((clause) => {
-    const normalized = clause.trim().replace(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?/i, "");
-    return startsQuestion.test(normalized) && !liveStateOrActionTerms.test(normalized);
-  });
-  if (clauses.length > 1 && appClauses.length > 0 && appClauses.length + answerOnlyClauses.length === clauses.length) {
+  const answerOnlyClauses = clauses.filter(isGeneralAnswerQuestion);
+  if (clauses.length > 1 && appClauses.length === 1 && appClauses.length + answerOnlyClauses.length === clauses.length) {
     return tools.filter((tool) => tool?.function?.name === "open_app");
   }
 
   return tools;
+}
+
+function toolsForTaskTurn(instruction, tools, confirmedOpenApps = new Map()) {
+  const selected = localToolsForInstruction(instruction, tools);
+  if (confirmedOpenApps.size > 0 && selected.length === 1 && selected[0]?.function?.name === "open_app") return [];
+  return selected;
+}
+
+function isGeneralAnswerQuestion(clause) {
+  const normalized = String(clause || "").trim()
+    .replace(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?/i, "");
+  const liveStateOrActionTerms = /\b(?:my screen|this screen|screen|window|browser|website|webpage|tab|file|folder|clipboard|system|device|computer|\bpc\b|current(?:ly)?|latest|today|weather|news|price|stock|time|date|volume|brightness|running apps|open windows|whatsapp|message|email|calendar|song|music|media|call|cart|order|buy|purchase|click|type|search|send|read|write|delete|create|move|rename|close|run|execute|lock|screenshot|previous|last|earlier|above|chat|history|memory|remember)\b/i;
+  return startsQuestion.test(normalized) && !liveStateOrActionTerms.test(normalized);
+}
+
+function answerOnlyFollowup(instruction) {
+  const clauses = splitCompoundClauses(instruction);
+  const appClauses = clauses.filter((clause) => supportedSimpleOpenAppTarget(clause));
+  const answerOnlyClauses = clauses.filter(isGeneralAnswerQuestion);
+  return clauses.length === 2 && appClauses.length === 1 && answerOnlyClauses.length === 1
+    ? answerOnlyClauses[0]
+    : "";
 }
 
 function needsShoppingPolicy(instruction) {
@@ -333,6 +351,17 @@ function localMessagesForInstruction(messages, instruction) {
     return message;
   });
   return replaced ? compact : [{ role: "system", content: LOCAL_DEVICE_TASK_PROMPT }, ...compact];
+}
+
+function messagesForTaskTurn(messages, instruction, confirmedOpenApps = new Map()) {
+  const followup = confirmedOpenApps.size > 0 ? answerOnlyFollowup(instruction) : "";
+  if (followup) {
+    return [
+      { role: "system", content: LOCAL_DEVICE_TASK_PROMPT },
+      { role: "user", content: followup },
+    ];
+  }
+  return localMessagesForInstruction(messages, instruction);
 }
 
 // Reads the FULL set of tool calls the model requested this turn — not just
@@ -743,10 +772,12 @@ async function stepLoop(task, {
 
     let message;
     const modelStartedAt = Date.now();
+    const turnTools = toolsForTaskTurn(task.instruction, tools, confirmedOpenApps);
+    const turnMessages = messagesForTaskTurn(task.messages, task.instruction, confirmedOpenApps);
     try {
       message = invokeModel
-        ? await invokeModel({ model, messages: task.messages, tools })
-        : await callOpenRouterWithTools({ model, messages: task.messages, tools });
+        ? await invokeModel({ model, messages: turnMessages, tools: turnTools })
+        : await callOpenRouterWithTools({ model, messages: turnMessages, tools: turnTools });
       logModelCompletion({
         requestId: task.requestId,
         category: "device_control",
@@ -761,8 +792,8 @@ async function stepLoop(task, {
       if (localCompanionConnected) {
         try {
           message = await desktopBridge.sendCommand(task.sessionId, "local_model_infer", {
-            messages: localMessagesForInstruction(task.messages, task.instruction),
-            tools: localToolsForInstruction(task.instruction, tools),
+            messages: turnMessages,
+            tools: turnTools,
             max_tokens: 1200,
             temperature: 0.2,
           }, task.ownerId);
@@ -1334,4 +1365,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, runFastDispatch, isLowestPriceCartRequest, localToolsForInstruction, localMessagesForInstruction, productIdentityTerms, productLinkedPriceRows, productCondition, isUnavailableListing, hasConditionalPrice, hasEnabledCartControl, cartContainsItem };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, runFastDispatch, isLowestPriceCartRequest, localToolsForInstruction, toolsForTaskTurn, localMessagesForInstruction, messagesForTaskTurn, answerOnlyFollowup, productIdentityTerms, productLinkedPriceRows, productCondition, isUnavailableListing, hasConditionalPrice, hasEnabledCartControl, cartContainsItem };

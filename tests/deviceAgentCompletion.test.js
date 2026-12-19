@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, localMessagesForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
+const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, toolsForTaskTurn, localMessagesForInstruction, messagesForTaskTurn, answerOnlyFollowup, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 const { confirmPending } = require("../server/deviceControl/agentLoop");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
@@ -148,8 +148,10 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   const originalConnected = desktopBridge.isConnected;
   const originalSend = desktopBridge.sendCommand;
   const localTurns = [
-    { content: "", model: "ollama/qwen3:4b", tool_calls: [{ id: "local-open", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } }] },
-    { content: "", model: "ollama/qwen3:4b", tool_calls: [{ id: "local-open-again", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } }] },
+    { content: "", model: "ollama/qwen3:4b", tool_calls: [
+      { id: "local-open", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } },
+      { id: "local-open-again", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } },
+    ] },
     { content: "Calculator opened. Here is a joke.", model: "ollama/qwen3:4b", tool_calls: [] },
   ];
   const requests = [];
@@ -175,7 +177,7 @@ test("device agent uses the paired local Ollama model after cloud model failure"
 
   assert.equal(result.status, "done");
   assert.match(result.finalAnswer, /Calculator opened.*joke/i);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
   assert.equal(openCalls, 1, "a repeated open_app tool call must reuse the first confirmed launch");
   assert.equal(result.log.filter((entry) => entry.type === "action" && entry.reused === true).length, 1);
   assert.ok(requests.every(([sessionId, action, params, ownerId]) => sessionId === task.sessionId
@@ -186,6 +188,9 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   assert.ok(requests[0][2].messages[0].content.length < 4000);
   assert.match(requests[0][2].messages[0].content, /Do not repeat a successful tool call/i);
   assert.doesNotMatch(requests[0][2].messages[0].content, /For requests to find and add the lowest-priced item/);
+  assert.deepEqual(requests[1][2].tools, [], "after the app opens, the remaining answer turn no longer offers open_app");
+  assert.deepEqual(requests[1][2].messages.map((message) => message.role), ["system", "user"]);
+  assert.equal(requests[1][2].messages[1].content, "tell me the launch succeeded");
 });
 
 test("device agent directly handles a supported simple app launch", async (t) => {
@@ -716,6 +721,18 @@ test("local app requests use only the app-opening tool when paired with a genera
   assert.deepEqual(localToolsForInstruction("open calculator and tell me a joke", tools).map((tool) => tool.function.name), ["open_app"]);
   assert.strictEqual(localToolsForInstruction("open calculator and tell me what is on my screen", tools), tools);
   assert.strictEqual(localToolsForInstruction("open calculator and send a WhatsApp message to Anuj", tools), tools);
+  assert.strictEqual(localToolsForInstruction("open calculator, then open notepad and tell me a joke", tools), tools);
+  assert.deepEqual(toolsForTaskTurn("open calculator and tell me a joke", tools, new Map()), [tools[0]]);
+  assert.deepEqual(toolsForTaskTurn("open calculator and tell me a joke", tools, new Map([["open_app:{\"app\":\"calculator\"}", { ok: true }]])), []);
+  assert.equal(answerOnlyFollowup("open calculator and tell me a joke"), "tell me a joke");
+  assert.equal(answerOnlyFollowup("open calculator and tell me what is on my screen"), "");
+  const answeredTurn = messagesForTaskTurn(
+    [{ role: "system", content: "long prompt" }, { role: "user", content: "open calculator and tell me a joke" }],
+    "open calculator and tell me a joke",
+    new Map([["open_app:{\"app\":\"calculator\"}", { ok: true }]]),
+  );
+  assert.deepEqual(answeredTurn.map((message) => message.role), ["system", "user"]);
+  assert.equal(answeredTurn[1].content, "tell me a joke");
 });
 
 test("device agent includes price-comparison policy only for shopping tasks", async () => {
