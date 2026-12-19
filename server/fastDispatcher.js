@@ -159,6 +159,34 @@ function needsApprovalBeforeFastDispatch(text) {
   );
 }
 
+function isSafeDeterministicFastIntent(rawText) {
+  const text = cleanCommandRaw(rawText);
+  if (!text || needsApprovalBeforeFastDispatch(text) || splitCompoundClauses(text).length !== 1) return false;
+
+  if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) return true;
+  if (explicitUrlLaunch(text)) return true;
+
+  const openMatch = text.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]*)$/iu);
+  if (openMatch) {
+    const app = openMatch[1].trim().toLowerCase();
+    if (/^(?:my|your)\s+/i.test(app)) return false;
+    if (system.resolveApp(app, { isDesktopCompanion: true }) || system.WEB_SERVICES[app]) return true;
+  }
+
+  return [
+    /^(?:type\s+.+|press\s+(?:the\s+)?[a-z0-9+_-]+(?:\s+key)?|scroll\s+(?:up|down)(?:\s+\d+)?)$/i,
+    /^(?:mute(?:\s+(?:the\s+)?(?:volume|sound))?|unmute(?:\s+(?:the\s+)?(?:volume|sound))?|set\s+(?:the\s+)?volume\s+(?:to\s+)?\d+%?|volume\s+(?:to\s+)?\d+%?|volume\s+(?:up|down)|turn\s+(?:the\s+)?volume\s+(?:up|down)|(?:increase|raise|decrease|lower)\s+(?:the\s+)?volume(?:\s+by\s+\d+%?)?)$/i,
+    /^(?:take\s+(?:a\s+)?screenshot|capture\s+screen|screenshot)$/i,
+    /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i,
+    /^(?:show\s+desktop|minimi[sz]e(?:\s+(?:(?:the|my)\s+)?(?:this|that|active|current)\s+(?:window|app|application))?|minimi[sz]e\s+(?:(?:the|my)\s+)?window|maximi[sz]e\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|restore\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|minimi[sz]e|maximi[sz]e|restore)$/i,
+    /^(?:minimi[sz]e|maximi[sz]e|restore)\s+(?:(?:the|my)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s._-]*(?:\s+(?:window|app|application))?$/iu,
+    /^(?:lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation)|lock\s+(?:my|the|this)\s+machine)$/i,
+    /^(?:set|adjust|change)\s+brightness(?:\s+to)?\s+\d+%?|(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|brightness\s+\d+%?$/i,
+    /^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause|next track|next song|skip song|skip track|previous track|previous song|prev track|prev song|stop music|stop playback|stop media)$/i,
+    /^(?:list running apps|list open windows|list running applications|show running apps|show open windows|what apps are open)$/i,
+  ].some((pattern) => pattern.test(text));
+}
+
 async function executeSingleIntent(rawInput, context = {}) {
   const raw = (rawInput || "").trim();
   const text = raw.toLowerCase();
@@ -817,4 +845,4 @@ async function tryFastDispatch(rawText, context = {}) {
   };
 }
 
-module.exports = { tryFastDispatch, needsApprovalBeforeFastDispatch };
+module.exports = { tryFastDispatch, needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent };

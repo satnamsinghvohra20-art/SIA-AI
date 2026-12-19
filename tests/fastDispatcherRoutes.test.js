@@ -6,7 +6,29 @@ const scripts = require("../server/deviceControl/handlers/scripts");
 const system = require("../server/deviceControl/handlers/system");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
-const { needsApprovalBeforeFastDispatch, tryFastDispatch } = require("../server/fastDispatcher");
+const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastDispatch } = require("../server/fastDispatcher");
+
+test("pre-model fast routing is limited to single safe deterministic commands", () => {
+  for (const instruction of [
+    "open calculator",
+    "minimize Notepad window",
+    "restore Notepad",
+    "set volume to 35",
+    "next track",
+  ]) {
+    assert.equal(isSafeDeterministicFastIntent(instruction), true, instruction);
+  }
+  for (const instruction of [
+    "Launch the editor and type my note",
+    "send WhatsApp message to Anuj hello",
+    "add an iPhone to my cart",
+    "run command Get-Process",
+    "press enter",
+    "open my files and organize them",
+  ]) {
+    assert.equal(isSafeDeterministicFastIntent(instruction), false, instruction);
+  }
+});
 
 test("hosted WhatsApp navigation reuses the browser first and falls back only to the paired PC for the home page", async (t) => {
   const browser = require("../server/deviceControl/browserBridge");

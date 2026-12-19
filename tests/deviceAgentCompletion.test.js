@@ -451,13 +451,65 @@ test("device agent cannot claim success without a completed action", async () =>
   assert.match(result.finalAnswer, /Blocked by the test stub/i);
 });
 
+test("device agent dispatches supported deterministic tasks before calling a model", async () => {
+  const task = taskStore.createTask("fast-device-dispatch", "minimize Notepad window");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    invokeModel: async () => {
+      modelCalls += 1;
+      throw new Error("A deterministic device action should not need a model call.");
+    },
+    tryFastDispatchImpl: async (instruction, context) => {
+      assert.equal(instruction, "minimize Notepad window");
+      assert.equal(context.sessionId, task.sessionId);
+      return {
+        matched: true,
+        ok: true,
+        answer: "Minimized Notepad window, sir.",
+        steps: [{
+          action: "window_control",
+          params: { action: "minimize", title: "notepad" },
+          result: { success: true, verified: true },
+        }],
+      };
+    },
+  });
+
+  assert.equal(modelCalls, 0);
+  assert.equal(result.status, "done");
+  assert.equal(result.finalAnswer, "Minimized Notepad window, sir.");
+  assert.equal(result.log[0].action, "window_control");
+  assert.equal(result.log[0].result.ok, true);
+});
+
+test("device agent keeps approval-gated requests on the model path", async () => {
+  const task = taskStore.createTask("approval-gated-task", "send WhatsApp message to Anuj hello");
+  let modelCalls = 0;
+  const result = await stepLoop(task, {
+    tryFastDispatchImpl: async () => ({ matched: false }),
+    invokeModel: async () => {
+      modelCalls += 1;
+      return { tool_calls: [{
+        id: "send-whatsapp",
+        type: "function",
+        function: { name: "send_whatsapp_message", arguments: JSON.stringify({ to: "Anuj", message: "hello" }) },
+      }] };
+    },
+    executeActionImpl: async () => ({ needsConfirmation: true, confirmationId: "review-send", note: "Review the recipient and message before sending." }),
+  });
+
+  assert.equal(modelCalls, 1);
+  assert.equal(result.status, "awaiting_confirmation");
+  assert.equal(result.pendingConfirmation.action, "send_whatsapp_message");
+});
+
 test("device agent relays a useful clarification when no tool call is needed", async () => {
   const task = taskStore.createTask("clarification-test", "open my calendar");
   const result = await stepLoop(task, {
     invokeModel: async () => ({ content: "Which calendar should I open: Google Calendar or Outlook?", tool_calls: [] }),
   });
 
-  assert.equal(result.status, "error");
+  assert.equal(result.status, "done");
   assert.equal(result.finalAnswer, "Which calendar should I open: Google Calendar or Outlook?");
   assert.doesNotMatch(result.finalAnswer, /completed successfully|done, sir/i);
 });

@@ -510,42 +510,74 @@ async function runSimpleOpenApp(task, { onStep = null, executeActionImpl = execu
   return snapshot(task);
 }
 
+async function runFastDispatch(task, {
+  onStep = null,
+  tryFastDispatchImpl = null,
+  deterministicOnly = false,
+  stopOnDispatchError = true,
+} = {}) {
+  const tryFastDispatch = tryFastDispatchImpl || require("../fastDispatcher").tryFastDispatch;
+  const instruction = task.instruction || (task.messages && task.messages.find(m => m.role === "user")?.content) || "";
+  if (!instruction) return false;
+  if (deterministicOnly && !require("../fastDispatcher").isSafeDeterministicFastIntent(instruction)) return false;
+
+  let fastRes;
+  try {
+    fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
+  } catch (error) {
+    if (!stopOnDispatchError) throw error;
+    // A deterministic action can have reached the PC before verification
+    // fails. Stop here instead of asking a model to repeat a possibly-run task.
+    const message = error?.message || "SIA could not verify whether the device action completed.";
+    task.status = "error";
+    task.finalAnswer = `The device action could not be verified: ${message}`;
+    const entry = { type: "error", content: task.finalAnswer };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return true;
+  }
+
+  if (!fastRes?.matched) return false;
+
+  logStructuredEvent("device_agent.fast_dispatch", { requestId: task.requestId, status: "matched" });
+  const allStepsSucceeded = actionResultSucceeded(fastRes.steps || []);
+  const succeeded = fastRes.ok !== false && allStepsSucceeded;
+  task.status = succeeded ? "done" : "error";
+  task.finalAnswer = fastRes.answer || (succeeded
+    ? "Command executed successfully via local device engine."
+    : "The device action did not complete successfully.");
+  for (const step of (fastRes.steps || [])) {
+    const result = step.result && typeof step.result === "object" ? step.result : { value: step.result };
+    const entry = {
+      type: "action",
+      action: step.action,
+      params: step.params,
+      result: { ...result, ok: actionResultSucceeded(result) },
+    };
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+  }
+  const finalEntry = succeeded
+    ? { type: "final", content: task.finalAnswer }
+    : { type: "error", content: task.finalAnswer };
+  task.log.push(finalEntry);
+  if (onStep) onStep(finalEntry);
+  return true;
+}
+
 async function runOfflineHeuristic(task, {
   onStep = null,
   tryFastDispatchImpl = null,
   executeActionImpl = executeAction,
 } = {}) {
   try {
-    const tryFastDispatch = tryFastDispatchImpl || require("../fastDispatcher").tryFastDispatch;
     const instruction = task.instruction || (task.messages && task.messages.find(m => m.role === "user")?.content) || "";
     if (!instruction) return false;
 
-    // 1. Try deterministic local dispatch before invoking a model.
-    const fastRes = await tryFastDispatch(instruction, { sessionId: task.sessionId, ownerId: task.ownerId });
-    if (fastRes && fastRes.matched) {
-      logStructuredEvent("device_agent.fast_dispatch", { requestId: task.requestId, status: "matched" });
-      const allStepsSucceeded = actionResultSucceeded(fastRes.steps);
-      const succeeded = fastRes.ok !== false && allStepsSucceeded;
-      task.status = succeeded ? "done" : "error";
-      task.finalAnswer = fastRes.answer || (succeeded
-        ? "Command executed successfully via local device engine."
-        : "The device action did not complete successfully.");
-      for (const step of (fastRes.steps || [])) {
-        const result = step.result && typeof step.result === "object" ? step.result : { value: step.result };
-        const entry = {
-          type: "action",
-          action: step.action,
-          params: step.params,
-          result: { ...result, ok: actionResultSucceeded(result) },
-        };
-        task.log.push(entry);
-        if (onStep) onStep(entry);
-      }
-      const finalEntry = { type: "final", content: task.finalAnswer };
-      task.log.push(succeeded ? finalEntry : { type: "error", content: task.finalAnswer });
-      if (onStep) onStep(succeeded ? finalEntry : { type: "error", content: task.finalAnswer });
-      return true;
-    }
+    // The same deterministic router is used before AI invocation in the
+    // normal path. Keep it here as a fallback for requests whose cloud/local
+    // model was unavailable.
+    if (await runFastDispatch(task, { onStep, tryFastDispatchImpl, stopOnDispatchError: false })) return true;
 
     // 2. Sovereign Local Heuristic Tool Execution
     const clean = instruction.trim().toLowerCase().replace(/[.?!]+$/g, "").trim()
@@ -651,9 +683,16 @@ async function stepLoop(task, {
   maxIterations = MAX_ITERATIONS,
   invokeModel = null,
   executeActionImpl = executeAction,
+  tryFastDispatchImpl = null,
 } = {}) {
   const directOpenResult = await runSimpleOpenApp(task, { onStep, executeActionImpl });
   if (directOpenResult) return directOpenResult;
+
+  // Safe, deterministic actions should not wait for a model call. This keeps
+  // common PC commands responsive even when cloud models are slow or out of
+  // quota, while tryFastDispatch preserves approval gates for risky actions.
+  const fastDispatchHandled = await runFastDispatch(task, { onStep, tryFastDispatchImpl, deterministicOnly: true });
+  if (fastDispatchHandled) return snapshot(task);
 
   const model = getModelForCategory("device_control", { freeTier: isFreeTierAccount() }).model;
   const tools = await toToolDefinitions();
@@ -1246,4 +1285,4 @@ function getTaskSnapshot(sessionId, taskId) {
   return snapshot(task);
 }
 
-module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, isLowestPriceCartRequest, localToolsForInstruction, productIdentityTerms, productLinkedPriceRows, productCondition, isUnavailableListing, hasConditionalPrice, hasEnabledCartControl, cartContainsItem };
+module.exports = { startTask, confirmPending, getTaskSnapshot, stepLoop, runOfflineHeuristic, runFastDispatch, isLowestPriceCartRequest, localToolsForInstruction, productIdentityTerms, productLinkedPriceRows, productCondition, isUnavailableListing, hasConditionalPrice, hasEnabledCartControl, cartContainsItem };
