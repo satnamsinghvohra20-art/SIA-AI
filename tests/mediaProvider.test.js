@@ -31,6 +31,9 @@ test("video requests support text, image animation, and source-video edits", () 
   const edit = buildRequest({ kind: "video", action: "edit", prompt: "change the scene to sunrise", videoDataUrl });
   assert.equal(edit.endpoint, "/video_to_video");
   assert.equal(edit.body.videoUri, videoDataUrl);
+  assert.equal(edit.body.mode, "edit");
+  assert.equal(edit.body.duration, "auto");
+  assert.equal(edit.body.ratio, undefined, "the source video edit keeps its original framing");
 });
 
 test("media requests validate prompts, file MIME types, and size bounds", () => {

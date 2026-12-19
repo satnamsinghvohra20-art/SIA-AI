@@ -56,7 +56,7 @@ function buildRequest({ kind, action, prompt, ratio, duration, imageDataUrl, vid
     const uri = validateDataUri(videoDataUrl, "video");
     return {
       endpoint: "/video_to_video",
-      body: { model: "seedance2_5", videoUri: uri, promptText: cleanPrompt, mode: "reference" },
+      body: { model: "seedance2_5", videoUri: uri, promptText: cleanPrompt, mode: "edit", duration: "auto" },
     };
   }
   if (imageDataUrl) {
