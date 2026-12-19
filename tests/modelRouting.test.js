@@ -312,6 +312,45 @@ test("offline text fallback refuses a multimodal turn instead of answering a fab
   }
 });
 
+test("a provider stream must finish before SIA accepts its answer", async (t) => {
+  const provider = mockProvider({ failPrimary: false });
+  t.after(() => provider.restore());
+  const mock = global.fetch;
+  let body = "";
+  global.fetch = async (url, options) => String(url).endsWith("/auth/key")
+    ? mock(url, options)
+    : new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+  const chunks = [];
+  const stream = () => streamOpenRouterCompletion({
+    model: streamingPrimaryModel, strictModel: true, messages: [{ role: "user", content: "Hello" }],
+    onChunk: chunk => chunks.push(chunk),
+  });
+  body = 'data: {"choices":[{"delta":{"content":"Partial response to a question"}}]}\n\n';
+  await assert.rejects(stream(), { code: "INCOMPLETE_STREAM" });
+  assert.ok(!chunks.some(c => c.done));
+  body += 'data: {"error":{"message":"private error detail"}}\n\ndata: [DONE]\n\n';
+  await assert.rejects(stream(), err => err.code === "INCOMPLETE_STREAM" && !err.message.includes("private error detail"));
+  chunks.length = 0;
+  body = 'data:{"choices":[{"delta":{"content":"<THI"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"NK>private</THINK>Finished."}}]}\r\n\r\ndata:[DONE]';
+  const result = await stream();
+  assert.equal(result.answer, "Finished.");
+  assert.equal(chunks.filter(c => c.type === "token").map(c => c.content).join(""), "Finished.");
+});
+
+test("a reasoning-only response cannot become the chat answer", async (t) => {
+  const provider = mockProvider({ failPrimary: false });
+  t.after(() => provider.restore());
+  const mock = global.fetch;
+  let content = "<think>private thought</think>";
+  global.fetch = async (url, options) => String(url).endsWith("/auth/key")
+    ? mock(url, options)
+    : Response.json({ choices: [{ message: { content } }] });
+  const request = () => callOpenRouter({ model: "test-provider/private-reply", strictModel: true, messages: [{ role: "user", content: "Hello" }] });
+  await assert.rejects(request(), /empty content/i);
+  content = "Final reply. <think>unfinished private thought";
+  assert.equal(await request(), "Final reply.");
+});
+
 test("chat streams a response from the paired local model after free providers fail", async () => {
   const provider = mockProvider({ failAll: true, providerStatus: 429, providerError: "rate limited" });
   process.env.SIA_FREE_ONLY = "true";

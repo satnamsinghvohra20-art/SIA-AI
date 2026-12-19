@@ -144,6 +144,7 @@ trying to launch. What's below is real and prioritized; use it as-is.
 ### Memory (building on brainStore)
 - [x] Multiple titled conversations with separate history and session-private recall
 - [x] Open Memory Graph to inspect the active chat's `To do`, `To ask`, and `Never do` preferences. SIA merges defaults into older chats and supplies them to chat, device, Council and local reply models. Direct commands use their own permission and verification checks. Preferences guide the models and do not grant extra access.
+- [x] Reopening a chat during a device action shows a progress notice and retrieves the result or next approval without repeating the action. While the server is processing a request, that chat waits before accepting another one. Other chats remain available. Saved messages survive a restart when storage is persistent. Unfinished device actions and approvals are held in the running server process only.
 - [x] Search past conversations/tasks — session-private full-transcript search is available from Previous chats.
 - [ ] Pin/star important decisions in `decisions_log`
 - [ ] Export a task's full history (plan + decisions + summary) as a shareable doc

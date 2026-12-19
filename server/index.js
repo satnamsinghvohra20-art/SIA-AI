@@ -559,7 +559,34 @@ app.get("/api/media/tasks/:taskId/download", async (req, res) => {
 });
 
 const deletingChats = new Set();
-const writingChats = new Map();
+// A disconnected browser is not evidence that a companion stopped working.
+// Keep a chat busy until its result has been recorded, including work that
+// continues after Device Control returns its initial task id.
+const writingChats = new Set();
+function withChatWork(handler) {
+  return async (req, res) => {
+    req.trackChatWork = true;
+    try {
+      await handler(req, res);
+      if (req.backgroundWork) await req.backgroundWork;
+    } finally {
+      if (req.workScope) {
+        if (res.destroyed && !res.writableFinished) {
+          // A dropped stream may never reach the normal res.end flush.
+          await memoryPersistence.flush().catch(error => {
+            logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "disconnect_flush", status: "failed", code: error?.code || "MEMORY_FLUSH_FAILED" });
+          });
+        }
+        writingChats.delete(req.workScope);
+      }
+    }
+  };
+}
+
+function scheduleDeviceWork(req, run) {
+  req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run);
+}
+
 function getConversationScope(req, res, conversationId) {
   try {
     const scope = conversations.resolveSessionId(req.sessionId, conversationId);
@@ -567,13 +594,13 @@ function getConversationScope(req, res, conversationId) {
       res.status(409).json({ error: "This chat is being deleted." });
       return null;
     }
-    if (req.method === "POST") {
-      writingChats.set(scope, (writingChats.get(scope) || 0) + 1);
-      res.once("close", () => {
-        const count = (writingChats.get(scope) || 1) - 1;
-        if (count) writingChats.set(scope, count);
-        else writingChats.delete(scope);
-      });
+    if (req.trackChatWork) {
+      if (writingChats.has(scope)) {
+        res.status(409).json({ code: "CHAT_BUSY", error: "SIA is still working in this chat. Wait for the result before starting another action." });
+        return null;
+      }
+      req.workScope = scope;
+      writingChats.add(scope);
     }
     return scope;
   } catch (error) {
@@ -601,7 +628,7 @@ function chatContext(req, memorySessionId, message) {
 }
 
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
-  if (req.res?.destroyed || deletingChats.has(memorySessionId)) return;
+  if (deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
   const state = await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
   if (role === "user") req.userMessageId = state.recent_messages.at(-1)?.id;
@@ -835,7 +862,7 @@ app.get("/api/desktop-companion/status", (req, res) => {
 });
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
-app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
+app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
   const requestStartedAt = Date.now();
   let targetModel = null;
   let categoryName = "general";
@@ -872,6 +899,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const streamController = new AbortController();
+  let awaitingTextReply = false;
   res.on("close", () => {
     if (!res.writableEnded) streamController.abort();
   });
@@ -1181,6 +1209,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     const localModelAvailable = desktopBridge.isConnected(req.sessionId, req.ownerId)
       && messages.every((item) => item.content === null || typeof item.content === "string");
 
+    awaitingTextReply = true;
     const streamResult = await streamOpenRouterCompletion({
       model: targetModel,
       messages,
@@ -1193,8 +1222,10 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           temperature,
         }, req.ownerId)
         : null,
-      onChunk: ({ content, done, model }) => {
-        if (content) {
+      onChunk: ({ type, content, done, model }) => {
+        // The final callback also contains the complete answer. Sending it
+        // as a delta would speak it a second time before the UI reconciles.
+        if (type === "token" && content) {
           sendEvent("token", { content });
         }
         if (done) {
@@ -1207,6 +1238,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       },
     });
 
+    awaitingTextReply = false;
     logModelCompletion({
       requestId: req.requestId,
       category: categoryName,
@@ -1240,6 +1272,14 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     });
     res.end();
   } catch (err) {
+    if (awaitingTextReply && (streamController.signal.aborted || err?.code === "INCOMPLETE_STREAM")) {
+      // Preserve the prompt and an explicit interruption, never partial tokens.
+      const notice = streamController.signal.aborted
+        ? "The chat disconnected before SIA finished this reply. Please retry."
+        : getChatError(err).message;
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", notice);
+    }
     if (streamController.signal.aborted) return;
     const chatError = getChatError(err);
     logModelCompletion({
@@ -1253,10 +1293,10 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     sendEvent("error", { error: chatError.message, code: chatError.code });
     res.end();
   }
-});
+}));
 
 // --- Council of AI Consensus Endpoint ---
-app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
+app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
   const { message, conversationId } = req.body || {};
   const messageError = validateChatMessage(message);
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
@@ -1313,7 +1353,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     logStructuredEvent("api.error", { requestId: req.requestId, action: "council_consensus", status: "failed", code: err?.code || "COUNCIL_FAILED" });
     res.status(502).json({ error: "SIA could not complete the multi-model response. Check the provider connection and try again." });
   }
-});
+}));
 
 // --- Multimodal File Processing Endpoint ---
 app.post("/api/files/process", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
@@ -1429,7 +1469,7 @@ app.post("/api/mcp/servers", async (req, res) => {
 });
 
 // Main chat endpoint (Legacy REST fallback)
-app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), async (req, res) => {
+app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
   const { message, forceCategory, forceModel, conversationId } = req.body || {};
   const messageError = validateChatMessage(message);
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
@@ -1618,18 +1658,21 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     const chatError = getChatError(err);
     res.status(chatError.status).json({ error: chatError.message, code: chatError.code });
   }
-});
+}));
 
 // Restores this session's chat on page load
 app.get("/api/history", (req, res) => {
   res.set("Cache-Control", "no-store, private");
   const memorySessionId = getConversationScope(req, res, req.query.conversationId);
   if (!memorySessionId) return;
+  const inProgress = writingChats.has(memorySessionId);
+  if (req.query.activity === "1") return res.json({ inProgress });
   const state = brain.readState(memorySessionId);
   const page = brain.readHistory(memorySessionId, { before: req.query.before, limit: req.query.limit });
   const editableMessageIds = new Set(state.recent_messages.filter((message) => message.role === "user").map((message) => message.id));
   res.json({
     ...page,
+    inProgress,
     pendingApprovals: req.query.before ? [] : deviceTasks.pendingForChat(req.sessionId, memorySessionId),
     messages: page.messages.map((message) => ({ ...message, editable: editableMessageIds.has(message.id) })),
     summary: state.chat_summary,
@@ -1637,7 +1680,7 @@ app.get("/api/history", (req, res) => {
   });
 });
 
-app.post("/api/conversations/:conversationId/edit", async (req, res) => {
+app.post("/api/conversations/:conversationId/edit", withChatWork(async (req, res) => {
   const memorySessionId = getConversationScope(req, res, req.params.conversationId);
   if (!memorySessionId) return;
   const messageId = typeof req.body?.messageId === "string" ? req.body.messageId : "";
@@ -1660,9 +1703,9 @@ app.post("/api/conversations/:conversationId/edit", async (req, res) => {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_edit", status: "failed", code: error?.code || "CONVERSATION_EDIT_FAILED" });
     return res.status(500).json({ error: "Could not edit this chat message." });
   }
-});
+}));
 
-app.delete("/api/memory/context", async (req, res) => {
+app.delete("/api/memory/context", withChatWork(async (req, res) => {
   const memorySessionId = getConversationScope(req, res, req.query.conversationId);
   if (!memorySessionId) return;
   try {
@@ -1676,7 +1719,7 @@ app.delete("/api/memory/context", async (req, res) => {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "forget_context", status: "failed", code: error?.code || "FORGET_CONTEXT_FAILED" });
     res.status(500).json({ error: "Could not clear this conversation's recalled context." });
   }
-});
+}));
 
 // Brain state
 app.get("/api/brain", (req, res) => {
@@ -1698,7 +1741,7 @@ app.get("/api/device/actions", (req, res) => {
 });
 
 // Starts a new device-control loop task from a natural-language instruction.
-app.post("/api/device/command", deviceLimiter, async (req, res) => {
+app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => {
   const { instruction, background = false, conversationId } = req.body || {};
   if (!instruction || typeof instruction !== "string") {
     return res.status(400).json({ error: "instruction (string) is required" });
@@ -1748,27 +1791,25 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
         task.requestId = req.requestId;
         task.chatScope = chatScope;
         task.conversationId = conversationId || null;
-        setImmediate(() => {
-          (async () => {
-            try {
-              if (conversationId) await persistDeviceTaskMessage(task, "user", instruction);
-              await deviceAgent.startTask({
-                sessionId: req.sessionId,
-                chatScope,
-                ownerId: req.ownerId,
-                instruction,
-                requestId: req.requestId,
-                existingTask: task,
-                parsedWhatsAppRequest: whatsAppRequest,
-              });
-              if (task.status === "done" || task.status === "error") {
-                await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
-              }
-            } catch {
-              markBackgroundTaskFailure(task, "SIA could not prepare the WhatsApp task. Check the companion connection, then try again.");
-              try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the task failure visible. */ }
+        scheduleDeviceWork(req, async () => {
+          try {
+            if (conversationId) await persistDeviceTaskMessage(task, "user", instruction);
+            await deviceAgent.startTask({
+              sessionId: req.sessionId,
+              chatScope,
+              ownerId: req.ownerId,
+              instruction,
+              requestId: req.requestId,
+              existingTask: task,
+              parsedWhatsAppRequest: whatsAppRequest,
+            });
+            if (task.status === "done" || task.status === "error") {
+              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
             }
-          })();
+          } catch {
+            markBackgroundTaskFailure(task, "SIA could not prepare the WhatsApp task. Check the companion connection, then try again.");
+            try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the task failure visible. */ }
+          }
         });
         return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
       }
@@ -1797,71 +1838,69 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
       task.requestId = req.requestId;
       task.chatScope = chatScope;
       task.conversationId = conversationId || null;
-      setImmediate(() => {
-        (async () => {
-          try {
-            if (conversationId) {
-              await persistDeviceTaskMessage(task, "user", instruction);
-            }
-            if (compound) {
-              const plan = goalPlanner.decompose(instruction);
-              const planResult = await goalPlanner.executeDAG(plan, {
-                sessionId: req.sessionId,
-                ownerId: req.ownerId,
-                chatScope,
-                onStepUpdate: (step) => appendGoalStepProgress(task, step, plan.totalSteps),
-              });
-              applyGoalPlanResult(task, planResult);
-              if (task.status === "done" || task.status === "error") {
-                await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
-              }
-              return;
-            }
-
-            const fastResult = await tryFastDispatch(instruction, {
+      scheduleDeviceWork(req, async () => {
+        try {
+          if (conversationId) {
+            await persistDeviceTaskMessage(task, "user", instruction);
+          }
+          if (compound) {
+            const plan = goalPlanner.decompose(instruction);
+            const planResult = await goalPlanner.executeDAG(plan, {
               sessionId: req.sessionId,
               ownerId: req.ownerId,
-            });
-            if (fastResult?.matched) {
-              const steps = (fastResult.steps || []).map((step) => {
-                const rawResult = typeof step.result === "object" && step.result !== null
-                  ? step.result
-                  : { value: step.result };
-                return {
-                  type: "action",
-                  action: step.action,
-                  params: step.params,
-                  result: { ...rawResult, ok: actionResultSucceeded(rawResult) },
-                };
-              });
-              const overallOk = fastResult.ok !== false && steps.every((step) => step.result.ok);
-              task.log.push(...steps);
-              task.status = overallOk ? "done" : "error";
-              task.finalAnswer = fastResult.answer || (overallOk ? "Command executed successfully, sir." : "Command encountered an error.");
-              task.log.push({ type: overallOk ? "final" : "error", content: task.finalAnswer });
-              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
-              return;
-            }
-
-            await deviceAgent.startTask({
-              sessionId: req.sessionId,
               chatScope,
-              ownerId: req.ownerId,
-              instruction,
-              requestId: req.requestId,
-              existingTask: task,
-              background: false,
+              onStepUpdate: (step) => appendGoalStepProgress(task, step, plan.totalSteps),
             });
+            applyGoalPlanResult(task, planResult);
             if (task.status === "done" || task.status === "error") {
               await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
             }
-          } catch {
-            if (task.status === "running") {
-              markBackgroundTaskFailure(task, "SIA could not confirm whether the PC action completed. Check the PC before retrying.");
-              try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the verified device result visible in this task. */ }
-            }
+            return;
           }
-        })();
+
+          const fastResult = await tryFastDispatch(instruction, {
+            sessionId: req.sessionId,
+            ownerId: req.ownerId,
+          });
+          if (fastResult?.matched) {
+            const steps = (fastResult.steps || []).map((step) => {
+              const rawResult = typeof step.result === "object" && step.result !== null
+                ? step.result
+                : { value: step.result };
+              return {
+                type: "action",
+                action: step.action,
+                params: step.params,
+                result: { ...rawResult, ok: actionResultSucceeded(rawResult) },
+              };
+            });
+            const overallOk = fastResult.ok !== false && steps.every((step) => step.result.ok);
+            task.log.push(...steps);
+            task.status = overallOk ? "done" : "error";
+            task.finalAnswer = fastResult.answer || (overallOk ? "Command executed successfully, sir." : "Command encountered an error.");
+            task.log.push({ type: overallOk ? "final" : "error", content: task.finalAnswer });
+            await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+            return;
+          }
+
+          await deviceAgent.startTask({
+            sessionId: req.sessionId,
+            chatScope,
+            ownerId: req.ownerId,
+            instruction,
+            requestId: req.requestId,
+            existingTask: task,
+            background: false,
+          });
+          if (task.status === "done" || task.status === "error") {
+            await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+          }
+        } catch {
+          if (task.status === "running") {
+            markBackgroundTaskFailure(task, "SIA could not confirm whether the PC action completed. Check the PC before retrying.");
+            try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the verified device result visible in this task. */ }
+          }
+        }
       });
       return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
     }
@@ -1952,10 +1991,10 @@ app.post("/api/device/command", deviceLimiter, async (req, res) => {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "device_command", status: "failed", code: err?.code || "DEVICE_COMMAND_FAILED" });
     res.status(500).json({ error: "Something went wrong starting that device task." });
   }
-});
+}));
 
 // Approves or denies a risky action the loop is paused on, then resumes it.
-app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
+app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => {
   const { taskId, confirmationId, approved, conversationId } = req.body || {};
   if (!taskId || !confirmationId || typeof approved !== "boolean") {
     return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
@@ -1980,35 +2019,33 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
       task.status = "running";
       task.finalAnswer = approved ? "Approval received. Continuing the remaining steps…" : "Approval declined. Stopping the remaining steps…";
       task.log.push({ type: "progress", content: task.finalAnswer });
-      setImmediate(() => {
-        (async () => {
-          try {
-            const confirmedTask = await deviceAgent.confirmPending({
-              sessionId: req.sessionId,
-              chatScope: memorySessionId,
-              taskId: childTaskId,
-              confirmationId,
-              approved,
-              requestId: req.requestId,
-            });
-            if (confirmedTask.error) throw new Error("The pending action could not be resumed.");
-            const resumedPlan = await goalPlanner.resumeAfterApproval(childTaskId, confirmedTask);
-            if (!resumedPlan) {
-              markBackgroundTaskFailure(task, "The approved step finished, but SIA lost the remaining plan state. Check the device before retrying.");
-            } else {
-              for (const step of resumedPlan.steps || []) {
-                if (step.status !== "pending") appendGoalStepProgress(task, step, resumedPlan.steps.length);
-              }
-              applyGoalPlanResult(task, resumedPlan);
+      scheduleDeviceWork(req, async () => {
+        try {
+          const confirmedTask = await deviceAgent.confirmPending({
+            sessionId: req.sessionId,
+            chatScope: memorySessionId,
+            taskId: childTaskId,
+            confirmationId,
+            approved,
+            requestId: req.requestId,
+          });
+          if (confirmedTask.error) throw new Error("The pending action could not be resumed.");
+          const resumedPlan = await goalPlanner.resumeAfterApproval(childTaskId, confirmedTask);
+          if (!resumedPlan) {
+            markBackgroundTaskFailure(task, "The approved step finished, but SIA lost the remaining plan state. Check the device before retrying.");
+          } else {
+            for (const step of resumedPlan.steps || []) {
+              if (step.status !== "pending") appendGoalStepProgress(task, step, resumedPlan.steps.length);
             }
-            if (task.status === "done" || task.status === "error") {
-              await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
-            }
-          } catch {
-            markBackgroundTaskFailure(task, "SIA could not resume the approved plan. Check the device before retrying.");
-            try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the failure visible in the task record. */ }
+            applyGoalPlanResult(task, resumedPlan);
           }
-        })();
+          if (task.status === "done" || task.status === "error") {
+            await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+          }
+        } catch {
+          markBackgroundTaskFailure(task, "SIA could not resume the approved plan. Check the device before retrying.");
+          try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the failure visible in the task record. */ }
+        }
       });
       return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
     }
@@ -2052,7 +2089,7 @@ app.post("/api/device/confirm", deviceLimiter, async (req, res) => {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "device_confirm", status: "failed", code: err?.code || "DEVICE_CONFIRM_FAILED" });
     res.status(500).json({ error: "Something went wrong resuming that device task." });
   }
-});
+}));
 
 // Fetches the current state of a device task (useful after a page reload).
 app.get("/api/device/task/:taskId", (req, res) => {

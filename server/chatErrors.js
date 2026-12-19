@@ -8,6 +8,10 @@ const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted,
 function getChatError(error) {
   const message = String(error?.message || error || "");
 
+  if (error?.code === "INCOMPLETE_STREAM") {
+    return { status: 502, code: error.code, message: "The AI connection closed before SIA finished this reply. Please retry." };
+  }
+
   if (/Missing OPENROUTER_API_KEY/i.test(message)) {
     return { status: 503, code: "AI_PROVIDER_NOT_CONFIGURED", message: AI_NOT_CONFIGURED };
   }

@@ -473,6 +473,69 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
   const credential = await credentialPromise;
 
+  // Delay a simulated PC result until the original HTTP connection is gone.
+  // The next tab must be able to observe and recover it without a second launch.
+  for (const mode of ["stream", "background"]) {
+    await t.test(`reopening a chat while a ${mode} action is running preserves its result`, async () => {
+      const { conversation: { id } } = await (await post("/api/conversations", {})).json();
+      const sent = [];
+      const listener = raw => {
+        const command = JSON.parse(raw.toString());
+        if (command.action === "open_app") sent.push(command);
+      };
+      ws.on("message", listener);
+      try {
+        const command = "Open Notepad";
+        const response = mode === "stream"
+          ? await post("/api/chat/stream", { conversationId: id, message: command })
+          : await post("/api/device/command", { instruction: command, background: true, conversationId: id });
+        assert.equal(response.status, 200);
+        const deadline = Date.now() + 5000;
+        while (!sent.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 15));
+        assert.equal(sent.length, 1);
+        if (mode === "stream") await response.body.cancel();
+        else assert.equal((await response.json()).status, "running");
+        await new Promise(resolve => setTimeout(resolve, 70));
+        const pendingHistory = await history(id);
+        const activity = async conversationId => (await fetch(base + "/api/history?activity=1&conversationId=" + conversationId, { headers })).json();
+        assert.deepEqual(await activity(id), { inProgress: true });
+        assert.deepEqual(await activity("default"), { inProgress: false });
+        const duplicate = await post("/api/chat", { conversationId: id, message: command });
+        assert.equal(duplicate.status, 409, "a second tab may not launch a duplicate while the first is running");
+        assert.equal((await duplicate.json()).code, "CHAT_BUSY");
+        const deletion = await fetch(base + "/api/conversations/" + id, {
+          method: "DELETE", headers, body: JSON.stringify({ confirm: true }),
+        });
+        assert.equal(deletion.status, 409);
+        if (mode === "background") {
+          const edit = await post("/api/conversations/" + id + "/edit", {
+            messageId: pendingHistory.messages[0].id, content: "Open a different app",
+          });
+          assert.equal(edit.status, 409);
+        }
+        ws.send(JSON.stringify({ id: sent[0].id, ok: true, result: { opened: "Notepad", verifiedWindow: true } }));
+        const until = Date.now() + 3500;
+        let final = await history(id);
+        while ((final.inProgress || final.messages.length < 2) && Date.now() < until) {
+          await new Promise(resolve => setTimeout(resolve, 30));
+          final = await history(id);
+        }
+        assert.deepEqual(final.messages.map(m => m.role), ["user", "assistant"]);
+        assert.equal(final.messages[0].content, command);
+        assert.match(final.messages[1].content, /opened notepad/i);
+        assert.equal(pendingHistory.inProgress, true, "the task should still be visible to a reloaded tab");
+        assert.equal(final.inProgress, false);
+        assert.deepEqual(await activity(id), { inProgress: false });
+        assert.equal((await fetch(base + "/api/conversations/" + id, {
+          method: "DELETE", headers, body: JSON.stringify({ confirm: true }),
+        })).status, 200, "the lock must be released after the task settles");
+        assert.equal(sent.length, 1);
+      } finally {
+        ws.off("message", listener);
+      }
+    });
+  }
+
   // Device Control starts PC work as a pollable task instead of holding the
   // initial HTTP request open until the companion finishes the action.
   let backgroundActionCount = 0;
@@ -615,6 +678,10 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     const instruction = [...(message.params?.messages || [])]
       .reverse()
       .find((item) => item.role === "user")?.content || "";
+    if (instruction === "Give me a short greeting about the sunrise.") {
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { content: "Good morning, sunshine.", model: "ollama/test-model" } }));
+      return;
+    }
     const toolResult = (message.params?.messages || []).find((item) => item.role === "tool");
     if (toolResult) {
       const answer = /screenshot/i.test(instruction) ? "Captured screenshot." : "Opened Calculator.";
@@ -634,6 +701,21 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
         model: "ollama/test-model",
       },
     }));
+  });
+
+  await t.test("the streamed tokens read aloud contain exactly one copy of the answer", async () => {
+    const { conversation } = await (await post("/api/conversations", {})).json();
+    const response = await post("/api/chat/stream", {
+      message: "Give me a short greeting about the sunrise.", conversationId: conversation.id,
+    });
+    const events = (await response.text()).split("\n\n").filter(Boolean).map(block => {
+      const [event, data] = block.split("\ndata: ");
+      return { event, data: JSON.parse(data) };
+    });
+    const tokens = events.filter(item => item.event === "event: token").map(item => item.data.content).join("");
+    assert.equal(events.find(item => item.event === "event: done")?.data.answer, "Good morning, sunshine.");
+    assert.equal(tokens, "Good morning, sunshine.");
+    assert.equal((await history(conversation.id)).messages.at(-1).content, tokens);
   });
 
   // A compound plan must keep its parent task id while it pauses for an

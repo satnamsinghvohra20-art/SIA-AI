@@ -91,6 +91,32 @@ test("a stale approval cannot act in a different conversation", async () => {
   assert.deepEqual(requests, []);
 });
 
+test("a restored background approval waits for the verified outcome before replying", async () => {
+  const { ctx, review, requests, replies, spoken } = start();
+  const decide = ctx.fetch;
+  ctx.result = { taskId: "task", status: "running", finalAnswer: "Continuing…" };
+  const statuses = [
+    { taskId: "task", status: "running", finalAnswer: "Working…" },
+    { taskId: "task", status: "done", finalAnswer: "Verified final result" },
+  ];
+  Object.assign(ctx, {
+    setTimeout: fn => fn(), encodeURIComponent,
+    fetch: async (url, options) => {
+      if (url === "/api/device/confirm") return decide(url, options);
+      assert.equal(url, "/api/device/task/task");
+      assert.equal(options.cache, "no-store");
+      assert.equal(replies.length, 0);
+      return { ok: true, status: 200, json: async () => statuses.shift() };
+    },
+  });
+  vm.runInContext(src.slice(src.indexOf("const DEVICE_TASK_POLL_INTERVAL_MS ="), src.indexOf("\nif (deviceControlBtn)")), ctx);
+  await review.card.children[1].children[0].listeners.click();
+  assert.equal(requests.length, 1);
+  assert.equal(statuses.length, 0);
+  assert.deepEqual(replies, ["Verified final result"]);
+  assert.deepEqual(spoken, replies);
+});
+
 test("reload restores an actionable card once without submitting it", async () => {
   const { ctx, requests, bubble } = start();
   ctx.dismissLiveApproval();

@@ -7,6 +7,7 @@ function setup() {
   const noop = () => {};
   const ctx = vm.createContext({
     pendingAttachedFiles: ["old"], renderFileChips: noop, Blob,
+    deviceMicBtn: { disabled: false }, deviceRunBtn: { disabled: false },
     FileReader: class { readAsText(){ readers.push(this); } readAsDataURL(){ readers.push(this); } },
     window: { isSecureContext: true, setTimeout: noop },
     navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
@@ -45,4 +46,15 @@ for (const switchChat of [true,false]) test("voice transcription with chat switc
   response.resolve({ok:true,json:async () => ({text:"open calendar"})});
   await pending;
   assert.deepEqual(sent,switchChat ? [] : ["open calendar"]);
+});
+
+test("finishing a recording cannot reactivate a busy device microphone", async () => {
+  const { ctx, events, response } = setup();
+  await ctx.toggleVoiceCapture(ctx.deviceMicBtn, () => { ctx.deviceRunBtn.disabled = true; });
+  events.dataavailable({data:new Blob(["audio"])});
+  const pending = events.stop();
+  response.resolve({ok:true,json:async () => ({text:"list running apps"})});
+  await pending;
+  assert.equal(ctx.deviceRunBtn.disabled, true);
+  assert.equal(ctx.deviceMicBtn.disabled, true);
 });

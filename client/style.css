@@ -780,6 +780,25 @@ form.chat-history-row button {
 }
 .load-older-history[hidden] { display: none; }
 
+#chat-work-notice {
+  align-self: flex-start;
+  max-width: min(100%, 36rem);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 14px;
+}
+#chat-work-notice::before {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .history-load-error {
   align-self: center;
   display: flex;

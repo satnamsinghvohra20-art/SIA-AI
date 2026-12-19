@@ -101,3 +101,46 @@ test("temporary task-status network failures retry without starting another acti
   assert.match(notices[0][0], /reconnect automatically/i);
 });
 
+test("a late task response cannot replace the task in another chat", async () => {
+  const { context, applied, notices } = createPollContext([]);
+  context.fetch = async () => ({
+    status: 200, ok: true, json: async () => {
+      context.deviceCurrentTask = { taskId: "other-chat", status: "running" };
+      return { taskId: "task-ui-1", status: "done", finalAnswer: "Result for old chat" };
+    },
+  });
+  await vm.runInNewContext(`${pollFunction}\npollDeviceTask("task-ui-1")`, context);
+  assert.equal(context.deviceCurrentTask.taskId, "other-chat");
+  assert.deepEqual(applied, []);
+  assert.deepEqual(notices, []);
+});
+
+test("browser voice follows the selected language and a cancelled reply cannot advance another queue", () => {
+  const voices = [
+    { name: "UK default", lang: "en-GB", default: true },
+    { name: "Indian English", lang: "en-IN" },
+    { name: "Hindi Natural", lang: "hi-IN" },
+    { name: "Female Natural", lang: "en_IN" },
+  ];
+  const spoken = [];
+  const context = vm.createContext({
+    voices, currentSpeechRate: 1, currentTtsRequestId: 10,
+    liveRecognitionLanguageSelect: { value: "en-IN" },
+    speechQueue: ["First reply."], isPlayingQueue: true,
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    window: { speechSynthesis: { getVoices: () => voices, speak: u => spoken.push(u) } },
+    stopSpeaking() { assert.fail("Stale callback stopped a newer reply"); },
+  });
+  vm.runInContext(appSource.slice(appSource.indexOf("function selectSpeechVoice"), appSource.indexOf("// Speak text using either")), context);
+  assert.equal(context.selectSpeechVoice(voices, "hi-IN"), voices[2]);
+  assert.equal(context.selectSpeechVoice(voices, "fr-FR"), undefined);
+  context.playNextChunk();
+  assert.equal(spoken[0].voice, voices[3]);
+  context.currentTtsRequestId++;
+  context.speechQueue.push("Next reply.");
+  spoken[0].onend();
+  spoken[0].onerror({ error: "network" });
+  assert.equal(spoken.length, 1);
+  assert.deepEqual(context.speechQueue, ["Next reply."]);
+});
+

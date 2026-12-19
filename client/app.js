@@ -191,16 +191,76 @@ let historyLoadToken = 0;
 let editingMessageId = null;
 let editingConversationId = null;
 let editingMessageElement = null;
+let chatWorkWatch = null;
+
+function stopWatchingChatWork() {
+  if (!chatWorkWatch) return;
+  clearTimeout(chatWorkWatch.timer);
+  chatWorkWatch.notice.remove();
+  chatWorkWatch = null;
+  sendBtn.disabled = false;
+  setDeviceBusy(false);
+}
+
+// After a refresh, check the original operation without submitting it again.
+// Only fetch the transcript once the server has finished recording the result.
+function watchChatWork(conversationId, generation) {
+  if (chatWorkWatch) return;
+  const notice = document.createElement("div");
+  notice.id = "chat-work-notice";
+  notice.setAttribute("role", "status");
+  const progress = "SIA is still working. The result will appear here.";
+  notice.textContent = progress;
+  chatWindow.appendChild(notice);
+  scrollToBottom();
+  sendBtn.disabled = true;
+  setDeviceBusy(true);
+  const watch = chatWorkWatch = { notice, timer: null };
+  const current = () => chatWorkWatch === watch && generation === historyGeneration && conversationId === activeConversationId;
+  const query = new URLSearchParams({ conversationId, activity: "1" });
+  let delay = 800;
+  const check = async () => {
+    if (!current()) return;
+    try {
+      const response = await fetch("/api/history?" + query, { credentials: "same-origin", cache: "no-store" });
+      if (!current()) return;
+      if (response.status === 401) { stopWatchingChatWork(); showLogin(); return; }
+      if (response.status === 404) {
+        stopWatchingChatWork();
+        addErrorMessage("This chat is no longer available. Open Previous chats to choose another.");
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const status = await response.json();
+      if (!current()) return;
+      if (status.inProgress === false && !historyLoading) {
+        loadHistory();
+        return;
+      }
+      notice.textContent = progress;
+      delay = 1000;
+    } catch {
+      if (!current()) return;
+      notice.textContent = "Reconnecting to check the result. SIA won’t repeat the task.";
+      delay = Math.min(delay * 2, 5000);
+    }
+    watch.timer = setTimeout(check, delay);
+  };
+  watch.timer = setTimeout(check, delay);
+}
+
 function loadHistory(before = null) {
   if (historyLoading) return;
   historyLoading = true;
   const loadToken = ++historyLoadToken;
   const generation = historyGeneration;
   const conversationId = activeConversationId;
+  const recovering = !before && Boolean(document.getElementById("chat-work-notice"));
   const previousHeight = chatWindow.scrollHeight;
   const previousTop = chatWindow.scrollTop;
   const showHistoryError = (message) => {
     if (generation !== historyGeneration || conversationId !== activeConversationId) return;
+    if (recovering) stopWatchingChatWork();
     let notice = document.getElementById("history-load-error");
     if (!notice) {
       notice = document.createElement("div");
@@ -223,6 +283,7 @@ function loadHistory(before = null) {
   fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store" })
     .then((r) => {
       if (r.status === 401) {
+        if (recovering && generation === historyGeneration) stopWatchingChatWork();
         showLogin();
         return null;
       }
@@ -235,9 +296,13 @@ function loadHistory(before = null) {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       document.getElementById("history-load-error")?.remove();
       if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
-      const { messages } = data;
-      historyBefore = data.nextBefore;
-      historyHasMore = Boolean(data.hasMore);
+      if (recovering) stopWatchingChatWork();
+      const existingIds = new Set([...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => el.dataset.messageId));
+      const messages = data.messages.filter(m => !m.id || !existingIds.has(m.id));
+      if (!recovering || !existingIds.size) {
+        historyBefore = data.nextBefore;
+        historyHasMore = Boolean(data.hasMore);
+      }
       let olderButton = document.getElementById("load-older-history");
       if (!olderButton && historyHasMore) {
         olderButton = document.createElement("button");
@@ -249,8 +314,8 @@ function loadHistory(before = null) {
         chatWindow.prepend(olderButton);
       }
       if (olderButton) olderButton.hidden = !historyHasMore;
-      const approvals = !before && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
-      if (!messages.length && !approvals.length) return;
+      const approvals = !before && !data.inProgress && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
+      if (!messages.length && !approvals.length && !data.inProgress) return;
       if (emptyState && emptyState.parentElement) emptyState.remove();
       const existingCount = chatWindow.querySelectorAll(".msg").length;
       for (const m of messages) {
@@ -260,13 +325,15 @@ function loadHistory(before = null) {
           addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null, m.id);
         }
       }
-      if (before || existingCount) {
+      if (before || (existingCount && !recovering)) {
         const newlyRendered = [...chatWindow.querySelectorAll(".msg")].slice(existingCount);
         const fragment = document.createDocumentFragment();
         newlyRendered.forEach((el) => fragment.appendChild(el));
         chatWindow.insertBefore(fragment, chatWindow.querySelector(".msg"));
         if (before) chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
       }
+      if (!before && data.inProgress) watchChatWork(conversationId, generation);
+      if (recovering && !data.inProgress) refreshConversationList().catch(() => {});
       for (const { taskId, pendingConfirmation } of approvals) {
         if (!taskId || !pendingConfirmation?.confirmationId) continue;
         if ([...document.querySelectorAll(".chat-approval-card")].some(card => card.dataset.taskId === taskId)) continue;
@@ -488,6 +555,9 @@ async function initializeConversations() {
 }
 
 function resetConversationView() {
+  stopWatchingChatWork();
+  resetDevicePanel();
+  sendBtn.disabled = false;
   if (isLiveModeActive) closeLiveMode();
   cancelConversationInputs();
   cancelMessageEdit();
@@ -590,13 +660,24 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
             conversationId,
           }),
         });
-        const result = await response.json().catch(() => ({}));
+        let result = await response.json().catch(() => ({}));
         if (generation !== historyGeneration || conversationId !== activeConversationId) return;
         if (response.status === 401) {
           showLogin();
           throw new Error("Sign in to SIA before approving this action.");
         }
         if (!response.ok) throw new Error(result.error || "SIA could not continue this task.");
+        // A restored approval may be part of a longer background plan. A
+        // receipt for the decision is not the outcome of that plan.
+        if (result.status === "running" && result.taskId) {
+          const isCurrent = () => generation === historyGeneration && conversationId === activeConversationId;
+          result = await pollDeviceTask(result.taskId, {
+            isCurrent,
+            onUpdate: () => {},
+            onWait: text => { prompt.textContent = text; },
+          });
+          if (!isCurrent() || !result) return;
+        }
         if (result.status === "awaiting_confirmation" && result.pendingConfirmation) {
           activeTaskId = result.taskId || activeTaskId;
           card.remove();
@@ -1534,8 +1615,27 @@ function stopSpeaking(triggerCallback = false) {
   }
 }
 
+// Prefer the selected locale and voice labels exposed by this browser.
+// Let the speech engine choose if it has no matching language installed.
+function selectSpeechVoice(voices, language) {
+  const locale = language.toLowerCase().replace("_", "-");
+  const base = locale.split("-")[0];
+  let best;
+  let bestScore = -1;
+  for (const voice of voices) {
+    const tag = String(voice.lang || "").toLowerCase().replace("_", "-");
+    if (tag.split("-")[0] !== base) continue;
+    const score = (tag === locale ? 8 : 0) +
+      (/\b(female|woman|neerja|swara|heera|zira|aria|jenny|samantha)\b/i.test(voice.name) ? 4 : 0) +
+      (/\b(natural|premium|enhanced)\b/i.test(voice.name) ? 2 : 0) + (voice.default ? 1 : 0);
+    if (score > bestScore) { best = voice; bestScore = score; }
+  }
+  return best;
+}
+
 // Streaming Sentence-Level TTS Queue
 function enqueueStreamChunk(sentence, btnElement) {
+  if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") return;
   const cleaned = cleanTextForSpeech(sentence);
   if (!cleaned || cleaned.length < 2) return;
   speechQueue.push(cleaned);
@@ -1558,40 +1658,25 @@ function playNextChunk(btnElement) {
   }
 
   const chunk = speechQueue.shift();
+  const requestId = currentTtsRequestId;
   const utterance = new SpeechSynthesisUtterance(chunk);
 
   const voices = window.speechSynthesis.getVoices();
-  const naturalVoice =
-    voices.find(
-      (v) =>
-        (v.lang === "en-GB" || v.lang === "en_GB" || v.name.includes("UK") || v.name.includes("British") || v.name.includes("George") || v.name.includes("Oliver") || v.name.includes("Daniel")) &&
-        (v.name.includes("Natural") || v.name.includes("Online") || v.name.includes("Google") || v.name.includes("Premium") || true)
-    ) ||
-    voices.find(
-      (v) =>
-        (v.name.includes("Natural") ||
-          v.name.includes("Google") ||
-          v.name.includes("Daniel") ||
-          v.name.includes("Premium") ||
-          v.name.includes("David")) &&
-        v.lang.startsWith("en")
-    ) ||
-    voices.find((v) => v.lang.startsWith("en")) ||
-    voices[0];
-
-  if (naturalVoice) {
-    utterance.voice = naturalVoice;
-  }
+  const language = liveRecognitionLanguageSelect?.value || "en-IN";
+  const selected = selectSpeechVoice(voices, language);
+  utterance.lang = selected?.lang || language;
+  if (selected) utterance.voice = selected;
   utterance.rate = currentSpeechRate;
   utterance.pitch = 1.0;
 
   utterance.onend = () => {
-    if (isPlayingQueue) {
+    if (requestId === currentTtsRequestId && isPlayingQueue) {
       playNextChunk(btnElement);
     }
   };
 
   utterance.onerror = (e) => {
+    if (requestId !== currentTtsRequestId) return;
     if (e.error !== "canceled" && e.error !== "interrupted") {
       if (isPlayingQueue) {
         playNextChunk(btnElement);
@@ -1918,6 +2003,7 @@ async function toggleVoiceCapture(button, onTranscript) {
         if (scope === inputScope) {
           if (!transcriptionFailed) setVoiceCaptureStatus(button, "idle");
           else { button.disabled = false; button.classList.remove("listening"); }
+          if (button === deviceMicBtn && deviceRunBtn.disabled) button.disabled = true;
         }
       }
     }, { once: true });
@@ -3395,7 +3481,7 @@ composer.addEventListener("submit", async (e) => {
         throw new Error("Sign in again before editing this message.");
       }
       if (!response.ok || !data.ok) throw new Error(data.error || "Could not edit this message.");
-      if (generation !== historyGeneration) { sendBtn.disabled = false; return; }
+      if (generation !== historyGeneration) return;
       editedElement = editingMessageElement;
       const renderedMessages = [...chatWindow.querySelectorAll(".msg")];
       const editIndex = renderedMessages.indexOf(editedElement);
@@ -3407,8 +3493,10 @@ composer.addEventListener("submit", async (e) => {
       editedElement.querySelector(".bubble").textContent = message;
       cancelMessageEdit(false);
     } catch (error) {
-      if (generation === historyGeneration) addErrorMessage(error.message || "Could not edit this message.");
-      sendBtn.disabled = false;
+      if (generation === historyGeneration) {
+        addErrorMessage(error.message || "Could not edit this message.");
+        sendBtn.disabled = false;
+      }
       return;
     }
   }
@@ -3420,6 +3508,16 @@ composer.addEventListener("submit", async (e) => {
   pendingAttachedFiles = [];
   renderFileChips();
   sendBtn.disabled = true;
+
+  // Another tab can start work between our last refresh and this send.
+  // Leave a rejected request for review, without resubmitting it automatically.
+  function restoreBusyDraft(data) {
+    if (data.code !== "CHAT_BUSY" || editedElement || input.value || pendingAttachedFiles.length) return;
+    userElement.remove();
+    input.value = message;
+    pendingAttachedFiles = attachedFiles;
+    renderFileChips();
+  }
 
   // 1. Council of AI Consensus Path
   if (isConsensusModeActive) {
@@ -3436,6 +3534,7 @@ composer.addEventListener("submit", async (e) => {
       enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
+        restoreBusyDraft(data);
         addErrorMessage(data.error || "Consensus deliberation failed.");
         return;
       }
@@ -3458,8 +3557,10 @@ composer.addEventListener("submit", async (e) => {
       thinkingEl.remove();
       if (generation === historyGeneration) addErrorMessage("Consensus error: " + err.message);
     } finally {
-      sendBtn.disabled = false;
-      input.focus();
+      if (generation === historyGeneration && !chatWorkWatch) {
+        sendBtn.disabled = false;
+        input.focus();
+      }
     }
     return;
   }
@@ -3509,7 +3610,10 @@ composer.addEventListener("submit", async (e) => {
   let accumulatedContent = "";
   attachResponseCopyButton(copyResponseBtn, () => accumulatedContent);
   let streamSentenceBuffer = "";
+  let streamedSpeechQueued = false;
+  const streamSpeechId = currentTtsRequestId;
   let streamFailure = "";
+  let streamFinished = false;
   let currentRouting = { modelLabel: "Sia", category: "general" };
 
   try {
@@ -3530,7 +3634,10 @@ composer.addEventListener("submit", async (e) => {
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
       streamMsgEl.remove();
-      if (generation === historyGeneration) addErrorMessage(errJson.error || "Streaming request failed.");
+      if (generation === historyGeneration) {
+        restoreBusyDraft(errJson);
+        addErrorMessage(errJson.error || "Streaming request failed.");
+      }
       return;
     }
 
@@ -3557,7 +3664,7 @@ composer.addEventListener("submit", async (e) => {
         let eventData = {};
         try {
           eventData = JSON.parse(dataMatch[1].trim());
-        } catch (_) { }
+        } catch { continue; }
 
         if (eventName === "routing") {
           currentRouting = eventData;
@@ -3631,12 +3738,13 @@ composer.addEventListener("submit", async (e) => {
           scrollToBottom();
 
           // Incremental Streaming Sentence Speech Synthesis
-          if (autoVoiceEnabled || isLiveModeActive) {
+          if (streamSpeechId === currentTtsRequestId && (autoVoiceEnabled || isLiveModeActive)) {
             streamSentenceBuffer += eventData.content || "";
             const sentenceMatch = streamSentenceBuffer.match(/^([\s\S]+?[.!?\n])(\s+[\s\S]*|$)/);
             if (sentenceMatch && sentenceMatch[1].trim().length > 8) {
               const completedSentence = sentenceMatch[1].trim();
               streamSentenceBuffer = sentenceMatch[2] || "";
+              streamedSpeechQueued = true;
               enqueueStreamChunk(completedSentence, speakBtn);
             }
           }
@@ -3681,6 +3789,7 @@ composer.addEventListener("submit", async (e) => {
             }
           }
         } else if (eventName === "done") {
+          streamFinished = true;
           if (!attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
           accumulatedContent = eventData.answer || accumulatedContent;
           bubbleText.innerHTML = formatMarkdown(accumulatedContent);
@@ -3692,25 +3801,29 @@ composer.addEventListener("submit", async (e) => {
           });
 
           // Final flush of remaining speech buffer
-          if (autoVoiceEnabled || isLiveModeActive) {
+          if (streamSpeechId === currentTtsRequestId && (autoVoiceEnabled || isLiveModeActive)) {
             if (streamSentenceBuffer.trim().length > 0) {
               enqueueStreamChunk(streamSentenceBuffer.trim(), speakBtn);
               streamSentenceBuffer = "";
-            } else if (!isPlayingQueue && speechQueue.length === 0) {
+            } else if (!streamedSpeechQueued && !isPlayingQueue && speechQueue.length === 0) {
               speakText(accumulatedContent, speakBtn);
             }
           }
         } else if (eventName === "error") {
           streamFailure = eventData.error || "SIA could not finish this request.";
-          accumulatedContent = "";
-          bubbleText.textContent = streamFailure;
-          streamMsgEl.classList.add("error");
         }
       }
     }
 
     if (generation !== historyGeneration) return;
+    if (!streamFinished && !streamFailure) {
+      streamFailure = "The connection closed before SIA confirmed the result. Check the chat or device before retrying.";
+    }
     if (streamFailure) {
+      if (streamSpeechId === currentTtsRequestId && streamedSpeechQueued) stopSpeaking(false);
+      accumulatedContent = "";
+      modelNameSpan.textContent = "Reply interrupted";
+      streamMsgEl.classList.add("error");
       bubbleText.textContent = streamFailure;
     } else if (!accumulatedContent.trim()) {
       streamMsgEl.remove();
@@ -3725,10 +3838,15 @@ composer.addEventListener("submit", async (e) => {
     refreshConversationList().catch(() => {});
   } catch (err) {
     streamMsgEl.remove();
-    if (generation === historyGeneration) addErrorMessage("Network connection error: " + err.message);
+    if (generation === historyGeneration) {
+      if (streamSpeechId === currentTtsRequestId && streamedSpeechQueued) stopSpeaking(false);
+      addErrorMessage("Network connection error: " + err.message + ". Check the chat or device before retrying.");
+    }
   } finally {
-    sendBtn.disabled = false;
-    input.focus();
+    if (generation === historyGeneration && !chatWorkWatch) {
+      sendBtn.disabled = false;
+      input.focus();
+    }
   }
 });
 
@@ -3957,6 +4075,25 @@ function hideConfirmCard() {
   deviceConfirmCard.hidden = true;
 }
 
+function setDeviceBusy(busy) {
+  deviceRunBtn.disabled = busy;
+  deviceInstruction.disabled = busy;
+  if (deviceMicBtn) deviceMicBtn.disabled = busy;
+  for (const button of document.querySelectorAll(".tactical-btn")) button.disabled = busy;
+}
+
+function resetDevicePanel() {
+  deviceCurrentTask = null;
+  clearDeviceWorkingLine();
+  deviceLog.replaceChildren();
+  deviceLog.dataset.shown = "0";
+  deviceInstruction.value = "";
+  deviceApproveBtn.disabled = false;
+  deviceDenyBtn.disabled = false;
+  hideConfirmCard();
+  setDeviceBusy(false);
+}
+
 function applyTaskSnapshot(snapshot) {
   deviceCurrentTask = snapshot;
   renderNewLogEntries(snapshot.log || []);
@@ -3981,8 +4118,7 @@ function applyTaskSnapshot(snapshot) {
   }
 
   const running = snapshot.status === "running" || snapshot.status === "awaiting_confirmation";
-  deviceRunBtn.disabled = running;
-  deviceInstruction.disabled = running;
+  setDeviceBusy(running);
 }
 
 // Speaks a device-agent reply out loud. Reuses the app's existing TTS
@@ -4001,44 +4137,58 @@ function speakDeviceReply(text) {
 }
 
 const DEVICE_TASK_POLL_INTERVAL_MS = 650;
-async function pollDeviceTask(taskId) {
+async function pollDeviceTask(taskId, {
+  isCurrent = () => deviceCurrentTask?.taskId === taskId && deviceCurrentTask.status === "running",
+  onUpdate = applyTaskSnapshot,
+  onWait = text => deviceLogLine(text, "info"),
+} = {}) {
   let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
   let waitingNoticeShown = false;
 
-  while (deviceCurrentTask?.taskId === taskId && deviceCurrentTask.status === "running") {
+  while (isCurrent()) {
     await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    if (!isCurrent()) return;
+    let snapshot;
     try {
       const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}`, {
         credentials: "same-origin",
         cache: "no-store",
       });
+      if (!isCurrent()) return;
       if (response.status === 401) {
         showLogin();
         return;
       }
       if (response.status === 404) {
         const finalAnswer = "SIA lost the task status. Check the device before retrying so an action is not repeated.";
-        applyTaskSnapshot({
+        snapshot = {
           taskId,
           status: "error",
           finalAnswer,
           pendingConfirmation: null,
           log: [{ type: "error", content: finalAnswer }],
-        });
-        return;
+        };
+      } else {
+        if (!response.ok) throw new Error("Task status is temporarily unavailable.");
+        snapshot = await response.json();
+        if (snapshot.taskId !== taskId || !["running", "done", "error", "awaiting_confirmation"].includes(snapshot.status)) {
+          throw new Error("Invalid task status.");
+        }
       }
-      if (!response.ok) throw new Error("Task status is temporarily unavailable.");
-
       retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
       waitingNoticeShown = false;
-      applyTaskSnapshot(await response.json());
     } catch {
+      if (!isCurrent()) return;
       retryDelay = Math.min(Math.round(retryDelay * 1.7), 5000);
       if (!waitingNoticeShown) {
-        deviceLogLine("SIA is still checking this task and will reconnect automatically.", "info");
+        onWait("SIA is still checking this task and will reconnect automatically.");
         waitingNoticeShown = true;
       }
+      continue;
     }
+    if (!isCurrent()) return;
+    onUpdate(snapshot);
+    if (snapshot.status !== "running") return snapshot;
   }
 }
 
@@ -4068,7 +4218,8 @@ if (deviceCloseBtn) {
 }
 
 async function executeDeviceInstruction(instruction) {
-  if (!instruction) return;
+  if (!instruction || deviceRunBtn.disabled || chatWorkWatch) return;
+  const generation = historyGeneration;
 
   clearDeviceWorkingLine();
   deviceLog.innerHTML = "";
@@ -4076,8 +4227,7 @@ async function executeDeviceInstruction(instruction) {
   hideConfirmCard();
   deviceLogLine(`> ${instruction}`, "user");
   deviceWorkingLine = deviceLogLine("SIA is starting this task…", "pending");
-  deviceRunBtn.disabled = true;
-  deviceInstruction.disabled = true;
+  setDeviceBusy(true);
 
   try {
     const res = await fetch("/api/device/command", {
@@ -4087,17 +4237,18 @@ async function executeDeviceInstruction(instruction) {
       body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId }),
     });
     const data = await res.json();
+    if (generation !== historyGeneration) return;
 
     if (res.status === 401) {
       clearDeviceWorkingLine();
+      setDeviceBusy(false);
       showLogin();
       return;
     }
     if (!res.ok) {
       clearDeviceWorkingLine();
       deviceLogLine(data.error || "Something went wrong.", "error");
-      deviceRunBtn.disabled = false;
-      deviceInstruction.disabled = false;
+      setDeviceBusy(false);
       return;
     }
 
@@ -4106,8 +4257,7 @@ async function executeDeviceInstruction(instruction) {
       const logKind = data.status === "error" ? "error" : "final";
       deviceLogLine(data.finalAnswer || "I routed this request to SIA Media Studio.", logKind);
       deviceInstruction.value = "";
-      deviceRunBtn.disabled = false;
-      deviceInstruction.disabled = false;
+      setDeviceBusy(false);
       await openMediaStudioFromIntent(data.mediaIntent);
       return;
     }
@@ -4116,14 +4266,14 @@ async function executeDeviceInstruction(instruction) {
     if (data.status === "running" && data.taskId) {
       await pollDeviceTask(data.taskId);
     }
-    if (data.status !== "awaiting_confirmation") {
+    if (generation === historyGeneration && deviceCurrentTask?.status !== "awaiting_confirmation") {
       deviceInstruction.value = "";
     }
   } catch (err) {
+    if (generation !== historyGeneration) return;
     clearDeviceWorkingLine();
-    deviceLogLine("Network error: " + err.message, "error");
-    deviceRunBtn.disabled = false;
-    deviceInstruction.disabled = false;
+    deviceLogLine("Connection lost. Check this chat's history before repeating the action.", "error");
+    setDeviceBusy(false);
   }
 }
 
@@ -4149,7 +4299,8 @@ document.querySelectorAll(".tactical-btn").forEach((btn) => {
 });
 
 async function respondToConfirmation(approved) {
-  if (!deviceCurrentTask || !deviceCurrentTask.pendingConfirmation) return;
+  if (!deviceCurrentTask?.pendingConfirmation || deviceApproveBtn.disabled || deviceDenyBtn.disabled) return;
+  const generation = historyGeneration;
   deviceApproveBtn.disabled = true;
   deviceDenyBtn.disabled = true;
   clearDeviceWorkingLine();
@@ -4168,6 +4319,7 @@ async function respondToConfirmation(approved) {
       }),
     });
     const data = await res.json();
+    if (generation !== historyGeneration) return;
 
     if (res.status === 401) {
       clearDeviceWorkingLine();
@@ -4184,15 +4336,18 @@ async function respondToConfirmation(approved) {
     if (data.status === "running" && data.taskId) {
       await pollDeviceTask(data.taskId);
     }
-    if (data.status !== "awaiting_confirmation") {
+    if (generation === historyGeneration && deviceCurrentTask?.status !== "awaiting_confirmation") {
       deviceInstruction.value = "";
     }
   } catch (err) {
+    if (generation !== historyGeneration) return;
     clearDeviceWorkingLine();
     deviceLogLine("Network error: " + err.message, "error");
   } finally {
-    deviceApproveBtn.disabled = false;
-    deviceDenyBtn.disabled = false;
+    if (generation === historyGeneration) {
+      deviceApproveBtn.disabled = false;
+      deviceDenyBtn.disabled = false;
+    }
   }
 }
 

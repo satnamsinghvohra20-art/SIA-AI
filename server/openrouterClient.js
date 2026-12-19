@@ -2,6 +2,7 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
 const { createSpendBudget, parseDailyLimit } = require("./spendBudget");
 const { isPlaybookMessage } = require("./memory/taskPlaybook");
+const { readProviderStream } = require("./providerStream");
 const { logStructuredEvent } = require("./structuredLogger");
 let spendBudget = createSpendBudget();
 
@@ -333,11 +334,12 @@ async function generateLocalFallbackFromMessages(messages) {
 }
 
 function normalizeLocalFallbackResult(result) {
-  const content = typeof result?.content === "string"
+  const raw = typeof result?.content === "string"
     ? result.content.trim()
     : typeof result?.answer === "string"
       ? result.answer.trim()
       : "";
+  const content = extractThinkBlocks(raw).clean;
   if (!content) return null;
   const model = result?.model || result?.routing?.model || "ollama/local";
   return {
@@ -511,12 +513,12 @@ function buildCandidateModels({ requestedModel, messages = [], requireTools = fa
 function extractThinkBlocks(rawText = "") {
   let reasoning = "";
   const clean = String(rawText)
-    .replace(/<think>([\s\S]*?)<\/think>/gi, (_, inner) => {
+    .replace(/<think>([\s\S]*?)(?:<\/think>|$)/gi, (_, inner) => {
       reasoning += (reasoning ? "\n" : "") + inner.trim();
       return "";
     })
     .trim();
-  return { clean: clean || rawText.trim(), reasoning };
+  return { clean, reasoning };
 }
 
 /**
@@ -727,9 +729,6 @@ async function streamOpenRouterCompletion({
         throw new Error(`Model ${currentModel} returned empty streaming body.`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
       let fullContent = "";
       let fullReasoning = "";
       let inThinkTag = false;
@@ -753,7 +752,7 @@ async function streamOpenRouterCompletion({
         pendingTagBuf += text;
         while (pendingTagBuf.length > 0) {
           if (!inThinkTag) {
-            const openIdx = pendingTagBuf.indexOf("<think>");
+            const openIdx = pendingTagBuf.search(/<think>/i);
             if (openIdx === -1) {
               // Keep last 6 chars in case "<think" is split across chunks
               const safeLen = Math.max(0, pendingTagBuf.length - 6);
@@ -767,7 +766,7 @@ async function streamOpenRouterCompletion({
             pendingTagBuf = pendingTagBuf.slice(openIdx + 7);
             inThinkTag = true;
           } else {
-            const closeIdx = pendingTagBuf.indexOf("</think>");
+            const closeIdx = pendingTagBuf.search(/<\/think>/i);
             if (closeIdx === -1) {
               const safeLen = Math.max(0, pendingTagBuf.length - 7);
               if (safeLen > 0) {
@@ -783,38 +782,16 @@ async function streamOpenRouterCompletion({
         }
       };
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith("data: ")) continue;
-          const jsonStr = trimmed.slice(6);
-          if (jsonStr === "[DONE]") continue;
-
-          try {
-            const parsed = JSON.parse(jsonStr);
-            if (parsed?.usage && typeof parsed.usage === "object") {
-              responseUsage = parsed.usage;
-              recordUsage(responseUsage);
-            }
-            const delta = parsed.choices?.[0]?.delta;
-            if (!delta) continue;
-
-            const reasoning = delta.reasoning_content || delta.reasoning;
-            if (reasoning) {
-              emitReasoning(reasoning);
-            }
-            if (delta.content) {
-              processContentDelta(delta.content);
-            }
-          } catch (_) { }
+      for await (const parsed of readProviderStream(response.body, { signal })) {
+        if (parsed.usage && typeof parsed.usage === "object") {
+          responseUsage = parsed.usage;
+          recordUsage(responseUsage);
         }
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) continue;
+        const reasoning = delta.reasoning_content || delta.reasoning;
+        if (reasoning) emitReasoning(reasoning);
+        if (delta.content) processContentDelta(delta.content);
       }
 
       // Flush remaining tag buffer
@@ -1013,13 +990,13 @@ async function callOpenRouter({
       const rawContent = data?.choices?.[0]?.message?.content;
       const rawReasoning = data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || "";
 
-      if (!rawContent) {
+      const { clean, reasoning } = extractThinkBlocks(typeof rawContent === "string" ? rawContent : "");
+      if (!clean) {
         quarantineModel(currentModel, "empty content (reasoning exhausted tokens)", 429);
         recordModelOutcome(currentModel, { ok: false, latencyMs: Date.now() - tStart, status: 200, error: "empty content" });
         throw new Error(`Model ${currentModel} returned empty content`);
       }
 
-      const { clean, reasoning } = extractThinkBlocks(rawContent);
       const latencyMs = Date.now() - tStart;
       recordModelOutcome(currentModel, { ok: true, latencyMs, status: 200 });
 
@@ -1142,6 +1119,9 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       // Clean any inline <think> tags from final plain-text replies
       if (message.content) {
         message.content = extractThinkBlocks(message.content).clean;
+      }
+      if (!message.content && !message.tool_calls?.length) {
+        throw new Error("Tool model returned no answer or action.");
       }
 
       const latencyMs = Date.now() - tStart;

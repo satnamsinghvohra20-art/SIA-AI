@@ -192,6 +192,114 @@ async function writeFakeMicrophoneAudio(filePath) {
   await fs.writeFile(filePath, wav);
 }
 
+// Use the temporary test server's desktop protocol. The fake PC holds its
+// response across a real page reload and never controls the host computer.
+async function checkDeviceRecovery(devtools, baseUrl) {
+  const pairing = await devtools.evaluate(`fetch("/api/desktop-companion/pair", { method: "POST" }).then(r => r.json())`);
+  const endpoint = new URL("/ws/desktop", baseUrl.replace(/^http/, "ws"));
+  endpoint.searchParams.set("sessionId", pairing.sessionId);
+  endpoint.searchParams.set("pairToken", pairing.pairToken);
+  endpoint.searchParams.set("ownerId", pairing.command.split(" ").at(-1));
+  const pc = new WebSocket(endpoint);
+  const requests = [];
+  pc.on("message", raw => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.action) requests.push(frame);
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      pc.once("open", resolve);
+      pc.once("error", reject);
+    });
+    const controlsLocked = await devtools.evaluate(`(() => {
+      document.getElementById("device-control-btn").click();
+      const button = document.querySelector('[data-action="list running apps"]');
+      button.click();
+      button.click();
+      return button.disabled && document.getElementById("device-mic-btn").disabled;
+    })()`);
+    if (!controlsLocked) throw new Error("Device shortcuts remained active during dispatch.");
+    await waitForPageValue(devtools, 'deviceCurrentTask?.status === "running"', "a running desktop task");
+    const deadline = Date.now() + 5000;
+    while (!requests.length && Date.now() < deadline) await delay(30);
+    if (requests[0]?.action !== "list_running_apps") throw new Error("Missing simulated PC request.");
+
+    await devtools.evaluate('document.getElementById("device-close-btn").click(); true');
+    const reloaded = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Reload timed out.")), timeoutMs);
+      devtools.on("Page.loadEventFired", () => { clearTimeout(timer); resolve(); });
+    });
+    await devtools.send("Page.reload");
+    await reloaded;
+    await waitForPageValue(devtools, `Boolean(document.getElementById("chat-work-notice")?.offsetHeight
+      && document.getElementById("send-btn").disabled)`, "the task recovery notice");
+    pc.send(JSON.stringify({ id: requests[0].id, ok: true, result: { windows: [{ name: "Recovery test editor" }] } }));
+    await waitForPageValue(devtools, `!document.getElementById("chat-work-notice")
+      && !document.getElementById("send-btn").disabled
+      && document.getElementById("chat-window").innerText.includes("Recovery test editor")`, "the recovered result");
+    const messages = await devtools.evaluate(`[...document.querySelectorAll("#chat-window .msg .bubble")].map(el => el.innerText)`);
+    if (requests.length !== 1 || messages.length !== 2 || !/list running apps/i.test(messages[0]) || !messages[1].includes("Recovery test editor")) {
+      throw new Error("The task or its saved result was duplicated, misplaced or lost after reload.");
+    }
+    // Simulate a voice finishing before the stream's final event. The final
+    // answer must not be read aloud again just because the queue is empty.
+    await devtools.evaluate(`(() => {
+      window.speechProbe = { calls: [], speakText, enqueueStreamChunk, autoVoiceEnabled };
+      autoVoiceEnabled = true;
+      setVoiceEngine("browser");
+      speakText = text => window.speechProbe.calls.push(text);
+      enqueueStreamChunk = text => window.speechProbe.calls.push(text);
+      document.getElementById("message-input").value = "Launch my calendar";
+      document.getElementById("send-btn").click();
+      return true;
+    })()`);
+    const calls = await waitForPageValue(devtools, `(() => {
+      if (document.getElementById("send-btn").disabled || !window.speechProbe.calls.length) return null;
+      const saved = window.speechProbe;
+      speakText = saved.speakText;
+      enqueueStreamChunk = saved.enqueueStreamChunk;
+      autoVoiceEnabled = saved.autoVoiceEnabled;
+      delete window.speechProbe;
+      return saved.calls;
+    })()`, "the spoken calendar question");
+    if (calls.length !== 1 || !/Which calendar should I open/i.test(calls[0])) {
+      throw new Error("A finished sentence was missing or repeated during streaming speech.");
+    }
+    // Simulate a conflict with another tab, then a dropped browser connection.
+    // The original draft should survive the first, and the second must never
+    // display a partial result as a completed answer.
+    await devtools.evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => {
+        if (url !== "/api/chat/stream") return original(url, options);
+        window.fetch = original;
+        return Promise.resolve(Response.json({ code: "CHAT_BUSY", error: "Busy in another tab" }, { status: 409 }));
+      };
+      document.getElementById("message-input").value = "Keep my unsent draft";
+      document.getElementById("send-btn").click();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `!document.getElementById("send-btn").disabled
+      && document.getElementById("message-input").value === "Keep my unsent draft"
+      && !document.getElementById("chat-window").innerText.includes("Keep my unsent draft")`, "a rejected chat draft to be restored");
+    await devtools.evaluate(`(() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => {
+        if (url !== "/api/chat/stream") return original(url, options);
+        window.fetch = original;
+        return Promise.resolve(new Response('event: token\\ndata: {"content":"Incomplete result"}\\n\\n'));
+      };
+      document.getElementById("send-btn").click();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `!document.getElementById("send-btn").disabled
+      && document.querySelector("#chat-window .streaming-msg.error")?.innerText.includes("before SIA confirmed")
+      && !document.getElementById("chat-window").innerText.includes("Incomplete result")`, "an interrupted stream warning");
+  } finally {
+    pc.close();
+  }
+}
+
 async function mockReadyMediaHandoff(devtools, voiceState = null) {
   const image = Buffer.from("R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=", "base64").toString("base64");
   const json = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
@@ -302,6 +410,7 @@ async function main() {
       ANDROID_PAIR_TOKEN: "browser-smoke-only-pair-token",
       SIA_DATA_DIR: dataDir,
       RAILWAY_VOLUME_MOUNT_PATH: dataDir,
+      RAILWAY_SERVICE_ID: "isolated-browser-test",
       SIA_FREE_ONLY: "true",
     },
     stdio: "ignore",
@@ -441,6 +550,8 @@ async function main() {
       throw new Error("The task preference lists are missing items or did not expand.");
     }
     await devtools.evaluate(`document.getElementById("knowledge-close-btn").click(); true`);
+    await checkDeviceRecovery(devtools, baseUrl);
+    await devtools.evaluate(`setVoiceEngine("browser"); true`);
 
     await devtools.evaluate(`document.getElementById("chat-history-btn").click(); true`);
     await waitForPageValue(devtools, `(() => {
@@ -572,7 +683,14 @@ async function main() {
       if (!window.smokeReplies.length || liveState !== "LISTENING") return null;
       document.getElementById("live-end-btn").click();
       return window.smokeReplies;
-    })()`, "Live Voice to reply and resume listening");
+    })()`, "Live Voice to reply and resume listening").catch(async error => {
+      const state = await devtools.evaluate(`({
+        state: liveState, recordedSpeech: liveSegmentHadVoice,
+        recorder: liveSegmentRecorder?.state, replies: window.smokeReplies.length,
+        pendingTask: Boolean(chatWorkWatch), muted: isLiveMuted
+      })`);
+      throw new Error(error.message + " " + JSON.stringify({ ...state, recordings: voiceState.transcriptionRequests.length }));
+    });
     if (voiceState.transcriptionRequests.length !== 2 || spoken.length !== 1 || !/Which calendar should I open/i.test(spoken[0])) {
       throw new Error("Live Voice did not route the full request exactly once and ask which calendar to open.");
     }
@@ -586,7 +704,7 @@ async function main() {
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);
