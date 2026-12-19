@@ -58,7 +58,21 @@ jobs:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
       - name: Build Android companion
         working-directory: android-companion
-        run: bash ./gradlew --no-daemon :app:assembleDebug
+        shell: bash
+        run: |
+          set +e
+          bash ./gradlew --no-daemon :app:assembleDebug 2>&1 | tee android-build.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            echo "## Android companion build diagnostics" >> "$GITHUB_STEP_SUMMARY"
+            diagnostics=$(grep -E -i 'FAILURE:|What went wrong:|Execution failed|Could not resolve|Could not find|exception|error:' android-build.log | tail -n 40 || true)
+            if [ -n "$diagnostics" ]; then
+              printf '%s\n' "$diagnostics" >> "$GITHUB_STEP_SUMMARY"
+            else
+              tail -n 80 android-build.log >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          exit "$result"
 
   browser-smoke:
     runs-on: ubuntu-latest
