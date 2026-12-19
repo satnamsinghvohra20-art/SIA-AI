@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
+const { startTask, getTaskSnapshot, runOfflineHeuristic, stepLoop, isLowestPriceCartRequest, localToolsForInstruction, localMessagesForInstruction, cartContainsItem } = require("../server/deviceControl/agentLoop");
 const taskStore = require("../server/deviceControl/taskStore");
 const { confirmPending } = require("../server/deviceControl/agentLoop");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
@@ -149,9 +149,11 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   const originalSend = desktopBridge.sendCommand;
   const localTurns = [
     { content: "", model: "ollama/qwen3:4b", tool_calls: [{ id: "local-open", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } }] },
-    { content: "Calculator opened.", model: "ollama/qwen3:4b", tool_calls: [] },
+    { content: "", model: "ollama/qwen3:4b", tool_calls: [{ id: "local-open-again", type: "function", function: { name: "open_app", arguments: JSON.stringify({ app: "calculator" }) } }] },
+    { content: "Calculator opened. Here is a joke.", model: "ollama/qwen3:4b", tool_calls: [] },
   ];
   const requests = [];
+  let openCalls = 0;
   desktopBridge.isConnected = () => true;
   desktopBridge.sendCommand = async (...args) => {
     requests.push(args);
@@ -165,15 +167,25 @@ test("device agent uses the paired local Ollama model after cloud model failure"
   const task = taskStore.createTask("local-ollama-fallback-test", "Open Calculator and tell me the launch succeeded", "owner-local-test");
   const result = await stepLoop(task, {
     invokeModel: async () => { throw new Error("Cloud provider returned 429"); },
-    executeActionImpl: async (name, args) => ({ ok: name === "open_app" && args.app === "calculator" }),
+    executeActionImpl: async (name, args) => {
+      if (name === "open_app" && args.app === "calculator") openCalls += 1;
+      return { ok: name === "open_app" && args.app === "calculator" };
+    },
   });
 
   assert.equal(result.status, "done");
-  assert.match(result.finalAnswer, /Calculator opened/);
-  assert.equal(requests.length, 2);
+  assert.match(result.finalAnswer, /Calculator opened.*joke/i);
+  assert.equal(requests.length, 3);
+  assert.equal(openCalls, 1, "a repeated open_app tool call must reuse the first confirmed launch");
+  assert.equal(result.log.filter((entry) => entry.type === "action" && entry.reused === true).length, 1);
   assert.ok(requests.every(([sessionId, action, params, ownerId]) => sessionId === task.sessionId
     && action === "local_model_infer" && Array.isArray(params.messages) && Array.isArray(params.tools)
     && ownerId === "owner-local-test"));
+  assert.deepEqual(requests[0][2].tools.map((tool) => tool.function.name), ["open_app"]);
+  assert.match(requests[0][2].messages[0].content, /You are SIA/);
+  assert.ok(requests[0][2].messages[0].content.length < 4000);
+  assert.match(requests[0][2].messages[0].content, /Do not repeat a successful tool call/i);
+  assert.doesNotMatch(requests[0][2].messages[0].content, /For requests to find and add the lowest-priced item/);
 });
 
 test("device agent directly handles a supported simple app launch", async (t) => {
@@ -696,12 +708,50 @@ test("local shopping fallback gets only the tools needed for compare and cart", 
   assert.deepEqual(selected.map((tool) => tool.function.name), ["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
 });
 
-test("local simple app requests use only the app-opening tool", () => {
+test("local app requests use only the app-opening tool when paired with a general question", () => {
   const tools = ["open_app", "open_url", "search_web", "ui_read_screen", "submit_order"]
     .map((name) => ({ type: "function", function: { name } }));
   const selected = localToolsForInstruction("Sia, could you please open the calculator for me?", tools);
   assert.deepEqual(selected.map((tool) => tool.function.name), ["open_app"]);
-  assert.strictEqual(localToolsForInstruction("open calculator and tell me a joke", tools), tools);
+  assert.deepEqual(localToolsForInstruction("open calculator and tell me a joke", tools).map((tool) => tool.function.name), ["open_app"]);
+  assert.strictEqual(localToolsForInstruction("open calculator and tell me what is on my screen", tools), tools);
+  assert.strictEqual(localToolsForInstruction("open calculator and send a WhatsApp message to Anuj", tools), tools);
+});
+
+test("device agent includes price-comparison policy only for shopping tasks", async () => {
+  const inspectPrompt = async (instruction) => {
+    let systemPrompt = "";
+    const result = await startTask({
+      sessionId: `prompt-policy-${Date.now()}-${Math.random()}`,
+      instruction,
+      invokeModel: async ({ messages }) => {
+        systemPrompt = messages[0].content;
+        return { content: "No action in this prompt check.", tool_calls: [] };
+      },
+      executeActionImpl: async () => ({ ok: false, error: "No action should run during this test." }),
+    });
+    assert.equal(result.status, "error");
+    return systemPrompt;
+  };
+
+  const general = await inspectPrompt("Open Calculator and tell me a short joke.");
+  const shopping = await inspectPrompt("Find the cheapest laptop and add it to my cart.");
+  assert.doesNotMatch(general, /For requests to find and add the lowest-priced item/);
+  assert.match(shopping, /For requests to find and add the lowest-priced item/);
+});
+
+test("local non-shopping requests use a compact safety-preserving system message", () => {
+  const messages = [
+    { role: "system", content: "Long cloud device instructions plus shopping-only policy." },
+    { role: "user", content: "Open Calculator and tell me a joke." },
+  ];
+  const local = localMessagesForInstruction(messages, "open calculator and tell me a joke");
+  assert.equal(local[0].role, "system");
+  assert.match(local[0].content, /verify their results before claiming success/i);
+  assert.match(local[0].content, /explicit approval flow/i);
+  assert.doesNotMatch(local[0].content, /shopping-only policy/);
+  assert.deepEqual(local[1], messages[1]);
+  assert.strictEqual(localMessagesForInstruction(messages, "find the lowest price and add it to my cart"), messages);
 });
 
 test("shopping agent compares listings, announces the lowest offer, adds it, and checks the cart", async () => {
