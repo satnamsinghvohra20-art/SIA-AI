@@ -318,18 +318,34 @@ function localToolsForInstruction(instruction, tools) {
   const openAppRequest = has(/\b(?:open|launch|start|switch\s+to|bring\s+up|pull\s+up|go\s+to|visit)\b/i);
   const closeAppRequest = has(/\b(?:close|exit|quit|kill)\b/i);
   const screenRequest = has(/\b(?:screen|window|page|tab|visible|see|read|inspect|check|look\s+at)\b/i);
-  const messagingRequest = has(/\b(?:whatsapp|instagram|message|messages|dm|text|send|reply|contact)\b/i);
   const reminderRequest = has(/\b(?:remind(?:er)?)\b/i);
   const explicitCalendarRequest = has(/\b(?:calendar|schedule|appointment|event|remind(?:er)?)\b/i);
   const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
     || (has(/\boutlook\b/i) && !explicitCalendarRequest));
+  const explicitMessagingChannel = has(/\b(?:whatsapp|instagram|telegram|sms|signal|messenger)\b/i);
+  const sourceInstruction = String(instruction || "");
+  const textRecipientRequest = /\bsend\s+(?:a\s+)?text(?:\s+message)?\b/i.test(sourceInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+(?!(?:on|in|into|from|of|about|with|box|field|screen|page|file|document|the|to)\b)[\p{L}\p{N}]/iu.test(sourceInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(sourceInstruction);
+  const replyToPersonRequest = has(/\breply\s+to\s+[\p{L}\p{N}]/iu);
+  const messagingRequest = !reminderRequest && (explicitMessagingChannel || (!emailRequest && (
+    has(/\b(?:message|messages|dm)\b/i) || textRecipientRequest || replyToPersonRequest
+  )));
   const calendarRequest = explicitCalendarRequest
     || (!emailRequest && has(/\bmeeting\b/i));
+  const searchFieldInput = has(/\b(?:type|fill|enter)\b/i)
+    && has(/\b(?:search\s+(?:box|field|bar)|search\s+input|input\s+field|text\s+box)\b/i);
   const webRequest = has(/\b(?:web|website|webpage|internet|browser|tab|url|site|google)\b/i)
-    || (!emailRequest && !calendarRequest && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
+    || (!emailRequest && !calendarRequest && !searchFieldInput && has(/\b(?:search|browse|look\s+up|weather|news|online)\b/i));
   const fileRequest = has(/\b(?:files?|folders?|directories|documents?|downloads?)\b/i)
     || has(/\b(?:list|read|create|make|write|save|rename|move|delete|remove)\s+(?:(?:the|my|a|an)\s+)?(?:files?|folders?|directories|documents?|downloads?)\b/i);
   const mobileRequest = has(/\b(?:android|phone|mobile|paired\s+phone)\b/i);
+  const settingsRequest = has(/\b(?:settings?|preferences|bluetooth|wi-?fi|wireless|dark\s+mode|light\s+mode|theme|wallpaper|airplane\s+mode|hotspot|location\s+services|notifications?|permissions?|camera\s+access)\b/i)
+    && has(/\b(?:enable|disable|turn\s+on|turn\s+off|toggle|change|switch|connect|disconnect|configure|set|open|show|check|adjust)\b/i);
+  const cameraCaptureRequest = has(/\b(?:take|capture|snap|record|film)\b/i)
+    && has(/\b(?:photo|picture|selfie|camera|video)\b/i);
+  const streamingServiceRequest = has(/\b(?:youtube|spotify|netflix|twitch|soundcloud|prime\s+video)\b/i)
+    && has(/\b(?:play|search|find|open)\b/i);
 
   if (webRequest) {
     add("open_app", "open_url", "search_web", "ui_read_screen", "verify_action_result");
@@ -390,12 +406,21 @@ function localToolsForInstruction(instruction, tools) {
 
   if (mobileRequest) add("mobile_tap", "mobile_swipe", "mobile_type", "mobile_open_app", "mobile_press_key", "mobile_read_screen", "mobile_notify", "mobile_open_url");
   if (has(/\bswipe\b/i)) add("mobile_swipe");
+  if (settingsRequest && !mobileRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
+  }
+  if (cameraCaptureRequest && !mobileRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
+  }
 
   if (has(/\b(?:volume|mute|unmute|sound)\b/i)) add("set_volume", "adjust_volume");
   const mediaTask = has(/\b(?:music|song|track|media|playback|next\s+track|previous\s+track|stop\s+music|pause\s+music|resume\s+music|play\/pause|pause|resume)\b/i);
   if (mediaTask) add("media_control");
   if (has(/\bplay\s+/i) && !mediaTask) add("open_app");
-  if (has(/\b(?:youtube|spotify|netflix|twitch)\b/i) && has(/\b(?:play|search|find|open)\b/i)) add("open_app");
+  if (streamingServiceRequest) {
+    add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
+    if (has(/\bplay\b/i)) add("media_control");
+  }
   if (has(/\b(?:screenshot|screen\s+capture)\b/i)) add("take_screenshot");
   if (has(/\b(?:brightness|dim\s+screen|brighten\s+screen)\b/i)) add("set_brightness");
   if (has(/\b(?:lock\s+(?:pc|computer|screen|workstation))\b/i)) add("lock_workstation");
@@ -407,7 +432,7 @@ function localToolsForInstruction(instruction, tools) {
     add("run_command", "run_script");
   }
 
-  if (has(/\b(?:call|dial|phone|ring)\b/i)) add("place_call", "mobile_open_app", "mobile_press_key", "mobile_read_screen");
+  if (!reminderRequest && has(/\b(?:call|dial|phone|ring)\b/i)) add("place_call", "mobile_open_app", "mobile_press_key", "mobile_read_screen");
 
   if (isLowestPriceCartRequest(instruction)) {
     add("search_web", "open_url", "ui_read_screen", "add_to_cart");

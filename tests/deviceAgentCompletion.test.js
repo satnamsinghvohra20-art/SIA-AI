@@ -766,6 +766,46 @@ test("local UI tasks can inspect targets and verify the requested interaction", 
   assert.ok(typing.includes("verify_action_result"));
 });
 
+test("local settings, camera, and streaming tasks receive the controls needed to finish", () => {
+  const tools = ["open_app", "open_url", "search_web", "media_control", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const settings = localToolsForInstruction("Enable Bluetooth", tools).map((tool) => tool.function.name);
+  assert.ok(settings.includes("open_app"));
+  assert.ok(settings.includes("ui_read_screen"));
+  assert.ok(settings.includes("ui_click"));
+  assert.ok(settings.includes("verify_action_result"));
+  assert.ok(!settings.includes("search_web"));
+  const camera = localToolsForInstruction("Take a photo with the camera", tools).map((tool) => tool.function.name);
+  assert.ok(camera.includes("open_app"));
+  assert.ok(camera.includes("ui_read_screen"));
+  assert.ok(camera.includes("ui_click"));
+  assert.ok(camera.includes("verify_action_result"));
+  const streaming = localToolsForInstruction("Play Believer by Imagine Dragons on Spotify", tools).map((tool) => tool.function.name);
+  assert.ok(streaming.includes("open_app"));
+  assert.ok(streaming.includes("ui_read_screen"));
+  assert.ok(streaming.includes("ui_click"));
+  assert.ok(streaming.includes("media_control"));
+  assert.ok(streaming.includes("verify_action_result"));
+});
+
+test("local task routing separates screen text and search-field typing from messaging and web search", () => {
+  const tools = ["open_url", "search_web", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "read_screen_text", "read_screen_messages", "send_whatsapp_message", "verify_action_result"]
+    .map((name) => ({ type: "function", function: { name } }));
+  const screenText = localToolsForInstruction("Read the text on my screen", tools).map((tool) => tool.function.name);
+  assert.ok(screenText.includes("read_screen_text"));
+  assert.ok(!screenText.includes("read_screen_messages"));
+  assert.ok(!screenText.includes("ui_click"));
+  assert.ok(!screenText.includes("send_whatsapp_message"));
+  const searchTyping = localToolsForInstruction("Type text into the search box", tools).map((tool) => tool.function.name);
+  assert.ok(searchTyping.includes("ui_type"));
+  assert.ok(searchTyping.includes("ui_read_screen"));
+  assert.ok(searchTyping.includes("verify_action_result"));
+  assert.ok(!searchTyping.includes("search_web"));
+  assert.ok(!searchTyping.includes("open_url"));
+  assert.ok(!searchTyping.includes("read_screen_messages"));
+  assert.ok(!searchTyping.includes("send_whatsapp_message"));
+});
+
 test("local system tasks select the requested control instead of unrelated tools", () => {
   const tools = ["open_app", "window_control", "list_running_apps", "media_control", "set_volume", "adjust_volume", "take_screenshot", "lock_workstation", "run_command"]
     .map((name) => ({ type: "function", function: { name } }));
@@ -781,7 +821,7 @@ test("local system tasks select the requested control instead of unrelated tools
 test("local email and calendar tasks retain only matching integration tools", () => {
   const tools = [
     "open_url", "ui_read_screen", "gmail_search_emails", "gmail_send_email",
-    "google_calendar_list_events", "google_calendar_create_event", "drive_search_files", "run_command",
+    "google_calendar_list_events", "google_calendar_create_event", "drive_search_files", "run_command", "send_whatsapp_message", "place_call", "mobile_open_app",
   ].map((name) => ({ type: "function", function: { name, description: name.replace(/_/g, " ") } }));
   const email = localToolsForInstruction("Search my Gmail for the latest meeting invite", tools).map((tool) => tool.function.name);
   assert.ok(email.includes("gmail_search_emails"));
@@ -801,9 +841,14 @@ test("local email and calendar tasks retain only matching integration tools", ()
   const reminder = localToolsForInstruction("Remind me tomorrow to call the dentist", tools).map((tool) => tool.function.name);
   assert.ok(reminder.includes("google_calendar_create_event"));
   assert.ok(!reminder.includes("gmail_send_email"));
+  assert.ok(!reminder.includes("place_call"));
+  assert.ok(!reminder.includes("mobile_open_app"));
   const emailReminder = localToolsForInstruction("Remind me tomorrow to send an email to Alex", tools).map((tool) => tool.function.name);
   assert.ok(emailReminder.includes("google_calendar_create_event"));
   assert.ok(!emailReminder.includes("gmail_send_email"));
+  const whatsappReminder = localToolsForInstruction("Remind me tomorrow to send a WhatsApp message to Anuj", tools).map((tool) => tool.function.name);
+  assert.ok(whatsappReminder.includes("google_calendar_create_event"));
+  assert.ok(!whatsappReminder.includes("send_whatsapp_message"));
   const combined = localToolsForInstruction("Schedule a meeting tomorrow and email Alex the invite", tools).map((tool) => tool.function.name);
   assert.ok(combined.includes("google_calendar_create_event"));
   assert.ok(combined.includes("gmail_send_email"));
