@@ -217,6 +217,14 @@ const DEVICE_APP_ACTION_PATTERN = new RegExp(
 
 const DEVICE_CONTROL_PATTERNS = [
   DEVICE_APP_ACTION_PATTERN,
+  // Route requests to manipulate an existing visible surface to the UI agent,
+  // while keeping requests to create a website or rewrite prose in chat on the
+  // normal assistant route.
+  /\b(?:make|change|adjust|fix|improve|edit|format|organize|arrange|customize|configure|zoom|resize|move|save|create|prepare|set\s+up)\b[\s\S]{0,100}\b(?:this|that|my|current|open|active|visible)\s+(?:page|webpage|website|site|browser|tab|window|screen|form)\b/i,
+  /\b(?:change|adjust|set|increase|decrease|zoom)\b[\s\S]{0,60}\b(?:browser\s+zoom|zoom\s+(?:level|in|out)|(?:chrome|edge|firefox)\s+zoom)\b/i,
+  /\b(?:organize|reorder|group|pin|unpin|close)\b[\s\S]{0,80}\btabs?\b[\s\S]{0,50}\b(?:open|current|active|browser|chrome|edge|firefox)\b/i,
+  /\b(?:create|make|prepare|edit|format|update|set\s+up|save|open|complete|fill|organize|arrange)\b[\s\S]{0,140}\b(?:in|with|using|on)\s+(?:microsoft\s+)?(?:word|excel|powerpoint)\b/i,
+  /\b(?:turn|switch|set|change|enable|disable|activate|deactivate|dim|brighten)\b[\s\S]{0,80}\b(?:lights?|lamps?|bulbs?|thermostats?|smart\s+plugs?|home\s+assistant|smart\s+home)\b/i,
   // Keep direct app/site/game commands working when the target is not in our
   // common-name allowlist. The device agent can resolve an installed target
   // on the paired PC or ask a focused follow-up if it cannot.
@@ -269,7 +277,7 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(whatsapp|youtube|instagram|spotify|flipkart|amazon|netflix)\s+(is\s+not|not|again|please|now)\b/i,
 ];
 
-const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|snap|record|film|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find|choose|pick|select|fill|complete|upload|attach|download|submit|toggle|enable|disable|connect|disconnect|configure|change|adjust)\b/i;
+const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|snap|record|film|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find|choose|pick|select|fill|complete|upload|attach|download|submit|toggle|enable|disable|connect|disconnect|configure|change|adjust|organize|reorder|group|pin|unpin|arrange|customize|zoom|resize|improve|fix|format|prepare)\b/i;
 
 const SPOKEN_VERB_FORMS = Object.freeze({
   opening: "open", launching: "launch", starting: "start", closing: "close",

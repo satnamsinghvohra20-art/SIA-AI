@@ -9,6 +9,12 @@ const mobile = require("./handlers/mobile");
 const screenReader = require("./handlers/screenReader");
 const shopping = require("./handlers/shopping");
 
+const UI_TARGET_SCHEMA = {
+  type: "string",
+  enum: ["browser", "desktop"],
+  description: "Optional target: browser for the connected page/tab, desktop for a native PC app. Choose explicitly when the task names one; otherwise use the current connected browser or desktop screen.",
+};
+
 /**
  * ACTION REGISTRY (Owner Direct Mode — Zero Protocols / Immediate Execution)
  * --------------------------------------------------------------------------
@@ -375,7 +381,7 @@ const ACTIONS = {
   },
   // --- Desktop UI control: works on ANY app, not just ones with an API ---
   ui_click: {
-    description: "Click (or double-click) a visible desktop or browser control at its screen/page coordinates. Include its exact visible label as buttonText. SIA requires owner approval for send, reply, submit, publish, delete, and similar consequential controls. For purchases, use submit_order so the item, total, delivery, and masked payment details are reviewed before approval.",
+    description: "Click (or double-click) a visible desktop or browser control at its screen/page coordinates. Set target to 'browser' for a website/tab or 'desktop' for a native PC app. Include its exact visible label as buttonText. SIA requires owner approval for send, reply, submit, publish, delete, and similar consequential controls. For purchases, use submit_order so the item, total, delivery, and masked payment details are reviewed before approval.",
     risk: "safe",
     params: {
       type: "object",
@@ -385,48 +391,50 @@ const ACTIONS = {
         button: { type: "string", enum: ["left", "right", "middle"], description: "Mouse button; browser companion page clicks support left only" },
         buttonText: { type: "string", description: "Exact visible label of the control at these coordinates (required for browser page actions)" },
         double: { type: "boolean", description: "Double-click instead of single-click" },
+        target: UI_TARGET_SCHEMA,
       },
       required: ["x", "y"],
     },
     handler: ui.click,
   },
   ui_type: {
-    description: "Type text into whatever field/app currently has focus on this computer.",
+    description: "Type text into the focused field. Set target to 'browser' for a website/tab or 'desktop' for a native PC app.",
     risk: "safe",
     params: {
       type: "object",
-      properties: { text: { type: "string" } },
+      properties: { text: { type: "string" }, target: UI_TARGET_SCHEMA },
       required: ["text"],
     },
     handler: ui.typeText,
   },
   ui_press_key: {
-    description: "Press a key or key combo on this computer, e.g. 'enter', 'escape', 'cmd+c', 'ctrl+v'. Enter/Return can submit a form or send content, so it requires owner approval.",
+    description: "Press a key or key combo in the focused browser or PC app, e.g. 'enter', 'escape', 'cmd+c', 'ctrl+v'. Set target to 'browser' for a website/tab or 'desktop' for a native PC app. Enter/Return can submit a form or send content, so it requires owner approval.",
     risk: "safe",
     params: {
       type: "object",
-      properties: { key: { type: "string" } },
+      properties: { key: { type: "string" }, target: UI_TARGET_SCHEMA },
       required: ["key"],
     },
     handler: ui.pressKey,
   },
   ui_scroll: {
-    description: "Scroll the focused window up or down on this computer.",
+    description: "Scroll the focused browser page or desktop window up or down. Set target to 'browser' for a website/tab or 'desktop' for a native PC app.",
     risk: "safe",
     params: {
       type: "object",
       properties: {
         direction: { type: "string", enum: ["up", "down"] },
         amount: { type: "integer", minimum: 1, maximum: 20, description: "Scroll steps, from 1 to 20; defaults to 3" },
+        target: UI_TARGET_SCHEMA,
       },
       required: ["direction"],
     },
     handler: ui.scroll,
   },
   ui_read_screen: {
-    description: "Read visible text and controls from the connected browser page when available, otherwise read the desktop screen. Browser page access must first be approved for that site in SIA Companion. Returned browser coordinates are CSS pixels relative to the page viewport; desktop coordinates are screen pixels. Use visible labels to ground actions; never guess coordinates.",
+    description: "Read visible text and controls from the connected browser page or desktop screen. Set target to 'browser' for a website/tab or 'desktop' for a native PC app. Browser page access must first be approved for that site in SIA Companion. Returned browser coordinates are CSS pixels relative to the page viewport; desktop coordinates are screen pixels. Use visible labels to ground actions; never guess coordinates.",
     risk: "safe",
-    params: { type: "object", properties: {} },
+    params: { type: "object", properties: { target: UI_TARGET_SCHEMA } },
     handler: ui.readScreen,
   },
 

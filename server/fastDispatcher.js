@@ -208,7 +208,9 @@ async function executeSingleIntent(rawInput, context = {}) {
       };
     }
     await new Promise((r) => setTimeout(r, 550));
-    const typeRes = await executeAction("ui_type", { text: toType }, { sessionId: context.sessionId, ownerId: context.ownerId });
+    // The preceding step explicitly launched a native app, so send typing to
+    // that PC surface even when a browser companion is also connected.
+    const typeRes = await executeAction("ui_type", { text: toType, target: "desktop" }, { sessionId: context.sessionId, ownerId: context.ownerId });
     return {
       action: "open_and_type",
       params: { app: appName, text: toType },

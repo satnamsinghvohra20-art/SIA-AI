@@ -867,8 +867,8 @@ test("local task routing covers natural UI choices, mobile targets, system facts
   const chooseResult = localToolsForInstruction("Choose the second result in Chrome", tools).map((tool) => tool.function.name);
   assert.ok(chooseResult.includes("ui_read_screen"));
   assert.ok(chooseResult.includes("ui_click"));
-  assert.ok(chooseResult.includes("ground_ui_element"));
-  assert.ok(chooseResult.includes("verify_action_result"));
+  assert.ok(!chooseResult.includes("ground_ui_element"), "browser coordinates should not be passed to desktop screenshot tools");
+  assert.ok(!chooseResult.includes("verify_action_result"), "verify browser tasks by re-reading the active page");
   assert.ok(!chooseResult.includes("search_web"));
   assert.ok(!chooseResult.includes("open_app"));
 
@@ -923,6 +923,63 @@ test("local system tasks select the requested control instead of unrelated tools
   assert.deepEqual(localToolsForInstruction("Pause the music", tools).map((tool) => tool.function.name), ["media_control"]);
   assert.deepEqual(localToolsForInstruction("Mute the volume", tools).map((tool) => tool.function.name), ["set_volume", "adjust_volume"]);
   assert.ok(!localToolsForInstruction("take a screenshot", tools).some((tool) => tool.function.name === "run_command"));
+});
+
+test("general UI fallback can work through a connected app without exposing shell or destructive tools", () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const tools = Object.keys(ACTIONS).map((name) => ({ type: "function", function: { name } }));
+  const selected = localToolsForInstruction("Please accomplish this unfamiliar task", tools).map((tool) => tool.function.name);
+  for (const needed of ["open_app", "open_url", "search_web", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll"]) {
+    assert.ok(selected.includes(needed), `${needed} should be available for an otherwise unclassified UI task`);
+  }
+  for (const forbidden of ["run_command", "run_script", "delete_file", "send_whatsapp_message", "submit_order", "system_power"]) {
+    assert.ok(!selected.includes(forbidden), `${forbidden} should not be exposed as a generic fallback`);
+  }
+});
+
+test("UI controls expose an explicit browser or desktop target", () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  for (const name of ["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll"]) {
+    assert.deepEqual(ACTIONS[name].params.properties.target.enum, ["browser", "desktop"]);
+  }
+});
+
+test("Office document and current-browser tasks receive the right UI controls", () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const tools = Object.keys(ACTIONS).map((name) => ({ type: "function", function: { name } }));
+
+  const spreadsheet = localToolsForInstruction("Set up this spreadsheet in Excel", tools).map((tool) => tool.function.name);
+  for (const needed of ["open_app", "ui_read_screen", "ui_click", "ui_type", "ui_press_key", "verify_action_result"]) {
+    assert.ok(spreadsheet.includes(needed), `${needed} should be available for a native spreadsheet workflow`);
+  }
+
+  const tabs = localToolsForInstruction("Organize the tabs I have open", tools).map((tool) => tool.function.name);
+  assert.ok(tabs.includes("ui_read_screen"));
+  assert.ok(tabs.includes("ui_click"));
+  assert.ok(!tabs.includes("open_app"), "the word open in 'tabs I have open' must not become an app-launch request");
+  assert.ok(!tabs.includes("ground_ui_element"), "browser page coordinates must not be sent to desktop screenshot tools");
+  assert.ok(!tabs.includes("verify_action_result"), "browser workflows verify by re-reading the page");
+});
+
+test("relevant custom MCP tools are available for general device tasks", () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const baseTools = Object.keys(ACTIONS).map((name) => ({ type: "function", function: { name } }));
+  const homeTool = {
+    type: "function",
+    function: { name: "sia_mcp_homeassistant.turn_on_light", description: "Turn on a light entity in Home Assistant" },
+  };
+  const oppositeHomeTool = {
+    type: "function",
+    function: { name: "sia_mcp_homeassistant.turn_off_light", description: "Turn off a light entity in Home Assistant" },
+  };
+  const unrelatedTool = {
+    type: "function",
+    function: { name: "sia_mcp_calendar.search_events", description: "Search calendar events" },
+  };
+  const selected = localToolsForInstruction("Turn on the lights in my living room", [...baseTools, homeTool, oppositeHomeTool, unrelatedTool]);
+  assert.ok(selected.some((tool) => tool.function.name === homeTool.function.name));
+  assert.ok(!selected.some((tool) => tool.function.name === oppositeHomeTool.function.name), "opposite smart-home actions should not be exposed");
+  assert.ok(!selected.some((tool) => tool.function.name === unrelatedTool.function.name));
 });
 
 test("local email and calendar tasks retain only matching integration tools", () => {

@@ -19,6 +19,7 @@ const HOSTED_DEVICE_ACTIONS = new Set([
 const BROWSER_COMPANION_ACTIONS = new Set([
   "add_to_cart", "submit_order", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen",
 ]);
+const TARGETABLE_UI_ACTIONS = new Set(["ui_click", "ui_type", "ui_press_key", "ui_scroll", "ui_read_screen"]);
 const EXTERNAL_ACTION_BUTTON = /^(?:send|reply|submit|post|publish|share|place\s+(?:your\s+)?order|checkout|check\s+out|pay|buy\s+now|order\s+now|complete\s+purchase|confirm(?:\s+order)?|delete|remove|transfer|call|dial|invite|follow|subscribe|unsubscribe|book|reserve|approve|save\s+changes)(?:\b|$)/i;
 
 function requiresOwnerApproval(name, action, params) {
@@ -88,6 +89,18 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   const approvalRequired = requiresOwnerApproval(name, action, params || {});
   if (approvalRequired && !confirmed) return confirmationResponse(name, params);
 
+  // Generic UI actions can address either the active browser tab or the PC.
+  // Keep the model's routing hint out of the companion payload: older
+  // companions do not know this parameter, and the server must enforce it.
+  const requestedTarget = TARGETABLE_UI_ACTIONS.has(name) ? params?.target : undefined;
+  if (requestedTarget && !["browser", "desktop"].includes(requestedTarget)) {
+    return { ok: false, error: "Unknown UI target. Choose browser or desktop." };
+  }
+  const actionParams = params && typeof params === "object" && !Array.isArray(params)
+    ? { ...params }
+    : {};
+  if (TARGETABLE_UI_ACTIONS.has(name)) delete actionParams.target;
+
   // Hosted screen-reading must capture on the owner's PC, then run vision
   // inference with the hosted provider configuration. The desktop companion
   // never needs an AI credential, and Railway never tries to screenshot its
@@ -132,9 +145,14 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   if (name === "add_to_cart" && browserReview?.usedBrowser && !browserBridge.isConnected(sessionId)) {
     return { ok: false, error: "The inspected browser disconnected. Read the product page again before adding anything." };
   }
-  if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && browserBridge.isConnected(sessionId)) {
+  const browserConnected = browserBridge.isConnected(sessionId);
+  if (requestedTarget === "browser" && !browserConnected) {
+    return { ok: false, error: "SIA's browser companion is not connected to this chat. Open SIA in the browser tab you want to control, enable SIA Companion, and try again." };
+  }
+  if (BROWSER_COMPANION_ACTIONS.has(name)
+    && (requestedTarget === "browser" || (requestedTarget !== "desktop" && browserConnected))) {
     try {
-      const browserParams = { ...(params && typeof params === "object" && !Array.isArray(params) ? params : {}) };
+      const browserParams = { ...actionParams };
       delete browserParams._ownerApproved;
       delete browserParams._cartReview;
       if (name === "add_to_cart") {
@@ -170,11 +188,15 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     }
   }
 
+  if (isHostedRuntime() && BROWSER_COMPANION_ACTIONS.has(name) && requestedTarget !== "desktop" && !browserConnected) {
+    return { ok: false, error: "SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled, then retry this browser action." };
+  }
+
   const needsDesktop = isHostedRuntime() && (HOSTED_DEVICE_ACTIONS.has(name) ||
-    (BROWSER_COMPANION_ACTIONS.has(name) && !browserBridge.isConnected(sessionId)));
+    (BROWSER_COMPANION_ACTIONS.has(name) && !browserConnected));
   const desktopUnavailable = needsDesktop && !desktopBridge.isConnected(sessionId, ownerId)
     && !await desktopBridge.waitForReconnect(sessionId, ownerId);
-  if (desktopUnavailable && BROWSER_COMPANION_ACTIONS.has(name) && !browserBridge.isConnected(sessionId)) {
+  if (desktopUnavailable && BROWSER_COMPANION_ACTIONS.has(name) && requestedTarget !== "desktop" && !browserBridge.isConnected(sessionId)) {
     return {
       ok: false,
       error: "SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled. Desktop actions require the local desktop companion.",
@@ -191,11 +213,11 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   try {
     if (isHostedRuntime() && HOSTED_DEVICE_ACTIONS.has(name)) {
       const result = ownerId
-        ? await desktopBridge.sendCommand(sessionId, name, params || {}, ownerId)
-        : await desktopBridge.sendCommand(sessionId, name, params || {});
+        ? await desktopBridge.sendCommand(sessionId, name, actionParams, ownerId)
+        : await desktopBridge.sendCommand(sessionId, name, actionParams);
       return { ok: true, result };
     }
-    const result = await action.handler(params || {}, { sessionId, ownerId });
+    const result = await action.handler(actionParams, { sessionId, ownerId });
     if (result && (result.ok === false || result.success === false || result.error)) {
       return {
         ok: false,
@@ -209,4 +231,4 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
   }
 }
 
-module.exports = { executeAction, requiresOwnerApproval, HOSTED_DEVICE_ACTIONS, BROWSER_COMPANION_ACTIONS };
+module.exports = { executeAction, requiresOwnerApproval, HOSTED_DEVICE_ACTIONS, BROWSER_COMPANION_ACTIONS, TARGETABLE_UI_ACTIONS };

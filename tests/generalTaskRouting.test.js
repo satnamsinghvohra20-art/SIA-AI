@@ -30,6 +30,32 @@ test("direct commands for apps outside the common-name list enter device control
   }
 });
 
+test("natural requests to work on an existing page or Office document enter device control", async () => {
+  for (const prompt of [
+    "Make this page easier to read",
+    "Change the browser zoom to 125%",
+    "Organize the tabs I have open",
+    "Set up this spreadsheet in Excel",
+    "Create a weekly budget in Excel",
+    "Format my report in Word",
+    "Prepare a presentation in PowerPoint",
+  ]) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should reach the connected UI agent`);
+    assert.equal(result.method, "heuristic");
+  }
+});
+
+test("creating a website or editing prose in chat stays on the assistant route", async () => {
+  for (const prompt of [
+    "Make a website for my business",
+    "Make this email more professional",
+  ]) {
+    const result = await classify(prompt);
+    assert.notEqual(result.category, "device_control", `${prompt} should not be treated as a current-screen action`);
+  }
+});
+
 test("ordinary explanations and questions that mention action words do not become device tasks", async () => {
   const prompts = [
     "How do I open a business bank account?",

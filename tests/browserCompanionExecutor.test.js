@@ -52,6 +52,90 @@ test("hosted browser reads and cart additions use the connected browser companio
   assert.ok(calls.every((call) => call[0] === "browser-session" && call[1] === "SIA_DEVICE_ACTION"));
 });
 
+test("hosted UI actions can target the PC even when the browser companion is also connected", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const calls = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const browserSend = t.mock.method(browserBridge, "sendCommand", async (...args) => { calls.push(["browser", ...args]); return { clicked: true }; });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  t.mock.method(desktopBridge, "sendCommand", async (...args) => { calls.push(["desktop", ...args]); return { clicked: true }; });
+  t.after(() => restoreEnv(env));
+
+  const result = await executeAction("ui_click", {
+    x: 120, y: 240, buttonText: "Save", target: "desktop",
+  }, { sessionId: "both-connected" });
+
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "desktop");
+  assert.equal(calls[0][2], "ui_click");
+  assert.deepEqual(calls[0][3], { x: 120, y: 240, buttonText: "Save" });
+  assert.equal(browserSend.mock.callCount(), 0);
+});
+
+test("an explicitly browser-targeted UI action uses the browser and strips routing metadata", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const calls = [];
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const browserSend = t.mock.method(browserBridge, "sendCommand", async (...args) => { calls.push(args); return { clicked: true }; });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  const desktopSend = t.mock.method(desktopBridge, "sendCommand", async () => ({ clicked: true }));
+  t.after(() => restoreEnv(env));
+
+  const result = await executeAction("ui_click", {
+    x: 120, y: 240, buttonText: "Open tab", target: "browser",
+  }, { sessionId: "both-connected" });
+
+  assert.equal(result.ok, true);
+  assert.equal(browserSend.mock.callCount(), 1);
+  assert.equal(calls[0][2].action, "ui_click");
+  assert.deepEqual(calls[0][2].params, { x: 120, y: 240, buttonText: "Open tab" });
+  assert.equal(desktopSend.mock.callCount(), 0);
+});
+
+test("the browser companion can target a page while SIA itself runs locally", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  const calls = [];
+  delete process.env.RAILWAY_SERVICE_ID;
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const browserSend = t.mock.method(browserBridge, "sendCommand", async (...args) => { calls.push(args); return { text: "Page content" }; });
+  t.after(() => restoreEnv(env));
+
+  const result = await executeAction("ui_read_screen", { target: "browser" }, { sessionId: "local-browser" });
+
+  assert.equal(result.ok, true);
+  assert.equal(browserSend.mock.callCount(), 1);
+  assert.equal(calls[0][1], "SIA_DEVICE_ACTION");
+  assert.equal(calls[0][2].action, "ui_read_screen");
+});
+
+test("an explicitly browser-targeted UI action never falls back to the PC", async (t) => {
+  const env = preserveEnv(["RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN", "RENDER"]);
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  delete process.env.RAILWAY_PUBLIC_DOMAIN;
+  delete process.env.RENDER;
+  t.mock.method(browserBridge, "isConnected", () => false);
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  const desktopSend = t.mock.method(desktopBridge, "sendCommand", async () => ({ clicked: true }));
+  t.after(() => restoreEnv(env));
+
+  const result = await executeAction("ui_click", {
+    x: 120, y: 240, buttonText: "Save", target: "browser",
+  }, { sessionId: "desktop-only" });
+
+  assert.equal(result.ok, false);
+  assert.match(result.error, /browser companion is not connected/i);
+  assert.equal(desktopSend.mock.callCount(), 0);
+});
+
 test("legacy companions recheck the inspected offer and cannot fall through to desktop clicks", async (t) => {
   const env = preserveEnv(["RAILWAY_SERVICE_ID"]);
   process.env.RAILWAY_SERVICE_ID = "test-service";
