@@ -163,25 +163,81 @@ async function closeBrowser(devtools) {
   }
 }
 
-async function mockReadyMediaHandoff(devtools) {
+async function writeFakeMicrophoneAudio(filePath) {
+  const sampleRate = 16_000;
+  const durationSeconds = 8;
+  const sampleCount = sampleRate * durationSeconds;
+  const wav = Buffer.alloc(44 + sampleCount * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVE", 8);
+  wav.write("fmt ", 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(sampleCount * 2, 40);
+  for (let index = 0; index < sampleCount; index += 1) {
+    const seconds = index / sampleRate;
+    const inSpeechWindow = seconds >= 0.9 && seconds < 1.8;
+    const sample = inSpeechWindow
+      ? Math.round(Math.sin(2 * Math.PI * 440 * seconds) * 5_000)
+      : 0;
+    wav.writeInt16LE(sample, 44 + index * 2);
+  }
+  await fs.writeFile(filePath, wav);
+}
+
+async function mockReadyMediaHandoff(devtools, voiceState = null) {
   const image = Buffer.from("R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=", "base64").toString("base64");
   const json = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
   devtools.on("Fetch.requestPaused", ({ requestId, request }) => {
     const url = new URL(request.url);
     let response;
-    if (url.pathname === "/api/device/command") {
+    if (url.pathname === "/api/voice/transcribe" && voiceState) {
+      voiceState.transcriptionRequests.push({
+        method: request.method,
+        contentType: request.headers?.["Content-Type"] || request.headers?.["content-type"] || "",
+        hasPostData: request.hasPostData === true,
+      });
       response = {
         responseCode: 200,
         responseHeaders: [{ name: "Content-Type", value: "application/json" }],
-        body: json({
-          status: "done",
-          finalAnswer: "The test image is ready in SIA Media Studio.",
-          mediaIntent: {
-            kind: "image", action: "generate", prompt: "SMOKE TEST RED PANDA",
-            ready: true, generated: true, free: true, taskId: "smoke-ready-image",
-          },
-        }),
+        body: json({ text: "open calculator" }),
       };
+    } else if (url.pathname === "/api/device/command") {
+      let payload = {};
+      try { payload = JSON.parse(request.postData || "{}"); } catch { }
+      if (payload.instruction === "open calculator" && voiceState) {
+        voiceState.deviceInstructions.push(payload.instruction);
+        response = {
+          responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: json({
+            status: "done",
+            taskId: "smoke-voice-task",
+            finalAnswer: "Opened Calculator, voice smoke test.",
+            log: [{ type: "final", content: "Opened Calculator, voice smoke test." }],
+          }),
+        };
+      } else {
+        response = {
+          responseCode: 200,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: json({
+            status: "done",
+            finalAnswer: "The test image is ready in SIA Media Studio.",
+            mediaIntent: {
+              kind: "image", action: "generate", prompt: "SMOKE TEST RED PANDA",
+              ready: true, generated: true, free: true, taskId: "smoke-ready-image",
+            },
+          }),
+        };
+      }
     } else if (url.pathname === "/api/media/config") {
       response = {
         responseCode: 200,
@@ -203,6 +259,7 @@ async function mockReadyMediaHandoff(devtools) {
   await devtools.send("Fetch.enable", {
     patterns: [
       { urlPattern: "*://*/api/device/command*", requestStage: "Request" },
+      ...(voiceState ? [{ urlPattern: "*://*/api/voice/transcribe*", requestStage: "Request" }] : []),
       { urlPattern: "*://*/api/media/config*", requestStage: "Request" },
       { urlPattern: "*://*/api/media/tasks/smoke-ready-image/download*", requestStage: "Request" },
     ],
@@ -220,7 +277,9 @@ async function main() {
   const scratchRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sia-browser-smoke-"));
   const dataDir = path.join(scratchRoot, "data");
   const profileDir = path.join(scratchRoot, "chrome-profile");
+  const fakeMicrophonePath = path.join(scratchRoot, "fake-microphone.wav");
   await fs.mkdir(dataDir, { recursive: true });
+  await writeFakeMicrophoneAudio(fakeMicrophonePath);
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -234,6 +293,8 @@ async function main() {
       SIA_PASSWORD: "browser-smoke-only-password",
       SESSION_SECRET: "browser-smoke-only-session-secret",
       OPENROUTER_API_KEY: "",
+      ELEVENLABS_API_KEY: "",
+      ELEVENLABS_VOICE_ID: "",
       SIA_MEDIA_PROVIDER: "runway",
       RUNWAYML_API_SECRET: "",
       NEON_DATABASE_URL: "",
@@ -267,6 +328,9 @@ async function main() {
       "--disable-dev-shm-usage",
       "--no-first-run",
       "--no-default-browser-check",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      `--use-file-for-fake-audio-capture=${fakeMicrophonePath}`,
       "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
       "about:blank",
@@ -350,6 +414,7 @@ async function main() {
       const overlay = document.getElementById("login-overlay");
       return overlay && overlay.hidden ? true : null;
     })()`, "the authenticated chat screen");
+    await devtools.evaluate(`setVoiceEngine("browser"); true`);
 
     await devtools.evaluate(`document.getElementById("new-chat-btn").click(); true`);
     const created = await waitForPageValue(devtools, `(() => {
@@ -414,8 +479,30 @@ async function main() {
 
     // Exercise the ready-image UI without sending a generation request to a
     // third-party service. The API dispatch path is covered by server tests.
-    await mockReadyMediaHandoff(devtools);
+    const voiceState = { transcriptionRequests: [], deviceInstructions: [] };
+    await mockReadyMediaHandoff(devtools, voiceState);
     await devtools.evaluate(`document.getElementById("media-close-btn").click(); true`);
+    await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
+    await waitForPageValue(devtools, `(() => {
+      const overlay = document.getElementById("device-overlay");
+      return overlay && !overlay.hidden ? true : null;
+    })()`, "Device Control for the microphone handoff");
+    await devtools.evaluate(`document.getElementById("device-mic-btn").click(); true`);
+    await waitForPageValue(devtools, `(() => {
+      const log = document.getElementById("device-log")?.innerText || "";
+      return log.includes("> open calculator") && log.includes("Opened Calculator, voice smoke test.")
+        ? true : null;
+    })()`, "automatically captured voice task to finish");
+    if (voiceState.transcriptionRequests.length !== 1
+      || voiceState.transcriptionRequests[0].method !== "POST"
+      || voiceState.transcriptionRequests[0].hasPostData !== true
+      || !/^audio\//i.test(voiceState.transcriptionRequests[0].contentType)) {
+      throw new Error(`The device microphone did not send one recorded audio request: ${JSON.stringify(voiceState.transcriptionRequests)}`);
+    }
+    if (voiceState.deviceInstructions.length !== 1 || voiceState.deviceInstructions[0] !== "open calculator") {
+      throw new Error(`The transcribed request did not reach Device Control exactly once: ${JSON.stringify(voiceState.deviceInstructions)}`);
+    }
+
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `(() => {
       const overlay = document.getElementById("device-overlay");
@@ -444,7 +531,7 @@ async function main() {
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control media routing, chat-history persistence, and ready-image preview verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, previous chats, chat deletion, Device Control media routing, automatic fake-audio microphone capture and task handoff, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);
