@@ -8,16 +8,58 @@ const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)
 const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?(.+)$/i;
 const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s+(?:saying|that|with\s+(?:the\s+)?message|:\s*)\s*(?<message>[\s\S]+)$/iu;
 const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s*[.!?]*$/iu;
-const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
+const MESSAGE_TO_CONTACT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+(?<to>[\s\S]+?)\s+on\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
+const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?:to\s+)?(?<to>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
 const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
 const MAX_CONTACT_NAME_WORDS = 8;
+const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
+const pendingContactClarifications = new Map();
+
+function phoneNumberFromClarification(instruction) {
+  const text = normalizeDeviceRequest(instruction).trim();
+  const match = text.match(/^(?:(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*)?(\+?[\d(][\d\s().-]{5,}\d)$/i);
+  if (!match) return "";
+  const digits = match[1].replace(/\D/g, "");
+  return match[1].trim().startsWith("+") && digits.length >= 7 && digits.length <= 15 ? digits : "";
+}
+
+function looksLikeUnqualifiedPhone(instruction) {
+  const text = normalizeDeviceRequest(instruction).trim();
+  const digits = text.replace(/\D/g, "");
+  return /^[\d\s().+-]+$/u.test(text) && digits.length >= 7 && digits.length <= 15;
+}
+
+function contactNameFromClarification(instruction) {
+  const text = normalizeDeviceRequest(instruction).trim().replace(/^(?:the\s+)?(?:contact|person|name)\s+(?:is\s+)?/i, "");
+  if (!text || text.length > 100 || /[\d@:/\\]/u.test(text)) return "";
+  if (/^(?:open|launch|start|play|search|find|send|text|message|call|create|delete|run|take|lock|close|mute|unmute|pause|resume)\b/i.test(text)) return "";
+  if (!/^[\p{L}][\p{L}\p{M} .’'-]*$/u.test(text)) return "";
+  const words = text.split(/\s+/u).filter(Boolean);
+  return words.length <= MAX_CONTACT_NAME_WORDS ? text : "";
+}
+
+function prunePendingClarifications() {
+  const now = Date.now();
+  for (const [sessionId, clarification] of pendingContactClarifications) {
+    if (clarification.expiresAt <= now) pendingContactClarifications.delete(sessionId);
+  }
+}
+
+function rememberContactClarification(sessionId, value) {
+  prunePendingClarifications();
+  pendingContactClarifications.set(sessionId, {
+    ...value,
+    expiresAt: Date.now() + CONTACT_CLARIFICATION_TTL_MS,
+  });
+}
 
 function cleanMessage(value) {
   return String(value || "").replace(/^(?:[:,-]\s*)/, "").replace(/(["'])([\s\S]*)\1$/, "$2").trim();
 }
 
 function cleanRecipient(value) {
-  return String(value || "").replace(/^to\s+/i, "").replace(/[,:;]+$/, "").trim();
+  return String(value || "").replace(/^to\s+/i, "").replace(/[,:;]+$/, "").trim()
+    .replace(/^(?:"([\s\S]*)"|'([\s\S]*)'|“([\s\S]*)”|‘([\s\S]*)’)$/u, (_, double, single, curlyDouble, curlySingle) => double ?? single ?? curlyDouble ?? curlySingle);
 }
 
 function matchingContactPrefix(remainder, contactName) {
@@ -45,6 +87,12 @@ function contactSearchCandidates(remainder) {
 
 function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   const text = normalizeDeviceRequest(instruction);
+  const messageToContact = text.match(MESSAGE_TO_CONTACT_ON_WHATSAPP);
+  if (messageToContact) {
+    const to = cleanRecipient(messageToContact.groups.to);
+    const message = cleanMessage(messageToContact.groups.message);
+    if (to && message) return { recognized: true, to, message };
+  }
   const recipientOnWhatsApp = text.match(RECIPIENT_ON_WHATSAPP);
   if (recipientOnWhatsApp) {
     const to = cleanRecipient(recipientOnWhatsApp.groups.to);
@@ -122,7 +170,63 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
 }
 
 async function resolveWhatsAppMessageRequest(instruction, sessionId) {
+  prunePendingClarifications();
+  const pendingClarification = sessionId ? pendingContactClarifications.get(sessionId) : null;
+  if (pendingClarification) {
+    const phone = phoneNumberFromClarification(instruction);
+    if (phone) {
+      pendingContactClarifications.delete(sessionId);
+      return {
+        recognized: true,
+        to: pendingClarification.to,
+        number: phone,
+        message: pendingClarification.message,
+      };
+    }
+    if (looksLikeUnqualifiedPhone(instruction)) {
+      return {
+        recognized: true,
+        error: "Please include the full phone number starting with + and the country code. I’m still holding the original message; nothing was sent.",
+      };
+    }
+
+    const clarifiedName = contactNameFromClarification(instruction);
+    if (clarifiedName) {
+      if (!sessionId || !browserBridge.isConnected(sessionId)) {
+        return {
+          recognized: true,
+          error: "The WhatsApp Companion disconnected before I could match that contact. Reconnect it and reply with the exact contact name or phone number. I kept the message briefly; nothing was sent.",
+        };
+      }
+      try {
+        const result = await browserBridge.sendCommand(sessionId, "resolve_whatsapp_contact", { candidates: [clarifiedName] });
+        if (result?.contact && !result.ambiguous) {
+          pendingContactClarifications.delete(sessionId);
+          return { recognized: true, to: result.contact, message: pendingClarification.message };
+        }
+        const names = [...new Set(Array.isArray(result?.matches) ? result.matches : [])];
+        if (result?.ambiguous) {
+          return {
+            recognized: true,
+            error: `That name still matches more than one WhatsApp contact${names.length ? ` (${names.slice(0, 4).join(", ")})` : ""}. Reply with the person's complete phone number, including country code. The message is still waiting for your choice; nothing was sent.`,
+          };
+        }
+        return {
+          recognized: true,
+          error: `I couldn't find “${clarifiedName}” in the connected WhatsApp contacts. Reply with the exact displayed name or phone number. The message is still waiting for your choice; nothing was sent.`,
+        };
+      } catch {
+        return {
+          recognized: true,
+          error: "I couldn't check that name in WhatsApp right now. Keep WhatsApp Web open and reply with the exact name or phone number again. Nothing was sent.",
+        };
+      }
+    }
+    pendingContactClarifications.delete(sessionId);
+  }
+
   const parsed = parseWhatsAppMessageRequest(instruction);
+  if (parsed.recognized && sessionId) pendingContactClarifications.delete(sessionId);
   if (!parsed.contactResolutionRequired) return parsed;
 
   if (!sessionId || !browserBridge.isConnected(sessionId)) {
@@ -143,7 +247,20 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
       };
     }
     if (result?.ambiguous) {
-      const names = Array.isArray(result.matches) ? result.matches.slice(0, 4).join(", ") : "";
+      const matches = [...new Set(Array.isArray(result.matches) ? result.matches : [])].slice(0, 4);
+      const matchedName = matches[0] || parsed.contactSearchCandidates.at(-1) || "that name";
+      const contextual = parseWhatsAppMessageRequest(instruction, { contactName: matchedName });
+      if (sessionId && contextual.recognized && contextual.to && contextual.message && !contextual.error) {
+        rememberContactClarification(sessionId, { to: matchedName, message: contextual.message });
+        const sameDisplayedName = matches.length <= 1;
+        return {
+          recognized: true,
+          error: sameDisplayedName
+            ? `I found multiple WhatsApp contacts displayed as “${matchedName}”. Reply with the full phone number starting with + and the country code. I’ll keep the message while you choose. No message was sent.`
+            : `I found more than one WhatsApp contact matching that name (${matches.join(", ")}). Reply with the exact contact name or full phone number starting with + and the country code. I’ll keep the message while you choose. No message was sent.`,
+        };
+      }
+      const names = matches.join(", ");
       return {
         recognized: true,
         error: names

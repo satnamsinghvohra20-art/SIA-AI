@@ -31,11 +31,11 @@ async function sendOnAndroid({ to, message, number }, context) {
   return { to, message, status: "sent", verified: true, method: "Android WhatsApp" };
 }
 
-async function sendWhatsappMessage({ to, message }, context = {}) {
+async function sendWhatsappMessage({ to, message, number: requestedNumber }, context = {}) {
   if (!String(message || "").trim()) throw new Error("Message text is required.");
   const recipient = String(to || "").trim();
   if (!recipient) throw new Error("A WhatsApp contact name or phone number is required.");
-  const number = toWaMeNumber(recipient);
+  const number = toWaMeNumber(requestedNumber || recipient);
 
   // Prefer the signed-in WhatsApp Web session. The Edge companion reuses an
   // existing WhatsApp tab, or an already-open tab if WhatsApp is not open.
@@ -43,6 +43,7 @@ async function sendWhatsappMessage({ to, message }, context = {}) {
     const result = await browserBridge.sendCommand(context.sessionId, "send_whatsapp", {
       to: recipient,
       message,
+      ...(number ? { number } : {}),
     });
     if (!result.sent || !result.verified) {
       throw new Error("The Edge companion could not verify the WhatsApp message as sent.");

@@ -36,6 +36,16 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
     to: "Anuj",
     message: "I am running late.",
   });
+  assert.deepEqual(parseWhatsAppMessageRequest("Send a message to Anuj Singh on WhatsApp saying I am running late."), {
+    recognized: true,
+    to: "Anuj Singh",
+    message: "I am running late.",
+  });
+  assert.deepEqual(parseWhatsAppMessageRequest("Text to ‘Aabha Waghmare’ on WhatsApp: I will call you."), {
+    recognized: true,
+    to: "Aabha Waghmare",
+    message: "I will call you.",
+  });
   assert.deepEqual(parseWhatsAppMessageRequest("Send I am running late to Anuj Singh on WhatsApp"), {
     recognized: true,
     to: "Anuj Singh",
@@ -130,13 +140,99 @@ test("WhatsApp contact lookup never guesses when a name is ambiguous or unavaila
   });
 
   const ambiguous = await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "ambiguous-contact-test");
-  assert.match(ambiguous.error, /more than one WhatsApp contact/i);
+  assert.match(ambiguous.error, /multiple WhatsApp contacts|more than one WhatsApp contact/i);
   assert.equal(ambiguous.to, undefined);
 
   browserBridge.isConnected = () => false;
   const unavailable = await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "unpaired-contact-test");
   assert.match(unavailable.error, /connected WhatsApp Companion/i);
   assert.equal(unavailable.to, undefined);
+});
+
+test("WhatsApp contact ambiguity keeps the message for a phone-number choice and still requires send approval", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  const originalMobileConnected = mobileBridge.isDeviceConnected;
+  const commands = [];
+  browserBridge.isConnected = () => true;
+  browserBridge.sendCommand = async (...args) => {
+    commands.push(args);
+    if (args[1] === "resolve_whatsapp_contact") {
+      return { contact: "", ambiguous: true, matches: ["Anuj Singh", "Anuj Singh"] };
+    }
+    return { sent: true, verified: true };
+  };
+  mobileBridge.isDeviceConnected = () => false;
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+    mobileBridge.isDeviceConnected = originalMobileConnected;
+  });
+
+  const ambiguous = await resolveWhatsAppMessageRequest(
+    "Send WhatsApp message Anuj Singh hello there.",
+    "ambiguous-phone-followup-test",
+  );
+  assert.match(ambiguous.error, /reply with the full phone number starting with \+/i);
+  assert.match(ambiguous.error, /message while you choose/i);
+
+  const incompleteNumber = await resolveWhatsAppMessageRequest(
+    "9876543210",
+    "ambiguous-phone-followup-test",
+  );
+  assert.match(incompleteNumber.error, /starting with \+ and the country code/i);
+
+  const clarified = await resolveWhatsAppMessageRequest(
+    "+91 98765 43210",
+    "ambiguous-phone-followup-test",
+  );
+  assert.deepEqual(clarified, {
+    recognized: true,
+    to: "Anuj Singh",
+    number: "919876543210",
+    message: "hello there.",
+  });
+
+  const approval = await startTask({
+    sessionId: "ambiguous-phone-followup-test",
+    instruction: "Send WhatsApp message Anuj Singh hello there.",
+    parsedWhatsAppRequest: clarified,
+  });
+  assert.equal(approval.status, "awaiting_confirmation");
+  assert.deepEqual(approval.pendingConfirmation.params, {
+    to: "Anuj Singh",
+    message: "hello there.",
+    number: "919876543210",
+  });
+  assert.equal(commands.filter(([, action]) => action === "send_whatsapp").length, 0,
+    "contact clarification must never send before the separate approval");
+});
+
+test("a name-only WhatsApp clarification is checked against the signed-in contact directory", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  const commands = [];
+  browserBridge.isConnected = () => true;
+  browserBridge.sendCommand = async (...args) => {
+    commands.push(args);
+    if (args[1] === "resolve_whatsapp_contact" && args[2].candidates[0] === "Anuj Singh") {
+      return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
+    }
+    return { contact: "", ambiguous: true, matches: ["Anuj Singh", "Anuj Singh"] };
+  };
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+  });
+
+  await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "ambiguous-name-followup-test");
+  const clarified = await resolveWhatsAppMessageRequest("Anuj Singh", "ambiguous-name-followup-test");
+  assert.deepEqual(clarified, { recognized: true, to: "Anuj Singh", message: "hello there." });
+  assert.deepEqual(commands[1], [
+    "ambiguous-name-followup-test",
+    "resolve_whatsapp_contact",
+    { candidates: ["Anuj Singh"] },
+  ]);
 });
 
 test("WhatsApp contact lookup reports companion failures clearly and confirms nothing was sent", async (t) => {

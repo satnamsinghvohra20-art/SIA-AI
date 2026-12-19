@@ -1466,6 +1466,7 @@ async function stepLoop(task, {
 
 async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
   const params = { to: parsed.to, message: parsed.message };
+  if (parsed.number) params.number = parsed.number;
   const connected = browserBridge.isConnected(task.sessionId) || mobileBridge.isDeviceConnected(task.sessionId);
   if (!connected) {
     task.status = "error";

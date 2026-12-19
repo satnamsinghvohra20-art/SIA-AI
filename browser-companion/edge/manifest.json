@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SIA Companion",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Connects SIA to your signed-in browser and WhatsApp Web tab, with per-site approval for page tasks.",
   "permissions": ["tabs", "scripting"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

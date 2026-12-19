@@ -320,6 +320,7 @@ const ACTIONS = {
       type: "object",
       properties: {
         to: { type: "string", description: "Recipient name or phone number with country code, e.g. 'Mom', 'Alex', or '+919876543210'" },
+        number: { type: "string", description: "Optional exact recipient phone number with country code when disambiguating duplicate contact names" },
         message: { type: "string", description: "The message text to send or draft" },
       },
       required: ["message"],

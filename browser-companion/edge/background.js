@@ -258,8 +258,9 @@ async function sendViaWhatsApp(params) {
   const to = String(params.to || "").trim();
   const message = String(params.message || "");
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
-  const digits = to.replace(/\D/g, "");
-  const number = digits.length >= 7 ? digits : null;
+  const explicitDigits = String(params.number || "").replace(/\D/g, "");
+  const recipientDigits = to.replace(/\D/g, "");
+  const number = explicitDigits.length >= 7 ? explicitDigits : recipientDigits.length >= 7 ? recipientDigits : null;
   const waTabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
   const active = (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const reuseWhatsApp = waTabs.length > 0;
