@@ -213,7 +213,7 @@ test("device agent directly handles a supported simple app launch", async (t) =>
     desktopBridge.sendCommand = originalSend;
   });
 
-  const task = taskStore.createTask("simple-open-app-fallback", "Sia, could you please open the calculator for me?");
+  const task = taskStore.createTask("simple-open-app-fallback", "Would you mind opening Calculator?");
   const result = await stepLoop(task, {
     invokeModel: async () => { throw new Error("The direct app route should not request a model."); },
     executeActionImpl: async (name, args) => ({
@@ -743,6 +743,24 @@ test("local app requests use only the app-opening tool when paired with a genera
   );
   assert.deepEqual(answeredTurn.map((message) => message.role), ["system", "user"]);
   assert.equal(answeredTurn[1].content, "tell me a joke");
+});
+
+test("polite spoken requests receive the focused app, web-search, and WhatsApp tools", () => {
+  const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+  const tools = Object.keys(ACTIONS).map((name) => ({ type: "function", function: { name } }));
+
+  const appTools = localToolsForInstruction("Would you mind opening Calculator?", tools).map((tool) => tool.function.name);
+  assert.deepEqual(appTools, ["open_app"]);
+
+  const searchTools = localToolsForInstruction("Could you search for vegetarian restaurants on Google Maps?", tools).map((tool) => tool.function.name);
+  assert.ok(searchTools.includes("search_web"));
+  assert.ok(searchTools.includes("ui_read_screen"));
+  assert.ok(searchTools.includes("ui_click"));
+
+  const messageTools = localToolsForInstruction("Would you send Anuj a WhatsApp message saying I am running late?", tools).map((tool) => tool.function.name);
+  assert.ok(messageTools.includes("send_whatsapp_message"));
+  assert.ok(messageTools.includes("read_whatsapp_messages"));
+  assert.ok(!messageTools.includes("submit_order"));
 });
 
 test("local browser tasks get a focused tool set for sequential actions", () => {

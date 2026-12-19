@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { classify } = require("../server/classifier");
+const { classify, normalizeDeviceRequest } = require("../server/classifier");
 
 test("writing and advice requests stay on the general assistant route", async () => {
   const result = await classify("Draft an email to my supplier about a late delivery");
@@ -57,6 +57,24 @@ test("polite voice commands normalize to the same device route as typed commands
     const result = await classify(prompt);
     assert.equal(result.category, "device_control", `${prompt} should reach the device agent`);
   }
+});
+
+test("natural spoken request framing routes app, platform search, and messaging tasks without a model call", async () => {
+  const prompts = [
+    "Would you mind opening Calculator?",
+    "I was wondering if you could open Krita.",
+    "Could you search for vegetarian restaurants on Google Maps?",
+    "Would you send Anuj a WhatsApp message saying I am running late?",
+  ];
+
+  for (const prompt of prompts) {
+    const result = await classify(prompt);
+    assert.equal(result.category, "device_control", `${prompt} should reach the device agent`);
+    assert.equal(result.method, "heuristic", `${prompt} should not need a cloud classifier call`);
+  }
+
+  assert.equal(normalizeDeviceRequest("Would you mind opening Calculator?"), "open Calculator?");
+  assert.equal(normalizeDeviceRequest("I was wondering if you could search for cafes online"), "search for cafes online");
 });
 
 test("natural PC facts, screen locking, notes, and page choices reach device control", async () => {

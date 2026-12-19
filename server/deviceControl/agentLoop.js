@@ -1,5 +1,6 @@
 const { callOpenRouterWithTools, isFreeTierAccount } = require("../openrouterClient");
 const { randomUUID } = require("crypto");
+const { normalizeDeviceRequest } = require("../classifier");
 const { ACTIONS, toToolDefinitions } = require("./actionRegistry");
 const { executeAction } = require("./executor");
 const taskStore = require("./taskStore");
@@ -292,12 +293,13 @@ function isLowestPriceCartRequest(instruction = "") {
 
 function localToolsForInstruction(instruction, tools) {
   const sourceInstruction = String(instruction || "");
-  const text = sourceInstruction.toLowerCase();
+  const normalizedInstruction = normalizeDeviceRequest(sourceInstruction);
+  const text = normalizedInstruction.toLowerCase();
   const has = (pattern) => pattern.test(text);
   const explicitMessagingChannel = has(/\b(?:whatsapp|instagram|telegram|sms|signal|messenger)\b/i);
-  const textRecipientRequest = /\bsend\s+(?:a\s+)?text(?:\s+message)?\b/i.test(sourceInstruction)
-    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+(?!(?:on|in|into|from|of|about|with|box|field|screen|page|file|document|the|to)\b)[\p{L}\p{N}]/iu.test(sourceInstruction)
-    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(sourceInstruction);
+  const textRecipientRequest = /\bsend\s+(?:a\s+)?text(?:\s+message)?\b/i.test(normalizedInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+(?!(?:on|in|into|from|of|about|with|box|field|screen|page|file|document|the|to)\b)[\p{L}\p{N}]/iu.test(normalizedInstruction)
+    || /^(?:(?:hey|hi|sia|okay|ok|please|can|could|would|you)[,\s]+)*text\s+to\s+[\p{L}\p{N}]/iu.test(normalizedInstruction);
   const replyToPersonRequest = has(/\breply\s+to\s+[\p{L}\p{N}]/iu);
   const reminderRequest = has(/\bremind(?:er)?\b/i);
   const emailRequest = !reminderRequest && (has(/\b(?:email|e-mail|gmail|inbox|mail)\b/i)
@@ -462,7 +464,7 @@ function localToolsForInstruction(instruction, tools) {
     add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
     if (has(/\bplay\b/i)) add("media_control");
   }
-  if (platformSearchRequest && !webRequest && !mobileRequest) {
+  if (platformSearchRequest && !mobileRequest) {
     add("open_app", "ui_read_screen", "ui_click", "ground_ui_element", "ui_type", "ui_press_key", "verify_action_result");
   }
   if (alarmRequest && !mobileRequest) {
@@ -689,8 +691,9 @@ function normalizeAppIntentName(value) {
 }
 
 function getSimpleOpenAppTarget(instruction) {
-  const match = String(instruction || "").trim().match(
-    /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:open|launch|start|bring up|pull up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
+  const normalizedInstruction = normalizeDeviceRequest(instruction);
+  const match = normalizedInstruction.match(
+    /^(?:open|launch|start|switch to|go to|visit|bring up|pull up)\s+(?:the\s+)?(.+?)(?:\s+for me)?[.!?]*$/iu,
   );
   if (!match || /\b(?:and|then|after|before|to|with|because|while|but|also)\b/i.test(match[1])) return "";
   // A mobile target must be opened through the paired phone actions, not the

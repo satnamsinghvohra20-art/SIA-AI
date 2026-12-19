@@ -231,6 +231,7 @@ const DEVICE_CONTROL_PATTERNS = [
   /\b(create|make|write|save|read|cat|delete|remove|move|rename|list|show)\s+(?:(?:a|an|the|my)\s+)?(?:file|folder|directory|dir|files|clipboard|note|notes|text\s+file|document)\b/i,
   /\b(write|save)\s+.+\s+(to|in|into)\s+(file\s+)?[a-z0-9_.\-\\/:~]+/i,
   /\b(send|text|message|dm|tell)\s+(a\s+)?(whatsapp|instagram|email|message|text|to)\b/i,
+  /\b(?:send|text|message|dm)\s+[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?\s+(?:a\s+)?(?:whatsapp|instagram|telegram|signal|messenger)\s+(?:message|text|dm)\b/iu,
   /\b(send|tell)\s+.+\s+on\s+(whatsapp|instagram)\b/i,
   /\b(call|dial|phone|ring)\s+([a-z0-9+\s]+)/i,
   /\b(read|view|check|inspect|show|tell\s+me)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|unread|last)\s+)?(screen|messages|chats|whatsapp|notifications|inbox|window|clipboard|running\s+apps|open\s+windows)\b/i,
@@ -251,6 +252,8 @@ const DEVICE_CONTROL_PATTERNS = [
   /^(?:please\s+)?copy\s+.+\s+to\s+(?:the\s+)?clipboard\b/i,
   /\bscroll\s+(up|down)\b/i,
   /\b(search|find|google|browse|look\s+up)\s+(on|in|for)\s+(edge|chrome|google|youtube|spotify|amazon|flipkart|reddit|wikipedia|web|maps|internet)\b/i,
+  /\b(?:search|find|look\s+up|browse|google)\s+(?:for\s+)?[\s\S]{1,120}\s+(?:on|in|using|via|through)\s+(?:google\s+)?(?:maps|youtube|spotify|amazon|flipkart|reddit|wikipedia|ebay|github|linkedin|twitter|tiktok|instagram|twitch|netflix)\b/i,
+  /\b(?:search|find|look\s+up|browse|google)\s+(?:on\s+)?(?:youtube|spotify|amazon|flipkart|reddit|wikipedia|maps|ebay|github|linkedin|twitter|tiktok|instagram|twitch|netflix)\b/i,
   /\b(search\s+web|search\s+the\s+web|browse\s+to)\b/i,
   /\b(?:choose|pick|select|open|activate|expand|collapse|fill|complete|upload|attach|download|submit|toggle)\b.*\b(?:button|link|item|result|entry|option|menu|form|field|checkbox|dropdown|tab|page|website|screen|window)\b/i,
   /\b(?:how\s+much|how\s+many|what(?:\s+is|'s)?|show|check|tell\s+me|get|report)\b.*\b(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system|system\s+info(?:rmation)?|system\s+status)\b.*\b(?:this|my|the)?\s*(?:pc|computer|laptop|device|machine|system)?\b/i,
@@ -259,6 +262,27 @@ const DEVICE_CONTROL_PATTERNS = [
 ];
 
 const DEVICE_COMMAND_PREFIX = /^(?:open|launch|start|close|exit|quit|kill|play|pause|stop|resume|switch\s+to|bring\s+up|go\s+to|visit|order|buy|purchase|shop|add\s+to\s+cart|checkout|book|reserve|register|sign\s+up|log\s+in|login|check\s+in|pay|run|execute|exec|type|press|click|scroll|tap|swipe|copy|send|text|message|dm|tell|call|dial|phone|ring|read|view|check|inspect|show|take|capture|snap|record|film|set|turn|increase|decrease|lower|raise|maximize|minimize|restore|shutdown|shut\s+down|restart|sleep|lock|create|make|write|save|cat|delete|remove|move|rename|list|mute|unmute|search|browse|google|find|choose|pick|select|fill|complete|upload|attach|download|submit|toggle|enable|disable|connect|disconnect|configure|change|adjust)\b/i;
+
+const SPOKEN_VERB_FORMS = Object.freeze({
+  opening: "open", launching: "launch", starting: "start", closing: "close",
+  playing: "play", pausing: "pause", stopping: "stop", resuming: "resume",
+  switching: "switch", bringing: "bring", going: "go", visiting: "visit",
+  ordering: "order", buying: "buy", adding: "add", checking: "check",
+  reading: "read", showing: "show", taking: "take", capturing: "capture",
+  setting: "set", turning: "turn", increasing: "increase", decreasing: "decrease",
+  maximizing: "maximize", minimizing: "minimize", restoring: "restore",
+  creating: "create", making: "make", writing: "write", saving: "save",
+  deleting: "delete", removing: "remove", moving: "move", renaming: "rename",
+  listing: "list", muting: "mute", unmuting: "unmute", searching: "search",
+  browsing: "browse", googling: "google", finding: "find", choosing: "choose",
+  picking: "pick", selecting: "select", filling: "fill", completing: "complete",
+  uploading: "upload", attaching: "attach", downloading: "download", submitting: "submit",
+  toggling: "toggle", enabling: "enable", disabling: "disable", connecting: "connect",
+  disconnecting: "disconnect", configuring: "configure", changing: "change",
+  adjusting: "adjust", texting: "text", messaging: "message", sending: "send",
+  replying: "reply", forwarding: "forward", calling: "call", dialing: "dial",
+  locking: "lock", looking: "look",
+});
 
 function isExplicitSystemInfoRequest(value) {
   const text = String(value || "");
@@ -273,7 +297,7 @@ function isExplicitPersonalIntegrationRequest(value) {
   const text = String(value || "");
   if (/^\s*how\s+(?:do|can|should|would)\s+(?:i|you)\b/i.test(text)) return false;
   const mailTarget = /\b(?:my\s+)?(?:emails?|e-mails?|gmail|inbox|outlook|mail)\b/i.test(text);
-  const mailAction = /\b(?:send|reply|forward|read|search|find|check|show|list|archive|delete|mark|latest|recent|unread|today|from|subject)\b/i.test(text);
+  const mailAction = /\b(?:send|reply|forward|read|search|find|check|show|list|summari[sz]e|archive|delete|mark|latest|recent|unread|today|from|subject)\b/i.test(text);
   if (mailTarget && mailAction && !/^\s*what(?:\s+is|'s)\s+(?:an?\s+)?(?:e-?mail|mail)\b/i.test(text)) return true;
 
   const calendarTarget = /\b(?:my\s+)?(?:calendar|meetings?|appointments?|events?)\b/i.test(text);
@@ -283,9 +307,36 @@ function isExplicitPersonalIntegrationRequest(value) {
 }
 
 function normalizeDeviceRequest(value) {
-  return String(value || "").trim()
+  let text = String(value || "").trim()
     .replace(/^(?:hey\s+)?(?:sia|see\s+ya|seeya|shia|sierra)[,:\s-]*/i, "")
-    .replace(/^(?:(?:please\s+)?(?:can|could|would|will)\s+you(?:\s+please)?\s+|please\s+|i\s+(?:want|need)\s+you\s+to\s+|i\s+(?:want|need)\s+to\s+)/i, "")
+    .trim();
+
+  // Normalize common spoken request framing before intent detection. This
+  // lets polite requests take the same deterministic path as short commands.
+  text = text
+    .replace(/^(?:(?:i\s+(?:was|am)\s+|i['’]m\s+))?(?:just\s+)?wondering[, ]+(?:if|whether)\s+/i, "")
+    .replace(/^i(?:['’]d| would)\s+(?:really\s+)?like\s+you\s+to\s+/i, "")
+    .replace(/^do\s+me\s+a\s+favor\s+and\s+/i, "");
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const previous = text;
+    text = text
+      .replace(/^(?:(?:(?:can|could|would|will)\s+you|you\s+(?:can|could|would|will))(?:\s+please)?(?:\s+mind)?|if\s+you\s+(?:can|could|would|will)|(?:can|could|would|will))\s+/i, "")
+      .replace(/^if\s+i\s+/i, "")
+      .replace(/^(?:please\s+)+/i, "")
+      .replace(/^i\s+(?:want|need)\s+you\s+to\s+/i, "")
+      .replace(/^i\s+(?:want|need)\s+to\s+/i, "")
+      .replace(/^help\s+me\s+(?:to\s+)?/i, "")
+      .trim();
+    if (text === previous) break;
+  }
+
+  const firstWordMatch = text.match(/^([\p{L}]+)/u);
+  const normalizedVerb = firstWordMatch && SPOKEN_VERB_FORMS[firstWordMatch[1].toLowerCase()];
+  if (normalizedVerb) text = normalizedVerb + text.slice(firstWordMatch[0].length);
+
+  return text
+    .replace(/\s+(?:when(?:ever)?\s+you\s+(?:can|get\s+a\s+chance|have\s+(?:a\s+)?moment)|if\s+possible|if\s+you\s+don['’]?t\s+mind)[.!?]*$/i, "")
     .trim();
 }
 

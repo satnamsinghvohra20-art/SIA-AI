@@ -7,6 +7,7 @@ const desktopBridge = require("./deviceControl/desktopBridge");
 const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+const { normalizeDeviceRequest } = require("./classifier");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$|^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
@@ -20,11 +21,7 @@ const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:syste
  */
 
 function cleanCommandRaw(text) {
-  return (text || "")
-    .trim()
-    .replace(/^(sia|hey\s+sia|hi\s+sia|ok\s+sia|jarvis|hey\s+jarvis)[,\s:]*/i, "")
-    .replace(/^(?:can|could|would)\s+you\s+(?:please\s+)?/i, "")
-    .replace(/^please\s+/i, "")
+  return normalizeDeviceRequest(text || "")
     .replace(/^(open|launch|start|switch to|go to)\s+(?:what['’]?s\s+app|what['’]sapp)(?=\s*(?:web)?[.?!]*$)/i, "$1 whatsapp")
     .replace(/[.?!]+$/g, "")
     .replace(/\s+(?:for me(?:\s+please)?|please)$/i, "")

@@ -1,10 +1,24 @@
 "use strict";
 
+const { normalizeDeviceRequest } = require("./classifier");
+
 const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+message\b\s*(.*)$/i;
 const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?(.+)$/i;
+const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s+(?:saying|that|with\s+(?:the\s+)?message|:\s*)\s*(?<message>[\s\S]+)$/iu;
+const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s*[.!?]*$/iu;
 
 function parseWhatsAppMessageRequest(instruction) {
-  const text = String(instruction || "").trim();
+  const text = normalizeDeviceRequest(instruction);
+  const recipientFirstMatch = text.match(RECIPIENT_FIRST_MESSAGE_REQUEST);
+  if (recipientFirstMatch) {
+    const recipient = recipientFirstMatch.groups.to.replace(/[,:;]+$/, "").trim();
+    const message = recipientFirstMatch.groups.message.replace(/^(?:[:,-]\s*)/, "").replace(/(["'])([\s\S]*)\1$/, "$2").trim();
+    if (recipient && message) return { recognized: true, to: recipient, message };
+  }
+  const recipientFirstMissing = text.match(RECIPIENT_FIRST_MISSING_MESSAGE);
+  if (recipientFirstMissing) {
+    return { recognized: true, error: "Please include the message you want sent to this WhatsApp contact." };
+  }
   const match = text.match(MESSAGE_REQUEST);
   const openAndMessageMatch = text.match(OPEN_WHATSAPP_MESSAGE_REQUEST);
   if (!match && !openAndMessageMatch) return { recognized: false };

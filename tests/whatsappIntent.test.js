@@ -29,6 +29,15 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
   assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj").recognized, true);
   assert.match(parseWhatsAppMessageRequest("send whatsapp message anuj").error, /contact and message/i);
   assert.equal(parseWhatsAppMessageRequest("send whatsapp message anuj hello and open calculator").recognized, false);
+  assert.deepEqual(parseWhatsAppMessageRequest("Would you send Anuj a WhatsApp message saying I am running late."), {
+    recognized: true,
+    to: "Anuj",
+    message: "I am running late.",
+  });
+  assert.deepEqual(parseWhatsAppMessageRequest("Could you send Anuj a WhatsApp message?"), {
+    recognized: true,
+    error: "Please include the message you want sent to this WhatsApp contact.",
+  });
   assert.equal(parseWhatsAppMessageRequest("tell me a short joke").recognized, false);
 });
 
@@ -72,6 +81,45 @@ test("compact WhatsApp request pauses for approval, then reports only the verifi
     "whatsapp-intent-test",
     "send_whatsapp",
     { to: "anuj", message: "hello." },
+  ]]);
+});
+
+test("polite recipient-first WhatsApp request asks approval before sending", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalBrowserSend = browserBridge.sendCommand;
+  const originalMobileConnected = mobileBridge.isDeviceConnected;
+  const commands = [];
+  browserBridge.isConnected = (sessionId) => sessionId === "spoken-whatsapp-test";
+  browserBridge.sendCommand = async (...args) => {
+    commands.push(args);
+    return { sent: true, verified: true, reusedTab: true };
+  };
+  mobileBridge.isDeviceConnected = () => false;
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalBrowserSend;
+    mobileBridge.isDeviceConnected = originalMobileConnected;
+  });
+
+  const pending = await startTask({
+    sessionId: "spoken-whatsapp-test",
+    instruction: "Would you send Anuj a WhatsApp message saying I am running late.",
+  });
+  assert.equal(pending.status, "awaiting_confirmation");
+  assert.deepEqual(pending.pendingConfirmation.params, { to: "Anuj", message: "I am running late." });
+  assert.equal(commands.length, 0, "the message must not send before approval");
+
+  const completed = await confirmPending({
+    sessionId: "spoken-whatsapp-test",
+    taskId: pending.taskId,
+    confirmationId: pending.pendingConfirmation.confirmationId,
+    approved: true,
+  });
+  assert.equal(completed.status, "done");
+  assert.deepEqual(commands, [[
+    "spoken-whatsapp-test",
+    "send_whatsapp",
+    { to: "Anuj", message: "I am running late." },
   ]]);
 });
 
