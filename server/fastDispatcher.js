@@ -631,6 +631,18 @@ async function executeSingleIntent(rawInput, context = {}) {
     const res = await dispatchDeviceAction("window_control", { action: "restore" }, context);
     return { action: "window_control", params: { action: "restore" }, summary: "Restored window", result: res };
   }
+  const namedWindowMatch = text.match(/^(minimi[sz]e|maximi[sz]e|restore)\s+(?:(?:the|my)\s+)?(.+)$/i);
+  if (namedWindowMatch) {
+    const title = namedWindowMatch[2].trim().replace(/\s+(?:window|app|application)$/i, "").trim();
+    if (title && !/^(?:all\s+(?:windows|apps)|active|current|this|that)$/i.test(title)) {
+      const action = /^minimi[sz]e$/i.test(namedWindowMatch[1])
+        ? "minimize"
+        : /^maximi[sz]e$/i.test(namedWindowMatch[1]) ? "maximize" : "restore";
+      const res = await dispatchDeviceAction("window_control", { action, title }, context);
+      const verb = action === "minimize" ? "Minimized" : action === "maximize" ? "Maximized" : "Restored";
+      return { action: "window_control", params: { action, title }, summary: `${verb} ${title} window`, result: res };
+    }
+  }
 
   // 17. Workstation Lock
   if (/^(?:lock screen|lock (?:my|the|this) screen|lock workstation|lock (?:the|my|this) workstation|lock computer|lock (?:the|my|this) computer|lock pc|lock my pc|lock this pc|lock this machine)$/i.test(text)) {

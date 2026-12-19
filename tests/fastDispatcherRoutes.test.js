@@ -74,7 +74,10 @@ test("deterministic safe PC tasks route to the requested action with truthful re
     take_screenshot: async () => ({ success: true, screenshot: "mock.png" }),
     get_system_info: async () => ({ platform: "test", architecture: "x64", freeMemMB: 10, totalMemMB: 20, cpuCount: 2, uptimeSeconds: 60, uptimeFormatted: "1m" }),
     media_control: async (params) => ({ success: true, ...params }),
-    window_control: async (params) => ({ success: true, ...params }),
+    window_control: async (params) => {
+      calls.push(["window_control", params]);
+      return { success: true, ...params };
+    },
     lock_workstation: async () => ({ success: true, requestAccepted: true, verified: false }),
     set_brightness: async (params) => ({ success: true, ...params }),
     list_running_apps: async () => ({ success: true, windows: [{ name: "Calculator" }] }),
@@ -108,6 +111,9 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       ["minimise active window", "window_control"],
       ["maximize active window", "window_control"],
       ["restore active window", "window_control"],
+      ["minimize Calculator window", "window_control"],
+      ["maximize the Calculator window", "window_control"],
+      ["restore Calculator", "window_control"],
       ["lock pc", "lock_workstation"],
       ["lock screen", "lock_workstation"],
       ["lock the screen", "lock_workstation"],
@@ -124,6 +130,11 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       assert.equal(result.ok, true, `${command} should report the mocked action result`);
       assert.equal(result.steps[0].action, expectedAction, `${command} should route to ${expectedAction}`);
     }
+    assert.deepEqual(calls.filter(([action]) => action === "window_control").slice(-3), [
+      ["window_control", { action: "minimize", title: "calculator" }],
+      ["window_control", { action: "maximize", title: "calculator" }],
+      ["window_control", { action: "restore", title: "calculator" }],
+    ]);
 
     const reuseUrl = await tryFastDispatch(
       "open https://example.com using only the already open matching browser tab. Do not create a new tab or reload the page.",
