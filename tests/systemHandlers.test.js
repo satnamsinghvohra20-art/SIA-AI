@@ -43,6 +43,55 @@ test("system app launch routes to the paired PC when only Railway revision metad
   assert.equal(system.resolveApp("Free Fire and send a message"), null);
 });
 
+test("Windows native app launches require a visible matching window before success", async () => {
+  const envNames = HOSTED_ENVIRONMENT_MARKERS;
+  const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  envNames.forEach((name) => delete process.env[name]);
+  try {
+    let script;
+    const result = await system.openApp({ app: "notepad" }, {
+      platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
+      windowsAppWindowTimeoutMs: 0,
+      runImpl: async (_command, args) => {
+        script = args.at(-1);
+        return JSON.stringify({
+          code: "WINDOW_VISIBLE",
+          opened: "notepad",
+          processId: 42,
+          windowTitle: "Untitled - Notepad",
+          verifiedWindow: true,
+        });
+      },
+    });
+    assert.deepEqual(result, {
+      opened: "notepad",
+      mode: "desktop_app",
+      processId: 42,
+      windowTitle: "Untitled - Notepad",
+      verifiedWindow: true,
+    });
+    assert.match(script, /Start-Process -FilePath 'notepad' -PassThru/);
+    assert.match(script, /MainWindowHandle -ne \[IntPtr\]::Zero/);
+    assert.match(script, /MainWindowTitle/);
+    assert.match(script, /'notepad'/);
+
+    await assert.rejects(system.openApp({ app: "notepad" }, {
+      platform: "win32",
+      isDesktopCompanion: true,
+      focusImpl: async () => false,
+      windowsAppWindowTimeoutMs: 0,
+      runImpl: async () => JSON.stringify({ code: "LAUNCH_UNVERIFIED", processId: 43, verifiedWindow: false }),
+    }), /could not verify its visible window/i);
+  } finally {
+    for (const [name, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("Linux screenshot reports a clear error when ImageMagick is missing", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-linux-screenshot-"));
   try {

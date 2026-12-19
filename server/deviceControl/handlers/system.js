@@ -98,6 +98,26 @@ const APP_NAME_ALIASES = Object.freeze({
   "free fire max x naruto": "free fire",
 });
 const WINDOWS_START_APP_ALIASES = Object.freeze({ "free fire": "^Free\\s+Fire(?:\\s|$)" });
+const WINDOWS_APP_PROCESS_ALIASES = Object.freeze({
+  browser: ["msedge"], edge: ["msedge"], "microsoft edge": ["msedge"], msedge: ["msedge"],
+  chrome: ["chrome"], explorer: ["explorer"], "file explorer": ["explorer"], files: ["explorer"],
+  word: ["WINWORD"], excel: ["EXCEL"], powerpoint: ["POWERPNT"], outlook: ["OUTLOOK", "olk"],
+  teams: ["ms-teams", "Teams"], spotify: ["Spotify"], "control panel": ["control"],
+  "task manager": ["Taskmgr"], paint: ["mspaint"], wordpad: ["write"],
+  "command prompt": ["cmd"], cmd: ["cmd"], powershell: ["powershell"], terminal: ["WindowsTerminal", "wt"],
+  camera: ["WindowsCamera"], photos: ["Photos"], mail: ["HxOutlook", "olk"], store: ["WinStore.App"],
+});
+const WINDOWS_APP_WINDOW_TITLES = Object.freeze({
+  browser: ["Microsoft Edge", "Edge"], edge: ["Microsoft Edge", "Edge"], "microsoft edge": ["Microsoft Edge", "Edge"], msedge: ["Microsoft Edge", "Edge"],
+  chrome: ["Google Chrome", "Chrome"], notepad: ["Notepad"],
+  explorer: ["File Explorer", "Explorer"], "file explorer": ["File Explorer", "Explorer"], files: ["File Explorer", "Explorer"],
+  word: ["Microsoft Word", "Word"], excel: ["Microsoft Excel", "Excel"], powerpoint: ["PowerPoint"], outlook: ["Outlook"],
+  teams: ["Microsoft Teams", "Teams"], spotify: ["Spotify"], settings: ["Settings"],
+  "control panel": ["Control Panel"], "task manager": ["Task Manager"], paint: ["Paint"], wordpad: ["WordPad"],
+  "command prompt": ["Command Prompt"], cmd: ["Command Prompt", "cmd"], powershell: ["PowerShell"],
+  terminal: ["Windows Terminal", "Terminal", "PowerShell", "Command Prompt"],
+  camera: ["Camera"], photos: ["Photos"], mail: ["Mail", "Outlook"], store: ["Microsoft Store", "Store"],
+});
 const WINDOWS_CALCULATOR_APP_ID = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 const calculatorWindowPollIntervalMs = 300;
 
@@ -659,6 +679,7 @@ async function openApp({ app, query }, {
   runImpl = run,
   waitImpl = wait,
   calculatorWindowTimeoutMs = 15_000,
+  windowsAppWindowTimeoutMs = 15_000,
   isDesktopCompanion = false,
 } = {}) {
   const localDesktop = isDesktopCompanion || !isHostedRuntime();
@@ -874,27 +895,56 @@ $result | ConvertTo-Json -Compress
         if (!await launchDetached("open", ["-a", desktopTarget])) throw new Error("The macOS app launcher could not start.");
       } else if (PLATFORM === "win32") {
         const escapedTarget = desktopTarget.replace(/'/g, "''");
-        try {
-          const output = await run("powershell.exe", [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            `$ErrorActionPreference='Stop'; $p=Start-Process -FilePath '${escapedTarget}' -PassThru -ErrorAction Stop; if ($null -eq $p) { throw 'Windows did not start the requested application.' }; [Console]::Out.Write($p.Id)`,
-          ], { timeout: 10_000 });
-          if (/^\d+$/.test(output)) {
-            return { opened: app, mode: "desktop_app", processId: Number(output) };
-          }
-        } catch (launchError) {
-          // Some Windows app aliases (notably Calculator) activate their
-          // packaged app and exit before Start-Process can return a PID.
-          // Fall back to starting the whitelisted executable directly.
-          if (!await launchDetached(desktopTarget, [])) throw launchError;
-          return { opened: app, mode: "desktop_app", launchMethod: "direct" };
+        const processName = path.basename(desktopTarget).replace(/\.exe$/i, "").replace(/'/g, "''");
+        const processNames = [processName, ...(WINDOWS_APP_PROCESS_ALIASES[name] || [])]
+          .filter(Boolean)
+          .map((value) => `'${String(value).replace(/'/g, "''")}'`)
+          .join(", ");
+        const titlePattern = (WINDOWS_APP_WINDOW_TITLES[name] || [name])
+          .map(escapeRegExp)
+          .join("|")
+          .replace(/'/g, "''");
+        const script = `
+$ErrorActionPreference = 'Stop'
+$processNames = @(${processNames})
+$titlePattern = '${titlePattern}'
+$started = Start-Process -FilePath '${escapedTarget}' -PassThru -ErrorAction Stop
+if ($null -eq $started) { throw 'Windows did not start the requested application.' }
+$deadline = [DateTime]::UtcNow.AddMilliseconds(${Math.max(0, windowsAppWindowTimeoutMs)})
+$window = $null
+do {
+  $window = Get-Process | Where-Object {
+    $_.MainWindowHandle -ne [IntPtr]::Zero -and
+    -not [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -and
+    (($_.Id -eq $started.Id) -or ($processNames -contains $_.ProcessName) -or ([string]$_.MainWindowTitle -match $titlePattern))
+  } | Select-Object -First 1
+  if ($window) { break }
+  Start-Sleep -Milliseconds 300
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($window) {
+  $result = [pscustomobject]@{ code = 'WINDOW_VISIBLE'; opened = '${String(app).replace(/'/g, "''")}'; processId = $window.Id; windowTitle = $window.MainWindowTitle; verifiedWindow = $true }
+} else {
+  $result = [pscustomobject]@{ code = 'LAUNCH_UNVERIFIED'; processId = $started.Id; verifiedWindow = $false }
+}
+$result | ConvertTo-Json -Compress
+`;
+        const output = await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+          timeout: Math.max(10_000, windowsAppWindowTimeoutMs + 10_000),
+        });
+        const jsonLine = String(output || "").split(/\r?\n/).find((line) => line.trim().startsWith("{"));
+        let launch;
+        try { launch = JSON.parse(jsonLine || ""); }
+        catch { throw new Error(`Windows returned an unreadable launch result for ${app}.`); }
+        if (launch.code !== "WINDOW_VISIBLE" || launch.verifiedWindow !== true || !launch.windowTitle) {
+          throw new Error(`Windows accepted the launch request for “${app}”, but SIA could not verify its visible window. Check the PC before retrying.`);
         }
-        if (await launchDetached(desktopTarget, [])) {
-          return { opened: app, mode: "desktop_app", launchMethod: "direct" };
-        }
-        throw new Error("Windows did not confirm that the application launch was accepted.");
+        return {
+          opened: app,
+          mode: "desktop_app",
+          processId: launch.processId,
+          windowTitle: launch.windowTitle,
+          verifiedWindow: true,
+        };
       } else {
         if (!await launchDetached(desktopTarget, [])) throw new Error("The application process could not be started.");
       }
