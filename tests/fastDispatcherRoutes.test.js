@@ -276,6 +276,11 @@ test("hosted minimize and lock commands reach the paired PC and surface connecti
     assert.equal(disconnected.ok, false);
     assert.match(disconnected.answer, /local SIA desktop companion/i);
     assert.equal(disconnected.steps[0].action, "device_control");
+
+    const disconnectedUnknownApp = await tryFastDispatch("open Obsidian", context);
+    assert.equal(disconnectedUnknownApp.ok, false);
+    assert.match(disconnectedUnknownApp.answer, /local SIA desktop companion/i);
+    assert.equal(disconnectedUnknownApp.steps[0].action, "device_control");
   } finally {
     desktopBridge.isConnected = originalIsConnected;
     desktopBridge.sendCommand = originalSendCommand;

@@ -50,7 +50,8 @@ function failureText(result, fallback) {
 function nativeAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
   const app = match?.[1] ? system.normalizeAppName(match[1]) : null;
-  return app && system.resolveApp(app) ? app : null;
+  if (!app || splitCompoundClauses(value).length !== 1) return null;
+  return system.resolveApp(app, { isDesktopCompanion: true }) ? app : null;
 }
 
 function browserAppLaunchIntent(value) {
