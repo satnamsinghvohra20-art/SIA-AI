@@ -2,6 +2,7 @@
 
 const { normalizeDeviceRequest } = require("./classifier");
 const browserBridge = require("./deviceControl/browserBridge");
+const { logStructuredEvent } = require("./structuredLogger");
 
 const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+message\b\s*(.*)$/i;
 const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?(.+)$/i;
@@ -84,12 +85,12 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
 
   let recipient = "";
   let message = "";
-  const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)')\s*(?::|,)?\s+(.+)$/iu);
+  const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)\s*(?::|,)?\s+(.+)$/iu);
   const explicitSeparator = remainder.match(/^(?:to\s+)?(.+?)\s*(?::|,|[.!?]\s+|\s+(?:saying|that)\s+)(.+)$/iu);
 
   if (quotedName) {
-    recipient = (quotedName[1] || quotedName[2]).trim();
-    message = quotedName[3].trim();
+    recipient = (quotedName[1] || quotedName[2] || quotedName[3] || quotedName[4]).trim();
+    message = quotedName[5].trim();
   } else if (explicitSeparator) {
     recipient = explicitSeparator[1].trim();
     message = explicitSeparator[2].trim();
@@ -165,10 +166,32 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId) {
       };
     }
     return resolved;
-  } catch {
+  } catch (error) {
+    const detail = String(error?.message || "").replace(/\s+/g, " ").trim().slice(0, 180);
+    const code = /timed?\s*out/i.test(detail)
+      ? "COMPANION_TIMEOUT"
+      : /permission|not allowed|cannot access/i.test(detail)
+        ? "COMPANION_PERMISSION"
+        : /socket|connection|closing|closed/i.test(detail)
+          ? "COMPANION_DISCONNECTED"
+          : /script|receiver|attach|respond/i.test(detail)
+            ? "WHATSAPP_PAGE_SCRIPT_UNAVAILABLE"
+            : "CONTACT_LOOKUP_FAILED";
+    logStructuredEvent("whatsapp.contact_lookup", { status: "failed", code });
+    const explanation = code === "COMPANION_TIMEOUT"
+      ? "The WhatsApp contact lookup timed out. Keep WhatsApp Web open and retry."
+      : code === "COMPANION_PERMISSION"
+        ? "The SIA Companion cannot access WhatsApp Web. Enable its WhatsApp site access, then retry."
+        : code === "COMPANION_DISCONNECTED"
+          ? "The browser Companion disconnected during contact lookup. Reload the SIA tab to reconnect, then retry."
+          : code === "WHATSAPP_PAGE_SCRIPT_UNAVAILABLE"
+            ? "SIA Companion could not reach WhatsApp Web's page script. Refresh the existing WhatsApp tab, then retry."
+            : detail
+              ? `WhatsApp contact lookup failed: ${detail}.`
+              : "WhatsApp contact lookup failed for an unknown reason.";
     return {
       recognized: true,
-      error: "I couldn't search your WhatsApp contacts right now. Check that WhatsApp Web is open and the SIA Companion is connected, then retry. No message was sent.",
+      error: `${explanation} No message was sent.`,
     };
   }
 }

@@ -1,4 +1,8 @@
+(() => {
+if (window.__siaWhatsAppCompanionInstalled) return;
+window.__siaWhatsAppCompanionInstalled = true;
 const api = globalThis.browser || globalThis.chrome;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
 function normalizeMessage(value) {
@@ -31,10 +35,57 @@ async function fillAndVerify(el, value) {
 }
 function findContactSearchField(root = document) {
   const fields = [...root.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
+  const directoryField = fields.find((el) => /search\s+name,?\s*number\s+or\s+@username/i.test([
+    el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid"),
+  ].filter(Boolean).join(" ")));
+  if (directoryField) return directoryField;
   return fields.find((el) => {
     const label = [el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid")].filter(Boolean).join(" ");
     return /search|contact|new chat/i.test(label);
   });
+}
+function findContactDirectoryField(root = document) {
+  const fields = [...root.querySelectorAll('input,textarea,[role="textbox"],[contenteditable="true"]')].filter(isVisible);
+  return fields.find((el) => /search\s+name,?\s*number\s+or\s+@username/i.test([
+    el.getAttribute("aria-label"), el.getAttribute("placeholder"), el.getAttribute("title"), el.getAttribute("data-testid"),
+  ].filter(Boolean).join(" ")));
+}
+function contactDirectoryRoot() {
+  const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
+  if (dialogs.length) return dialogs[0];
+  const field = findContactDirectoryField();
+  if (!field) return null;
+  let root = field.parentElement;
+  for (let depth = 0; root && depth < 10; depth += 1, root = root.parentElement) {
+    const controls = [...root.querySelectorAll('[data-testid="cell-frame-container"],[role="listitem"],[role="row"],button,[role="button"]')].filter(isVisible);
+    if (controls.length >= 4) return root;
+  }
+  return null;
+}
+function normalizeContactName(value) {
+  return String(value || "").normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u2060\ufeff\ufe0e\ufe0f]/g, "")
+    .replace(/[\p{Extended_Pictographic}\u200d]/gu, "")
+    .trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+function contactRowsFor(name, root) {
+  const expected = normalizeContactName(name);
+  const selector = '[data-testid="cell-frame-container"],[role="listitem"],[role="row"],button,[role="button"]';
+  const matching = [...new Set([...root.querySelectorAll(selector)])]
+    .filter(isVisible)
+    .filter((row) => {
+      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
+      return labels.some((value) => normalizeContactName(value) === expected);
+    });
+  // WhatsApp exposes the same contact as both a list row and a nested
+  // accessible button. Collapse nested matches, but keep separate rows with
+  // the same displayed name ambiguous.
+  const distinctRows = matching.filter((row) => !matching.some((other) => other !== row && row.contains?.(other)));
+  const actionable = distinctRows.map((row) => {
+    if (row.matches('button,[role="button"],[data-testid="cell-frame-container"]')) return row;
+    return row.querySelector('button,[role="button"],[data-testid="cell-frame-container"]') || row;
+  });
+  return [...new Set(actionable)];
 }
 function controlLabel(el) {
   const labels = [el];
@@ -61,21 +112,10 @@ function writeSearchField(field, value) {
   field.dispatchEvent(new Event("change", { bubbles: true }));
 }
 function exactContactRows(name) {
-  const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-  const expected = normalized(name);
-  const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
-  const roots = dialogs.length ? dialogs : [document.querySelector("#pane-side")].filter(Boolean);
-  const matches = [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]))]
-    .filter(isVisible)
-    .filter((row) => {
-      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
-      return labels.some((value) => normalized(value) === expected);
-    });
-  return [...new Set(matches.map((row) => {
-    const actionable = row.matches('[data-testid="cell-frame-container"]')
-      ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
-    return { row: actionable, name: String(name || "").trim() };
-  }))];
+  const directory = contactDirectoryRoot();
+  const root = directory || document.querySelector("#pane-side");
+  if (!root) return [];
+  return contactRowsFor(name, root).map((row) => ({ row, name: String(name || "").trim() }));
 }
 async function resolveContact(candidates) {
   const names = [...new Set((Array.isArray(candidates) ? candidates : [])
@@ -103,6 +143,8 @@ async function resolveContact(candidates) {
 }
 async function openContactSearch() {
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);
+  const existingDirectoryField = findContactDirectoryField(dialog || document);
+  if (existingDirectoryField) return existingDirectoryField;
   let field = dialog ? findContactSearchField(dialog) : null;
   if (field) return field;
 
@@ -112,10 +154,10 @@ async function openContactSearch() {
   const newChat = controls.find((el) => /new.?chat|new.?conversation|start.?new.?chat/i.test(controlLabel(el)));
   if (newChat) {
     newChat.click();
-    field = await waitFor(() => {
+    field = await waitFor(() => findContactDirectoryField() || (() => {
       const currentDialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);
-      return currentDialog ? findContactSearchField(currentDialog) : findContactSearchField();
-    }, 3000);
+      return currentDialog ? findContactSearchField(currentDialog) : null;
+    })(), 3000);
     if (field) return field;
   }
 
@@ -132,24 +174,7 @@ async function openContactSearch() {
   return null;
 }
 async function chooseContact(name) {
-  const normalized = (value) => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-  const expected = normalized(name);
-  const matchingRows = () => {
-    // The New chat dialog contains the full contact directory. Prefer it over
-    // sidebar chats to avoid confusing a contact with a recent conversation.
-    const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(isVisible);
-    const roots = dialogs.length ? dialogs : [document.querySelector("#pane-side")].filter(Boolean);
-    const matches = [...new Set(roots.flatMap((root) => [...root.querySelectorAll('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]')]))]
-      .filter(isVisible)
-      .filter((row) => {
-      const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
-      return labels.some((value) => normalized(value) === expected);
-      });
-    // Resolve nested accessible wrappers to WhatsApp's actionable chat cell.
-    const cells = matches.map((row) => row.matches('[data-testid="cell-frame-container"]')
-      ? row : row.querySelector('[data-testid="cell-frame-container"]') || row);
-    return [...new Set(cells)];
-  };
+  const matchingRows = () => exactContactRows(name).map((match) => match.row);
   const activateContactRow = async (row) => {
     const target = row.matches('[data-testid="cell-frame-container"]')
       ? row : row.querySelector('[data-testid="cell-frame-container"]') || row;
@@ -263,4 +288,6 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 });
+
+})();
 

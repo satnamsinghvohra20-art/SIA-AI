@@ -96,14 +96,16 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
   const tabMessages = [];
   const createdUrls = [];
+  const scriptInjections = [];
   const updatedTabs = [];
   const updatedListeners = new Set();
+  let whatsappContentReady = !missingWhatsAppScript;
   let backgroundListener;
   let nextTabId = Math.max(0, ...tabs.map((tab) => tab.id || 0)) + 1;
 
@@ -180,14 +182,24 @@ function createBrowserActionHarness(browserName, initialTabs) {
       },
       async sendMessage(tabId, message) {
         tabMessages.push({ tabId, message });
-        if (message.type === "SIA_WA_READY") return { ready: true };
+        if (message.type === "SIA_WA_READY") {
+          if (!whatsappContentReady) throw new Error("Could not establish connection. Receiving end does not exist.");
+          return { ready: true };
+        }
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
+        if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
       reload: async () => {},
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
+      },
+    },
+    scripting: {
+      async executeScript(details) {
+        scriptInjections.push(details);
+        if (details.files?.includes("whatsapp-content.js")) whatsappContentReady = true;
       },
     },
     permissions: { async contains() { return true; } },
@@ -212,6 +224,7 @@ function createBrowserActionHarness(browserName, initialTabs) {
     tabs,
     tabMessages,
     createdUrls,
+    scriptInjections,
     updatedTabs,
     async connect() {
       return new Promise((resolve, reject) => {
@@ -467,6 +480,32 @@ for (const browserName of ["edge", "firefox"]) {
     assert.equal(harness.tabs.length, 2);
     assert.deepEqual(harness.createdUrls, []);
     assert.deepEqual(harness.tabMessages.map(({ tabId, message }) => [tabId, message.type]), [[2, "SIA_WA_READY"], [2, "SIA_WA_SEND"]]);
+    assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
+  });
+
+  test(`${browserName} WhatsApp contact lookup repairs a missing page script in the existing tab`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ], { missingWhatsAppScript: true });
+    assert.equal((await harness.connect()).ok, true);
+
+    const response = await harness.command({
+      id: "resolve-contact-in-existing-whatsapp",
+      type: "resolve_whatsapp_contact",
+      params: { candidates: ["Anuj Singh hello", "Anuj Singh"] },
+    });
+
+    assert.equal(response.ok, true, response.error);
+    assert.deepEqual(response.result, { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"], available: true });
+    assert.equal(harness.tabs.length, 2);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.deepEqual(JSON.parse(JSON.stringify(harness.scriptInjections.map((item) => [item.target.tabId, item.files]))), [[2, ["whatsapp-content.js"]]]);
+    assert.deepEqual(harness.tabMessages.map(({ tabId, message }) => [tabId, message.type]), [
+      [2, "SIA_WA_READY"],
+      [2, "SIA_WA_READY"],
+      [2, "SIA_WA_RESOLVE_CONTACT"],
+    ]);
     assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
   });
 }

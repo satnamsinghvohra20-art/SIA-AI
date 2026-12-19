@@ -16,6 +16,11 @@ test("WhatsApp intent parser understands the compact request and clear multi-wor
     to: "Anuj Singh",
     message: "Hey bro.",
   });
+  assert.deepEqual(parseWhatsAppMessageRequest("Sia, send a WhatsApp message to ‘Aabha Waghmare’: I’ll be ten minutes late."), {
+    recognized: true,
+    to: "Aabha Waghmare",
+    message: "I’ll be ten minutes late.",
+  });
   assert.deepEqual(parseWhatsAppMessageRequest("Open WhatsApp and send a message to anuj. Hello."), {
     recognized: true,
     to: "anuj",
@@ -132,6 +137,22 @@ test("WhatsApp contact lookup never guesses when a name is ambiguous or unavaila
   const unavailable = await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "unpaired-contact-test");
   assert.match(unavailable.error, /connected WhatsApp Companion/i);
   assert.equal(unavailable.to, undefined);
+});
+
+test("WhatsApp contact lookup reports companion failures clearly and confirms nothing was sent", async (t) => {
+  const originalBrowserConnected = browserBridge.isConnected;
+  const originalSendCommand = browserBridge.sendCommand;
+  browserBridge.isConnected = () => true;
+  browserBridge.sendCommand = async () => { throw new Error("SIA Companion timed out while performing the browser action."); };
+  t.after(() => {
+    browserBridge.isConnected = originalBrowserConnected;
+    browserBridge.sendCommand = originalSendCommand;
+  });
+
+  const result = await resolveWhatsAppMessageRequest("Send WhatsApp message Anuj Singh hello there.", "lookup-timeout-test");
+  assert.match(result.error, /contact lookup timed out/i);
+  assert.match(result.error, /no message was sent/i);
+  assert.equal(result.to, undefined);
 });
 
 test("compact WhatsApp request pauses for approval, then reports only the verified send", async (t) => {

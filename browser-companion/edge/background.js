@@ -69,6 +69,16 @@ async function reconnectCompanion() {
   throw new Error("SIA did not reconnect. Sign in and refresh the existing SIA tab, then try again.");
 }
 
+function sendSocketMessage(ws, message) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(JSON.stringify(message));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function connect(data) {
   if (!data.origin || !data.sessionId || !data.pairToken) throw new Error("Incomplete SIA pairing data.");
   const old = connections.get(data.sessionId);
@@ -85,7 +95,7 @@ function connect(data) {
     ws.addEventListener("message", async (event) => {
       let command;
       try { command = JSON.parse(event.data); } catch (_) { return; }
-      if (command.type === "ping") { ws.send(JSON.stringify({ type: "pong" })); return; }
+      if (command.type === "ping") { sendSocketMessage(ws, { type: "pong" }); return; }
       if (!command.id) return;
       try {
         let result;
@@ -100,9 +110,9 @@ function connect(data) {
         } else {
           throw new Error("Unsupported SIA browser command.");
         }
-        ws.send(JSON.stringify({ id: command.id, ok: true, result: result }));
+        sendSocketMessage(ws, { id: command.id, ok: true, result: result });
       } catch (error) {
-        ws.send(JSON.stringify({ id: command.id, ok: false, error: error.message }));
+        sendSocketMessage(ws, { id: command.id, ok: false, error: error.message });
       }
     });
     ws.addEventListener("close", () => {
@@ -152,15 +162,39 @@ async function repair(sessionId) {
 }
 
 async function waitForReady(tabId) {
-  const end = Date.now() + 30000;
+  const end = Date.now() + 20000;
+  let injected = false;
   while (Date.now() < end) {
+    let tab;
+    try { tab = await api.tabs.get(tabId); } catch (_) {}
+    if (tab?.discarded) {
+      await api.tabs.update(tabId, { active: true }).catch(() => {});
+      await sleep(150);
+      continue;
+    }
+    if (tab && tab.status !== "complete") {
+      await sleep(150);
+      continue;
+    }
     try {
       const result = await api.tabs.sendMessage(tabId, { type: "SIA_WA_READY" });
       if (result && result.ready) return;
+      if (result) {
+        await sleep(150);
+        continue;
+      }
     } catch (_) {}
-    await sleep(400);
+    if (!injected) {
+      try {
+        await api.scripting.executeScript({ target: { tabId }, files: ["whatsapp-content.js"] });
+        injected = true;
+      } catch (error) {
+        throw new Error("SIA Companion could not attach to WhatsApp Web. " + (error?.message || "Check the extension's WhatsApp site access."));
+      }
+    }
+    await sleep(150);
   }
-  throw new Error("WhatsApp Web did not finish loading. Check that you are signed in.");
+  throw new Error("SIA Companion could not reach WhatsApp Web's page script. Keep WhatsApp Web signed in, then refresh that existing tab and retry.");
 }
 
 function siteKey(hostname) {
@@ -261,13 +295,20 @@ async function resolveWhatsAppContact(params) {
   if (!target || !Number.isInteger(target.id)) {
     return { contact: "", ambiguous: false, matches: [], available: false };
   }
-  await waitForReady(target.id);
-  const result = await api.tabs.sendMessage(target.id, {
-    type: "SIA_WA_RESOLVE_CONTACT",
-    candidates: Array.isArray(params.candidates) ? params.candidates.slice(0, 8) : [],
-  });
-  if (!result || result.error) throw new Error(result?.error || "WhatsApp contact search did not respond.");
-  return { ...result, available: true };
+  const [activeTab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  try {
+    await waitForReady(target.id);
+    const result = await api.tabs.sendMessage(target.id, {
+      type: "SIA_WA_RESOLVE_CONTACT",
+      candidates: Array.isArray(params.candidates) ? params.candidates.slice(0, 8) : [],
+    });
+    if (!result || result.error) throw new Error(result?.error || "WhatsApp contact search did not respond.");
+    return { ...result, available: true };
+  } finally {
+    if (activeTab?.id && activeTab.id !== target.id) {
+      await api.tabs.update(activeTab.id, { active: true }).catch(() => {});
+    }
+  }
 }
 
 function updateTabAndWait(tabId, update) {

@@ -9,9 +9,10 @@ const scripts = [
   path.join(__dirname, "..", "browser-companion", "firefox", "whatsapp-content.js"),
 ];
 
-function makePage(scriptPath, contactNames = ["Anuj"]) {
+function makePage(scriptPath, contactNames = ["Anuj"], { directory = false, recentContactNames = contactNames, nestedDirectoryRows = false } = {}) {
   let onMessage;
   let searchOpen = false;
+  let newChatOpen = false;
   let contactSelected = false;
   let sent = false;
 
@@ -20,6 +21,8 @@ function makePage(scriptPath, contactNames = ["Anuj"]) {
       this.attributes = attributes;
       this.innerText = text;
       this.children = children;
+      this.parentElement = null;
+      this.tagName = "DIV";
       this.offsetWidth = 140;
       this.offsetHeight = 32;
       this.isContentEditable = false;
@@ -29,10 +32,20 @@ function makePage(scriptPath, contactNames = ["Anuj"]) {
       if (selector.includes("aria-label") || selector.includes("data-icon") || selector.includes("data-testid") || selector.includes("[title]")) {
         return this.children;
       }
+      if (selector.includes("button") || selector.includes("listitem") || selector.includes("row")) return this.children;
       if (selector.includes("cell-frame-container")) return [];
       return [];
     }
-    matches(selector) { return selector.includes("cell-frame-container") && this.getAttribute("data-testid") === "cell-frame-container"; }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    matches(selector) {
+      return (selector.includes("cell-frame-container") && this.getAttribute("data-testid") === "cell-frame-container")
+        || (selector.includes("button") && this.tagName === "BUTTON")
+        || (selector.includes("listitem") && this.getAttribute("role") === "listitem");
+    }
+    contains(other) {
+      if (other === this) return true;
+      return this.children.some((child) => child === other || child.contains?.(other));
+    }
     closest() { return null; }
     scrollIntoView() {}
     focus() { document.activeElement = this; }
@@ -40,7 +53,8 @@ function makePage(scriptPath, contactNames = ["Anuj"]) {
     dispatchEvent() { return true; }
     click() {
       if (this === searchButton) searchOpen = true;
-      if (contactRows.includes(this)) contactSelected = true;
+      if (this === newChatButton) newChatOpen = true;
+      if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) contactSelected = true;
       if (this === sendButton) {
         sent = true;
         outgoingMessage.innerText = composer.innerText;
@@ -55,9 +69,37 @@ function makePage(scriptPath, contactNames = ["Anuj"]) {
   class HTMLTextAreaElement extends HTMLInputElement {}
   const searchIcon = new Element({ attributes: { "data-icon": "search" } });
   const searchButton = new Element({ children: [searchIcon] });
+  const newChatButton = new Element({ attributes: { "aria-label": "New chat" }, text: "New chat" });
+  newChatButton.tagName = "BUTTON";
   const sendButton = new Element({ attributes: { "aria-label": "Send" } });
   const searchField = new HTMLInputElement({ attributes: { "data-testid": "chat-list-search" } });
-  const contactRows = contactNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
+  const directorySearchField = new HTMLInputElement({ attributes: { "aria-label": "Search name, number or @username" } });
+  const directoryActions = ["New group", "New contact", "New community"].map((name) => {
+    const button = new Element({ attributes: { "aria-label": name }, text: name });
+    button.tagName = "BUTTON";
+    return button;
+  });
+  const directoryRows = contactNames.map((name) => {
+    const button = new Element({ attributes: { "aria-label": name }, text: name });
+    button.tagName = "BUTTON";
+    if (!nestedDirectoryRows) return { row: button, button };
+    const row = new Element({ attributes: { role: "listitem", "aria-label": name }, text: name, children: [button] });
+    button.parentElement = row;
+    return { row, button };
+  });
+  const contactRows = recentContactNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
+  const directoryRoot = {
+    querySelectorAll(selector) {
+      if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') return newChatOpen && directory ? [directorySearchField] : [];
+      if (selector.includes("cell-frame-container") || selector.includes("listitem") || selector.includes("row") || selector.includes("button")) {
+        return newChatOpen && directory ? [...directoryActions, ...directoryRows.flatMap(({ row, button }) => row === button ? [button] : [row, button])] : [];
+      }
+      return [];
+    },
+  };
+  directorySearchField.parentElement = directoryRoot;
+  directoryRows.forEach(({ row, button }) => { row.parentElement = directoryRoot; if (row !== button) button.parentElement = row; });
+  directoryActions.forEach((button) => { button.parentElement = directoryRoot; });
   const header = new Element({ text: "Anuj" });
   const composer = new Element({ attributes: { "aria-label": "Message" } });
   const outgoingMessage = new Element();
@@ -67,10 +109,12 @@ function makePage(scriptPath, contactNames = ["Anuj"]) {
   const document = {
     activeElement: null,
     querySelectorAll(selector) {
-      if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') return searchOpen ? [searchField] : [];
+      if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') {
+        return newChatOpen && directory ? [directorySearchField, ...(searchOpen ? [searchField] : [])] : searchOpen ? [searchField] : [];
+      }
       if (selector === '[contenteditable="true"]') return [composer];
-      if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, sendButton];
-      if (selector === 'button,[role="button"]') return [searchButton, sendButton];
+      if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
+      if (selector === 'button,[role="button"]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
       if (selector === "#main .message-out") return sent ? [outgoingMessage] : [];
       return [];
     },
@@ -137,6 +181,32 @@ for (const scriptPath of scripts) {
       contact: "Anuj Singh",
       ambiguous: false,
       matches: ["Anuj Singh"],
+    });
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
+  });
+
+  test(`${browser} WhatsApp companion searches the New chat directory beyond recent chats`, async () => {
+    const page = makePage(scriptPath, ["Aabha Waghmare"], { directory: true, recentContactNames: [] });
+    const result = await page.resolveContacts(["Aabha Waghmare hello", "Aabha Waghmare"]);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      contact: "Aabha Waghmare",
+      ambiguous: false,
+      matches: ["Aabha Waghmare"],
+    });
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
+  });
+
+  test(`${browser} WhatsApp companion treats nested accessible labels as one contact row`, async () => {
+    const page = makePage(scriptPath, ["Aabha Waghmare"], { directory: true, nestedDirectoryRows: true, recentContactNames: [] });
+    const result = await page.resolveContacts(["Aabha Waghmare hello", "Aabha Waghmare"]);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+      contact: "Aabha Waghmare",
+      ambiguous: false,
+      matches: ["Aabha Waghmare"],
     });
     assert.equal(page.wasContactSelected(), false);
     assert.equal(page.wasSent(), false);
