@@ -204,6 +204,14 @@ async function checkDeviceRecovery(devtools, baseUrl) {
   const requests = [];
   pc.on("message", raw => {
     const frame = JSON.parse(raw.toString());
+    if (frame.action === "local_model_infer") {
+      pc.send(JSON.stringify({ id: frame.id, ok: true, result: {
+        content: "", model: "ollama/test-model", tool_calls: [{
+          id: "review-step", type: "function", function: { name: "window_control", arguments: JSON.stringify({ action: "close" }) },
+        }],
+      } }));
+      return;
+    }
     if (frame.action) requests.push(frame);
   });
   try {
@@ -295,6 +303,52 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     await waitForPageValue(devtools, `!document.getElementById("send-btn").disabled
       && document.querySelector("#chat-window .streaming-msg.error")?.innerText.includes("before SIA confirmed")
       && !document.getElementById("chat-window").innerText.includes("Incomplete result")`, "an interrupted stream warning");
+
+    // Drop only the response to a real denial. Check the task in place, with
+    // no repeat decision and no command sent to the simulated computer.
+    await devtools.evaluate(`(() => {
+      document.getElementById("device-control-btn").click();
+      document.getElementById("device-instruction").value = "close current window and then open notepad";
+      document.getElementById("device-run-btn").click();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `!document.getElementById("device-confirm-card").hidden
+      && deviceCurrentTask?.pendingConfirmation?.action === "window_control"`, "a Device Control approval");
+    await devtools.evaluate(`(() => {
+      window.decisionProbe = { fetch: window.fetch.bind(window), decisions: [], reads: 0 };
+      window.fetch = async (url, options) => {
+        const probe = window.decisionProbe;
+        if (String(url).includes("?review=1")) probe.reads++;
+        if (url !== "/api/device/confirm") return probe.fetch(url, options);
+        probe.decisions.push(JSON.parse(options.body).approved);
+        const response = await probe.fetch(url, options);
+        await response.text();
+        throw new Error("Simulated dropped decision receipt");
+      };
+      document.getElementById("device-deny-btn").click();
+      document.getElementById("device-deny-btn").click();
+      return true;
+    })()`);
+    const result = await waitForPageValue(devtools, `(() => {
+      const probe = window.decisionProbe;
+      if (!deviceCurrentTask?.finalAnswer?.includes("declined") || !document.getElementById("device-confirm-card").hidden
+        || document.getElementById("device-run-btn").disabled) return null;
+      window.fetch = probe.fetch;
+      delete window.decisionProbe;
+      document.getElementById("device-close-btn").click();
+      return { decisions: probe.decisions, reads: probe.reads };
+    })()`, "the signed-in chat to recover a lost denial response").catch(async error => {
+      const state = await devtools.evaluate(`({
+        decisions: window.decisionProbe?.decisions, reads: window.decisionProbe?.reads,
+        status: deviceCurrentTask?.status, pending: !document.getElementById("device-confirm-card").hidden,
+        runDisabled: document.getElementById("device-run-btn").disabled,
+        lastLine: document.getElementById("device-log").lastElementChild?.innerText.slice(-120)
+      })`);
+      throw new Error(error.message + " " + JSON.stringify(state));
+    });
+    if (requests.length !== 1 || result.decisions.length !== 1 || result.decisions[0] !== false || result.reads < 1) {
+      throw new Error("The approval decision or a desktop action was repeated after reconnection.");
+    }
   } finally {
     pc.close();
   }
@@ -704,7 +758,7 @@ async function main() {
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, lost decision receipt, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);

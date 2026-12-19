@@ -2000,6 +2000,7 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
     return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
   }
 
+  let reviewingPlan;
   try {
     const task = deviceTasks.getTask(taskId, req.sessionId);
     const chatId = conversationId || task?.conversationId || (task?.chatScope ? "default" : null);
@@ -2008,6 +2009,9 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
 
     if (task && (task.chatScope || null) !== memorySessionId) {
       return res.status(400).json({ error: "Open the original chat to review this action." });
+    }
+    if (task?.parentTaskId) {
+      return res.status(400).json({ error: "Review the full task in the original chat." });
     }
     if (task?.planChildTaskId) {
       if (task.pendingConfirmation?.confirmationId !== confirmationId) {
@@ -2050,6 +2054,12 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
       return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
     }
 
+    // The current step can finish while later steps are still running. A
+    // reconnecting browser must wait for the outcome of the entire plan.
+    if (task?.pendingConfirmation?.confirmationId === confirmationId && goalPlanner.pendingPlans.has(taskId)) {
+      reviewingPlan = task;
+      task.reviewInProgress = true;
+    }
     const confirmedTask = await deviceAgent.confirmPending({
       sessionId: req.sessionId,
       chatScope: memorySessionId,
@@ -2081,6 +2091,10 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
         dag: resumedPlan,
       }
       : confirmedTask;
+    if (reviewingPlan) {
+      if (result.taskId !== taskId) reviewingPlan.nextReviewTaskId = result.taskId;
+      else if (resumedPlan && result.status !== "awaiting_confirmation") reviewingPlan.reviewOutcome = result;
+    }
     if (chatId && result.status !== "awaiting_confirmation") {
       await appendConversationMessage(req, chatId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
     }
@@ -2088,14 +2102,33 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "device_confirm", status: "failed", code: err?.code || "DEVICE_CONFIRM_FAILED" });
     res.status(500).json({ error: "Something went wrong resuming that device task." });
+  } finally {
+    if (reviewingPlan) {
+      reviewingPlan.reviewInProgress = false;
+      if (!reviewingPlan.reviewOutcome && !reviewingPlan.nextReviewTaskId && !reviewingPlan.pendingConfirmation) {
+        const finalAnswer = "SIA could not verify the whole task. Check your device before retrying.";
+        reviewingPlan.reviewOutcome = { taskId, status: "error", finalAnswer, log: [{ type: "error", content: finalAnswer }] };
+      }
+    }
   }
 }));
 
 // Fetches the current state of a device task (useful after a page reload).
 app.get("/api/device/task/:taskId", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.query.review === "1") {
+    const scope = getConversationScope(req, res, req.query.conversationId);
+    if (!scope) return;
+    const task = deviceTasks.getReviewTask(req.params.taskId, req.sessionId, scope);
+    if (!task) return res.status(404).json({ error: "Task not found in this chat." });
+    const snapshot = task.reviewInProgress
+      ? { taskId: task.id, status: "running" }
+      : task.reviewOutcome || deviceAgent.getTaskSnapshot(req.sessionId, task.id);
+    if (!snapshot) return res.status(404).json({ error: "Task not found." });
+    return res.json({ ...snapshot, reviewedFrom: req.params.taskId });
+  }
   const snapshot = deviceAgent.getTaskSnapshot(req.sessionId, req.params.taskId);
   if (!snapshot) return res.status(404).json({ error: "Task not found." });
-  res.set("Cache-Control", "no-store");
   res.json(snapshot);
 });
 

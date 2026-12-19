@@ -43,6 +43,8 @@ function start() {
     result: { status: "done", finalAnswer: "Action declined." },
   });
   vm.runInContext(src.slice(src.indexOf("let liveApproval ="), src.indexOf("if (newChatBtn)")), ctx);
+  vm.runInContext(src.slice(src.indexOf("const DEVICE_TASK_POLL_INTERVAL_MS ="), src.indexOf("\nif (deviceControlBtn)")), ctx);
+  Object.assign(ctx, { setTimeout: fn => fn(), encodeURIComponent });
   vm.runInContext(src.slice(src.indexOf("function confirmationDescription"), src.indexOf("function showConfirmCard")), ctx);
   const review = ctx.showLiveApproval(bubble, text => spoken.push(text));
   ctx.renderChatApprovalCard(bubble, "task", {
@@ -109,12 +111,114 @@ test("a restored background approval waits for the verified outcome before reply
       return { ok: true, status: 200, json: async () => statuses.shift() };
     },
   });
-  vm.runInContext(src.slice(src.indexOf("const DEVICE_TASK_POLL_INTERVAL_MS ="), src.indexOf("\nif (deviceControlBtn)")), ctx);
   await review.card.children[1].children[0].listeners.click();
   assert.equal(requests.length, 1);
   assert.equal(statuses.length, 0);
   assert.deepEqual(replies, ["Verified final result"]);
   assert.deepEqual(spoken, replies);
+});
+
+test("losing an approval response checks the original task without submitting again", async () => {
+  const { ctx, review, replies, spoken } = start();
+  const methods = [];
+  const statuses = [
+    { taskId: "task", status: "running" },
+    { taskId: "task", status: "done", finalAnswer: "Verified the result." },
+  ];
+  ctx.fetch = async (url, options) => {
+    methods.push(options.method || "GET");
+    if (url === "/api/device/confirm") throw new Error("Connection dropped after submission");
+    if (methods.length > 3) throw new Error("Extra request");
+    assert.equal(url, "/api/device/task/task?review=1&conversationId=original");
+    assert.equal(options.cache, "no-store");
+    return { ok: true, status: 200, json: async () => statuses.shift() };
+  };
+  const approve = review.card.children[1].children[0];
+  await Promise.all([approve.listeners.click(), approve.listeners.click()]);
+  assert.deepEqual(methods, ["POST", "GET", "GET"]);
+  assert.deepEqual(replies, ["Verified the result."]);
+  assert.deepEqual(spoken, replies);
+  assert.equal(review.dialog.open, false);
+});
+
+test("a decision already handled in another tab replaces the stale approval with its outcome", async () => {
+  const { ctx, review, replies } = start();
+  const methods = [];
+  ctx.fetch = async (_url, options) => {
+    methods.push(options.method || "GET");
+    if (options.method === "POST") return { ok: false, status: 400, json: async () => ({ error: "Already handled" }) };
+    return { ok: true, status: 200, json: async () => ({ taskId: "task", status: "error", finalAnswer: "Action was declined." }) };
+  };
+  await review.card.children[1].children[0].listeners.click();
+  assert.deepEqual(methods, ["POST", "GET"]);
+  assert.deepEqual(replies, ["Action was declined."]);
+  assert.equal(review.dialog.open, false);
+});
+
+test("if the decision never arrived, keep the original prompt for an explicit choice", async () => {
+  const { ctx, review, replies } = start();
+  let submitted = 0;
+  ctx.fetch = async (_url, options) => {
+    if (options.method === "POST") { submitted++; throw new Error("Lost connection"); }
+    return { ok: true, status: 200, json: async () => ({ taskId: "task", status: "awaiting_confirmation", pendingConfirmation: { confirmationId: "first" } }) };
+  };
+  const deny = review.card.children[1].children[1];
+  await deny.listeners.click();
+  assert.equal(submitted, 1);
+  assert.equal(deny.disabled, false);
+  assert.match(review.card.children[0].textContent, /Example[\s\S]*Hello[\s\S]*still waiting/i);
+  assert.deepEqual(replies, []);
+});
+
+test("switching chats while a missing approval response is checked discards the stale result", async () => {
+  const { ctx, review, replies, spoken } = start();
+  let reads = 0;
+  ctx.fetch = async (_url, options) => {
+    if (options.method === "POST") throw new Error("Lost response");
+    reads++;
+    ctx.historyGeneration++;
+    return { ok: true, status: 200, json: async () => ({ taskId: "task", status: "done", finalAnswer: "Old result" }) };
+  };
+  await review.card.children[1].children[0].listeners.click();
+  assert.equal(reads, 1);
+  assert.deepEqual(replies, []);
+  assert.deepEqual(spoken, []);
+});
+
+test("a recovered next step requires a separate decision and cannot reuse a prior approval", async () => {
+  const { ctx, review, replies, spoken } = start();
+  const decisions = [];
+  ctx.fetch = async (_url, options) => {
+    if (options.method === "POST") {
+      decisions.push(JSON.parse(options.body));
+      if (decisions.length === 1) throw new Error("Interrupted response");
+      return { ok: true, json: async () => ({ status: "error", finalAnswer: "Second step declined." }) };
+    }
+    return { ok: true, status: 200, json: async () => ({
+      reviewedFrom: "task", taskId: "later", status: "awaiting_confirmation",
+      pendingConfirmation: { action: "place_call", confirmationId: "another", params: { to: "Example" } },
+    }) };
+  };
+  await review.card.children[1].children[0].listeners.click();
+  assert.equal(decisions.length, 1);
+  assert.match(review.card.children[0].textContent, /Place a call/);
+  assert.deepEqual(spoken, []);
+  await review.card.children[1].children[1].listeners.click();
+  assert.deepEqual(decisions[1], { taskId: "later", conversationId: "original", confirmationId: "another", approved: false });
+  assert.deepEqual(replies, ["Second step declined."]);
+});
+
+test("a missing approval status closes the stale prompt and warns without resubmitting", async () => {
+  const { ctx, review, replies } = start();
+  let sent = 0;
+  ctx.fetch = async (_url, options) => {
+    if (options.method === "POST") { sent++; throw new Error("Interrupted response"); }
+    return { ok: false, status: 404 };
+  };
+  await review.card.children[1].children[0].listeners.click();
+  assert.equal(sent, 1);
+  assert.equal(review.dialog.open, false);
+  assert.match(replies[0], /check the device before retrying/i);
 });
 
 test("reload restores an actionable card once without submitting it", async () => {

@@ -425,6 +425,17 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal((await post("/api/device/confirm", { ...decline, conversationId: foreground.id })).status, 200);
   const afterDecision = await history(foreground.id);
   assert.equal(afterDecision.pendingApprovals.length, 0);
+  const readReview = (taskId, id) => fetch(base + "/api/device/task/" + taskId + "?review=1&conversationId=" + id, { headers });
+  await t.test("the decision result is private to its chat and recovering it is read-only", async () => {
+    assert.equal((await readReview(pending.taskId, editChat.id)).status, 404);
+    const response = await readReview(pending.taskId, foreground.id);
+    assert.equal(response.status, 200);
+    const reviewed = await response.json();
+    assert.equal(reviewed.status, "error");
+    assert.equal(reviewed.finalAnswer, afterDecision.messages.at(-1).content);
+    assert.equal(reviewed.pendingConfirmation, null);
+    assert.equal((await history(foreground.id)).messages.length, 2);
+  });
   assert.deepEqual(afterDecision.messages.map(m => m.role), ["user", "assistant"]);
   assert.match(afterDecision.messages[1].content, /did not send/);
   assert.equal(browserActions.length, 3);
@@ -801,6 +812,25 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(declinedPlanResult.conversationId, approvalConversation.id);
   assert.equal(declinedPlanResult.log.some((entry) => entry.action === "open_app" && entry.params?.app === "notepad"), false,
     "the plan must not execute steps after a declined approval");
+
+  await t.test("recovering a lost foreground decision returns the whole plan outcome, not one tool step", async () => {
+    const { conversation } = await (await post("/api/conversations", {})).json();
+    const question = await (await post("/api/chat", {
+      conversationId: conversation.id, message: "close current window and then open notepad",
+    })).json();
+    assert.ok(question.pendingConfirmation, "the first step should require a decision");
+    const decision = await (await post("/api/device/confirm", {
+      taskId: question.taskId, confirmationId: question.pendingConfirmation.confirmationId,
+      conversationId: conversation.id, approved: false,
+    })).json();
+    assert.equal(decision.status, "error");
+    assert.equal(decision.dag.steps.length, 2);
+    const recovered = await (await readReview(question.taskId, conversation.id)).json();
+    assert.equal(recovered.finalAnswer, decision.finalAnswer);
+    assert.equal(recovered.status, decision.status);
+    assert.equal(recovered.dag.steps[1].status, "pending");
+    assert.equal((await history(conversation.id)).messages.length, 2);
+  });
 
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await status.json(), { ok: true, connected: true });

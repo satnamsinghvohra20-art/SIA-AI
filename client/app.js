@@ -134,6 +134,9 @@ if (neuralVoiceSelect) {
 }
 
 function showLogin() {
+  // A modal approval must not block the password form. End voice capture
+  // while signed out, then recover any pending decision from chat history.
+  if (isLiveModeActive) closeLiveMode();
   loginOverlay.hidden = false;
   loginError.hidden = true;
   loginError.textContent = "";
@@ -165,6 +168,7 @@ loginForm.addEventListener("submit", async (e) => {
     }
     loginPassword.value = "";
     hideLogin();
+    resetConversationView();
     await initializeConversations();
     loadModels();
   } catch (err) {
@@ -648,29 +652,15 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
       if (button.disabled || generation !== historyGeneration || conversationId !== activeConversationId) return;
       actions.querySelectorAll("button").forEach((item) => { item.disabled = true; });
       prompt.textContent = approved ? "Continuing the task…" : "Stopping the requested action…";
+      const isCurrent = () => generation === historyGeneration && conversationId === activeConversationId;
       try {
-        const response = await fetch("/api/device/confirm", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            taskId: activeTaskId,
-            confirmationId: pending.confirmationId,
-            approved,
-            conversationId,
-          }),
-        });
-        let result = await response.json().catch(() => ({}));
-        if (generation !== historyGeneration || conversationId !== activeConversationId) return;
-        if (response.status === 401) {
-          showLogin();
-          throw new Error("Sign in to SIA before approving this action.");
-        }
-        if (!response.ok) throw new Error(result.error || "SIA could not continue this task.");
+        let result = await submitApprovalDecision({
+          taskId: activeTaskId, confirmationId: pending.confirmationId, approved, conversationId,
+        }, isCurrent, text => { prompt.textContent = text; });
+        if (!isCurrent() || !result) return;
         // A restored approval may be part of a longer background plan. A
         // receipt for the decision is not the outcome of that plan.
         if (result.status === "running" && result.taskId) {
-          const isCurrent = () => generation === historyGeneration && conversationId === activeConversationId;
           result = await pollDeviceTask(result.taskId, {
             isCurrent,
             onUpdate: () => {},
@@ -708,6 +698,7 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
           review.onResult(answer);
         }
       } catch (error) {
+        if (!isCurrent()) return;
         prompt.textContent = confirmationDescription(pending) + "\n\n" + (error.message || "SIA could not continue this task.");
         actions.querySelectorAll("button").forEach((item) => { item.disabled = false; });
       }
@@ -4096,6 +4087,7 @@ function resetDevicePanel() {
 
 function applyTaskSnapshot(snapshot) {
   deviceCurrentTask = snapshot;
+  if (snapshot.statusLost) deviceLog.dataset.shown = "0";
   renderNewLogEntries(snapshot.log || []);
   const stillRunning = snapshot.status === "running";
   if (stillRunning && !deviceWorkingLine) {
@@ -4137,32 +4129,72 @@ function speakDeviceReply(text) {
 }
 
 const DEVICE_TASK_POLL_INTERVAL_MS = 650;
+// Submit a decision once. A failed response can mean the action already
+// happened, so reconnect using read-only task status even after a conflict.
+async function submitApprovalDecision(decision, isCurrent, onWait) {
+  let response, result;
+  try {
+    response = await fetch("/api/device/confirm", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(decision),
+      signal: globalThis.AbortSignal?.timeout?.(30000),
+    });
+    result = await response.json();
+  } catch { /* Check the original task below. */ }
+  if (!isCurrent()) return;
+  if (response?.status === 401) { showLogin(); return; }
+  if (response?.ok && validTaskStatus(result)) return result;
+  if (response?.status === 429 || response?.status === 403) {
+    throw new Error(result?.error || "SIA could not accept this decision right now.");
+  }
+  onWait("Checking whether SIA received your decision…");
+  const status = await pollDeviceTask(decision.taskId, {
+    reviewChat: decision.conversationId, isCurrent, onWait, onUpdate: () => {},
+  });
+  if (!isCurrent() || !status) return;
+  if (status.status === "awaiting_confirmation" && status.pendingConfirmation.confirmationId === decision.confirmationId) {
+    throw new Error("SIA is still waiting for your decision. Please review the action again.");
+  }
+  return status;
+}
+
+function validTaskStatus(snapshot) {
+  return ["running", "done", "error"].includes(snapshot?.status)
+    || (snapshot?.status === "awaiting_confirmation" && Boolean(snapshot.pendingConfirmation?.confirmationId));
+}
+
 async function pollDeviceTask(taskId, {
   isCurrent = () => deviceCurrentTask?.taskId === taskId && deviceCurrentTask.status === "running",
   onUpdate = applyTaskSnapshot,
   onWait = text => deviceLogLine(text, "info"),
+  reviewChat = null,
 } = {}) {
   let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
   let waitingNoticeShown = false;
+  const query = reviewChat ? "?review=1&conversationId=" + encodeURIComponent(reviewChat) : "";
 
   while (isCurrent()) {
     await new Promise((resolve) => setTimeout(resolve, retryDelay));
     if (!isCurrent()) return;
     let snapshot;
     try {
-      const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}`, {
+      const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}` + query, {
         credentials: "same-origin",
         cache: "no-store",
+        signal: globalThis.AbortSignal?.timeout?.(15000),
       });
       if (!isCurrent()) return;
       if (response.status === 401) {
         showLogin();
         return;
       }
-      if (response.status === 404) {
+      if ([400, 403, 404, 410].includes(response.status)) {
         const finalAnswer = "SIA lost the task status. Check the device before retrying so an action is not repeated.";
         snapshot = {
           taskId,
+          statusLost: true,
           status: "error",
           finalAnswer,
           pendingConfirmation: null,
@@ -4171,7 +4203,8 @@ async function pollDeviceTask(taskId, {
       } else {
         if (!response.ok) throw new Error("Task status is temporarily unavailable.");
         snapshot = await response.json();
-        if (snapshot.taskId !== taskId || !["running", "done", "error", "awaiting_confirmation"].includes(snapshot.status)) {
+        const matches = snapshot?.taskId === taskId || (reviewChat && snapshot?.reviewedFrom === taskId && snapshot.taskId);
+        if (!matches || !validTaskStatus(snapshot)) {
           throw new Error("Invalid task status.");
         }
       }
@@ -4301,36 +4334,23 @@ document.querySelectorAll(".tactical-btn").forEach((btn) => {
 async function respondToConfirmation(approved) {
   if (!deviceCurrentTask?.pendingConfirmation || deviceApproveBtn.disabled || deviceDenyBtn.disabled) return;
   const generation = historyGeneration;
+  const task = deviceCurrentTask;
+  const isCurrent = () => generation === historyGeneration && task === deviceCurrentTask;
   deviceApproveBtn.disabled = true;
   deviceDenyBtn.disabled = true;
   clearDeviceWorkingLine();
   deviceWorkingLine = deviceLogLine(approved ? "Continuing the approved task…" : "Stopping the task…", "pending");
 
   try {
-    const res = await fetch("/api/device/confirm", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        taskId: deviceCurrentTask.taskId,
-        confirmationId: deviceCurrentTask.pendingConfirmation.confirmationId,
-        approved,
-        conversationId: deviceCurrentTask.conversationId || activeConversationId,
-      }),
+    const data = await submitApprovalDecision({
+      taskId: task.taskId,
+      confirmationId: task.pendingConfirmation.confirmationId,
+      approved,
+      conversationId: task.conversationId || activeConversationId,
+    }, isCurrent, text => {
+      if (deviceWorkingLine) deviceWorkingLine.textContent = text;
     });
-    const data = await res.json();
-    if (generation !== historyGeneration) return;
-
-    if (res.status === 401) {
-      clearDeviceWorkingLine();
-      showLogin();
-      return;
-    }
-    if (!res.ok) {
-      clearDeviceWorkingLine();
-      deviceLogLine(data.error || "Couldn't resume that task.", "error");
-      return;
-    }
+    if (!isCurrent() || !data) return;
 
     applyTaskSnapshot(data);
     if (data.status === "running" && data.taskId) {
@@ -4342,7 +4362,7 @@ async function respondToConfirmation(approved) {
   } catch (err) {
     if (generation !== historyGeneration) return;
     clearDeviceWorkingLine();
-    deviceLogLine("Network error: " + err.message, "error");
+    deviceLogLine(err.message || "Couldn't check that decision.", "error");
   } finally {
     if (generation === historyGeneration) {
       deviceApproveBtn.disabled = false;

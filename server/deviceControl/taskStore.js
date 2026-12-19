@@ -18,10 +18,14 @@ const tasks = new Map();
 const TASK_RETENTION_MS = 1000 * 60 * 60;
 const TASK_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
+function expired(task, cutoff) {
+  return task.createdAt < cutoff && task.status !== "running" && !task.reviewInProgress;
+}
+
 function pruneOldTasks(maxAgeMs = TASK_RETENTION_MS) {
   const cutoff = Date.now() - maxAgeMs;
   for (const [id, task] of tasks) {
-    if (task.createdAt < cutoff && task.status !== "running") tasks.delete(id);
+    if (expired(task, cutoff)) tasks.delete(id);
   }
 }
 
@@ -53,7 +57,25 @@ function createTask(sessionId, instruction, ownerId = null) {
 function getTask(id, sessionId) {
   const task = tasks.get(id);
   if (!task || task.sessionId !== sessionId) return null;
+  if (expired(task, Date.now() - TASK_RETENTION_MS)) {
+    tasks.delete(id);
+    return null;
+  }
   return task;
+}
+
+// A foreground plan can stop at more than one approval. Follow its saved
+// transition only inside the same session and chat, without rerunning a step.
+function getReviewTask(id, sessionId, scope) {
+  const visited = new Set();
+  while (id && scope && !visited.has(id)) {
+    visited.add(id);
+    const task = getTask(id, sessionId);
+    if (!task || task.chatScope !== scope || task.parentTaskId) return null;
+    if (!task.nextReviewTaskId) return task;
+    id = task.nextReviewTaskId;
+  }
+  return null;
 }
 
 function pendingForChat(sessionId, scope) {
@@ -78,4 +100,4 @@ function forgetChat(sessionId, scope) {
   return removed;
 }
 
-module.exports = { createTask, getTask, pruneOldTasks, pendingForChat, forgetChat };
+module.exports = { createTask, getTask, getReviewTask, pruneOldTasks, pendingForChat, forgetChat };
