@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.18" />
+  <link rel="stylesheet" href="style.css?v=2.6.19" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -386,6 +386,10 @@
           <button type="submit" id="device-run-btn">Run</button>
         </form>
 
+        <div id="device-voice-status" class="voice-capture-status" hidden>
+          <span role="status"></span>
+          <button type="button" id="device-voice-cancel">Cancel recording</button>
+        </div>
         <!-- Tactical Quick-Action Grid -->
         <div class="tactical-device-grid">
           <button type="button" class="tactical-btn" data-action="play/pause" title="Play / Pause Media">
@@ -455,6 +459,10 @@
 
     <!-- Composer with Multimodal File Uploads -->
     <div class="composer-container">
+      <div id="chat-voice-status" class="voice-capture-status" hidden>
+        <span role="status"></span>
+        <button type="button" id="chat-voice-cancel">Cancel recording</button>
+      </div>
       <div id="file-preview-bar" class="file-preview-bar" hidden></div>
       <form class="composer" id="composer">
         <input type="file" id="file-input" multiple hidden accept="image/*,.pdf,.csv,.tsv,.xlsx,.txt,.md,.json,.js,.ts,.py,.html,.css" />
@@ -514,6 +522,6 @@
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.17"></script>
-  <script src="app.js?v=2.7.66"></script>
+  <script src="app.js?v=2.7.67"></script>
 </body>
 </html>

@@ -318,7 +318,7 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_200"));
   assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 2_500"));
   assert.ok(app.includes("SiaVoiceActivity.getLiveSilenceEndMs"));
-  assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => stopLiveSpeechSegment\(\), 180_000\)/);
+  assert.match(app, /liveSegmentMaxTimer = window\.setTimeout\(\(\) => \{\s*liveSegmentDiscard = true;\s*stopLiveSpeechSegment\(\);\s*\}, 180_000\)/);
   assert.match(app, /let currentAudioObjectUrl = null/);
   assert.match(app, /let currentTtsRequestId = 0/);
   assert.match(app, /let currentTtsAbortController = null/);
@@ -333,7 +333,7 @@ test("Live Voice records a local backup when native speech recognition misses a 
   const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
   assert.match(app, /if \(canCapture && typeof MediaRecorder !== "undefined"\) \{[\s\S]*?startLiveSpeechSegment\(\);[\s\S]*?getLiveSilenceEndMs\([\s\S]*?Date\.now\(\) - liveSegmentLastVoiceAt >= silenceEndMs/);
   assert.doesNotMatch(app, /function startLiveSpeechSegment\(\) \{\s*if \([\s\S]*?!liveSpeechFallbackActive/);
-  assert.match(app, /liveSegmentVoiceFrames < 2 \|\| liveSegmentRecorder \|\| liveSegmentTranscribing/);
+  assert.match(app, /liveSegmentRecorder \|\| liveSegmentTranscribing \|\| !liveMicStream/);
 });
 
 test("Live Voice defaults to English (India) and offers explicit speech language choices", () => {

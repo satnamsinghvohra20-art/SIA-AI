@@ -162,6 +162,8 @@ trying to launch. What's below is real and prioritized; use it as-is.
       extraction and bounded rows, columns, text, and archive decompression.
       Legacy `.xls` files are not supported.
 - [x] Voice input (Sia Live accepts direct speech without a wake word while open and pauses capture during replies; browser recording transcription uses ElevenLabs with an OpenRouter fallback. A live microphone and device-specific recognition test is still pending.)
+- [x] Chat and Device Control show a Cancel button while waiting for mic access, recording or transcribing. Closing Device Control, changing chats, or starting another task discards the earlier recording and cancels transcription. Silent, failed and time-limited recordings do not start device actions.
+- [x] Live Voice records the lead-in while listening so speech onset is retained. Silent recordings stay in the browser and are recycled after fifteen seconds. Simulated audio verifies the start, pause and end of a request. Existing text drafts and attachments are kept for review before a recorded task is submitted.
 - [x] Generated file download — assistant responses save as Markdown and fenced
       code saves in a language-appropriate file extension.
 

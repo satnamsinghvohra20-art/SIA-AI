@@ -2157,6 +2157,33 @@ form.chat-history-row button {
   z-index: 10;
 }
 
+.voice-capture-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  color: var(--text);
+  background: var(--panel-raised);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.voice-capture-status button {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--accent);
+  background: var(--bg);
+  cursor: pointer;
+  font: inherit;
+}
+
+.voice-capture-status button:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+}
+
 .file-preview-bar {
   display: flex;
   flex-wrap: wrap;

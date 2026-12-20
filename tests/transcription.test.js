@@ -9,6 +9,27 @@ const {
 
 const audioBuffer = Buffer.from("synthetic audio payload");
 
+test("a cancelled recording does not start a provider or retry it elsewhere", async () => {
+  for (const alreadyCancelled of [true, false]) {
+    const controller = new AbortController();
+    let requests = 0;
+    if (alreadyCancelled) controller.abort();
+    await assert.rejects(transcribeAudio({
+      buffer: audioBuffer,
+      elevenLabsKey: "test",
+      openRouterKey: "test",
+      signal: controller.signal,
+      fetchImpl: async (_url, { signal }) => {
+        requests++;
+        controller.abort();
+        signal.throwIfAborted();
+        return Response.json({ text: "late transcript" });
+      },
+    }), { name: "AbortError" });
+    assert.equal(requests, alreadyCancelled ? 0 : 1);
+  }
+});
+
 test("voice transcription falls back from an unavailable ElevenLabs key to OpenRouter", async () => {
   const requests = [];
   const result = await transcribeAudio({

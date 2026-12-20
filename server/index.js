@@ -801,12 +801,17 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
   const transcriptionLanguage = String(req.headers["x-sia-transcription-language"] || "").toLowerCase();
   const languageCode = /^[a-z]{2}$/.test(transcriptionLanguage) ? transcriptionLanguage : "";
   const extension = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("m4a") ? "m4a" : mimeType.includes("wav") ? "wav" : "webm";
+  const transcription = new AbortController();
+  const cancel = () => transcription.abort();
+  res.once("close", cancel);
+  res.set("Cache-Control", "no-store, private");
   try {
     const result = await transcribeAudio({
       buffer: req.body,
       mimeType,
       extension,
       languageCode,
+      signal: transcription.signal,
     });
     if (!result.ok) {
       if (result.failures?.length) logStructuredEvent("voice.transcription", {
@@ -819,8 +824,11 @@ app.post("/api/voice/transcribe", chatLimiter, express.raw({
     }
     return res.json({ text: result.text });
   } catch (err) {
+    if (transcription.signal.aborted) return;
     logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_transcription", status: "failed", code: err?.code || "VOICE_TRANSCRIPTION_FAILED" });
     return res.status(502).json({ error: "SIA could not reach the speech transcription service. Try again." });
+  } finally {
+    res.off("close", cancel);
   }
 });
 

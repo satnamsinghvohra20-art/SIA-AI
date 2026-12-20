@@ -666,6 +666,16 @@ async function main() {
     const voiceState = { transcriptionRequests: [], deviceInstructions: [] };
     await mockReadyMediaHandoff(devtools, voiceState);
     await devtools.evaluate(`document.getElementById("media-close-btn").click(); true`);
+    await devtools.evaluate(`document.getElementById("mic-btn").click(); true`);
+    await waitForPageValue(devtools, `activeVoiceCapture?.recorder?.state === "recording"
+      && document.getElementById("chat-voice-cancel").offsetHeight > 0`, "the chat mic and its Cancel control");
+    const cancelled = await devtools.evaluate(`(() => {
+      const tracks = activeVoiceCapture.stream.getTracks();
+      document.getElementById("chat-voice-cancel").click();
+      return tracks.length > 0 && tracks.every(track => track.readyState === "ended")
+        && !activeVoiceCapture && document.getElementById("chat-voice-status").hidden;
+    })()`);
+    if (!cancelled || voiceState.transcriptionRequests.length) throw new Error("A cancelled microphone request remained active.");
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `(() => {
       const overlay = document.getElementById("device-overlay");
@@ -718,6 +728,30 @@ async function main() {
       document.getElementById("media-close-btn").click();
       liveSpeechFallbackActive = true;
       window.smokeReplies = [];
+      const request = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url === "/api/voice/transcribe") {
+          window.fetch = request;
+          // Inspect only the fake mic's two tone bursts, never real audio.
+          window.smokeAudio = options.body.arrayBuffer().then(bytes => getAudioContext().decodeAudioData(bytes)).then(decoded => {
+            const samples = decoded.getChannelData(0);
+            const frame = Math.round(decoded.sampleRate / 100);
+            const durations = [];
+            let first = -1, last = -1;
+            for (let i = 0; i + frame <= samples.length; i += frame) {
+              let energy = 0;
+              for (let j = i; j < i + frame; j++) energy += samples[j] * samples[j];
+              if (Math.sqrt(energy / frame) < 0.015) continue;
+              if (first === -1) first = i;
+              if (last === -1 || i - last > frame * 10) durations.push(0);
+              durations[durations.length - 1] += 10;
+              last = i;
+            }
+            return { onset: Math.round(1000 * first / decoded.sampleRate), durations };
+          }).catch(error => ({ error: error.name }));
+        }
+        return request(url, options);
+      };
       speakText = (text, button, done) => {
         window.smokeReplies.push(text);
         window.setTimeout(done, 100);
@@ -748,6 +782,11 @@ async function main() {
     if (voiceState.transcriptionRequests.length !== 2 || spoken.length !== 1 || !/Which calendar should I open/i.test(spoken[0])) {
       throw new Error("Live Voice did not route the full request exactly once and ask which calendar to open.");
     }
+    const audio = await devtools.evaluate("window.smokeAudio");
+    if (!audio?.durations || audio.durations.length !== 2 || audio.onset < 80 || audio.durations[0] < 850 || audio.durations[1] < 650) {
+      throw new Error("Live Voice clipped the start or end of the synthetic recording: " + JSON.stringify(audio));
+    }
+    console.log("Synthetic microphone timing in milliseconds", audio);
     const liveHistory = await devtools.evaluate(`fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId))
       .then(response => response.json()).then(data => data.messages.slice(-2))`);
     if (liveHistory[0]?.content !== voiceState.transcript || liveHistory[1]?.content !== spoken[0]) {

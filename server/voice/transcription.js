@@ -36,7 +36,9 @@ async function transcribeAudio({
   openRouterKey = process.env.OPENROUTER_API_KEY,
   fetchImpl = global.fetch,
   timeoutMs = 15000,
+  signal,
 }) {
+  signal?.throwIfAborted();
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return { ok: false, status: 400, error: "Audio recording is empty or has an unsupported content type." };
   }
@@ -48,6 +50,10 @@ async function transcribeAudio({
     ? Math.max(1, Math.min(60_000, Math.floor(timeoutMs)))
     : DEFAULT_TIMEOUT_MS;
   const failures = [];
+  const providerSignal = () => {
+    const deadline = AbortSignal.timeout(timeout);
+    return signal ? AbortSignal.any([signal, deadline]) : deadline;
+  };
 
   if (elevenLabsKey) {
     try {
@@ -59,13 +65,15 @@ async function transcribeAudio({
         method: "POST",
         headers: { "xi-api-key": elevenLabsKey },
         body: form,
-        signal: AbortSignal.timeout(timeout),
+        signal: providerSignal(),
       });
       const result = await responseJson(response);
+      signal?.throwIfAborted();
       const text = transcriptFrom(result);
       if (response.ok && text) return { ok: true, text, provider: "elevenlabs" };
       failures.push(`ElevenLabs returned ${response.status || "an empty transcript"}`);
     } catch (error) {
+      signal?.throwIfAborted();
       failures.push(`ElevenLabs request failed: ${error.name || "Error"}`);
     }
   }
@@ -84,13 +92,15 @@ async function transcribeAudio({
           "X-OpenRouter-Title": "SIA",
         },
         body: form,
-        signal: AbortSignal.timeout(timeout),
+        signal: providerSignal(),
       });
       const result = await responseJson(response);
+      signal?.throwIfAborted();
       const text = transcriptFrom(result);
       if (response.ok && text) return { ok: true, text, provider: "openrouter" };
       failures.push(`OpenRouter returned ${response.status || "an empty transcript"}`);
     } catch (error) {
+      signal?.throwIfAborted();
       failures.push(`OpenRouter request failed: ${error.name || "Error"}`);
     }
   }

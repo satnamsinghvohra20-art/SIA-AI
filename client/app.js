@@ -137,6 +137,7 @@ function showLogin() {
   // A modal approval must not block the password form. End voice capture
   // while signed out, then recover any pending decision from chat history.
   if (isLiveModeActive) closeLiveMode();
+  cancelVoiceCapture();
   loginOverlay.hidden = false;
   loginError.hidden = true;
   loginError.textContent = "";
@@ -1809,19 +1810,33 @@ if ("speechSynthesis" in window) {
 // Browser-independent voice capture for chat and Device Control
 // -------------------------------------------------------------
 let activeVoiceCapture = null;
-let voiceCaptureStarting = null;
 let inputScope = {};
 
 function cancelConversationInputs() {
   inputScope = {};
   pendingAttachedFiles = [];
   renderFileChips();
+  cancelVoiceCapture();
+}
+
+function releaseVoiceCapture(capture) {
+  if (capture.timer) window.clearTimeout(capture.timer);
+  if (capture.vadTimer) window.clearInterval(capture.vadTimer);
+  capture.timer = capture.vadTimer = null;
+  if (capture.vadContext && capture.vadContext.state !== "closed") capture.vadContext.close().catch(() => {});
+  capture.vadContext = null;
+  capture.stream?.getTracks().forEach(track => track.stop());
+  capture.stream = null;
+}
+
+function cancelVoiceCapture(onlyButton = null) {
   const capture = activeVoiceCapture;
-  const button = capture?.button || voiceCaptureStarting;
+  if (!capture || (onlyButton && onlyButton !== capture.button)) return;
   activeVoiceCapture = null;
-  voiceCaptureStarting = null;
-  if (capture) stopVoiceCapture(capture, "cancel");
-  if (button) setVoiceCaptureStatus(button, "idle");
+  capture.transcription?.abort();
+  if (capture.recorder) stopVoiceCapture(capture, "cancel");
+  releaseVoiceCapture(capture);
+  setVoiceCaptureStatus(capture.button, "idle");
 }
 const defaultMicPlaceholder = input ? input.placeholder : "";
 
@@ -1836,8 +1851,15 @@ function setVoiceCaptureStatus(button, state, message) {
   if (!button) return;
   const recording = state === "recording";
   button.classList.toggle("listening", recording);
+  button.setAttribute("aria-pressed", String(recording));
   button.disabled = state === "transcribing";
   button.title = message || (recording ? "Listening… SIA will transcribe after you finish speaking" : "Record a voice instruction");
+  const panel = document.getElementById(button === micBtn ? "chat-voice-status" : "device-voice-status");
+  if (panel) {
+    panel.hidden = state === "idle";
+    panel.querySelector("[role=status]").textContent = message || "";
+    panel.querySelector("button").textContent = state === "transcribing" ? "Cancel transcription" : "Cancel recording";
+  }
   if (button === micBtn && input) {
     input.placeholder = state === "recording" ? "Listening… pause when you finish; SIA will transcribe automatically" :
       state === "transcribing" ? "Transcribing your voice…" : defaultMicPlaceholder;
@@ -1876,9 +1898,15 @@ function stopVoiceCapture(capture, reason) {
   } else if (capture.stopReason === "no-speech") {
     capture.noSpeech = true;
   } else if (capture.stopReason === "limit") {
-    setVoiceCaptureStatus(capture.button, "recording", "60 second limit reached. Transcribing…");
+    capture.failure = "Recording reached one minute. Please repeat the task in shorter parts.";
   }
-  capture.recorder.stop();
+  try { capture.recorder.stop(); } catch {
+    releaseVoiceCapture(capture);
+    if (activeVoiceCapture === capture) {
+      activeVoiceCapture = null;
+      showVoiceCaptureError(capture.button, new Error("Recording stopped unexpectedly. Please repeat the task."));
+    }
+  }
 }
 
 async function startVoiceActivityDetection(capture) {
@@ -1886,13 +1914,14 @@ async function startVoiceActivityDetection(capture) {
   if (!AudioContextClass) return false;
   try {
     const context = new AudioContextClass();
+    capture.vadContext = context;
     if (context.state === "suspended") await context.resume();
+    if (activeVoiceCapture !== capture || capture.recorder.state === "inactive") return false;
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0;
     context.createMediaStreamSource(capture.stream).connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
-    capture.vadContext = context;
     capture.speechStarted = false;
     capture.voiceFrames = 0;
     capture.startedAt = Date.now();
@@ -1927,7 +1956,12 @@ async function toggleVoiceCapture(button, onTranscript) {
       showVoiceCaptureError(button, new Error("Finish the current recording first."));
       return;
     }
-    stopVoiceCapture(activeVoiceCapture, "manual");
+    if (!activeVoiceCapture.recorder) cancelVoiceCapture(button);
+    else stopVoiceCapture(activeVoiceCapture, "manual");
+    return;
+  }
+  if (isLiveModeActive) {
+    showVoiceCaptureError(button, new Error("Close Live Voice before recording a separate task."));
     return;
   }
   if (isSiaSpeaking()) {
@@ -1938,78 +1972,94 @@ async function toggleVoiceCapture(button, onTranscript) {
     showVoiceCaptureError(button, new Error("Voice recording requires a secure HTTPS page and a browser with audio recording support."));
     return;
   }
-  if (voiceCaptureStarting) return;
-  const scope = inputScope;
-  voiceCaptureStarting = button;
-  setVoiceCaptureStatus(button, "recording", "Waiting for microphone access…");
-  let stream;
+  // Own the request from permission prompt through transcription. Another
+  // recording can use the same button after a panel change, so compare identity.
+  const capture = { button, chunks: [], failure: null, scope: inputScope };
+  activeVoiceCapture = capture;
+  setVoiceCaptureStatus(button, "starting", "Waiting for microphone access…");
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    if (scope !== inputScope) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (activeVoiceCapture !== capture) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
+    capture.stream = stream;
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    const capture = { button, recorder, stream, chunks: [], timer: null, vadTimer: null, vadContext: null, stopReason: null, noSpeech: false };
-    activeVoiceCapture = capture;
-    voiceCaptureStarting = null;
-    recorder.addEventListener("dataavailable", (event) => { if (event.data && event.data.size) capture.chunks.push(event.data); });
+    capture.recorder = recorder;
+    const failed = () => {
+      if (activeVoiceCapture !== capture) return;
+      capture.failure = "Recording was interrupted. Please repeat the complete task.";
+      stopVoiceCapture(capture, "error");
+    };
+    recorder.addEventListener("error", failed, { once: true });
+    stream.getTracks().forEach(track => track.addEventListener?.("ended", failed, { once: true }));
+    recorder.addEventListener("dataavailable", (event) => {
+      if (activeVoiceCapture === capture && event.data?.size) capture.chunks.push(event.data);
+    });
     recorder.addEventListener("stop", async () => {
-      if (capture.timer) window.clearTimeout(capture.timer);
-      if (capture.vadTimer) window.clearInterval(capture.vadTimer);
-      if (capture.vadContext && capture.vadContext.state !== "closed") capture.vadContext.close().catch(() => {});
-      stream.getTracks().forEach((track) => track.stop());
-      if (scope !== inputScope) return;
-      if (capture.noSpeech) {
-        if (activeVoiceCapture === capture) activeVoiceCapture = null;
-        showVoiceCaptureError(button, new Error("SIA did not hear speech. Try again closer to your microphone."));
+      releaseVoiceCapture(capture);
+      if (activeVoiceCapture !== capture) return;
+      if (capture.failure || capture.noSpeech || capture.speechStarted === false) {
+        activeVoiceCapture = null;
+        showVoiceCaptureError(button, new Error(capture.failure || "SIA did not hear speech. Try again closer to your microphone."));
         return;
       }
-      if (activeVoiceCapture === capture) setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
-      let transcriptionFailed = false;
+      setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
+      const transcription = capture.transcription = new AbortController();
+      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out. Please try again.")), 40_000);
+      let transcript;
       try {
         const audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
         if (!audio.size) throw new Error("No audio was captured. Try again and speak after recording starts.");
         const response = await fetch("/api/voice/transcribe", {
           method: "POST",
           credentials: "same-origin",
-          headers: { "Content-Type": audio.type || "audio/webm" },
+          signal: transcription.signal,
+          headers: {
+            "Content-Type": audio.type || "audio/webm",
+            "X-SIA-Transcription-Language": SiaVoiceActivity.getTranscriptionLanguageCode(
+              liveRecognitionLanguageSelect?.value, navigator.language,
+            ),
+          },
           body: audio
         });
         const result = await response.json().catch(() => ({}));
-        if (scope !== inputScope) return;
+        if (activeVoiceCapture !== capture) return;
+        transcription.signal.throwIfAborted();
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using voice input."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
-        const transcript = String(result.text || "").trim();
+        transcript = String(result.text || "").trim();
         if (!transcript) throw new Error("SIA did not hear any words. Try again closer to your microphone.");
+      } catch (error) {
+        if (activeVoiceCapture !== capture) return;
+        activeVoiceCapture = null;
+        showVoiceCaptureError(button, transcription.signal.reason || error);
+        return;
+      } finally {
+        window.clearTimeout(deadline);
+      }
+      activeVoiceCapture = null;
+      setVoiceCaptureStatus(button, "idle");
+      try {
         await onTranscript(transcript);
       } catch (error) {
-        if (scope !== inputScope) return;
-        transcriptionFailed = true;
-        showVoiceCaptureError(button, error);
+        if (capture.scope === inputScope && !activeVoiceCapture) showVoiceCaptureError(button, error);
       } finally {
-        if (activeVoiceCapture === capture) activeVoiceCapture = null;
-        if (scope === inputScope) {
-          if (!transcriptionFailed) setVoiceCaptureStatus(button, "idle");
-          else { button.disabled = false; button.classList.remove("listening"); }
-          if (button === deviceMicBtn && deviceRunBtn.disabled) button.disabled = true;
-        }
+        if (button === deviceMicBtn && deviceRunBtn.disabled) button.disabled = true;
       }
     }, { once: true });
     recorder.start();
+    capture.timer = window.setTimeout(() => stopVoiceCapture(capture, "limit"), 60000);
     const automaticStop = await startVoiceActivityDetection(capture);
-    if (scope !== inputScope || recorder.state === "inactive") return;
+    if (activeVoiceCapture !== capture || recorder.state === "inactive") return;
     setVoiceCaptureStatus(button, "recording", automaticStop
       ? "Listening… pause when you finish; SIA will transcribe automatically"
       : "Listening… automatic stop is unavailable; click the mic to finish");
-    capture.timer = window.setTimeout(() => stopVoiceCapture(capture, "limit"), 60000);
   } catch (error) {
-    if (stream) stream.getTracks().forEach((track) => track.stop());
-    if (scope !== inputScope) return;
-    voiceCaptureStarting = null;
-    if (activeVoiceCapture && activeVoiceCapture.button === button) activeVoiceCapture = null;
+    if (activeVoiceCapture !== capture) return;
+    cancelVoiceCapture(button);
     showVoiceCaptureError(button, error);
   }
 }
@@ -2027,6 +2077,10 @@ if (micBtn) {
     }
     const existing = input.value.trim();
     input.value = existing ? existing + " " + spokenTask : spokenTask;
+    if (existing || pendingAttachedFiles.length || editingMessageId || sendBtn.disabled) {
+      input.focus();
+      return;
+    }
     if (composer) composer.requestSubmit();
   }));
 }
@@ -2131,6 +2185,7 @@ function startListening() {
   if (liveListenResumeTimer) { window.clearTimeout(liveListenResumeTimer); liveListenResumeTimer = null; }
   if (!isLiveModeActive || isLiveMuted || liveState === "THINKING" || liveState === "SPEAKING") return;
   if (liveState !== "LISTENING") setLiveState("LISTENING");
+  startLiveSpeechSegment();
   if (!recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
@@ -2239,7 +2294,7 @@ function stopLiveSpeechSegment(discard = false) {
 
 function startLiveSpeechSegment() {
   if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState }) ||
-      liveSegmentVoiceFrames < 2 || liveSegmentRecorder || liveSegmentTranscribing || !liveMicStream ||
+      liveSegmentRecorder || liveSegmentTranscribing || !liveMicStream ||
       typeof MediaRecorder === "undefined") return;
   try {
     const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
@@ -2247,19 +2302,22 @@ function startLiveSpeechSegment() {
     const recorder = mimeType ? new MediaRecorder(liveMicStream, { mimeType }) : new MediaRecorder(liveMicStream);
     const segmentTurn = liveTurn;
     liveSegmentRecorder = recorder;
-    const capturedAt = Date.now();
+    recorder.speechStartedAt = Date.now();
     liveSegmentChunks = [];
     liveSegmentDiscard = false;
     liveSegmentHadVoice = false;
     liveSegmentLastVoiceAt = Date.now();
     recorder.addEventListener("dataavailable", (event) => {
-      if (event.data && event.data.size) liveSegmentChunks.push(event.data);
+      if (liveSegmentRecorder === recorder && event.data?.size) liveSegmentChunks.push(event.data);
     });
     recorder.addEventListener("error", (event) => {
       console.warn("[SIA Live Voice] Recording error:", event.error?.message || "unknown error");
       liveSegmentDiscard = true;
+      stopLiveSpeechSegment();
     });
     recorder.addEventListener("stop", async () => {
+      if (liveSegmentRecorder !== recorder) return;
+      const capturedAt = recorder.speechStartedAt;
       const chunks = liveSegmentChunks;
       const discard = liveSegmentDiscard;
       const hadVoice = liveSegmentHadVoice;
@@ -2271,7 +2329,12 @@ function startLiveSpeechSegment() {
       liveSegmentNativeFinal = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (!hadVoice || segmentTurn !== liveTurn || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+      if (segmentTurn !== liveTurn || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+      if (!hadVoice) {
+        // Bound silent recordings locally. No audio is uploaded without speech.
+        window.setTimeout(startLiveSpeechSegment, 0);
+        return;
+      }
       if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
 
       // Keep browser speech recognition as the free path when it finalizes
@@ -2316,6 +2379,7 @@ function startLiveSpeechSegment() {
         });
         const result = await response.json().catch(() => ({}));
         if (recordingTurn !== liveTurn || liveSegmentTranscribing !== transcription) return;
+        transcription.signal.throwIfAborted();
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using Live Voice."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         const transcript = String(result.text || "").trim();
@@ -2356,6 +2420,11 @@ function startLiveSpeechSegment() {
       }
     }, { once: true });
     recorder.start();
+    // Start before the user speaks so the first word is retained.
+    // Silent segments are discarded every fifteen seconds.
+    liveSegmentSilenceTimer = window.setTimeout(() => {
+      if (liveSegmentRecorder === recorder && !liveSegmentHadVoice) stopLiveSpeechSegment();
+    }, 15_000);
   } catch (error) {
     liveSegmentRecorder = null;
     console.warn("[SIA Live Voice] Could not start audio recording:", error.message);
@@ -2448,6 +2517,7 @@ async function startMicVisualizer() {
     liveNoiseFloor = 0.003;
     liveMicSignalSeen = false;
     liveMicNoVoiceNoticeShown = false;
+    startLiveSpeechSegment();
     setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
     function checkEnergy() {
       if (!isLiveModeActive || requestId !== liveMicRequestId) return;
@@ -2507,7 +2577,7 @@ async function startMicVisualizer() {
             }
             // Speech resumed after a pause. The previous final result may
             // describe only the first half of this instruction.
-            if (Date.now() - liveSegmentLastVoiceAt > 350) {
+            if (liveSegmentHadVoice && Date.now() - liveSegmentLastVoiceAt > 350) {
               liveSegmentNativeFinal = false;
               // A final result from the first phrase has its own timer. It
               // must not stop the recorder in the middle of the next phrase.
@@ -2516,7 +2586,12 @@ async function startMicVisualizer() {
             liveSegmentLastVoiceAt = Date.now();
             if (liveSegmentRecorder && !liveSegmentHadVoice) {
               liveSegmentHadVoice = true;
-              liveSegmentMaxTimer = window.setTimeout(() => stopLiveSpeechSegment(), 180_000);
+              liveSegmentRecorder.speechStartedAt = Date.now();
+              if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
+              liveSegmentMaxTimer = window.setTimeout(() => {
+                liveSegmentDiscard = true;
+                stopLiveSpeechSegment();
+              }, 180_000);
             }
           }
         } else {
@@ -2791,6 +2866,7 @@ function speakLiveReply(answer, label, stillListening) {
 }
 
 function openLiveMode() {
+  cancelVoiceCapture();
   getAudioContext();
   playChime("start");
   isLiveModeActive = true;
@@ -3447,6 +3523,7 @@ composer.addEventListener("submit", async (e) => {
   const message = input.value.trim();
   const attachedFiles = [...pendingAttachedFiles];
   if (!message && attachedFiles.length === 0) return;
+  cancelVoiceCapture();
 
   let editedElement = null;
   const editedMessageId = editingMessageId;
@@ -3955,6 +4032,7 @@ function stopDesktopPairStatusPolling() {
 
 function openDevicePanel() {
   if (!deviceOverlay) return;
+  cancelVoiceCapture(micBtn);
   deviceOverlay.hidden = false;
   startDesktopPairStatusPolling();
   deviceInstruction.focus();
@@ -3962,6 +4040,7 @@ function openDevicePanel() {
 
 function closeDevicePanel() {
   if (!deviceOverlay) return;
+  cancelVoiceCapture(deviceMicBtn);
   deviceOverlay.hidden = true;
   stopDesktopPairStatusPolling();
 }
@@ -4252,6 +4331,7 @@ if (deviceCloseBtn) {
 
 async function executeDeviceInstruction(instruction) {
   if (!instruction || deviceRunBtn.disabled || chatWorkWatch) return;
+  cancelVoiceCapture();
   const generation = historyGeneration;
 
   clearDeviceWorkingLine();
@@ -4385,11 +4465,24 @@ const deviceMicBtn = document.getElementById("device-mic-btn");
 if (deviceMicBtn) {
   deviceMicBtn.title = "Record a device instruction. SIA starts it automatically after you finish speaking.";
   deviceMicBtn.addEventListener("click", () => toggleVoiceCapture(deviceMicBtn, async (transcript) => {
-    deviceInstruction.value = transcript;
-    deviceLogLine("SIA heard: “" + transcript + "”. Starting the task now; risky actions will ask for approval.", "info");
-    await executeDeviceInstruction(transcript);
+    const command = SiaVoiceActivity.stripWakePrefix(transcript);
+    if (!command) {
+      deviceLogLine("I heard my name. Please say the task you want me to do.", "info");
+      return;
+    }
+    const existing = deviceInstruction.value.trim();
+    deviceInstruction.value = existing ? existing + " " + command : command;
+    if (existing || deviceRunBtn.disabled || chatWorkWatch) {
+      deviceLogLine("I added your words to the instruction. Review it before pressing Run.", "info");
+      deviceInstruction.focus();
+      return;
+    }
+    await executeDeviceInstruction(command);
   }));
 }
+
+document.getElementById("chat-voice-cancel")?.addEventListener("click", () => cancelVoiceCapture(micBtn));
+document.getElementById("device-voice-cancel")?.addEventListener("click", () => cancelVoiceCapture(deviceMicBtn));
 
 // ============================================================
 // Starter Action Chips Handler

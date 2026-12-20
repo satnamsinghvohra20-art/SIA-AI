@@ -6,18 +6,30 @@ function setup() {
   const readers = [], events = {}, response = Promise.withResolvers();
   const noop = () => {};
   const ctx = vm.createContext({
-    pendingAttachedFiles: ["old"], renderFileChips: noop, Blob,
+    pendingAttachedFiles: ["old"], renderFileChips: noop, Blob, AbortController,
+    SiaVoiceActivity: require("../client/voiceActivity"), liveRecognitionLanguageSelect: { value: "hi-IN" },
+    isLiveModeActive: false, liveState: "IDLE", currentAudioElement: null,
+    deviceOverlay: { hidden: false }, stopDesktopPairStatusPolling: noop,
+    input: { value: "", placeholder: "", focus: noop }, micBtn: { addEventListener(_, fn) { events.click = fn; } },
+    composer: { requestSubmit() { events.submitted = true; } }, sendBtn: { disabled: false }, editingMessageId: null,
+    showVoiceCaptureError: (_, error) => { events.failure = error.message; },
     deviceMicBtn: { disabled: false }, deviceRunBtn: { disabled: false },
     FileReader: class { readAsText(){ readers.push(this); } readAsDataURL(){ readers.push(this); } },
-    window: { isSecureContext: true, setTimeout: noop },
+    window: { isSecureContext: true, setTimeout: (fn, ms) => { events[ms] = fn; return ms; }, clearTimeout: noop },
     navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
-    MediaRecorder: class { start(){} addEventListener(k, fn){ events[k] = fn; } },
-    isSiaSpeaking: () => false, startVoiceActivityDetection: async () => true,
-    setVoiceCaptureStatus: noop, stopVoiceCapture: noop, fetch: () => response.promise,
+    MediaRecorder: class {
+      start(){ this.state = "recording"; events.started = true; }
+      stop(){ this.state = "inactive"; events.stopped = true; }
+      addEventListener(k, fn){ events[k] = fn; }
+    },
+    isSiaSpeaking: () => false, startVoiceActivityDetection: async capture => { events.capture = capture; return true; },
+    setVoiceCaptureStatus: noop, fetch: (url, options) => { events.request = options; return response.promise; },
   });
   for (const [start,end] of [
     ["let activeVoiceCapture =", "const defaultMicPlaceholder"],
-    ["async function toggleVoiceCapture(", "if (micBtn) {"],
+    ["function stopVoiceCapture(", "async function startVoiceActivityDetection("],
+    ["async function toggleVoiceCapture(", "// Keep browser-native speech recognition"],
+    ["function closeDevicePanel()", "function deviceLogLine("],
     ["async function handleFiles(", "if (attachBtn && fileInput)"],
   ]) {
     const i = src.indexOf(start);
@@ -57,4 +69,106 @@ test("finishing a recording cannot reactivate a busy device microphone", async (
   await pending;
   assert.equal(ctx.deviceRunBtn.disabled, true);
   assert.equal(ctx.deviceMicBtn.disabled, true);
+});
+
+test("closing Device Control cancels permission requests and releases late microphone access", async () => {
+  const { ctx, events } = setup();
+  const permission = Promise.withResolvers();
+  ctx.navigator.mediaDevices.getUserMedia = () => permission.promise;
+  const pending = ctx.toggleVoiceCapture(ctx.deviceMicBtn, assert.fail);
+  ctx.closeDevicePanel();
+  let stopped = false;
+  permission.resolve({ getTracks: () => [{ stop() { stopped = true; } }] });
+  await pending;
+  assert.equal(stopped, true);
+  assert.equal(events.started, undefined);
+});
+
+test("a panel closed while recording discards the device instruction", async () => {
+  const { ctx, events, response } = setup();
+  const sent = [];
+  await ctx.toggleVoiceCapture(ctx.deviceMicBtn, text => sent.push(text));
+  events.dataavailable({data:new Blob(["private audio"])});
+  ctx.closeDevicePanel();
+  response.resolve({ok:true,json:async () => ({text:"open calendar"})});
+  await events.stop();
+  assert.equal(events.stopped, true);
+  assert.equal(events.request, undefined);
+  assert.deepEqual(sent, []);
+});
+
+test("a chat switch aborts transcription and does not dispatch a late reply", async () => {
+  const { ctx, events, response } = setup();
+  await ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+  events.dataavailable({data:new Blob(["audio"])});
+  const pending = events.stop();
+  ctx.cancelConversationInputs();
+  response.resolve({ok:true,json:async () => ({text:"open calendar"})});
+  await pending;
+  assert.equal(events.request.signal?.aborted, true);
+  assert.equal(events.request.headers["X-SIA-Transcription-Language"], "hi");
+});
+
+test("cancelling a pending permission request cannot interfere with a new capture on the same button", async () => {
+  const { ctx, events } = setup();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let requests = 0, oldStops = 0;
+  ctx.navigator.mediaDevices.getUserMedia = () => (++requests === 1 ? first.promise : second.promise);
+  const stale = ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+  ctx.cancelVoiceCapture(ctx.micBtn);
+  const current = ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+  first.resolve({getTracks:()=>[{stop(){oldStops++;}}]});
+  await stale;
+  assert.equal(oldStops, 1);
+  second.resolve({getTracks:()=>[]});
+  await current;
+  assert.equal(vm.runInContext("activeVoiceCapture",ctx), events.capture);
+  assert.equal(events.capture.recorder.state, "recording");
+});
+
+test("an expired transcription cannot execute even if the transport returns late", async () => {
+  const { ctx, events, response } = setup();
+  const sent = [];
+  await ctx.toggleVoiceCapture(ctx.micBtn, text => sent.push(text));
+  events.dataavailable({data:new Blob(["audio"])});
+  const pending = events.stop();
+  events[40000]?.();
+  response.resolve({ok:true,json:async () => ({text:"open calendar"})});
+  await pending;
+  assert.deepEqual(sent, []);
+  assert.match(events.failure, /timed out/i);
+  assert.equal(vm.runInContext("activeVoiceCapture", ctx), null);
+});
+
+test("manual stop without speech and recorder failure never send partial audio", async () => {
+  for (const mode of ["silent", "error", "limit"]) {
+    const { ctx, events, response } = setup();
+    await ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+    events.capture.speechStarted = mode !== "silent";
+    events.dataavailable({data:new Blob(["partial"])});
+    if (mode === "error") events.error?.({ error: new Error("microphone lost") });
+    else ctx.stopVoiceCapture(events.capture, mode === "silent" ? "manual" : "limit");
+    response.resolve({ok:true,json:async () => ({text:"open calendar"})});
+    await events.stop();
+    assert.equal(events.request, undefined, mode);
+    assert.ok(events.failure, mode);
+  }
+});
+
+test("voice only auto-submits a new task, leaving drafts and attached files for review", async () => {
+  for (const mode of ["new", "typing", "attachment"]) {
+    const { ctx, events, response } = setup();
+    ctx.pendingAttachedFiles = [];
+    await events.click();
+    events.dataavailable({data:new Blob(["audio"])});
+    const pending = events.stop();
+    if (mode === "typing") ctx.input.value = "private unsent draft";
+    if (mode === "attachment") ctx.pendingAttachedFiles.push("report");
+    response.resolve({ok:true,json:async () => ({text:"Sia, open calendar"})});
+    await pending;
+    assert.equal(Boolean(events.submitted), mode === "new", mode);
+    assert.match(ctx.input.value, /open calendar/);
+    if (mode === "typing") assert.match(ctx.input.value, /^private unsent draft/);
+  }
 });
