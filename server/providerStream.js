@@ -4,6 +4,16 @@ function incompleteStream() {
   });
 }
 
+function assertCompleteFinishReason(reason) {
+  if (reason === "length") {
+    throw Object.assign(new Error("Provider stopped at its output limit before completing the response."), { code: "AI_RESPONSE_TRUNCATED" });
+  }
+  if (reason === "content_filter") {
+    throw Object.assign(new Error("Provider filtered this response."), { code: "AI_RESPONSE_FILTERED" });
+  }
+  if (reason === "error") throw incompleteStream();
+}
+
 // OpenRouter sends one JSON payload per data line. A socket closing on
 // its own is not evidence that a streamed answer finished.
 async function* readProviderStream(body, { signal, idleMs = 30_000 } = {}) {
@@ -45,7 +55,8 @@ async function* readProviderStream(body, { signal, idleMs = 30_000 } = {}) {
           throw incompleteStream();
         }
         const reason = event?.choices?.[0]?.finish_reason;
-        if (!event || event.error || reason === "error") throw incompleteStream();
+        if (!event || event.error) throw incompleteStream();
+        assertCompleteFinishReason(reason);
         if (reason) finished = true;
         yield event;
       }
@@ -61,4 +72,4 @@ async function* readProviderStream(body, { signal, idleMs = 30_000 } = {}) {
   }
 }
 
-module.exports = { readProviderStream };
+module.exports = { readProviderStream, assertCompleteFinishReason };

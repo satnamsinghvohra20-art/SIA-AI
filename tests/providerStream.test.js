@@ -9,6 +9,18 @@ async function collect(body, options) {
   return events;
 }
 
+test("output limits and content filters are failures even with text and a DONE marker", async () => {
+  for (const [reason, code, status] of [["length", "AI_RESPONSE_TRUNCATED", 502], ["content_filter", "AI_RESPONSE_FILTERED", 422]]) {
+    const body = new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: "unfinished" }, finish_reason: reason }] }) + '\n\ndata: [DONE]\n\n').body;
+    await assert.rejects(collect(body), error => {
+      assert.equal(error.code, code);
+      assert.equal(getChatError(error).status, status);
+      return true;
+    });
+    assert.equal(body.locked, false);
+  }
+});
+
 test("a stalled provider or cancelled request releases the pending reader", async () => {
   for (const abort of [false, true]) {
     const controller = new AbortController();

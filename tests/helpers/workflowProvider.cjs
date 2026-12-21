@@ -23,6 +23,9 @@ provider.streamOpenRouterCompletion = async options => {
   observe("stream", options);
   const content = fixtureAnswer(options.messages);
   options.onChunk?.({ type: "token", content, done: false });
+  if (JSON.stringify(options.messages).includes("SIA_FIXTURE_TRUNCATED")) {
+    throw Object.assign(new Error("Fixture output limit"), { code: "AI_RESPONSE_TRUNCATED" });
+  }
   return { answer: content, model: options.model, latencyMs: 1 };
 };
 provider.callOpenRouterWithTools = async options => {

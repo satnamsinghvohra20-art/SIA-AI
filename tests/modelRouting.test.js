@@ -5,7 +5,7 @@ const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, get
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
-function mockProvider({ failPrimary, failAll = false, providerStatus = 503, providerError = "temporary provider failure", usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
+function mockProvider({ failPrimary, failAll = false, providerStatus = 503, providerError = "temporary provider failure", finishReason = "stop", toolCalls, usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
   const attempted = [];
   const bodies = [];
   const originalFetch = global.fetch;
@@ -35,10 +35,10 @@ function mockProvider({ failPrimary, failAll = false, providerStatus = 503, prov
       return new Response(JSON.stringify({ error: { message: providerError } }), { status: providerStatus });
     }
     if (body.stream) {
-      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage })}\n\ndata: [DONE]\n\n`;
+      const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: "Provider response" } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finishReason }], usage })}\n\ndata: [DONE]\n\n`;
       return new Response(chunk, { headers: { "Content-Type": "text/event-stream" } });
     }
-    return Response.json({ choices: [{ message: { content: "Provider response" } }], usage });
+    return Response.json({ choices: [{ message: { content: "Provider response", ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: finishReason }], usage });
   };
 
   return {
@@ -56,6 +56,23 @@ function mockProvider({ failPrimary, failAll = false, providerStatus = 503, prov
     },
   };
 }
+
+test("incomplete provider answers and tool calls never return success or stream done", async () => {
+  for (const [finishReason, code] of [["length", "AI_RESPONSE_TRUNCATED"], ["content_filter", "AI_RESPONSE_FILTERED"], ["error", "INCOMPLETE_STREAM"]]) {
+    const provider = mockProvider({ finishReason, toolCalls: [{ id: "unfinished", type: "function", function: { name: "open_app", arguments: '{"app":"calculator"' } }] });
+    try {
+      await assert.rejects(callOpenRouter({ model: primaryModel, messages: [{ role: "user", content: "hello" }], strictModel: true, returnMetadata: true }), { code });
+      await assert.rejects(callOpenRouterWithTools({ model: primaryModel, messages: [{ role: "user", content: "hello" }], tools: [] }), { code });
+      const chunks = [];
+      await assert.rejects(streamOpenRouterCompletion({ model: streamingPrimaryModel, messages: [{ role: "user", content: "hello" }], onChunk: chunk => chunks.push(chunk) }), { code });
+      assert.ok(chunks.some(chunk => chunk.type === "token"), "exercise rejection after partial output");
+      assert.ok(!chunks.some(chunk => chunk.type === "done"));
+      assert.equal(provider.attempted.length, 3, "no duplicate paid requests or retry after streamed output");
+      assert.equal(provider.settled.length, 2, "non-streaming usage is accounted even when the reply is incomplete");
+      assert.equal(provider.released.length, 0);
+    } finally { provider.restore(); }
+  }
+});
 
 test("paid automatic routing makes no duplicate provider attempt after a request fails", async () => {
   const provider = mockProvider({ failPrimary: true, providerError: "private prompt text and token abc123" });

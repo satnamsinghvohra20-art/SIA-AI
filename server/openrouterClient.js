@@ -2,7 +2,7 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/auth/key";
 const { createSpendBudget, parseDailyLimit } = require("./spendBudget");
 const { isPlaybookMessage } = require("./memory/taskPlaybook");
-const { readProviderStream } = require("./providerStream");
+const { readProviderStream, assertCompleteFinishReason } = require("./providerStream");
 const { logStructuredEvent } = require("./structuredLogger");
 let spendBudget = createSpendBudget();
 
@@ -828,7 +828,7 @@ async function streamOpenRouterCompletion({
         usage: responseUsage,
       };
     } catch (err) {
-      if (signal?.aborted || emittedOutput) throw err;
+      if (signal?.aborted || emittedOutput || err.code === "AI_RESPONSE_FILTERED") throw err;
       logStructuredEvent("openrouter.completion", { model: currentModel, action: "stream", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
       lastError = err;
     }
@@ -987,6 +987,7 @@ async function callOpenRouter({
       const data = await response.json();
       recordUsage(data?.usage);
       await settlePaidRequest(paidRequest.reservation, data?.usage);
+      assertCompleteFinishReason(data?.choices?.[0]?.finish_reason);
       const rawContent = data?.choices?.[0]?.message?.content;
       const rawReasoning = data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || "";
 
@@ -1012,6 +1013,7 @@ async function callOpenRouter({
       return clean;
     } catch (err) {
       logStructuredEvent("openrouter.completion", { model: currentModel, action: "complete", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
+      if (err.code === "AI_RESPONSE_FILTERED") throw err;
       lastError = err;
     }
   }
@@ -1110,11 +1112,12 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
 
       const data = await response.json();
       await settlePaidRequest(paidRequest.reservation, data?.usage);
+      recordUsage(data?.usage);
+      assertCompleteFinishReason(data?.choices?.[0]?.finish_reason);
       const message = data?.choices?.[0]?.message;
       if (!message) {
         throw new Error(`Tool Model ${currentModel} returned empty message`);
       }
-      recordUsage(data?.usage);
 
       // Clean any inline <think> tags from final plain-text replies
       if (message.content) {
@@ -1129,7 +1132,7 @@ async function callOpenRouterWithTools({ model, messages, tools, max_tokens = 20
       return { ...message, model: currentModel, latencyMs, usage: data?.usage || null };
     } catch (err) {
       logStructuredEvent("openrouter.completion", { model: currentModel, action: "tools", status: "failed", code: err?.code || "MODEL_REQUEST_FAILED" });
-      if (err.paidBudgetBlocked) throw err;
+      if (err.paidBudgetBlocked || err.code === "AI_RESPONSE_FILTERED") throw err;
       lastError = err;
     }
   }

@@ -1297,7 +1297,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     });
     res.end();
   } catch (err) {
-    if (awaitingTextReply && (streamController.signal.aborted || err?.code === "INCOMPLETE_STREAM")) {
+    if (awaitingTextReply && (streamController.signal.aborted || ["INCOMPLETE_STREAM", "AI_RESPONSE_TRUNCATED", "AI_RESPONSE_FILTERED"].includes(err?.code))) {
       // Preserve the prompt and an explicit interruption, never partial tokens.
       const notice = streamController.signal.aborted
         ? "The chat disconnected before SIA finished this reply. Please retry."

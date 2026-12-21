@@ -88,6 +88,15 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   assert.match((await fileOnly.json()).answer, /SOURCE_MEETING/);
   const failed = await request("/api/chat/consensus", { message: "SIA_FIXTURE_FAIL", files: [notes.file] });
   assert.equal(failed.status, 502);
+  const truncated = await run("meeting_brief", { title: "SIA_FIXTURE_TRUNCATED", notes: "SOURCE_PARTIAL must never be saved as a finished answer." });
+  assert.ok(!truncated.data.some(event => event.type === "done"));
+  const interruption = truncated.data.find(event => event.type === "error");
+  assert.match(interruption.error, /cut this reply short/);
+  const interruptedHistory = await history(truncated.conversationId);
+  assert.equal(interruptedHistory.messages.length, 2);
+  assert.equal(interruptedHistory.messages[1].content, interruption.error);
+  assert.doesNotMatch(interruptedHistory.messages[1].content, /SOURCE_PARTIAL/);
+  assert.equal(interruptedHistory.inProgress, false);
   const recorded = (await fs.readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
   assert.ok(recorded.filter(call => call.kind === "council").length >= 12);
   assert.ok(recorded.some(call => JSON.stringify(call.messages).includes("SOURCE_MEETING")));

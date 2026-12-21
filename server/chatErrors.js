@@ -8,6 +8,13 @@ const AI_FREE_QUOTA_EXHAUSTED = "SIA's daily free AI request limit is exhausted,
 function getChatError(error) {
   const message = String(error?.message || error || "");
 
+  if (error?.code === "AI_RESPONSE_TRUNCATED") {
+    return { status: 502, code: error.code, message: "The AI provider cut this reply short at its output limit. It is incomplete; please retry with a smaller request." };
+  }
+  if (error?.code === "AI_RESPONSE_FILTERED") {
+    return { status: 422, code: error.code, message: "The AI provider filtered this response. SIA could not complete the request." };
+  }
+
   if (error?.code === "INCOMPLETE_STREAM") {
     return { status: 502, code: error.code, message: "The AI connection closed before SIA finished this reply. Please retry." };
   }
