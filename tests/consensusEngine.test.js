@@ -82,6 +82,20 @@ test("consensus fails clearly when every specialist is unavailable", async (t) =
   await assert.rejects(engine.runCouncilConsensus({ message: "Answer a question" }), /All council models failed/);
 });
 
+test("fallback replies show returned model IDs and do not count shared models as distinct", async t => {
+  t.after(restore);
+  const { engine, calls } = setup({ respond: async () => ({
+    content: "A supported answer", model: "openrouter/free",
+  }) });
+  const result = await engine.runCouncilConsensus({ message: "Review these options" });
+  assert.equal(result.consensusCount, 1);
+  assert.equal(result.perspectiveCount, 3);
+  assert.deepEqual(result.reportedModels, ["openrouter/free"]);
+  assert.ok(result.perspectives.every(p => p.label === "openrouter/free" && p.requestedModel));
+  assert.match(calls.at(-1).messages.at(-1).content, /3 specialist requests.*1 reported model identifiers/);
+  assert.match(calls.at(-1).messages.at(-1).content, /does not establish an independent/);
+});
+
 test("Council includes document and spreadsheet sources in every specialist and final synthesis", async (t) => {
   t.after(restore);
   const { engine, calls } = setup();

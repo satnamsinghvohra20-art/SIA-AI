@@ -93,10 +93,13 @@ async function runCouncilConsensus({ message, files = [], history = [], onProgre
       });
       logModelCompletion({ requestId, category, model: res.model || id, durationMs: res.latencyMs ?? Date.now() - t0, usage: res.usage });
 
-      if (onProgress) onProgress({ status: "model_done", model: res.model || id, label });
+      const actualId = res.model || id;
+      const actualLabel = actualId === id ? label : actualId;
+      if (onProgress) onProgress({ status: "model_done", model: actualId, label: actualLabel });
       return {
-        id: res.model || id,
-        label,
+        id: actualId,
+        label: actualLabel,
+        requestedModel: id,
         specialty,
         response: res.content,
         latencyMs: Date.now() - t0,
@@ -111,6 +114,7 @@ async function runCouncilConsensus({ message, files = [], history = [], onProgre
 
   const councilResults = await Promise.all(modelPromises);
   const successfulPerspectives = councilResults.filter((r) => r.success);
+  const reportedModels = [...new Set(successfulPerspectives.map(result => result.id))];
 
   if (successfulPerspectives.length === 0) {
     throw new Error("All council models failed to generate responses.");
@@ -122,6 +126,8 @@ async function runCouncilConsensus({ message, files = [], history = [], onProgre
       masterAnswer: successfulPerspectives[0].response,
       perspectives: councilResults,
       consensusCount: 1,
+      perspectiveCount: 1,
+      reportedModels,
       synthesisModel: successfulPerspectives[0].id,
       totalLatencyMs: Date.now() - tStartAll,
     };
@@ -135,7 +141,7 @@ async function runCouncilConsensus({ message, files = [], history = [], onProgre
 
   const synthesisUserPrompt = `User Query: "${message}"
 
-${successfulPerspectives.length} configured specialist models returned perspectives for this query:
+${successfulPerspectives.length} specialist requests returned replies using ${reportedModels.length} reported model identifiers. Replies may share a model; a routing identifier does not establish an independent underlying model:
 ${perspectivesFormatted}
 
 TASK: Write a coherent answer using the specialist perspectives:
@@ -166,7 +172,9 @@ TASK: Write a coherent answer using the specialist perspectives:
   return {
     masterAnswer: synthesisResult.content,
     perspectives: councilResults,
-    consensusCount: successfulPerspectives.length,
+    consensusCount: reportedModels.length,
+    perspectiveCount: successfulPerspectives.length,
+    reportedModels,
     synthesisModel: synthesisResult.model || synthesisModel,
     totalLatencyMs: Date.now() - tStartAll,
   };

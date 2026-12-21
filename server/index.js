@@ -1371,20 +1371,21 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText + attachmentNote);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
 
-    const cfg = getCouncilConfig();
-    const modelNames = cfg.models.map((m) => m.label).join(", ");
+    const modelNames = result.reportedModels.join(", ");
     res.json({
       ok: true,
       answer: result.masterAnswer,
       userMessageId: req.userMessageId,
       perspectives: result.perspectives,
       consensusCount: result.consensusCount,
+      perspectiveCount: result.perspectiveCount,
+      reportedModels: result.reportedModels,
       totalLatencyMs: result.totalLatencyMs,
       routing: {
         category: "consensus",
         model: result.synthesisModel,
-        modelLabel: `🏛️ Council of ${result.consensusCount} Models (${result.totalLatencyMs}ms)`,
-        why: `Parallel multi-model deliberation across ${modelNames}.`,
+        modelLabel: `🏛️ Council · ${result.perspectiveCount} replies (${result.totalLatencyMs}ms)`,
+        why: `Returned replies used these reported model identifiers: ${modelNames}. Fallbacks may share a model; routing identifiers do not establish independent underlying models.`,
       },
     });
   } catch (err) {
