@@ -1817,6 +1817,7 @@ function cancelConversationInputs() {
   pendingAttachedFiles = [];
   renderFileChips();
   cancelVoiceCapture();
+  if (typeof resetWorkflowDraft === "function") resetWorkflowDraft();
 }
 
 function releaseVoiceCapture(capture) {
@@ -3514,6 +3515,7 @@ function addErrorMessage(text) {
 // ============================================================
 // Real-Time SSE Streaming Form Submission Handler
 // ============================================================
+let pendingWorkflow = null;
 composer.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (sendBtn.disabled) return;
@@ -3524,6 +3526,8 @@ composer.addEventListener("submit", async (e) => {
   const attachedFiles = [...pendingAttachedFiles];
   if (!message && attachedFiles.length === 0) return;
   cancelVoiceCapture();
+  const submittedWorkflow = pendingWorkflow;
+  pendingWorkflow = null;
 
   let editedElement = null;
   const editedMessageId = editingMessageId;
@@ -3584,22 +3588,23 @@ composer.addEventListener("submit", async (e) => {
     userElement.remove();
     input.value = message;
     pendingAttachedFiles = attachedFiles;
+    pendingWorkflow = submittedWorkflow;
     renderFileChips();
   }
 
   // 1. Council of AI Consensus Path
-  if (isConsensusModeActive) {
+  if (isConsensusModeActive && !submittedWorkflow?.action) {
     const thinkingEl = addThinking();
     try {
       const res = await fetch("/api/chat/consensus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, conversationId, editedMessageId }),
+        body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId }),
       });
       const data = await res.json();
       thinkingEl.remove();
       if (generation !== historyGeneration) return;
-      enableMessageEdit(userElement, data.userMessageId);
+      if (!attachedFiles.length) enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
         restoreBusyDraft(data);
@@ -3696,6 +3701,7 @@ composer.addEventListener("submit", async (e) => {
         forceModel,
         conversationId,
         editedMessageId,
+        workflow: submittedWorkflow,
       }),
     });
 
@@ -4487,6 +4493,136 @@ document.getElementById("device-voice-cancel")?.addEventListener("click", () => 
 // ============================================================
 // Starter Action Chips Handler
 // ============================================================
+const workflowDialog = document.getElementById("workflow-dialog");
+const workflowSelect = document.getElementById("workflow-select");
+const workflowForm = document.getElementById("workflow-form");
+const workflowRun = document.getElementById("workflow-run");
+const workflowError = document.getElementById("workflow-error");
+const workflowFileInput = document.getElementById("workflow-files");
+const workflowFileStatus = document.getElementById("workflow-file-status");
+let workflowFiles = [];
+let workflowFileLoad = null;
+
+function resetWorkflowFiles() {
+  workflowFileLoad = null;
+  workflowFiles = [];
+  workflowFileInput.value = "";
+  workflowFileStatus.textContent = "";
+  workflowRun.disabled = false;
+}
+
+function resetWorkflowDraft() {
+  if (!workflowDialog) return;
+  pendingWorkflow = null;
+  resetWorkflowFiles();
+  workflowForm.reset();
+  if (workflowDialog.open) workflowDialog.close();
+  renderWorkflowFields();
+}
+
+function renderWorkflowFields() {
+  if (!workflowDialog) return;
+  const definition = SiaWorkflows.workflows.find(item => item.id === workflowSelect.value);
+  if (!definition) return;
+  const fields = document.getElementById("workflow-fields");
+  fields.replaceChildren();
+  document.getElementById("workflow-description").textContent = definition.description;
+  document.getElementById("workflow-attachments").hidden = definition.files === "none";
+  workflowError.textContent = "";
+  resetWorkflowFiles();
+  for (const field of definition.fields) {
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    const control = document.createElement(field.multiline ? "textarea" : "input");
+    control.name = field.key;
+    control.required = true;
+    control.maxLength = field.max;
+    label.append(control);
+    fields.append(label);
+  }
+}
+
+if (workflowDialog) {
+  for (const definition of SiaWorkflows.workflows) {
+    const option = document.createElement("option");
+    option.value = definition.id;
+    option.textContent = definition.title;
+    workflowSelect.append(option);
+  }
+  renderWorkflowFields();
+  document.getElementById("workflows-btn").addEventListener("click", () => {
+    workflowError.textContent = "";
+    workflowDialog.showModal();
+  });
+  document.getElementById("workflow-close").addEventListener("click", () => workflowDialog.close());
+  workflowDialog.addEventListener("close", () => {
+    if (workflowFileLoad) resetWorkflowFiles();
+    document.getElementById("workflows-btn").focus();
+  });
+  workflowSelect.addEventListener("change", renderWorkflowFields);
+  document.getElementById("workflow-clear-files").addEventListener("click", resetWorkflowFiles);
+  workflowFileInput.addEventListener("change", async () => {
+    const selected = [...workflowFileInput.files];
+    const scope = inputScope;
+    const loading = workflowFileLoad = {};
+    workflowFiles = [];
+    workflowError.textContent = "";
+    workflowRun.disabled = true;
+    workflowFileStatus.textContent = "Reading source files…";
+    try {
+      if (selected.length > 5) throw new Error("Attach no more than five files.");
+      const ready = [];
+      for (const file of selected) {
+        if (file.size > 10 * 1024 * 1024) throw new Error("Each file must be 10 MB or smaller.");
+        const binary = file.type.startsWith("image/") || /\.(pdf|xlsx)$/i.test(file.name);
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error("Could not read " + file.name));
+          if (binary) reader.readAsDataURL(file); else reader.readAsText(file);
+        });
+        if (workflowFileLoad !== loading || inputScope !== scope) return;
+        const response = await fetch("/api/files/process", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: file.name, type: file.type, ...(binary ? { dataUrl: data } : { textContent: data }) }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || "Could not process the file.");
+        ready.push(result.file);
+      }
+      if (workflowFileLoad !== loading || inputScope !== scope) return;
+      workflowFiles = ready;
+      workflowFileStatus.textContent = ready.map(file => file.name).join(", ");
+    } catch (error) {
+      if (workflowFileLoad !== loading || inputScope !== scope) return;
+      workflowFiles = [];
+      workflowFileStatus.textContent = "";
+      workflowError.textContent = error.message;
+    } finally {
+      if (workflowFileLoad === loading) {
+        workflowFileLoad = null;
+        workflowRun.disabled = false;
+      }
+    }
+  });
+  workflowForm.addEventListener("submit", event => {
+    event.preventDefault();
+    workflowError.textContent = "";
+    try {
+      if (sendBtn.disabled || workflowFileLoad) throw new Error("Wait for the current task or file upload to finish.");
+      if (input.value.trim() || pendingAttachedFiles.length || editingMessageId) throw new Error("Send or clear the existing chat draft before starting a workflow.");
+      const values = Object.fromEntries(new FormData(workflowForm));
+      const request = SiaWorkflows.buildRequest(workflowSelect.value, values, workflowFiles);
+      pendingWorkflow = { ...request.workflow, action: request.action };
+      input.value = request.message;
+      pendingAttachedFiles = [...workflowFiles];
+      renderFileChips();
+      workflowDialog.close();
+      composer.requestSubmit();
+    } catch (error) { workflowError.textContent = error.message; }
+  });
+}
+
 document.addEventListener("click", (e) => {
   const chip = e.target.closest(".starter-chip");
   if (!chip) return;

@@ -214,7 +214,7 @@ function productLinkedPriceRows(result, identityTerms, instruction = "") {
 
 function initPriceCartState(task) {
   if (!isLowestPriceCartRequest(task.instruction)) return null;
-  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, currencyConflict: false, productOpened: false, productPageInspected: false, productPageUrl: "", productPageVerified: false, priceReported: false };
+  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.shoppingWorkflow?.product || task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, currencyConflict: false, productOpened: false, productPageInspected: false, productPageUrl: "", productPageVerified: false, priceReported: false };
 }
 
 function hasLowestOfferAnnouncement(content, offer) {
@@ -259,7 +259,7 @@ function formatPrice(amount, currency) {
   return `${currency} ${value}`;
 }
 
-function announceLowestOffer(priceCartState, store) {
+function announceLowestOffer(priceCartState, store, awaitingApproval = false) {
   if (!priceCartState?.lowestOffer || !verifiedStoreMatchesOffer(store, priceCartState.lowestOffer)) return null;
   const amount = formatPrice(priceCartState.lowestOffer.amount, priceCartState.lowestOffer.currency);
   const compared = priceCartState.comparedListingCount;
@@ -269,7 +269,7 @@ function announceLowestOffer(priceCartState, store) {
     : priceCartState.lowestOffer.deliveryAmount > 0
       ? ` including ${formatPrice(priceCartState.lowestOffer.deliveryAmount, priceCartState.lowestOffer.currency)} delivery`
       : " (delivery was not shown)";
-  return `Lowest verified visible delivered price: ${amount} at ${store}${delivery}${comparison}. I checked the product and its Add to Cart option; adding this item now.`;
+  return `Lowest verified visible delivered price: ${amount} at ${store}${delivery}${comparison}. I checked the product and its Add to Cart option; ${awaitingApproval ? "waiting for your approval before adding it." : "adding this item now."}`;
 }
 
 function cartContainsItem(result, item) {
@@ -1275,7 +1275,7 @@ async function stepLoop(task, {
           && verifiedStoreMatchesOffer(call.args?.store, priceCartState.lowestOffer)
           && urlMatchesStore(priceCartState.productPageUrl, call.args?.store);
         if (call.name === "add_to_cart" && hasComparedOffer && selectedOfferStoreVerified && !priceCartState.priceReported) {
-          const progressText = announceLowestOffer(priceCartState, call.args?.store);
+          const progressText = announceLowestOffer(priceCartState, call.args?.store, Boolean(task.shoppingWorkflow));
           if (progressText) {
             priceCartState.priceReported = true;
             const progress = { type: "progress", content: progressText };
@@ -1284,7 +1284,12 @@ async function stepLoop(task, {
           }
         }
         const canAddComparedOffer = !priceCartState || (hasComparedOffer && priceCartState.priceReported);
-        if (call.name === "add_to_cart" && task.cartVerificationPendingItem) {
+        if (task.shoppingWorkflow && (call.name === "submit_order" ||
+            (call.name === "ui_click" && /\b(?:buy|checkout|check out|pay|place.*order|submit.*order)\b/i.test(call.args?.buttonText || "")))) {
+          result = { ok: false, error: "This workflow stops at the cart. Checkout and payment are not permitted." };
+        } else if (call.name === "add_to_cart" && task.cartVerifiedItem) {
+          result = { ok: false, error: "The requested item is already verified in the cart. I did not add another." };
+        } else if (call.name === "add_to_cart" && task.cartVerificationPendingItem) {
           result = {
             ok: false,
             error: `I did not click Add to Cart again. The previous attempt for ${task.cartVerificationPendingItem} is still unverified; inspect the cart first to avoid adding a duplicate.`,
@@ -1319,6 +1324,7 @@ async function stepLoop(task, {
             result = await executeActionImpl(call.name, call.args, {
               confirmed: false, sessionId: task.sessionId, ownerId: task.ownerId,
               browserReview: task.browserReview ??= {},
+              requireApproval: Boolean(task.shoppingWorkflow && call.name === "add_to_cart"),
             });
           } catch (err) {
             result = { ok: false, error: err.message };
@@ -1351,8 +1357,8 @@ async function stepLoop(task, {
         }
         if (call.name === "ui_read_screen") {
           const screenText = shoppingScreenText(result);
-          const requestedCondition = productCondition(task.instruction);
-          const priceRows = productLinkedPriceRows(result, priceCartState.identityTerms, task.instruction);
+          const requestedCondition = productCondition(task.shoppingWorkflow?.product || task.instruction);
+          const priceRows = productLinkedPriceRows(result, priceCartState.identityTerms, task.shoppingWorkflow?.product || task.instruction);
           const distinctRows = new Set(priceRows.map((row) => row.name));
           const currencies = new Set(priceRows.map((row) => row.currency));
           if (!priceCartState.productOpened && priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size > 1) {
@@ -1375,7 +1381,7 @@ async function stepLoop(task, {
             // A later screen can change the variant, availability or price.
             // Never carry a previous successful inspection into a new one.
             const pageRows = priceRows.length ? priceRows : productLinkedPriceRows(
-              { result: { visibleElements: [{ name: screenText }] } }, priceCartState.identityTerms, task.instruction);
+              { result: { visibleElements: [{ name: screenText }] } }, priceCartState.identityTerms, task.shoppingWorkflow?.product || task.instruction);
             const delivery = offer && visibleDeliveryCost(screenText, offer.currency);
             const matchingPrice = offer && pageRows.length === 1 && pageRows[0].currency === offer.currency &&
               pageRows[0].itemAmount === offer.itemAmount &&
@@ -1541,12 +1547,14 @@ async function startTask({
   invokeModel = null,
   executeActionImpl = executeAction,
   parsedWhatsAppRequest = null,
+  shoppingWorkflow = null,
 } = {}) {
   const task = existingTask || taskStore.createTask(sessionId, instruction, ownerId);
   if (task.sessionId !== sessionId || task.instruction !== instruction) {
     throw new Error("The existing device task does not match this request.");
   }
   task.chatScope = chatScope;
+  task.shoppingWorkflow = shoppingWorkflow;
   task.requestId = requestId;
   const includeShoppingPolicy = needsShoppingPolicy(instruction);
   task.messages = [
@@ -1612,7 +1620,11 @@ async function confirmPending({
   if (approved) {
     let result;
     try {
-      result = await executeActionImpl(action, params, { confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId });
+      result = await executeActionImpl(action, params, {
+        confirmed: true, sessionId: task.sessionId, ownerId: task.ownerId,
+        browserReview: task.browserReview,
+        requireApproval: Boolean(task.shoppingWorkflow && action === "add_to_cart"),
+      });
     } catch {
       result = { ok: false, error: "The action could not be verified. Check its result before trying again." };
     }
@@ -1621,6 +1633,7 @@ async function confirmPending({
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;
     task.lastToolBatchSucceeded = batchSucceededBeforeApproval && actionResultSucceeded(result);
+    if (action === "add_to_cart" && actionResultSucceeded(result)) task.cartVerificationPendingItem = params?.item || "the selected item";
     logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: actionResultSucceeded(result) ? "completed" : "failed" });
   } else {
     const denial = { ok: false, error: "User denied this action." };

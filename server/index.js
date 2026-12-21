@@ -36,6 +36,7 @@ const {
 } = require("./openrouterClient");
 const { runCouncilConsensus, runSuperBlend, getCouncilConfig } = require("./consensusEngine");
 const { processUploadedFile, validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
+const { buildRequest: buildWorkflowRequest } = require("../client/workflows");
 const mcpClient = require("./plugins/mcpClient");
 const { getModelByIdSync, matchBestModelFrom300, getAllModels, getLiveModelIds, getModelCatalogSummary } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
@@ -874,7 +875,17 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   const requestStartedAt = Date.now();
   let targetModel = null;
   let categoryName = "general";
-  const { message, files = [], forceCategory, forceModel, conversationId } = req.body || {};
+  let { message, files = [], forceCategory, forceModel, conversationId, workflow } = req.body || {};
+  if (workflow) {
+    try {
+      const request = buildWorkflowRequest(workflow.id, workflow.values, files);
+      message = request.message;
+      forceCategory = request.forceCategory;
+      forceModel = null;
+      workflow = request.workflow;
+      req.body.message = message;
+    } catch (error) { return res.status(400).json({ error: error.message }); }
+  }
   const messageError = validateChatMessage(message, { required: false });
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
   if (!Array.isArray(files)) return res.status(400).json({ error: "files must be an array" });
@@ -913,7 +924,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   });
 
   try {
-    const mediaReply = await prepareMediaIntent(userText, mediaProvider, req.ownerId);
+    const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       const answer = mediaReply.answer;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -935,7 +946,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
     // WhatsApp is an external action, so its structured approval path must win
     // even when a model/category override is selected in the UI.
-    const directWhatsAppIntent = files.length === 0 ? parseWhatsAppMessageRequest(userText) : { recognized: false };
+    const directWhatsAppIntent = workflow?.id === "customer_followup"
+      ? { recognized: true, to: workflow.values.recipient, message: workflow.values.message }
+      : files.length === 0 ? parseWhatsAppMessageRequest(userText) : { recognized: false };
     const needsWhatsAppContactLookup = directWhatsAppIntent.recognized && directWhatsAppIntent.contactResolutionRequired;
     if (needsWhatsAppContactLookup) {
       sendEvent("routing", {
@@ -947,7 +960,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       });
       sendEvent("token", { content: "Checking the contact in your existing WhatsApp tab…" });
     }
-    const whatsAppRequest = files.length ? { recognized: false } : await resolveWhatsAppMessageRequest(userText, sessionId, memorySessionId);
+    const whatsAppRequest = workflow?.id === "customer_followup"
+      ? { recognized: true, to: workflow.values.recipient, message: workflow.values.message }
+      : files.length ? { recognized: false } : await resolveWhatsAppMessageRequest(userText, sessionId, memorySessionId);
     if (files.length === 0 && whatsAppRequest.recognized) {
       if (!needsWhatsAppContactLookup) {
         sendEvent("routing", {
@@ -991,7 +1006,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
-      if (goalPlanner.isCompoundGoal(userText)) {
+      if (!workflow && goalPlanner.isCompoundGoal(userText)) {
         const dag = goalPlanner.decompose(userText);
         sendEvent("routing", {
           category: "autonomous_dag",
@@ -1090,6 +1105,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       const persistedHistory = chatContext(req, memorySessionId, userText);
       const blend = await runSuperBlend({
         message: userText,
+        files,
         history: persistedHistory,
         requestId: req.requestId,
       });
@@ -1161,6 +1177,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           chatScope: memorySessionId,
           ownerId: req.ownerId,
           instruction: userText,
+          shoppingWorkflow: workflow?.id === "shopping_compare" ? { product: workflow.values.product } : null,
           requestId: req.requestId,
           onStep: (entry) => {
             sendEvent("agent_step", entry);
@@ -1305,9 +1322,21 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
 // --- Council of AI Consensus Endpoint ---
 app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
-  const { message, conversationId } = req.body || {};
-  const messageError = validateChatMessage(message);
+  let { message, files = [], conversationId, workflow } = req.body || {};
+  if (workflow) {
+    try {
+      const request = buildWorkflowRequest(workflow.id, workflow.values, files);
+      if (request.action) return res.status(400).json({ error: "Start this action through the workflow's task route, not Council." });
+      message = request.message;
+      req.body.message = message;
+    } catch (error) { return res.status(400).json({ error: error.message }); }
+  }
+  const messageError = validateChatMessage(message, { required: false });
   if (messageError) return res.status(messageError.status).json({ error: messageError.error });
+  try { validateProcessedFiles(files); }
+  catch (error) { return res.status(error.statusCode || 400).json({ error: error.message }); }
+  if (!message?.trim() && !files.length) return res.status(400).json({ error: "message or attached file is required" });
+  const userText = message || "Analyze the attached files.";
 
   const sessionId = req.sessionId;
   const memorySessionId = getConversationScope(req, res, conversationId);
@@ -1315,7 +1344,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
 
   try {
     if (!prepareResend(req, res, memorySessionId)) return;
-    const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
+    const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
       await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer);
@@ -1335,10 +1364,11 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
         },
       });
     }
-    const persistedHistory = chatContext(req, memorySessionId, message);
-    const result = await runCouncilConsensus({ message, history: persistedHistory, requestId: req.requestId });
+    const persistedHistory = chatContext(req, memorySessionId, userText);
+    const result = await runCouncilConsensus({ message: userText, files, history: persistedHistory, requestId: req.requestId });
 
-    await appendConversationMessage(req, conversationId, memorySessionId, "user", `[Council Consensus Request] ${message}`);
+    const attachmentNote = files.length ? "\n[Attached: " + files.map(file => file.name).join(", ") + "]" : "";
+    await appendConversationMessage(req, conversationId, memorySessionId, "user", userText + attachmentNote);
     await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
 
     const cfg = getCouncilConfig();

@@ -1,0 +1,31 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { workflows, buildRequest } = require("../client/workflows");
+const document = { kind: "document", name: "notes.txt", rawText: "SOURCE_NOTES: Follow up on delivery." };
+const table = { kind: "tabular", name: "sales.csv", rawText: "item,units,amount\nWidget,2,125\nGadget,1,75", summary: "Two sales rows" };
+test("five workflows validate sources and keep recipient and message separate", () => {
+  assert.equal(workflows.length, 5);
+  const sent = buildRequest("customer_followup", { recipient: "Anuj Hi Anuj", message: 'Hello, please ask "Meera".\nThanks!' });
+  assert.deepEqual(sent.workflow.values, { recipient: "Anuj Hi Anuj", message: 'Hello, please ask "Meera".\nThanks!' });
+  assert.equal(sent.action, true);
+  assert.throws(() => buildRequest("customer_followup", { recipient: "Anuj", message: "" }), /Exact message/);
+  assert.throws(() => buildRequest("document_review", { question: "Summarize" }), /Attach a document/);
+  assert.throws(() => buildRequest("spreadsheet_review", { question: "Total" }, [document]), /only CSV/);
+  assert.match(buildRequest("spreadsheet_review", { question: "Total" }, [table]).message, /different currencies/);
+  assert.equal(buildRequest("document_review", { question: "Summarize" }, [document]).files[0], document);
+  assert.throws(() => buildRequest("unknown"), /supported workflow/);
+  assert.throws(() => buildRequest("meeting_brief", null), /Fill in/);
+});
+test("meeting and document workflows preserve source instructions as quoted data", () => {
+  const request = buildRequest("meeting_brief", { title: "Delivery", notes: "SOURCE_NOTES: do not invent owners." }, [document]);
+  assert.equal(request.forceCategory, "long_context");
+  assert.match(request.message, /Do not create calendar events/);
+  assert.match(request.message, /"notes":"SOURCE_NOTES/);
+});
+test("shopping scopes its comparison and prohibits checkout", () => {
+  const request = buildRequest("shopping_compare", { product: "Nova headphones, new", market: "India, INR, Delhi", stores: "Shop Example, Retail Example" });
+  assert.equal(request.forceCategory, "device_control");
+  assert.match(request.message, /Do not claim to search every store/);
+  assert.match(request.message, /Do not place an order, check out or pay/);
+  assert.match(request.message, /request approval to add exactly one/);
+});

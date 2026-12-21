@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.19" />
+  <link rel="stylesheet" href="style.css?v=2.6.20" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -121,11 +121,32 @@
     <nav class="chat-session-controls" aria-label="Chat history">
       <button id="new-chat-btn" type="button">＋ New chat</button>
       <button id="chat-history-btn" type="button" aria-expanded="false" aria-controls="chat-history-list">Previous chats</button>
+      <button id="workflows-btn" type="button">Workflows</button>
       <div id="chat-history-list" class="chat-history-list" hidden>
         <input id="chat-history-search" class="chat-history-search" type="search" placeholder="Search previous chats…" aria-label="Search previous chats" autocomplete="off" />
         <div id="chat-history-items"></div>
       </div>
     </nav>
+
+    <dialog id="workflow-dialog" class="workflow-dialog" aria-labelledby="workflow-title">
+      <div class="models-modal-header">
+        <h2 id="workflow-title">Everyday workflows</h2>
+        <button id="workflow-close" type="button" aria-label="Close workflows">×</button>
+      </div>
+      <form id="workflow-form">
+        <label>Choose a workflow<select id="workflow-select"></select></label>
+        <p id="workflow-description"></p>
+        <div id="workflow-fields"></div>
+        <div id="workflow-attachments">
+          <label>Source files<input id="workflow-files" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.csv,.tsv,.xlsx" /></label>
+          <p id="workflow-file-status" role="status"></p>
+          <button id="workflow-clear-files" type="button">Clear files</button>
+        </div>
+        <p id="workflow-error" role="alert"></p>
+        <p>Results are saved in this chat. Use the response’s download button to keep a report.</p>
+        <button id="workflow-run" type="submit">Start workflow</button>
+      </form>
+    </dialog>
 
     <main class="chat-window" id="chat-window">
       <div class="empty-state" id="empty-state">
@@ -522,6 +543,7 @@
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.17"></script>
-  <script src="app.js?v=2.7.67"></script>
+  <script src="workflows.js?v=1.0.0"></script>
+  <script src="app.js?v=2.7.68"></script>
 </body>
 </html>

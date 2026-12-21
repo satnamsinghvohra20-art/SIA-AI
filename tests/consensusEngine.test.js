@@ -48,7 +48,8 @@ test("consensus runs specialists concurrently and synthesizes their perspectives
   assert.equal(calls.length, 4);
   assert.equal(calls[0].messages.filter((message) => message.role !== "system").length, 5);
   assert.equal(calls[0].messages.at(-1).content, "Plan a safe migration");
-  assert.equal(calls[3].messages[0].content, "Sia identity for tests");
+  assert.ok(calls[3].messages[0].content.startsWith("Sia identity for tests"));
+  assert.match(calls[3].messages[0].content, /attached files as source material/);
   for (const { messages } of calls) {
     assert.deepEqual(messages.filter(m => m.content.includes("Ask about the guest list.")), [saved]);
   }
@@ -79,6 +80,48 @@ test("consensus fails clearly when every specialist is unavailable", async (t) =
   t.after(restore);
   const { engine } = setup({ respond: async () => { throw new Error("mock provider unavailable"); } });
   await assert.rejects(engine.runCouncilConsensus({ message: "Answer a question" }), /All council models failed/);
+});
+
+test("Council includes document and spreadsheet sources in every specialist and final synthesis", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup();
+  const files = [
+    { kind: "document", name: "meeting.txt", rawText: "Delivery deadline: 24 December. Owner: Meera." },
+    { kind: "tabular", name: "sales.csv", rawText: "item,amount\nA,125\nB,75", summary: "Two sales rows" },
+  ];
+  await engine.runCouncilConsensus({ message: "Prepare a business brief", files });
+  assert.equal(calls.length, 4);
+  for (const call of calls) {
+    const content = call.messages.at(-1).content;
+    assert.match(content, /Delivery deadline: 24 December/);
+    assert.match(content, /item,amount\nA,125\nB,75/);
+  }
+});
+
+test("Council and Super-Blend preserve image payloads, including file-only requests", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup();
+  const files = [{ kind: "image", name: "chart.png", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=" }];
+  for (const method of ["runCouncilConsensus", "runSuperBlend"]) {
+    calls.length = 0;
+    await engine[method]({ message: "", files });
+    assert.ok(calls.length >= 3);
+    for (const call of calls) {
+      const content = call.messages.at(-1).content;
+      assert.ok(Array.isArray(content));
+      assert.equal(content.find(part => part.type === "image_url").image_url.url, files[0].dataUrl);
+      assert.ok(content[0].text.trim());
+    }
+  }
+});
+
+test("Council rejects invalid attachments before contacting any model", async (t) => {
+  t.after(restore);
+  const { engine, calls } = setup();
+  await assert.rejects(engine.runCouncilConsensus({
+    message: "Read this", files: [{ kind: "document", name: "broken.txt" }],
+  }), /invalid or oversized text/i);
+  assert.equal(calls.length, 0);
 });
 
 test("free Super-Blend coding requests use distinct models", async (t) => {

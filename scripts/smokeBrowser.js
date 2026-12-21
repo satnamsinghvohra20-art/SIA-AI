@@ -433,6 +433,7 @@ async function removeScratchDirectory(directory) {
 }
 
 async function main() {
+  const workflowSmoke = process.argv.includes("--workflows");
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
 
@@ -445,7 +446,10 @@ async function main() {
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const server = spawn(process.execPath, [path.join(projectRoot, "server", "index.js")], {
+  const server = spawn(process.execPath, [
+    ...(workflowSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "workflowProvider.cjs")] : []),
+    path.join(projectRoot, "server", "index.js"),
+  ], {
     cwd: projectRoot,
     env: {
       ...process.env,
@@ -578,6 +582,15 @@ async function main() {
       return overlay && overlay.hidden ? true : null;
     })()`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
+
+    if (workflowSmoke) {
+      await require("./smokeWorkflows")(devtools, waitForPageValue, baseUrl);
+      if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
+        throw new Error("Workflow browser errors: " + JSON.stringify(browserErrors));
+      }
+      console.log("All five browser workflows passed with simulated model and companion responses.");
+      return;
+    }
 
     await devtools.evaluate(`document.getElementById("new-chat-btn").click(); true`);
     const created = await waitForPageValue(devtools, `(() => {

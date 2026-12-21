@@ -58,7 +58,7 @@ function confirmationResponse(name, params) {
  * Execute only registered device actions. Actions with external or destructive
  * effects always pause for a session-bound approval before their handler runs.
  */
-async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null, browserReview = null } = {}) {
+async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null, browserReview = null, requireApproval = false } = {}) {
   if (name === "ui_click" && /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(String(params?.buttonText || "").trim())) {
     return { ok: false, error: "Use add_to_cart after inspecting the product page." };
   }
@@ -86,7 +86,7 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
     }
   }
 
-  const approvalRequired = requiresOwnerApproval(name, action, params || {});
+  const approvalRequired = requireApproval || requiresOwnerApproval(name, action, params || {});
   if (approvalRequired && !confirmed) return confirmationResponse(name, params);
 
   // Generic UI actions can address either the active browser tab or the PC.
