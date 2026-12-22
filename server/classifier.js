@@ -300,7 +300,10 @@ const SPOKEN_VERB_FORMS = Object.freeze({
   locking: "lock", looking: "look",
 });
 
+const deviceSpecsCommand = /^(?:(?:tell\s+me|show(?:\s+me)?|check|get|what(?:['’]s|\s+is|\s+are))\s+)?(?:my|this|the)\s+(?:device|computer|pc|laptop|system|machine)(?:['’]s)?\s+(?:config(?:uration)?|(?:hardware\s+)?spec(?:ification)?s|system\s+info(?:rmation)?)(?:\s+please)?[.?!]*$/i;
+
 function isExplicitSystemInfoRequest(value) {
+  if (deviceSpecsCommand.test(normalizeDeviceRequest(value))) return true;
   const text = String(value || "");
   const metric = /\b(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system|system\s+info(?:rmation)?|system\s+status)\b/i.test(text);
   const host = /\b(?:this|my|the)\s+(?:pc|computer|laptop|device|machine|system)\b/i.test(text);
@@ -472,4 +475,4 @@ async function classify(text) {
   return { category: llmGuess, method: "llm" };
 }
 
-module.exports = { classify, heuristicClassify, normalizeDeviceRequest, isInformationalQuestion };
+module.exports = { classify, heuristicClassify, normalizeDeviceRequest, isInformationalQuestion, deviceSpecsCommand };

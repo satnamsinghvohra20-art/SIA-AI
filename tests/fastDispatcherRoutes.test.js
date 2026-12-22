@@ -8,6 +8,34 @@ const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastDispatch } = require("../server/fastDispatcher");
 
+test("spoken configuration requests read only the paired PC's reported fields", async t => {
+  const { heuristicClassify } = require("../server/classifier");
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test";
+  t.after(() => {
+    if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = saved;
+  });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  let reply = { platform: "fixturePC", totalMemMB: 2048, cpuCount: 4 };
+  t.mock.method(desktopBridge, "sendCommand", async (session, action) => {
+    assert.equal(session, "test-session");
+    assert.equal(action, "get_system_info");
+    return reply;
+  });
+  for (const request of ["tell me my device configuration", "Sia, what are my laptop specs?", "Please show me this PC's specifications"]) {
+    assert.equal(heuristicClassify(request), "device_control");
+    assert.equal(isSafeDeterministicFastIntent(request), true);
+    const result = await tryFastDispatch(request, { sessionId: "test-session" });
+    assert.equal(result.ok, true);
+    assert.match(result.answer, /fixturePC, 2048 MiB RAM, 4 logical processors/);
+    assert.doesNotMatch(result.answer, /undefined|NaN|x64|arm64|Uptime/);
+  }
+  reply = {};
+  assert.equal((await tryFastDispatch("my device specs", { sessionId: "test-session" })).ok, false);
+  assert.equal(isSafeDeterministicFastIntent("Explain how to change my device configuration"), false);
+});
+
 test("running-app replies show window evidence and identify older process-only inventories", async t => {
   for (const key of HOSTED_ENVIRONMENT_MARKERS) {
     const old = process.env[key];

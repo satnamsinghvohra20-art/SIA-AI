@@ -7,7 +7,7 @@ const desktopBridge = require("./deviceControl/desktopBridge");
 const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
-const { normalizeDeviceRequest } = require("./classifier");
+const { normalizeDeviceRequest, deviceSpecsCommand } = require("./classifier");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$|^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
@@ -106,7 +106,7 @@ function hostedDeviceTaskError(text) {
     /^(?:show\s+desktop|minimi[sz]e|maximi[sz]e|restore|close\s+active\s+window|lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation))/i,
     /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
     /^(?:list|show)\s+(?:running\s+apps|open\s+windows|running\s+applications)|^what\s+apps\s+are\s+open$/i,
-    systemInfoCommand,
+    systemInfoCommand, deviceSpecsCommand,
     /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
     /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
     /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
@@ -175,7 +175,7 @@ function isSafeDeterministicFastIntent(rawText) {
     /^(?:type\s+.+|press\s+(?:the\s+)?[a-z0-9+_-]+(?:\s+key)?|scroll\s+(?:up|down)(?:\s+\d+)?)$/i,
     /^(?:mute(?:\s+(?:the\s+)?(?:volume|sound))?|unmute(?:\s+(?:the\s+)?(?:volume|sound))?|set\s+(?:the\s+)?volume\s+(?:to\s+)?\d+%?|volume\s+(?:to\s+)?\d+%?|volume\s+(?:up|down)|turn\s+(?:the\s+)?volume\s+(?:up|down)|(?:increase|raise|decrease|lower)\s+(?:the\s+)?volume(?:\s+by\s+\d+%?)?)$/i,
     /^(?:take\s+(?:a\s+)?screenshot|capture\s+screen|screenshot)$/i,
-    systemInfoCommand,
+    systemInfoCommand, deviceSpecsCommand,
     /^(?:show\s+desktop|minimi[sz]e(?:\s+(?:(?:the|my)\s+)?(?:this|that|active|current)\s+(?:window|app|application))?|minimi[sz]e\s+(?:(?:the|my)\s+)?window|maximi[sz]e\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|restore\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|minimi[sz]e|maximi[sz]e|restore)$/i,
     /^(?:minimi[sz]e|maximi[sz]e|restore)\s+(?:(?:the|my)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s._-]*(?:\s+(?:window|app|application))?$/iu,
     /^(?:lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation)|lock\s+(?:my|the|this)\s+machine)$/i,
@@ -611,15 +611,28 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 14. System Info & Diagnostics
-  if (systemInfoCommand.test(text)) {
+  if (systemInfoCommand.test(text) || deviceSpecsCommand.test(text)) {
     const res = await dispatchDeviceAction("get_system_info", {}, context);
     if (!stepSucceeded(res)) return { action: "get_system_info", params: {}, summary: "Could not read system information", result: res };
     const info = actionPayload(res);
-    const memMB = info.freeMemMB;
+    const details = [];
+    if (info.platform) details.push([info.platform, info.architecture || info.arch].filter(Boolean).join(" "));
+    if (Number.isFinite(info.totalMemMB)) {
+      const free = Number.isFinite(info.freeMemMB) ? " (" + info.freeMemMB + " MiB free)" : "";
+      details.push(info.totalMemMB + " MiB RAM" + free);
+    }
+    if (Number.isInteger(info.cpuCount)) details.push(info.cpuCount + " logical processors");
+    if (info.uptimeFormatted || Number.isFinite(info.uptimeSeconds)) {
+      details.push("Uptime " + (info.uptimeFormatted || Math.round(info.uptimeSeconds / 60) + "m"));
+    }
+    if (!details.length) {
+      const error = "The PC returned no usable system information.";
+      return { action: "get_system_info", params: {}, summary: error, result: { ok: false, error } };
+    }
     return {
       action: "get_system_info",
       params: {},
-      summary: `System Status: ${info.platform} (${info.architecture || info.arch || process.arch}), Free RAM: ${memMB}MB/${info.totalMemMB}MB, CPUs: ${info.cpuCount ?? info.cpus ?? "?"}, Uptime: ${info.uptimeFormatted || `${Math.round(info.uptimeSeconds / 60)}m`}`,
+      summary: details.join(", "),
       result: res,
     };
   }
