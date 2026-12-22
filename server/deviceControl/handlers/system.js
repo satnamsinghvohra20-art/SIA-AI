@@ -1566,10 +1566,7 @@ async function lockWorkstation(_params = {}, { runImpl = run, platform = PLATFOR
 
 async function listRunningApps(_params = {}, { runImpl = run, platform = PLATFORM } = {}) {
   if (platform === "win32") {
-    const script = `
-$procs = Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -Property Id, ProcessName, MainWindowTitle | Select-Object -First 30;
-$procs | ConvertTo-Json -Compress;
-`;
+    const { WINDOWS_INVENTORY_SCRIPT: script } = require("./windowInventory");
     let out;
     try {
       // PowerShell startup can be slow on some Windows machines. Keep this
@@ -1577,7 +1574,7 @@ $procs | ConvertTo-Json -Compress;
       // into a successful empty list.
       out = await runImpl(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script.replace(/\r?\n/g, " ")],
+        ["-NoProfile", "-NonInteractive", "-Command", script],
         { timeout: 45_000 },
       );
     } catch {
@@ -1585,15 +1582,20 @@ $procs | ConvertTo-Json -Compress;
     }
     let apps;
     try {
-      const parsed = out ? JSON.parse(out) : [];
-      apps = parsed == null ? [] : Array.isArray(parsed) ? parsed : [parsed];
+      const parsed = JSON.parse(out);
+      apps = Array.isArray(parsed) ? parsed : [parsed];
+      if (!apps.every(a => a && Number.isInteger(a.Id) && typeof a.MainWindowTitle === "string" && a.MainWindowTitle.trim() && typeof a.ProcessName === "string")) {
+        throw new Error("Invalid window record");
+      }
     } catch {
       throw new Error("The Windows process query returned unreadable data.");
     }
     return {
       success: true,
       count: apps.length,
-      windows: apps.map(a => ({ pid: a.Id, name: a.ProcessName, title: a.MainWindowTitle })),
+      scope: "desktop_windows",
+      observedAt: new Date().toISOString(),
+      windows: apps.map(a => ({ pid: a.Id, name: a.ProcessName, title: a.MainWindowTitle, minimized: a.Minimized === true })),
     };
   }
   return { success: false, windows: [] };

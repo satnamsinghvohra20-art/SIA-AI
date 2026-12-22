@@ -728,9 +728,18 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (/^(?:list running apps|list open windows|list running applications|show running apps|show open windows|what apps are open)$/i.test(text)) {
     const res = await dispatchDeviceAction("list_running_apps", {}, context);
     const payload = actionPayload(res);
-    const count = payload.windows ? payload.windows.length : 0;
-    const names = payload.windows ? payload.windows.slice(0, 5).map((w) => w.name).join(", ") : "";
-    return { action: "list_running_apps", params: {}, summary: `Detected ${count} running application windows (${names}${count > 5 ? "..." : ""})`, result: res };
+    if (!Array.isArray(payload.windows)) {
+      const error = payload?.error || res?.error || "The PC did not return a window inventory.";
+      return { action: "list_running_apps", params: {}, summary: error, result: { ok: false, error } };
+    }
+    const count = payload.windows.length;
+    const verifiedScope = payload.scope === "desktop_windows";
+    const header = verifiedScope
+      ? `Windows reported ${count} open desktop windows (including minimized windows; background processes excluded).`
+      : `The companion reported ${count} titled process entries. This older companion does not verify which windows are visible; update it for an accurate window list.`;
+    const rows = payload.windows.slice(0, 30).map(w => `- ${String(w.title || "(title unavailable)").replace(/[\r\n]+/g, " ")} — ${w.name || "unknown process"}${w.minimized ? " [minimized]" : ""}`);
+    const omitted = count > 30 ? `\nShowing 30 of ${count} entries.` : "";
+    return { action: "list_running_apps", params: {}, summary: header + (rows.length ? "\n" + rows.join("\n") : "") + omitted, result: res };
   }
 
   return null;

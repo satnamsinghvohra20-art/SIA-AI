@@ -178,7 +178,7 @@ const ACTIONS = {
     handler: system.lockWorkstation,
   },
   list_running_apps: {
-    description: "List all currently open windows and running desktop applications with their titles and process IDs.",
+    description: "Read a current snapshot of visible desktop windows, including minimized windows, with titles and process IDs. Excludes hidden/helper windows and background-only processes; this is not a full process list.",
     risk: "safe",
     params: { type: "object", properties: {} },
     handler: system.listRunningApps,

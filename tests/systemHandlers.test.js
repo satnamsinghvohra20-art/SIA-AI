@@ -450,7 +450,9 @@ test("running-app query allows slow Windows PowerShell startup and parses one re
   assert.equal(options.timeout, 45_000);
   assert.equal(result.success, true);
   assert.equal(result.count, 1);
-  assert.deepEqual(result.windows, [{ pid: 42, name: "CalculatorApp", title: "Calculator" }]);
+  assert.equal(result.scope, "desktop_windows");
+  assert.ok(Number.isFinite(Date.parse(result.observedAt)));
+  assert.deepEqual(result.windows, [{ pid: 42, name: "CalculatorApp", title: "Calculator", minimized: false }]);
 });
 
 test("running-app query surfaces a timeout instead of reporting zero windows", async () => {
@@ -465,6 +467,19 @@ test("running-app query rejects malformed output instead of reporting zero windo
     system.listRunningApps({}, { platform: "win32", runImpl: async () => "not json" }),
     /returned unreadable data/,
   );
+});
+
+test("window inventory preserves multiple windows per process and minimized state", async () => {
+  const rows = [
+    { Id: 42, ProcessName: "msedge", MainWindowTitle: "First page", Minimized: false },
+    { Id: 42, ProcessName: "msedge", MainWindowTitle: "Second page", Minimized: true },
+  ];
+  const result = await system.listRunningApps({}, { platform: "win32", runImpl: async () => JSON.stringify(rows) });
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.windows.map(w => w.minimized), [false, true]);
+  for (const output of ["", "null", "{}", '[{"Id":2}]']) {
+    await assert.rejects(system.listRunningApps({}, { platform: "win32", runImpl: async () => output }), /unreadable data/);
+  }
 });
 
 test("closing an application reports process-control failures", async () => {

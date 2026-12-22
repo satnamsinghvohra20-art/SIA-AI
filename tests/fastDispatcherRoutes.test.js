@@ -8,6 +8,32 @@ const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastDispatch } = require("../server/fastDispatcher");
 
+test("running-app replies show window evidence and identify older process-only inventories", async t => {
+  for (const key of HOSTED_ENVIRONMENT_MARKERS) {
+    const old = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  let inventory = { success: true, scope: "desktop_windows", windows: [
+    { name: "msedge", title: "SIA — Edge", minimized: false },
+    { name: "chrome", title: "Example — Chrome", minimized: true },
+  ] };
+  t.mock.method(ACTIONS.list_running_apps, "handler", async () => inventory);
+  const current = await tryFastDispatch("list running apps");
+  assert.equal(current.ok, true);
+  assert.match(current.answer, /2 open desktop windows/);
+  assert.match(current.answer, /SIA — Edge/);
+  assert.match(current.answer, /Example — Chrome.*\[minimized\]/);
+  delete inventory.scope;
+  const legacy = await tryFastDispatch("list running apps");
+  assert.match(legacy.answer, /older companion does not verify/);
+  assert.doesNotMatch(legacy.answer, /Detected.*application windows/);
+  inventory = { success: true };
+  const missing = await tryFastDispatch("list running apps");
+  assert.equal(missing.ok, false);
+  assert.doesNotMatch(missing.answer, /0 open desktop windows/);
+});
+
 test("pre-model fast routing is limited to single safe deterministic commands", () => {
   for (const instruction of [
     "open calculator",
