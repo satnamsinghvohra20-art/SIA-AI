@@ -234,7 +234,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     };
   }
 
-  // Parse familiar WhatsApp wording consistently with the approval-gated
+  // Parse familiar WhatsApp wording consistently with the
   // device agent, including the compact "send WhatsApp message Anuj hello" form.
   const waRequest = parseWhatsAppMessageRequest(raw);
   if (waRequest.recognized) {

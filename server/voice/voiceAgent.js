@@ -3,6 +3,8 @@ const { startListening } = require("./voiceCapture");
 const { transcribe } = require("./stt");
 const { speak } = require("./speak");
 const deviceAgent = require("../deviceControl/agentLoop");
+const { resolveWhatsAppMessageRequest } = require("../whatsappIntent");
+const { prepareWhatsAppSubmission } = require("../whatsappSubmission");
 const { route } = require("../router");
 const { classify } = require("../classifier");
 const brain = require("../memory/brainStore");
@@ -82,13 +84,21 @@ function createVoiceCommandHandler({
       // Never write the microphone transcript or user command into server logs.
       logEvent("voice.command", { action: "transcription", status: "received" });
 
-      const classification = await classifyText(cleanedText);
+      const request = await resolveWhatsAppMessageRequest(cleanedText, sessionId);
+      const submission = request.recognized ? prepareWhatsAppSubmission(sessionId, {}, cleanedText, request) : null;
+      if (submission?.duplicate) {
+        await saveTurn(rawText, submission.duplicate.error);
+        await safeSpeak(submission.duplicate.error);
+        return;
+      }
+      const classification = submission ? { category: "device_control" } : await classifyText(cleanedText);
       if (classification.category === "device_control") {
         // Step callbacks aren't awaited by the device loop. Speaking from
         // them can overlap the final reply or leak into the next recording.
         const snapshot = await deviceAgentImpl.startTask({
           sessionId,
           instruction: cleanedText,
+          ...submission,
         });
 
         const reply = snapshot.finalAnswer || (snapshot.status === "awaiting_confirmation"

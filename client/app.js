@@ -2833,6 +2833,9 @@ function handleLiveSpeechResult(text, isFinal = false) {
 }
 
 let liveTurn = 0;
+function whatsAppSubmissionId(text) {
+  return /\bwhatsapp\b/i.test(text) ? globalThis.crypto?.randomUUID?.() : undefined;
+}
 async function dispatchLiveConversation(spokenText, recordingTurn = null, capturedAt = Date.now()) {
   if (!spokenText || spokenText.trim().length === 0) return;
   if (!isLiveModeActive || isLiveMuted) return;
@@ -2894,7 +2897,8 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId: activeConversationId }),
+      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId: activeConversationId,
+        whatsAppSendId: whatsAppSubmissionId(cleanedCommand) }),
     });
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json();
@@ -3624,12 +3628,12 @@ composer.addEventListener("submit", async (e) => {
   cancelVoiceCapture();
   const submittedWorkflow = pendingWorkflow;
   pendingWorkflow = null;
-  // A form send applies only to the visible recipient and exact message.
-  // Microphone submissions, model steps and recovered drafts never inherit it.
+  // Give each new submission one ID regardless of click, Enter or dictation.
+  // Only the server can match the command to a recipient and authorize a send.
   const explicitSend = submittedWorkflow?.id === "customer_followup" && submittedWorkflow.sendNow === true;
-  const typedSend = !submittedWorkflow && e.submitter === sendBtn && !editingMessageId && !attachedFiles.length &&
-    /^send\s+(?:a\s+)?whatsapp\s+message\s+to\s+[^:\n]+:\s*\S/i.test(message);
-  const whatsAppSendId = explicitSend || typedSend ? crypto.randomUUID() : undefined;
+  const messageCommand = !submittedWorkflow && !editingMessageId && !attachedFiles.length &&
+    /\bwhatsapp\b/i.test(message) && /\b(?:send|text|message|tell|dm)\b/i.test(message);
+  const whatsAppSendId = explicitSend || messageCommand ? whatsAppSubmissionId(message) : undefined;
 
   let editedElement = null;
   const editedMessageId = editingMessageId;
@@ -3695,7 +3699,7 @@ composer.addEventListener("submit", async (e) => {
   }
 
   // 1. Council of AI Consensus Path
-  if (isConsensusModeActive && !submittedWorkflow?.action && !typedSend) {
+  if (isConsensusModeActive && !submittedWorkflow?.action && !messageCommand) {
     const thinkingEl = addThinking();
     try {
       const res = await fetch("/api/chat/consensus", {
@@ -4466,7 +4470,8 @@ async function executeDeviceInstruction(instruction) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId }),
+      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId,
+        whatsAppSendId: whatsAppSubmissionId(instruction) }),
     });
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json();
@@ -4739,7 +4744,7 @@ if (workflowDialog) {
       const values = Object.fromEntries(new FormData(workflowForm));
       const request = SiaWorkflows.buildRequest(workflowSelect.value, values, workflowFiles);
       pendingWorkflow = { ...request.workflow, action: request.action,
-        sendNow: request.workflow.id === "customer_followup" && event.submitter === workflowRun };
+        sendNow: request.workflow.id === "customer_followup" };
       input.value = request.message;
       pendingAttachedFiles = [...workflowFiles];
       renderFileChips();

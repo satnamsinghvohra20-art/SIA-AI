@@ -68,7 +68,13 @@ module.exports = async function smokeWorkflows(page, wait, base) {
   const handleCommand = async command => {
     if (!command.id) return;
     let result;
-    if (command.type === "send_whatsapp") {
+    if (command.type === "resolve_whatsapp_contact") {
+      assert.ok(command.params.candidates.includes("Example"));
+      result = { contact: "Example", matches: ["Example"], ambiguous: false, available: true };
+    } else if (command.type === "send_whatsapp" && command.params.to === "Example") {
+      assert.equal(command.params.message, "Hello from chat.");
+      sent++; result = { sent: true, verified: true, reusedTab: true };
+    } else if (command.type === "send_whatsapp") {
       assert.equal(command.params.to, "+919876543210");
       assert.equal(command.params.number, "919876543210");
       assert.equal(command.params.message, values.customer_followup.message);
@@ -174,6 +180,17 @@ module.exports = async function smokeWorkflows(page, wait, base) {
         id === "customer_followup" ? /Confirmed.*sent/i : id === "shopping_compare" ? /cart/i
           : id === "spreadsheet_review" ? /INR 325/ : /SOURCE_/);
       console.log("Workflow UI passed:", id);
+      if (id === "customer_followup") {
+        // The chat mic and keyboard can submit without a button as submitter.
+        // This runs against the in-process companion fixture, never WhatsApp.
+        await page.evaluate('input.value = "Send WhatsApp message Example Hello from chat."; composer.requestSubmit(); true');
+        await wait(page, '!sendBtn.disabled && document.querySelectorAll("#chat-window .assistant").length >= 2', "a direct chat response");
+        assert.equal(sent, 2);
+        assert.equal(await page.evaluate('Boolean(document.querySelector(".chat-approval-card"))'), false);
+        const chatHistory = await page.evaluate('fetch("/api/history?conversationId="+activeConversationId).then(r=>r.json())');
+        assert.equal(chatHistory.pendingApprovals.length, 0);
+        assert.match(chatHistory.messages.at(-1).content, /Confirmed.*Example.*sent/i);
+      }
     }
     // Closing an upload and changing chat must discard its sources.
     await page.evaluate(`document.getElementById("workflows-btn").click(); document.getElementById("workflow-close").click(); true`);

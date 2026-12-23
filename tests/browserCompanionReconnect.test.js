@@ -96,7 +96,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -105,6 +105,8 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
   const scriptInjections = [];
   const updatedTabs = [];
   const updatedListeners = new Set();
+  const reloaded = [];
+  let onInstalled;
   let whatsappContentReady = !missingWhatsAppScript;
   let backgroundListener;
   let nextTabId = Math.max(0, ...tabs.map((tab) => tab.id || 0)) + 1;
@@ -138,7 +140,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
 
   const api = {
     runtime: {
-      onInstalled: { addListener() {} },
+      onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
     },
     tabs: {
@@ -186,12 +188,12 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
           if (!whatsappContentReady) throw new Error("Could not establish connection. Receiving end does not exist.");
           return { ready: true };
         }
-        if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: true, occupied: false };
+        if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: numberMatches, occupied };
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async () => {},
+      reload: async id => { reloaded.push(id); },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
@@ -226,6 +228,8 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     tabMessages,
     createdUrls,
     scriptInjections,
+    reloaded,
+    install: reason => onInstalled({ reason }),
     updatedTabs,
     async connect() {
       return new Promise((resolve, reject) => {
@@ -372,6 +376,42 @@ test("Edge and Firefox content scripts return their paired session and share con
   }
 });
 
+test("an invalidated companion stops its old timers instead of repeatedly pairing or refreshing", async () => {
+  for (const browser of ["edge", "firefox"]) {
+    for (const mode of ["id", "exception"]) {
+      const script = fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8");
+      let check, listener, requests = 0, stopped = 0, retries = 0;
+      const runtime = {
+        id: "fixture",
+        onMessage: { addListener(fn) { listener = fn; } },
+        async sendMessage(message) {
+          if (message.type === "SIA_PAIR") return { ok: true };
+          throw new Error("Extension context invalidated.");
+        },
+      };
+      vm.runInNewContext(script, {
+        browser: { runtime }, window: {},
+        location: { origin: "https://sia-production-b745073e.up.railway.app" },
+        fetch: async () => {
+          requests++;
+          return { ok: true, json: async () => ({ sessionId: "fixture", pairToken: "dummy" }) };
+        },
+        console, setTimeout() { retries++; return 7; }, clearTimeout() {},
+        setInterval(fn) { check = fn; return 42; },
+        clearInterval(id) { assert.equal(id, 42); stopped++; },
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      if (mode === "id") runtime.id = undefined;
+      assert.equal((await check()).retired, true);
+      await check();
+      assert.equal(listener({ type: "SIA_REPAIR" }, {}, assert.fail), false);
+      assert.equal(stopped, 1);
+      assert.equal(requests, 1);
+      assert.equal(retries, 0);
+    }
+  }
+});
+
 test("Edge and Firefox content scripts re-pair when their session socket disappears", async () => {
   for (const browser of ["edge", "firefox"]) {
     const listeners = [];
@@ -462,6 +502,89 @@ for (const browserName of ["edge", "firefox"]) {
     assert.deepEqual(harness.createdUrls, [targetUrl]);
   });
 
+  test(`${browserName} reuses an exact open page and leaves a different active page on that site alone`, async () => {
+    const url = "https://example.org/products/headphones";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://example.org/cart" },
+      { id: 2, status: "complete", url },
+      { id: 3, status: "complete", url: "https://web.whatsapp.com/send?phone=919876543210" },
+    ]);
+    await harness.connect();
+    const result = await harness.command({ id: "open", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal(result.result.tabId, 2);
+    const existing = await harness.command({ id: "wa", type: "SIA_OPEN_URL", params: { url: "https://web.whatsapp.com/" } });
+    assert.equal(existing.result.tabId, 3);
+    assert.equal(existing.result.url, harness.tabs[2].url);
+    assert.ok(harness.updatedTabs.every(item => !item.changes.url));
+    assert.deepEqual(harness.createdUrls, []);
+  });
+  test(`${browserName} opening WhatsApp favors a live conversation over a sleeping homepage or marketing site`, async () => {
+    const chat = "https://web.whatsapp.com/send?phone=919876543210";
+    for (const reuseOnly of [false, true]) {
+      const harness = createBrowserActionHarness(browserName, [
+        { id: 1, active: true, status: "complete", url: "https://www.whatsapp.com/" },
+        { id: 2, status: "complete", url: "https://web.whatsapp.com/", discarded: true },
+        { id: 3, status: "complete", url: chat },
+      ]);
+      await harness.connect();
+      const command = { type: "SIA_OPEN_URL", params: { url: "https://web.whatsapp.com/", reuseOnly } };
+      const opened = await harness.command({ id: "open-chat", ...command });
+      assert.equal(opened.result.tabId, 3);
+      const again = await harness.command({ id: "open-again", ...command });
+      assert.equal(again.result.tabId, 3);
+      assert.equal(harness.tabs[2].url, chat);
+      assert.equal(harness.updatedTabs.length, 1);
+      assert.equal(harness.updatedTabs[0].changes.url, undefined);
+      assert.deepEqual(harness.reloaded, []);
+      assert.deepEqual(harness.createdUrls, []);
+    }
+  });
+  test(`${browserName} prefers the ready WhatsApp chat over a discarded tab`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, status: "complete", url: "https://web.whatsapp.com/", discarded: true },
+      { id: 3, status: "complete", url: "https://web.whatsapp.com/" },
+    ]);
+    await harness.connect();
+    const result = await harness.command({ id: "active", type: "send_whatsapp", params: { to: "Example", message: "Fixture" } });
+    assert.ok(result.ok);
+    assert.ok(harness.tabMessages.every(m => m.tabId === 3));
+    assert.ok(harness.updatedTabs.every(item => item.tabId !== 2 && !item.changes.url));
+  });
+  test(`${browserName} companion updates attach in place without refreshing chat tabs`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, status: "complete", url: "https://web.whatsapp.com/" },
+      { id: 3, status: "complete", url: "https://unrelated.example/" },
+      { id: 4, status: "complete", url: "https://web.whatsapp.com/", discarded: true },
+    ]);
+    await harness.install("update");
+    await new Promise(r => setTimeout(r, 300));
+    assert.deepEqual(harness.reloaded, []);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.deepEqual(harness.updatedTabs, []);
+    assert.deepEqual(harness.scriptInjections.map(d => [d.target.tabId, d.files[0]]),
+      [[1, "sia-content.js"], [2, "whatsapp-content.js"]]);
+  });
+  test(`${browserName} different numbers use the open page without a deep-link reload and never overwrite drafts`, async () => {
+    for (const occupied of [false, true]) {
+      const current = "https://web.whatsapp.com/";
+      const harness = createBrowserActionHarness(browserName, [
+        { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+        { id: 2, active: false, status: "complete", url: current },
+      ], { numberMatches: false, occupied });
+      await harness.connect();
+      const result = await harness.command({ id: "switch", type: "send_whatsapp",
+        params: { to: "+919876543210", number: "919876543210", message: "Fixture only" } });
+      assert.equal(result.ok, !occupied);
+      assert.deepEqual(harness.reloaded, []);
+      assert.deepEqual(harness.createdUrls, []);
+      assert.ok(harness.updatedTabs.every(item => !item.changes.url));
+      const sends = harness.tabMessages.filter(t => t.message.type === "SIA_WA_SEND");
+      assert.equal(sends.length, occupied ? 0 : 1);
+      if (!occupied) assert.equal(sends[0].message.params.selectInPage, true);
+    }
+  });
   test(`${browserName} WhatsApp send reuses its existing tab and restores the prior active tab`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://mail.google.com/mail/u/0/#inbox" },

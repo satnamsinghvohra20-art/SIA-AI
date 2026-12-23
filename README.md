@@ -270,9 +270,11 @@ need the browser extension. Chat alone needs only a browser and sign-in.
 - Shell commands exist and require explicit approval before execution.
   `run_script` can also invoke registered scripts from
   `server/deviceControl/scripts/`.
-- WhatsApp Web reuses the existing tab through the browser companion when
-  available; Android WhatsApp and other phone actions require the paired
-  Android companion. Messaging and calling require approval before sending.
+- WhatsApp Web reuses the existing tab. Explicit WhatsApp commands in chat,
+  Live Voice, Device Control and Customer follow-up send directly after the
+  recipient check. A missing or ambiguous recipient stops the action.
+  Model-generated actions and calls retain their review step. Android actions
+  require the paired Android companion.
 - Device-control tasks are tied to your signed session cookie the same way
   chat history is — another session can't see or approve your pending
   actions.

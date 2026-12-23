@@ -20,10 +20,13 @@ authorized browser companion and signed-in websites.
 Customer follow-up shows the destination as you type. Ten-digit Indian
 mobile numbers starting with 6–9 use +91. Include + and the country code
 for other numbers. **Send WhatsApp** is the final send action.
-In regular chat, clicking **Send** on an explicit command such as
-`Send WhatsApp message to Alex: I am on my way` also sends directly when
-the resolved name and text match. Speech, indirect requests and older clients
-retain their review step. A missing or ambiguous recipient can still stop a send.
+Chat, dictation, Live Voice and Device Control also send a clear instruction
+directly after checking the recipient and text. For example, say
+“Send a WhatsApp to Alex saying I am on my way.” A missing or ambiguous
+contact stops the send. Edits, model-generated actions and requests that
+explicitly ask for review do not inherit this permission. A duplicate request
+ID is blocked for ten minutes in the running server. Clients without an ID
+get a 30-second check for the same recipient and text in that session.
 If SIA cannot verify the result, check WhatsApp before submitting again.
 
 Use SIA Companion 1.4.8 or later for cart pages that display a title,

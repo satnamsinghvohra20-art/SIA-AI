@@ -39,18 +39,48 @@ test("standalone voice device tasks save the transcript and confirmed result", a
   assert.equal(flushCount, 1, "the completed voice turn should be flushed to configured persistent memory");
 });
 
+test("standalone voice sends a direct WhatsApp command once without involving the model", async t => {
+  const bridge = require("../server/deviceControl/browserBridge");
+  t.mock.method(bridge, "isConnected", () => true);
+  t.mock.method(bridge, "sendCommand", async (_session, type) => {
+    assert.equal(type, "resolve_whatsapp_contact");
+    return { contact: "Example", available: true, ambiguous: false };
+  });
+  const replies = [];
+  const jobs = [];
+  const handleCommand = createVoiceCommandHandler({
+    sessionId: "fixture-direct-voice",
+    transcribeAudio: async () => "Sia, send a WhatsApp to Example saying see you at five.",
+    deviceAgentImpl: { startTask: async job => {
+      jobs.push(job);
+      return { status: "done", finalAnswer: "Test receipt." };
+    } },
+    speakText: async text => replies.push(text),
+    classifyText: async () => assert.fail("Explicit requests bypass classification"),
+    brainStore: { appendMessage: async () => {} },
+    flushMemory: async () => {},
+    logEvent: () => {},
+  });
+  await handleCommand("test.wav");
+  await handleCommand("test.wav");
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].explicitWhatsAppSend, true);
+  assert.equal(jobs[0].parsedWhatsAppRequest.message, "see you at five.");
+  assert.match(replies[1], /already submitted/);
+});
+
 test("standalone voice approval pauses are saved and spoken without claiming completion", async () => {
   const messages = [];
   const spoken = [];
   const handleCommand = createVoiceCommandHandler({
-    transcribeAudio: async () => "Send WhatsApp message Anuj hello",
+    transcribeAudio: async () => "Close my active window",
     speakText: async (text) => spoken.push(text),
     classifyText: async () => ({ category: "device_control" }),
     deviceAgentImpl: {
       startTask: async () => ({
         status: "awaiting_confirmation",
         finalAnswer: null,
-        pendingConfirmation: { action: "send_whatsapp_message" },
+        pendingConfirmation: { action: "window_control" },
       }),
     },
     brainStore: {

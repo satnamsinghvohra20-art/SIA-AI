@@ -14,6 +14,7 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   const context = vm.createContext({
     isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 0,
     activeConversationId: "test-chat", silenceTimer: null, recognition: null, liveAgentSelect: null,
+    crypto: { randomUUID: () => "12345678-1111-4000-8000-123456789abc" },
     overrideSelect: null, liveUserCaption: {}, liveAssistantCaption: {}, LIVE_ECHO_FILTER_MS: 200,
     playChime() {}, detectAndLaunchImmediate() {}, SiaVoiceActivity: voiceActivity,
     lastSiaReplyEchoUntil: 0, lastSiaReplyForEcho: "",
@@ -29,6 +30,7 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "/api/chat");
   assert.equal(requests[0].body.conversationId, "test-chat");
+  assert.equal(requests[0].body.whatsAppSendId, undefined);
   vm.runInContext("liveTurn++; isLiveMuted = true", context);
   requests[0].resolve({ ok: true, json: async () => ({ answer: "system details" }) });
   await first;
@@ -37,9 +39,10 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   context.isLiveMuted = false;
   context.liveState = "THINKING";
   await send("old transcript", 0);
-  const second = send("complete transcript", 2);
+  const second = send("send WhatsApp message Example hello", 2);
   assert.equal(requests.length, 2);
-  assert.equal(requests[1].body.message, "complete transcript");
+  assert.equal(requests[1].body.message, "send WhatsApp message Example hello");
+  assert.equal(requests[1].body.whatsAppSendId, "12345678-1111-4000-8000-123456789abc");
   requests[1].resolve({ ok: true, json: async () => ({ answer: "reply" }) });
   await second;
   assert.deepEqual(spoken, ["reply"]);

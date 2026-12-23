@@ -180,7 +180,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const deviceWhatsAppResponse = await fetch(`${base}/api/device/command`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ instruction: "Open WhatsApp and send a message to anuj. Hello." }),
+    body: JSON.stringify({ reviewBeforeSend: true, instruction: "Open WhatsApp and send a message to anuj. Hello." }),
   });
   assert.equal(deviceWhatsAppResponse.status, 200);
   const deviceWhatsApp = await deviceWhatsAppResponse.json();
@@ -212,6 +212,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     headers: { Cookie: cookie, "Content-Type": "application/json" },
     body: JSON.stringify({
       instruction: "Send WhatsApp message to anuj hello from background test.",
+      reviewBeforeSend: true,
       background: true,
       conversationId: backgroundWhatsAppChat.id,
     }),
@@ -264,6 +265,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
     body: JSON.stringify({
       text: "Send WhatsApp message Anuj hello.",
+      reviewBeforeSend: true,
       sessionId: browserPair.sessionId,
       forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
     }),
@@ -321,6 +323,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     headers: { Cookie: cookie, "Content-Type": "application/json" },
     body: JSON.stringify({
       message: "Send WhatsApp message Anuj hello from live voice.",
+      reviewBeforeSend: true,
       forceCategory: "device_control",
     }),
   });
@@ -354,7 +357,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const whatsappResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "Send WhatsApp message Anuj Singh hello." }),
+    body: JSON.stringify({ reviewBeforeSend: true, message: "Send WhatsApp message Anuj Singh hello." }),
   });
   assert.equal(whatsappResponse.status, 200);
   const whatsappEvents = await whatsappResponse.text();
@@ -387,7 +390,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const post = async (url, body) => fetch(base + url, { method: "POST", headers, body: JSON.stringify(body) });
   const chat = (await (await post("/api/conversations", {})).json()).conversation;
   const request = await (await post("/api/chat", {
-    conversationId: chat.id, message: "Send WhatsApp message Anuj test only.",
+    conversationId: chat.id, reviewBeforeSend: true, message: "Send WhatsApp message Anuj test only.",
   })).json();
   const history = async id => (await fetch(base + "/api/history?conversationId=" + id, { headers })).json();
   const restored = (await history(chat.id)).pendingApprovals;
@@ -406,7 +409,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.equal(browserActions.length, 3, "a stale approval must never send a message");
   const editChat = (await (await post("/api/conversations", {})).json()).conversation;
   const editable = await (await post("/api/chat", {
-    conversationId: editChat.id, message: "Send WhatsApp message Anuj original.",
+    conversationId: editChat.id, reviewBeforeSend: true, message: "Send WhatsApp message Anuj original.",
   })).json();
   const edit = await post("/api/conversations/" + editChat.id + "/edit", {
     messageId: editable.userMessageId, content: "Show system information",
@@ -422,7 +425,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const foreground = (await (await post("/api/conversations", {})).json()).conversation;
   const instruction = "Send WhatsApp message Anuj: Foreground test.";
-  const pending = await (await post("/api/device/command", { instruction, conversationId: foreground.id })).json();
+  const pending = await (await post("/api/device/command", { instruction, reviewBeforeSend: true, conversationId: foreground.id })).json();
   assert.equal(pending.status, "awaiting_confirmation");
   assert.equal(pending.conversationId, foreground.id);
   const beforeDecision = await history(foreground.id);
@@ -447,6 +450,55 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.deepEqual(afterDecision.messages.map(m => m.role), ["user", "assistant"]);
   assert.match(afterDecision.messages[1].content, /did not send/);
   assert.equal(browserActions.length, 3);
+
+  await t.test("fresh WhatsApp commands send directly across chat, voice and Device Control without a second click", async () => {
+    const { randomUUID } = require("node:crypto");
+    const count = browserActions.length;
+    const id = randomUUID();
+    const live = await (await post("/api/chat", {
+      message: "Sia, send WhatsApp message Anuj Hi Anuj, live test.", whatsAppSendId: id,
+    })).json();
+    assert.equal(live.awaitingConfirmation, false);
+    assert.match(live.answer, /Confirmed.*sent/);
+    assert.equal(live.routing.model, "direct-whatsapp");
+    assert.deepEqual(browserActions.at(-1).params, { to: "Anuj", message: "Hi Anuj, live test." });
+    const duplicate = await post("/api/device/command", { instruction: "Send WhatsApp message Anuj: Different.", whatsAppSendId: id });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).code, "DUPLICATE_SEND");
+    assert.equal(browserActions.length, count + 1);
+    const voice = await (await fetch(base + "/api/voice-command", {
+      method: "POST", headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Send WhatsApp message Anuj hello from the voice endpoint.", sessionId: browserPair.sessionId }),
+    })).json();
+    assert.equal(voice.awaitingConfirmation, false);
+    assert.match(voice.answer, /Confirmed.*sent/);
+    const regular = { message: "Send WhatsApp message Anuj Singh hello without a colon." };
+    const output = await (await post("/api/chat/stream", regular)).text();
+    assert.match(output, /Confirmed the WhatsApp message to Anuj Singh was sent/);
+    assert.doesNotMatch(output, /approval required|confirmation_needed|approve to send/i);
+    assert.match(await (await post("/api/chat/stream", regular)).text(), /DUPLICATE_SEND/);
+    const direct = await (await post("/api/device/command", { instruction: "Open WhatsApp and send a message to Anuj. Hello again." })).json();
+    assert.equal(direct.status, "done");
+    assert.deepEqual(browserActions.at(-1).params, { to: "Anuj", message: "Hello again." });
+    const deviceChat = (await (await post("/api/conversations", {})).json()).conversation;
+    const job = await (await post("/api/device/command", {
+      instruction: "Please send Anuj a WhatsApp message saying back in five.",
+      background: true, conversationId: deviceChat.id, whatsAppSendId: randomUUID(),
+    })).json();
+    let progress = job;
+    const deadline = Date.now() + 5000;
+    while (progress.status === "running" && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      progress = await (await fetch(base + "/api/device/task/" + job.taskId, { headers })).json();
+    }
+    assert.equal(progress.status, "done", progress.finalAnswer);
+    assert.deepEqual(browserActions.at(-1).params, { to: "Anuj", message: "back in five." });
+    assert.equal((await history(deviceChat.id)).pendingApprovals.length, 0);
+    const mismatch = await (await post("/api/chat", { message: "Send WhatsApp message to Other Person: test." })).json();
+    assert.match(mismatch.answer, /did not match|could not match/i);
+    assert.equal(mismatch.awaitingConfirmation, false);
+    assert.equal(browserActions.length, count + 5);
+  });
 
   const connectedBrowserStatus = await fetch(`${base}/api/browser-companion/status`, { headers: { Cookie: cookie } });
   assert.deepEqual(await connectedBrowserStatus.json(), { ok: true, connected: true });

@@ -1,12 +1,33 @@
 (() => {
   const api = globalThis.browser || globalThis.chrome;
-  if (window.__siaCompanionPairingInstalled) return;
-  window.__siaCompanionPairingInstalled = true;
+  if (!["https://sia-production-b745073e.up.railway.app", "https://sia-ai-b56c.onrender.com"].includes(location.origin)) return;
+  const version = api.runtime.getManifest?.().version || "current";
+  if (window.__siaCompanionPairingInstalled === version) return;
+  window.__siaCompanionPairingInstalled = version;
   let retryDelay = 1000;
   let retryTimer = null;
   let pairingPromise = null;
   let pairedSessionId = "";
   let connectionCheckPromise = null;
+  let heartbeat = null;
+  let stopped = false;
+  const extensionId = api.runtime.id;
+
+  // An extension update can leave timers alive in the old document. They
+  // cannot use the replacement worker and must stop requesting pair tokens.
+  function retired(error) {
+    if (stopped) return true;
+    let invalid = window.__siaCompanionPairingInstalled !== version ||
+      /extension context invalidated/i.test(error?.message || "");
+    try { invalid ||= Boolean(extensionId && api.runtime?.id !== extensionId); }
+    catch { invalid = true; }
+    if (!invalid) return false;
+    stopped = true;
+    if (heartbeat !== null) clearInterval(heartbeat);
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    pairedSessionId = "";
+    return true;
+  }
 
   function scheduleRetry() {
     if (retryTimer) return;
@@ -19,6 +40,7 @@
   }
 
   function pair() {
+    if (retired()) return Promise.resolve({ ok: false, retired: true });
     if (pairingPromise) return pairingPromise;
     pairingPromise = (async () => {
       try {
@@ -27,6 +49,7 @@
         });
         if (!response.ok) throw new Error("Pairing request returned " + response.status);
         const payload = await response.json();
+        if (retired()) return { ok: false, retired: true };
         if (!payload.sessionId || !payload.pairToken) throw new Error("Pairing response was incomplete.");
         const result = await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
         if (!result?.ok) throw new Error(result?.error || "The browser connection did not open.");
@@ -36,6 +59,7 @@
         retryTimer = null;
         return { ok: true, sessionId: pairedSessionId };
       } catch (error) {
+        if (retired(error)) return { ok: false, retired: true };
         console.warn("[SIA Companion] Pairing unavailable:", error.message);
         scheduleRetry();
         return { ok: false, error: error.message };
@@ -47,6 +71,7 @@
   }
 
   function checkConnection() {
+    if (retired()) return Promise.resolve({ ok: false, retired: true });
     if (retryTimer) return Promise.resolve({ ok: false, retrying: true });
     if (connectionCheckPromise) return connectionCheckPromise;
     connectionCheckPromise = (async () => {
@@ -54,7 +79,8 @@
       try {
         const state = await api.runtime.sendMessage({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: pairedSessionId });
         if (state?.connected) return { ok: true, sessionId: pairedSessionId };
-      } catch (_) {
+      } catch (error) {
+        if (retired(error)) return { ok: false, retired: true };
         // A restarted extension worker can lose its socket map. Re-pair below.
       }
       return pair();
@@ -64,6 +90,7 @@
     return connectionCheckPromise;
   }
   api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (retired()) return false;
     if (message && message.type === "SIA_REPAIR") {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
@@ -76,6 +103,6 @@
     }
   });
   pair();
-  setInterval(checkConnection, 10_000);
+  heartbeat = setInterval(checkConnection, 10_000);
 })();
 

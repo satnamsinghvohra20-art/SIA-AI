@@ -33,7 +33,9 @@ The Firefox package contains its own background worker and content scripts. Fire
 
 The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. It accesses retailer pages only after you approve the active site in the popup; it sends visible page text needed for the task to SIA's hosted service.
 
-The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its own paired session every 10 seconds and requests a fresh pairing if the extension worker has lost that session. Opening the popup also attempts to reconnect through an already-open SIA tab and does not create another tab. After updating the unpacked extension files, click **Reload** on the extension and refresh the existing SIA tab once.
+The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its paired session every 10 seconds. If the extension loses the connection, the page and popup can reconnect inside the existing tab.
+
+After updating the unpacked files, click **Reload** on the extension. Version 1.4.9 reattaches to loaded SIA and WhatsApp pages without reloading them. A phone-number request checks the current chat first and selects a different contact in WhatsApp when needed. A new tab opens only if WhatsApp Web is absent. A browser may still restore a discarded tab when activated. If reconnecting fails, save drafts before refreshing the affected tab manually.
 
 ## Android companion
 

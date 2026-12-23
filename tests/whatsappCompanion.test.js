@@ -12,7 +12,7 @@ const scripts = [
 function makePage(scriptPath, contactNames = ["Anuj"], {
   directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames,
   chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text,
-  initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false,
+  initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false, replaceRow = false,
   beforeSend, afterSend, fastClock = false, initialRecipient, signedOut = false, initializing = false,
 } = {}) {
   let onMessage;
@@ -60,11 +60,16 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     click() {
       if (this === searchButton) searchOpen = true;
       if (this === newChatButton) newChatOpen = true;
-      if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) contactSelected = true;
+      if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) {
+        contactSelected = true;
+        if (initialRecipient) header.innerText = this.innerText;
+      }
       if (this === sendButton) {
         sent = true;
         const id = reuseMessageId ? 0 : outgoingMessages.length;
-        outgoingMessages.push(bubble(composer.innerText, id));
+        if (replaceRow && outgoingMessages.length) {
+          Object.assign(outgoingMessages[0], bubble(composer.innerText, id));
+        } else outgoingMessages.push(bubble(composer.innerText, id));
         composer.innerText = "";
         afterSend?.({ header, composer });
       }
@@ -289,6 +294,29 @@ for (const scriptPath of scripts) {
       assert.equal((await page.checkNumber(request.number)).matches, false);
       assert.equal((await page.send(request)).verified, false);
       assert.equal(page.wasSent(), false);
+    }
+  });
+  test(`${browser} selects a full number from recent chats on the same page and checks the new title`, async () => {
+    const target = { to: "+919876543210", number: "919876543210", message: "Fixture only", selectInPage: true };
+    const options = { initialRecipient: "Previous chat", fastClock: true };
+    const page = makePage(scriptPath, ["+91 98765 43210 (You)"], options);
+    const sent = await page.send(target);
+    assert.equal(sent.verified, true, sent.error);
+    const directory = makePage(scriptPath, ["+91 98765 43210 (You)"], { ...options, directory: true, recentContactNames: [] });
+    const found = await directory.send(target);
+    assert.equal(found.verified, true, found.error);
+    for (const names of [["+91 98765 43211"], ["Team\n+91 98765 43210"], ["9876543210"], ["+91 98765 43210", "+919876543210"]]) {
+      const wrong = makePage(scriptPath, names, options);
+      assert.equal((await wrong.send(target)).verified, false);
+      assert.equal(wrong.wasSent(), false);
+    }
+  });
+  test(`${browser} a recycled row needs a new message ID, the exact text and a receipt`, async () => {
+    for (const [reuseMessageId, statusIcon] of [[false, "msg-dblcheck"], [true, "read"], [false, "pending"]]) {
+      const page = makePage(scriptPath, ["Anuj"], { initialRecipient: "Anuj", initialOutgoingMessages: ["Before"],
+        replaceRow: true, reuseMessageId, statusIcon, fastClock: true });
+      const result = await page.send({ to: "Anuj", message: "Fixture only" });
+      assert.equal(result.verified, !reuseMessageId && statusIcon === "msg-dblcheck");
     }
   });
   test(`${browser} a phone number must match the whole number in the header`, async () => {

@@ -1,7 +1,9 @@
 (() => {
-if (window.__siaWhatsAppCompanionInstalled) return;
-window.__siaWhatsAppCompanionInstalled = true;
+if (typeof location !== "undefined" && location.origin !== "https://web.whatsapp.com") return;
 const api = globalThis.browser || globalThis.chrome;
+const version = api.runtime.getManifest?.().version || "current";
+if (window.__siaWhatsAppCompanionInstalled === version) return;
+window.__siaWhatsAppCompanionInstalled = version;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
@@ -87,12 +89,13 @@ function normalizeContactName(value) {
 }
 function contactRowsFor(name, root) {
   const expected = normalizeContactName(name);
+  const numeric = /^\+?\d{7,15}$/.test(expected);
   const selector = '[data-testid="cell-frame-container"],[role="listitem"],[role="row"],button,[role="button"]';
   const matching = [...new Set([...root.querySelectorAll(selector)])]
     .filter(isVisible)
     .filter((row) => {
       const labels = [row.getAttribute("aria-label"), ...[...row.querySelectorAll("[title]")].map((el) => el.getAttribute("title")), String(row.innerText || "").split("\n")[0]];
-      return labels.some((value) => normalizeContactName(value) === expected);
+      return labels.some(value => numeric ? phoneTitleMatches(value, expected) : normalizeContactName(value) === expected);
     });
   // WhatsApp exposes the same contact as both a list row and a nested
   // accessible button. Collapse nested matches, but keep separate rows with
@@ -233,7 +236,6 @@ async function chooseContact(name) {
       element.dispatchEvent(new MouseEvent("mousedown", mouse));
       element.dispatchEvent(new PointerEvent("pointerup", { ...pointer, buttons: 0 }));
       element.dispatchEvent(new MouseEvent("mouseup", { ...mouse, buttons: 0 }));
-      element.dispatchEvent(new MouseEvent("click", { ...mouse, buttons: 0 }));
       element.click();
     };
     activate(target);
@@ -259,21 +261,25 @@ async function chooseContact(name) {
 
   const field = await openContactSearch();
   if (!field) throw new Error("Could not open WhatsApp contact search. Use the Search or New chat control in WhatsApp Web, then retry.");
-  if (field.isContentEditable) fill(field, name);
-  else {
-    const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    if (setter) setter.call(field, name); else field.value = name;
-    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: name }));
-    field.dispatchEvent(new Event("change", { bubbles: true }));
+  const previousQuery = field.isContentEditable ? field.innerText : field.value;
+  try {
+    writeSearchField(field, name);
+    rows = await waitFor(() => {
+      const matches = matchingRows();
+      if (matches.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
+      return matches.length ? matches : null;
+    }, 15000);
+    if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
+    await activateContactRow(rows[0]);
+  } finally {
+    // Do not overwrite a new search, or write to a control recycled as the
+    // message composer when WhatsApp closed its directory.
+    const query = field.isContentEditable ? field.innerText : field.value;
+    if (field.isConnected !== false && field !== composer() && query === name &&
+        (field === findChatListSearchField() || field === findContactDirectoryField())) {
+      writeSearchField(field, previousQuery || "");
+    }
   }
-  rows = await waitFor(() => {
-    const matches = matchingRows();
-    if (matches.length > 1) throw new Error("More than one WhatsApp contact is named " + name + ". Use a phone number to choose the right person.");
-    return matches.length ? matches : null;
-  }, 15000);
-  if (!rows) throw new Error("WhatsApp contact " + name + " was not found; no message was sent.");
-  await activateContactRow(rows[0]);
 }
 function activeRecipientMatches(expected) {
   const header = document.querySelector("#main header, [data-testid='conversation-info-header']");
@@ -286,11 +292,14 @@ function activeRecipientMatches(expected) {
     .replace(/\s+/g, " ").trim().toLocaleLowerCase();
   if (!value || !name) return false;
   if (value === name) return true;
+  return phoneTitleMatches(value, name);
+}
+function phoneTitleMatches(value, name) {
   const digits = name.replace(/\D/g, "");
   // WhatsApp appends "(You)" to the full number of the self-chat.
   // Ignore only that suffix and formatting marks. Never compare just the
   // last digits, a subtitle, a saved name or the requested navigation URL.
-  const phoneTitle = value.replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "")
+  const phoneTitle = String(value || "").trim().replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "")
     .replace(/\s*\(you\)\s*$/i, "").trim();
   return digits.length >= 7 && /^\+?[\d().\s-]+$/.test(name) &&
     /^\+?[\d().\s-]+$/.test(phoneTitle) && phoneTitle.replace(/\D/g, "") === digits;
@@ -326,8 +335,9 @@ async function send(params) {
   // identical display names. Never fall back to that name in this case.
   const recipient = String(params.number || params.to || "").trim();
   if (!recipient) throw new Error("A WhatsApp recipient is required.");
-  if (!activeRecipientMatches(recipient) && !params.number) {
-    await chooseContact(recipient);
+  if (!activeRecipientMatches(recipient) && (!params.number || params.selectInPage)) {
+    if (normalizeMessage(composer()?.innerText)) throw new Error("A draft is open in WhatsApp. I left that chat untouched.");
+    await chooseContact(params.number ? "+" + recipient.replace(/\D/g, "") : recipient);
     const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
   } else if (params.number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
@@ -357,9 +367,11 @@ async function send(params) {
     if (!activeRecipientMatches(recipient)) return false;
     const rows = [...document.querySelectorAll("#main .message-out")];
     const latest = rows.at(-1);
-    if (!latest || previousOutgoing.has(latest) || !isVisible(latest)) return false;
+    if (!latest || !isVisible(latest)) return false;
     const id = bubbleId(latest);
-    if (id ? previousIds.has(id) : rows.filter(matching).length <= oldCount) return false;
+    // A virtualized conversation may reuse a bubble element for a new ID.
+    // When there is no ID, require both a fresh row and a higher match count.
+    if (id ? previousIds.has(id) : previousOutgoing.has(latest) || rows.filter(matching).length <= oldCount) return false;
     return matching(latest) && sentStatus(latest);
   }, 12000);
   if (!verified) throw new Error("WhatsApp may have sent the message, but SIA could not verify it in the chat. Check the conversation before retrying to avoid a duplicate.");

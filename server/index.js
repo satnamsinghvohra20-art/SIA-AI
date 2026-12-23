@@ -47,6 +47,7 @@ const { ambientSentinel } = require("./ambientSentinel");
 const { getServerCpuTelemetry } = require("./serverTelemetry");
 const { tryFastDispatch } = require("./fastDispatcher");
 const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification } = require("./whatsappIntent");
+const { prepareWhatsAppSubmission, whatsAppRouting } = require("./whatsappSubmission");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
@@ -339,7 +340,9 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
     // routes even when a chat model is selected for ordinary replies.
     const whatsAppRequest = await resolveWhatsAppMessageRequest(text, sid);
     if (whatsAppRequest.recognized) {
-      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId, parsedWhatsAppRequest: whatsAppRequest });
+      const submission = prepareWhatsAppSubmission(sid, req.body, text, whatsAppRequest);
+      if (submission.duplicate) return res.status(409).json(submission.duplicate);
+      const snapshot = await deviceAgent.startTask({ sessionId: sid, ownerId, instruction: text, requestId: req.requestId, ...submission });
       const awaitingConfirmation = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       const answer = awaitingConfirmation
         ? "Review the WhatsApp recipient and message, then approve to send it."
@@ -356,12 +359,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
         steps: snapshot.log,
         taskId: snapshot.taskId,
         pendingConfirmation: snapshot.pendingConfirmation || null,
-        routing: {
-          category: "device_control",
-          classifiedBy: "whatsapp_intent",
-          modelLabel: "WhatsApp Action · approval required",
-          why: "Parsed the contact and message directly; the companion must verify the send after approval.",
-        },
+        routing: whatsAppRouting(submission),
       });
     }
 
@@ -922,31 +920,13 @@ app.get("/api/desktop-companion/status", (req, res) => {
   return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId, req.ownerId) });
 });
 
-// Only the explicit WhatsApp form or an exact recipient: message command
-// can submit a send. A retry of one submission must not trigger another send.
-const directMessageReceipts = new Map();
-function claimWhatsAppSubmit(sessionId, sendId) {
-  const now = Date.now();
-  for (const [key, expires] of directMessageReceipts) {
-    if (expires > now) break;
-    directMessageReceipts.delete(key);
-  }
-  const key = sessionId + "/" + sendId;
-  if (directMessageReceipts.has(key)) return false;
-  directMessageReceipts.set(key, now + 10 * 60_000);
-  return true;
-}
-
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
   const requestStartedAt = Date.now();
   let targetModel = null;
   let categoryName = "general";
   let { message, files = [], forceCategory, forceModel, conversationId, workflow } = req.body || {};
-  const sendId = req.body?.whatsAppSendId;
-  const directSubmit = typeof sendId === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sendId)
-    && !req.body?.editedMessageId;
-  const formSend = directSubmit && workflow?.id === "customer_followup" && workflow.sendNow === true;
+  const formSend = workflow?.id === "customer_followup" && workflow.sendNow === true;
   if (workflow) {
     try {
       const request = buildWorkflowRequest(workflow.id, workflow.values, files);
@@ -1018,8 +998,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       return res.end();
     }
 
-    // WhatsApp is an external action, so its structured approval path must win
-    // even when a model/category override is selected in the UI.
+    // Keep the recipient and message together even with a model override.
     const directWhatsAppIntent = workflow?.id === "customer_followup"
       ? { recognized: true, to: workflow.values.recipient, message: workflow.values.message }
       : files.length === 0 ? parseWhatsAppMessageRequest(userText) : { recognized: false };
@@ -1028,9 +1007,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       sendEvent("routing", {
         category: "device_control",
         classifiedBy: "whatsapp_intent",
-        model: "approval-gated-whatsapp",
+        model: "whatsapp-contact",
         modelLabel: "WhatsApp contact lookup",
-        why: "SIA separated the contact search from the message and is checking the open WhatsApp tab before asking for send approval.",
+        why: "Checking the recipient in the existing WhatsApp tab.",
       });
       sendEvent("token", { content: "Checking the contact in your existing WhatsApp tab…" });
     }
@@ -1038,32 +1017,19 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       ? directWhatsAppIntent
       : files.length ? { recognized: false } : await resolveWhatsAppMessageRequest(userText, sessionId, memorySessionId);
     if (files.length === 0 && whatsAppRequest.recognized) {
-      const typed = directSubmit && !workflow && userText.match(/^send\s+(?:a\s+)?whatsapp\s+message\s+to\s+([^:\n]+):\s*([\s\S]+)$/i);
-      const explicitWhatsAppSend = !whatsAppRequest.error && Boolean(formSend || (typed &&
-        typed[1].trim().toLocaleLowerCase() === whatsAppRequest.to?.trim().toLocaleLowerCase() &&
-        typed[2].trim() === whatsAppRequest.message));
-      if (explicitWhatsAppSend && !claimWhatsAppSubmit(sessionId, sendId)) {
-        sendEvent("error", { code: "DUPLICATE_SEND", error: "This WhatsApp request was already submitted. Check the chat before trying again. I did not send it twice." });
+      const submission = prepareWhatsAppSubmission(sessionId, req.body, userText, whatsAppRequest, { formSend });
+      if (submission.duplicate) {
+        sendEvent("error", submission.duplicate);
         return res.end();
       }
-      if (!needsWhatsAppContactLookup) {
-        sendEvent("routing", {
-          category: "device_control",
-          classifiedBy: "whatsapp_intent",
-          model: explicitWhatsAppSend ? "direct-whatsapp" : "approval-gated-whatsapp",
-          modelLabel: explicitWhatsAppSend ? "WhatsApp · Direct send" : "WhatsApp Action · approval required",
-          why: explicitWhatsAppSend ? "Checking the WhatsApp recipient and message before sending."
-            : "Review the recipient and exact message before sending.",
-        });
-      }
+      if (!needsWhatsAppContactLookup) sendEvent("routing", whatsAppRouting(submission));
       const snapshot = await deviceAgent.startTask({
         sessionId,
         chatScope: memorySessionId,
         ownerId: req.ownerId,
         instruction: userText,
         requestId: req.requestId,
-        parsedWhatsAppRequest: whatsAppRequest,
-        explicitWhatsAppSend,
+        ...submission,
       });
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
@@ -1629,13 +1595,15 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     const whatsAppRequest = await resolveWhatsAppMessageRequest(message, sessionId, memorySessionId);
     if (whatsAppRequest.recognized) {
+      const submission = prepareWhatsAppSubmission(sessionId, req.body, message, whatsAppRequest);
+      if (submission.duplicate) return res.status(409).json(submission.duplicate);
       const snapshot = await deviceAgent.startTask({
         sessionId,
         chatScope: memorySessionId,
         ownerId: req.ownerId,
         instruction: message,
         requestId: req.requestId,
-        parsedWhatsAppRequest: whatsAppRequest,
+        ...submission,
       });
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       const answer = awaitingApproval
@@ -1649,13 +1617,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         answer,
         userMessageId: req.userMessageId,
         awaitingConfirmation: Boolean(awaitingApproval),
-        routing: {
-          category: "device_control",
-          classifiedBy: "whatsapp_intent",
-          model: "approval-gated-whatsapp",
-          modelLabel: "WhatsApp Action · approval required",
-          why: "Recipient and message were parsed directly; SIA checks the companion and requires approval before sending.",
-        },
+        routing: whatsAppRouting(submission),
         steps: snapshot.log,
         taskId: snapshot.taskId,
         pendingConfirmation: snapshot.pendingConfirmation,
@@ -1904,10 +1866,12 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       return await finishCommand(mediaSnapshot);
     }
 
-    // Messaging is one approval-gated action even when the request contains
+    // Messaging is one user action even when the request contains
     // conjunctions that could otherwise make the goal planner split it.
     const whatsAppRequest = await resolveWhatsAppMessageRequest(instruction, req.sessionId, conversationScope);
     if (whatsAppRequest.recognized) {
+      const submission = prepareWhatsAppSubmission(req.sessionId, req.body, instruction, whatsAppRequest);
+      if (submission.duplicate) return res.status(409).json(submission.duplicate);
       if (background === true) {
         const chatScope = conversationScope;
         const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
@@ -1924,7 +1888,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
               instruction,
               requestId: req.requestId,
               existingTask: task,
-              parsedWhatsAppRequest: whatsAppRequest,
+              ...submission,
             });
             if (task.status === "done" || task.status === "error") {
               await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
@@ -1943,7 +1907,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         ownerId: req.ownerId,
         instruction,
         requestId: req.requestId,
-        parsedWhatsAppRequest: whatsAppRequest,
+        ...submission,
       });
       return await finishCommand(snapshot);
     }
