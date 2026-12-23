@@ -51,6 +51,20 @@ test("PC mode ignores stale browser speech and never runs an uncertain transcrip
   assert.match(ctx.liveAssistantCaption.textContent, /Nothing ran/);
 });
 
+test("a recorder stopping before the track-ended notification discards partial speech", async () => {
+  const { ctx, recorders, sent } = setup();
+  ctx.liveMicStream = { getAudioTracks: () => [{ readyState: "ended" }] };
+  let disconnected = 0;
+  ctx.loseLiveMicrophone = () => { disconnected++; };
+  ctx.startLiveSpeechSegment();
+  ctx.liveSegmentHadVoice = ctx.liveSegmentNativeFinal = true;
+  ctx.lastSpokenText = "Open";
+  recorders[0].events.dataavailable({ data: new Blob(["audio"]) });
+  await recorders[0].events.stop();
+  assert.equal(disconnected, 1);
+  assert.deepEqual(sent, []);
+});
+
 test("Live Voice records the lead-in before speech and recycles silence without uploading", async () => {
   const { ctx, recorders, timers, sent } = setup();
   ctx.startLiveSpeechSegment();

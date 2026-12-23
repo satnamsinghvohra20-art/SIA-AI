@@ -746,12 +746,47 @@ async function main() {
       return image?.complete && image.naturalWidth === 1 ? true : null;
     })()`, "the generated media preview to load");
 
+    // Simulate an input unplug during a phrase, before the recorder's
+    // asynchronous stop event. A partial command must never reach dispatch.
+    const mutedDuringPermission = await devtools.evaluate(`(async () => {
+      document.getElementById("media-close-btn").click();
+      liveSpeechFallbackActive = true;
+      const media = navigator.mediaDevices;
+      const getUserMedia = media.getUserMedia.bind(media);
+      const permission = Promise.withResolvers();
+      media.getUserMedia = () => permission.promise;
+      try {
+        liveVoiceBtn.click();
+        liveMuteBtn.click();
+        const stream = await getUserMedia({ audio: true });
+        permission.resolve(stream);
+        await permission.promise;
+        return liveState === "MUTED" && liveMicStream === stream &&
+          !stream.getAudioTracks()[0].enabled && !liveSegmentRecorder &&
+          liveMicStatus.textContent.includes("muted");
+      } finally {
+        media.getUserMedia = getUserMedia;
+      }
+    })()`);
+    if (!mutedDuringPermission) throw new Error("A late permission response reactivated a muted microphone.");
+    await devtools.evaluate(`liveMuteBtn.click(); true`);
+    await waitForPageValue(devtools, `liveSegmentRecorder && liveSegmentHadVoice`, "an active Live Voice phrase");
+    const interrupted = await devtools.evaluate(`(() => {
+      const track = liveMicStream.getAudioTracks()[0];
+      track.stop();
+      track.dispatchEvent(new Event("ended"));
+      return { state: liveState, released: !liveMicStream, label: liveMuteLabel.textContent };
+    })()`);
+    if (interrupted.state !== "ERROR" || !interrupted.released || interrupted.label !== "Retry mic") {
+      throw new Error("Live Voice did not stop after losing its input: " + JSON.stringify(interrupted));
+    }
+    await waitForPageValue(devtools, `!liveSegmentRecorder && !liveSegmentTranscribing`, "release of the interrupted recorder");
+    if (voiceState.transcriptionRequests.length !== 1) throw new Error("Interrupted audio was uploaded.");
+
     // Exercise actual MediaRecorder, pause detection, chat dispatch and
     // persisted reply. Only the transcript and loudspeaker are simulated.
     voiceState.transcript = "Open my calendar";
     await devtools.evaluate(`(() => {
-      document.getElementById("media-close-btn").click();
-      liveSpeechFallbackActive = true;
       window.smokeReplies = [];
       const request = window.fetch.bind(window);
       window.fetch = (url, options) => {
@@ -781,7 +816,7 @@ async function main() {
         window.smokeReplies.push(text);
         window.setTimeout(done, 100);
       };
-      document.getElementById("live-voice-btn").click();
+      liveMuteBtn.click();
       return true;
     })()`);
     await waitForPageValue(devtools, `(() => {
@@ -822,7 +857,7 @@ async function main() {
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, lost decision receipt, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, simulated mic and Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
+    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, lost decision receipt, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, delayed permission while muted, microphone loss and retry, Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);

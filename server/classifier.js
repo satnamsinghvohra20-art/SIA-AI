@@ -309,7 +309,8 @@ const windowState = "(?:currently )?(?:open|runn?ing|active)";
 const desktopTarget = "on (?:my|this|the) (?:pc|computer|laptop|desktop|device|system)";
 const windowInventoryCommand = new RegExp(
   "^(?:(?:tell me|show me) )?(?:" +
-    `(?:what|which|how many) ${windowNoun} (?:are|do i have) ${windowState}(?: ${desktopTarget})?|` +
+    `(?:what|which|how many) ${windowNoun} (?:are|do i have) ${windowState}(?: (?:right now|now))?(?: ${desktopTarget})?|` +
+    `(?:(?:list|show|check|get|detect) )?(?:all )?(?:(?:my|the) )?${windowNoun} (?:that are )?${windowState}(?: ${desktopTarget})?|` +
     `what(?: is|['’]s) ${windowState} ${desktopTarget}|` +
     `(?:(?:list|show|check|get|detect) )?(?:all )?(?:(?:my|the) )?(?:detected )?${windowState} ${windowNoun}(?: ${desktopTarget})?` +
   ")(?: right now| now| currently)?(?: please)?[.?!]*$", "i"

@@ -50,19 +50,26 @@ test("running-app replies show window evidence and identify older process-only i
   const current = await tryFastDispatch("list running apps");
   assert.equal(current.ok, true);
   assert.match(current.answer, /2 open desktop windows/);
-  assert.match(current.answer, /SIA — Edge/);
-  assert.match(current.answer, /Example — Chrome.*\[minimized\]/);
+  assert.match(current.answer, /1 minimized\. Hidden windows and background processes are excluded\./);
+  assert.deepEqual(current.answer.split("\n").slice(1), [
+    "- SIA — Edge — msedge",
+    "- Example — Chrome — chrome [minimized]",
+  ]);
+  const compound = await tryFastDispatch("list running apps and then show open windows");
+  assert.equal(compound.answer, current.answer + "\n\n" + current.answer);
   const { heuristicClassify } = require("../server/classifier");
   for (const request of [
     "Sia, what apps are running right now?", "Show me the active apps", "which apps are open on my laptop?",
     "Tell me what programs are currently running", "list running applications", "What windows do I have open?", "Open windows",
     "tell me the running apps", "what's running on my PC?", "detected runing apps", "show me all the running apps",
+    "Show me the programs running on my computer", "Which apps are open now on my PC?",
+    "list all the apps that are currently running", "apps running on my laptop",
   ]) {
     assert.equal(heuristicClassify(request), "device_control", request);
     assert.equal(isSafeDeterministicFastIntent(request), true, request);
     assert.equal((await tryFastDispatch(request)).answer, current.answer, request);
   }
-  for (const request of ["How do I check running apps?", "What apps are running on the server?", "What apps are open source?"]) {
+  for (const request of ["How do I check running apps?", "What apps are running on the server?", "What apps are open source?", "apps running on a different PC", "list programs running on the server"]) {
     assert.equal(isSafeDeterministicFastIntent(request), false, request);
   }
   inventory.windows.push({ name: "MSEdge", title: "Another browser window" });
@@ -77,7 +84,11 @@ test("running-app replies show window evidence and identify older process-only i
   const missing = await tryFastDispatch("list running apps");
   assert.equal(missing.ok, false);
   assert.doesNotMatch(missing.answer, /0 open desktop windows/);
-  for (const bad of [{ success: false, windows: [] }, { windows: [null] }, { windows: [{}] }]) {
+  for (const bad of [
+    { success: false, windows: [] }, { windows: [null] }, { windows: [{}] },
+    { success: true, scope: "desktop_windows", windows: [{ name: "editor", title: " " }] },
+    { success: true, scope: "desktop_windows", windows: [{ name: "editor", title: "Example", minimized: "false" }] },
+  ]) {
     inventory = bad;
     const failure = await tryFastDispatch("what apps are running?");
     assert.equal(failure.ok, false);

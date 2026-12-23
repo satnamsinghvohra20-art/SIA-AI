@@ -741,20 +741,27 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (windowInventoryCommand.test(text)) {
     const res = await dispatchDeviceAction("list_running_apps", {}, context);
     const payload = actionPayload(res);
-    if (!stepSucceeded(res) || !Array.isArray(payload?.windows) || !payload.windows.every(w => w && typeof w.name === "string" && w.name.trim())) {
+    const verifiedScope = payload?.scope === "desktop_windows";
+    const validEntry = w => w && typeof w.name === "string" && w.name.trim() &&
+      (!verifiedScope || (typeof w.title === "string" && w.title.trim() &&
+        (w.minimized === undefined || typeof w.minimized === "boolean")));
+    if (!stepSucceeded(res) || !Array.isArray(payload?.windows) || !payload.windows.every(validEntry)) {
       const error = payload?.error || res?.error || "The PC did not return a window inventory.";
       return { action: "list_running_apps", params: {}, summary: error, result: { ok: false, error } };
     }
     const count = payload.windows.length;
-    const verifiedScope = payload.scope === "desktop_windows";
     const processes = new Set(payload.windows.map(w => w.name.trim().toLowerCase())).size;
+    const minimized = payload.windows.filter(w => w.minimized === true).length;
+    const scopeNote = payload.windows.every(w => typeof w.minimized === "boolean")
+      ? `${minimized} minimized. Hidden windows and background processes are excluded.`
+      : "Includes minimized windows. Hidden windows and background processes are excluded.";
     const header = verifiedScope
-      ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles across ${processes} distinct process name${processes === 1 ? "" : "s"}. This includes minimized windows and excludes background processes.`
+      ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles across ${processes} distinct process name${processes === 1 ? "" : "s"}. ${scopeNote}`
       : `The companion reported ${count} titled process entries. This older companion does not verify which windows are visible; update it for an accurate window list.`;
     if (/\bhow many\b/i.test(text)) {
       return { action: "list_running_apps", params: {}, summary: header, result: res };
     }
-    const rows = payload.windows.slice(0, 30).map(w => `- ${String(w.title || "(title unavailable)").replace(/[\r\n]+/g, " ")} — ${w.name || "unknown process"}${w.minimized ? " [minimized]" : ""}`);
+    const rows = payload.windows.slice(0, 30).map(w => `- ${String(w.title || "(title unavailable)").replace(/[\r\n]+/g, " ")} — ${w.name.replace(/[\r\n]+/g, " ")}${w.minimized === true ? " [minimized]" : ""}`);
     const omitted = count > 30 ? `\nShowing 30 of ${count} entries.` : "";
     return { action: "list_running_apps", params: {}, summary: header + (rows.length ? "\n" + rows.join("\n") : "") + omitted, result: res };
   }
@@ -814,7 +821,7 @@ async function tryFastDispatch(rawText, context = {}) {
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     const answer = ok
-      ? (directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
+      ? (directMatch.action === "list_running_apps" || directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
         ? directMatch.summary
         : `${directMatch.summary}, sir.`)
       : failureText(directMatch.result, directMatch.summary);
@@ -857,7 +864,10 @@ async function tryFastDispatch(rawText, context = {}) {
     return { matched: false };
   }
 
-  const combinedAnswer = summaries.length === 1
+  // Keep each inventory row intact, even when another command follows.
+  const combinedAnswer = executedSteps.some(step => step.action === "list_running_apps")
+    ? summaries.join("\n\n")
+    : summaries.length === 1
     ? `${summaries[0]}, sir.`
     : `${summaries.slice(0, -1).join(", ")} and ${summaries[summaries.length - 1]}, sir.`;
 

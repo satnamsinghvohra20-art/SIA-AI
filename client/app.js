@@ -2217,7 +2217,8 @@ function startListening() {
   if (liveListenResumeTimer) { window.clearTimeout(liveListenResumeTimer); liveListenResumeTimer = null; }
   if (!isLiveModeActive || isLiveMuted || liveState === "THINKING" || liveState === "SPEAKING") return;
   if (liveState !== "LISTENING") setLiveState("LISTENING");
-  startLiveSpeechSegment();
+  if (!liveMicStream && !liveMicPending) startMicVisualizer();
+  if (liveState !== "LISTENING") return;
   if (SiaVoiceActivity.usesPcDictation() || !recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
@@ -2225,13 +2226,14 @@ function startListening() {
           ? "Windows dictation is on. Speak your request in English, then pause."
           : "Speak your full request; SIA will act after you pause.";
       } else {
-        setLiveState("ERROR", "Voice input unavailable");
-        liveAssistantCaption.textContent = "This browser cannot record audio for Live Voice. Use the chat microphone instead.";
+        loseLiveMicrophone("This browser cannot record audio for Live Voice. Try a browser with microphone recording support.");
+        return;
       }
     }
     startLiveSpeechSegment();
     return;
   }
+  startLiveSpeechSegment();
   shouldBeListening = true;
   accumulatedTranscript = "";
   lastSpokenText = "";
@@ -2269,6 +2271,7 @@ let isLiveMuted = false;
 let liveAudioCtx = null;
 let liveAnalyser = null;
 let liveMicStream = null;
+let liveMicPending = false;
 let liveMeterTimer = null;
 let liveSegmentRecorder = null;
 let liveSegmentChunks = [];
@@ -2346,12 +2349,18 @@ function startLiveSpeechSegment() {
       if (liveSegmentRecorder === recorder && event.data?.size) liveSegmentChunks.push(event.data);
     });
     recorder.addEventListener("error", (event) => {
+      if (liveSegmentRecorder !== recorder) return;
       console.warn("[SIA Live Voice] Recording error:", event.error?.message || "unknown error");
       liveSegmentDiscard = true;
       stopLiveSpeechSegment();
     });
     recorder.addEventListener("stop", async () => {
       if (liveSegmentRecorder !== recorder) return;
+      // Some browsers deliver recorder stop before the unplug event.
+      if (liveMicStream?.getAudioTracks?.().some(track => track.readyState === "ended")) {
+        loseLiveMicrophone();
+        return;
+      }
       const capturedAt = recorder.speechStartedAt;
       const chunks = liveSegmentChunks;
       const discard = liveSegmentDiscard;
@@ -2471,7 +2480,9 @@ function startLiveSpeechSegment() {
   } catch (error) {
     liveSegmentRecorder = null;
     console.warn("[SIA Live Voice] Could not start audio recording:", error.message);
-    liveAssistantCaption.textContent = "Microphone recording could not start. Check this site's microphone permission.";
+    if (SiaVoiceActivity.usesPcDictation() || !recognition || liveSpeechFallbackActive) {
+      loseLiveMicrophone("Recording could not start. Check your microphone and choose Retry mic.");
+    }
   }
 }
 
@@ -2528,17 +2539,44 @@ function playChime(type) {
   } catch (_) { }
 }
 
+function loseLiveMicrophone(message = "Microphone disconnected. Reconnect it, choose Retry mic and repeat the full request.") {
+  stopMicVisualizer();
+  // A finished request or an approval can still be in progress. Leave it
+  // alone and request a new input only when listening resumes.
+  if (!isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+  liveTurn++;
+  stopListening();
+  setLiveState("ERROR", "Microphone unavailable");
+  liveUserCaption.textContent = "";
+  liveAssistantCaption.textContent = message;
+  liveMuteLabel.textContent = "Retry mic";
+  liveMuteBtn.title = "Retry microphone connection";
+  setLiveMicStatus("Listening stopped. The unfinished recording was discarded.", "error");
+}
+
+function retryLiveMicrophone() {
+  if (!isLiveModeActive || isLiveMuted || liveState !== "ERROR" || liveApproval) return;
+  liveMuteLabel.textContent = "Mute";
+  liveMuteBtn.title = "Mute/Unmute Mic";
+  liveAssistantCaption.textContent = "Reconnecting the microphone…";
+  setLiveState("LISTENING");
+  startListening();
+}
+
 async function startMicVisualizer() {
+  if (liveMicPending || liveMicStream) return;
   const requestId = ++liveMicRequestId;
+  liveMicPending = true;
   try {
     setLiveMicStatus("Requesting microphone permission…");
     const ctx = getAudioContext();
     if (!ctx || !navigator.mediaDevices?.getUserMedia) {
       setLiveMicStatus("Microphone level monitoring is unavailable in this browser.", "warning");
-      if (!recognition && isLiveModeActive) liveAssistantCaption.textContent = "This browser cannot access microphone audio for Live Voice.";
+      if (!recognition || liveSpeechFallbackActive || SiaVoiceActivity.usesPcDictation()) {
+        loseLiveMicrophone("Live Voice cannot access audio in this browser. Check microphone access or try a supported browser.");
+      }
       return;
     }
-    if (liveMicStream) return;
 
     const requestedStream = await navigator.mediaDevices.getUserMedia({
       audio: SiaVoiceActivity.recordingConstraints(SiaVoiceActivity.usesPcDictation()),
@@ -2548,6 +2586,17 @@ async function startMicVisualizer() {
       return;
     }
     liveMicStream = requestedStream;
+    const tracks = requestedStream.getAudioTracks();
+    if (!tracks.length || tracks.some(track => track.readyState === "ended")) {
+      loseLiveMicrophone();
+      return;
+    }
+    for (const track of tracks) {
+      track.enabled = !isLiveMuted;
+      track.addEventListener("ended", () => {
+        if (requestId === liveMicRequestId && liveMicStream === requestedStream) loseLiveMicrophone();
+      }, { once: true });
+    }
     const source = ctx.createMediaStreamSource(liveMicStream);
     liveAnalyser = ctx.createAnalyser();
     liveAnalyser.fftSize = 1024;
@@ -2561,7 +2610,8 @@ async function startMicVisualizer() {
     liveMicSignalSeen = false;
     liveMicNoVoiceNoticeShown = false;
     startLiveSpeechSegment();
-    setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
+    if (requestId !== liveMicRequestId) return;
+    if (!isLiveMuted && liveState === "LISTENING") setLiveMicStatus("Microphone active. Speak naturally; no wake phrase needed.");
     function checkEnergy() {
       if (!isLiveModeActive || requestId !== liveMicRequestId) return;
       let squareSum = 0;
@@ -2654,22 +2704,22 @@ async function startMicVisualizer() {
   } catch (error) {
     if (!isLiveModeActive || requestId !== liveMicRequestId) return;
     console.warn("[SIA Live Voice] Microphone access failed:", error.message);
-    if (isLiveModeActive) {
-      shouldBeListening = false;
-      try { recognition?.stop(); } catch (_) { }
-      setLiveState("ERROR", "Microphone unavailable");
-      const message = error.name === "NotAllowedError"
-        ? "Allow microphone access for SIA in your browser settings, then restart Live Voice."
-        : "SIA could not start the microphone. Check that it is connected and not in use by another app.";
-      liveAssistantCaption.textContent = message;
-      setLiveMicStatus(message, "error");
-    }
+    loseLiveMicrophone(error.name === "NotAllowedError"
+      ? "Allow microphone access for SIA in your browser settings, then choose Retry mic."
+      : "Check that the microphone is connected and available, then choose Retry mic.");
+  } finally {
+    if (requestId === liveMicRequestId) liveMicPending = false;
   }
 }
 
 function stopMicVisualizer() {
   liveMicRequestId += 1;
+  liveMicPending = false;
   stopLiveSpeechSegment(true);
+  liveSegmentRecorder = null;
+  liveSegmentChunks = [];
+  liveSegmentHadVoice = false;
+  liveAnalyser = null;
   liveSegmentVoiceFrames = 0;
   if (liveMeterTimer) {
     window.clearTimeout(liveMeterTimer);
@@ -2916,6 +2966,7 @@ function openLiveMode() {
   isLiveMuted = false;
   liveMuteBtn.classList.remove("muted");
   liveMuteLabel.textContent = "Mute";
+  liveMuteBtn.title = "Mute/Unmute Mic";
   liveVoiceOverlay.hidden = false;
   liveUserCaption.textContent = "";
   liveAssistantCaption.textContent = "Speak your full request; SIA will act after you pause.";
@@ -2923,7 +2974,6 @@ function openLiveMode() {
   stopSpeaking(false);
   setLiveState("LISTENING");
   startListening();
-  startMicVisualizer();
 }
 
 function closeLiveMode() {
@@ -2953,6 +3003,8 @@ if (liveEndBtn) {
 // Live Orb Touch / Interruption
 if (liveOrb) {
   liveOrb.addEventListener("click", () => {
+    if (liveState === "ERROR") return retryLiveMicrophone();
+    if (liveApproval || liveSegmentTranscribing) return;
     if (liveState === "SPEAKING") {
       playChime("interrupt");
       stopSpeaking(false);
@@ -2979,6 +3031,7 @@ if (liveInterruptBtn) {
 
 if (liveMuteBtn) {
   liveMuteBtn.addEventListener("click", () => {
+    if (liveState === "ERROR") return retryLiveMicrophone();
     isLiveMuted = !isLiveMuted;
     if (isLiveMuted) {
       liveTurn++;
