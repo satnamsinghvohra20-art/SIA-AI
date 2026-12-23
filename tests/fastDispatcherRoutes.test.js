@@ -52,6 +52,18 @@ test("running-app replies show window evidence and identify older process-only i
   assert.match(current.answer, /2 open desktop windows/);
   assert.match(current.answer, /SIA — Edge/);
   assert.match(current.answer, /Example — Chrome.*\[minimized\]/);
+  const { heuristicClassify } = require("../server/classifier");
+  for (const request of [
+    "Sia, what apps are running right now?", "Show me the active apps", "which apps are open on my laptop?",
+    "Tell me what programs are currently running", "list running applications", "What windows do I have open?", "Open windows",
+  ]) {
+    assert.equal(heuristicClassify(request), "device_control", request);
+    assert.equal(isSafeDeterministicFastIntent(request), true, request);
+    assert.equal((await tryFastDispatch(request)).answer, current.answer, request);
+  }
+  for (const request of ["How do I check running apps?", "What apps are running on the server?", "What apps are open source?"]) {
+    assert.equal(isSafeDeterministicFastIntent(request), false, request);
+  }
   delete inventory.scope;
   const legacy = await tryFastDispatch("list running apps");
   assert.match(legacy.answer, /older companion does not verify/);
@@ -60,6 +72,12 @@ test("running-app replies show window evidence and identify older process-only i
   const missing = await tryFastDispatch("list running apps");
   assert.equal(missing.ok, false);
   assert.doesNotMatch(missing.answer, /0 open desktop windows/);
+  for (const bad of [{ success: false, windows: [] }, { windows: [null] }, { windows: [{}] }]) {
+    inventory = bad;
+    const failure = await tryFastDispatch("what apps are running?");
+    assert.equal(failure.ok, false);
+    assert.doesNotMatch(failure.answer, /reported \d/);
+  }
 });
 
 test("pre-model fast routing is limited to single safe deterministic commands", () => {

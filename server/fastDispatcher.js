@@ -7,7 +7,7 @@ const desktopBridge = require("./deviceControl/desktopBridge");
 const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
-const { normalizeDeviceRequest, deviceSpecsCommand } = require("./classifier");
+const { normalizeDeviceRequest, deviceSpecsCommand, windowInventoryCommand } = require("./classifier");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$|^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
@@ -105,7 +105,7 @@ function hostedDeviceTaskError(text) {
     /^(?:take\s+)?screenshot$|^capture\s+screen$/i,
     /^(?:show\s+desktop|minimi[sz]e|maximi[sz]e|restore|close\s+active\s+window|lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation))/i,
     /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
-    /^(?:list|show)\s+(?:running\s+apps|open\s+windows|running\s+applications)|^what\s+apps\s+are\s+open$/i,
+    windowInventoryCommand,
     systemInfoCommand, deviceSpecsCommand,
     /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
     /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
@@ -181,7 +181,7 @@ function isSafeDeterministicFastIntent(rawText) {
     /^(?:lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation)|lock\s+(?:my|the|this)\s+machine)$/i,
     /^(?:set|adjust|change)\s+brightness(?:\s+to)?\s+\d+%?|(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|brightness\s+\d+%?$/i,
     /^(?:play\/pause|play or pause|toggle playback|pause(?: music| playback)?|resume(?: music| playback)?|unpause|next track|next song|skip song|skip track|previous track|previous song|prev track|prev song|stop music|stop playback|stop media)$/i,
-    /^(?:list running apps|list open windows|list running applications|show running apps|show open windows|what apps are open)$/i,
+    windowInventoryCommand,
   ].some((pattern) => pattern.test(text));
 }
 
@@ -511,7 +511,7 @@ async function executeSingleIntent(rawInput, context = {}) {
 
   // 9. Universal App & Website Launcher
   const openMatch = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
-  if (openMatch && !text.startsWith("open file")) {
+  if (openMatch && !text.startsWith("open file") && !windowInventoryCommand.test(text)) {
     const rawApp = system.normalizeAppName(openMatch[1].trim());
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
@@ -738,17 +738,17 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 20. List Running Applications & Windows
-  if (/^(?:list running apps|list open windows|list running applications|show running apps|show open windows|what apps are open)$/i.test(text)) {
+  if (windowInventoryCommand.test(text)) {
     const res = await dispatchDeviceAction("list_running_apps", {}, context);
     const payload = actionPayload(res);
-    if (!Array.isArray(payload.windows)) {
+    if (!stepSucceeded(res) || !Array.isArray(payload?.windows) || !payload.windows.every(w => w && typeof w.name === "string" && w.name.trim())) {
       const error = payload?.error || res?.error || "The PC did not return a window inventory.";
       return { action: "list_running_apps", params: {}, summary: error, result: { ok: false, error } };
     }
     const count = payload.windows.length;
     const verifiedScope = payload.scope === "desktop_windows";
     const header = verifiedScope
-      ? `Windows reported ${count} open desktop windows (including minimized windows; background processes excluded).`
+      ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles, including minimized windows. This excludes background processes.`
       : `The companion reported ${count} titled process entries. This older companion does not verify which windows are visible; update it for an accurate window list.`;
     const rows = payload.windows.slice(0, 30).map(w => `- ${String(w.title || "(title unavailable)").replace(/[\r\n]+/g, " ")} — ${w.name || "unknown process"}${w.minimized ? " [minimized]" : ""}`);
     const omitted = count > 30 ? `\nShowing 30 of ${count} entries.` : "";

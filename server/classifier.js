@@ -302,8 +302,13 @@ const SPOKEN_VERB_FORMS = Object.freeze({
 
 const deviceSpecsCommand = /^(?:(?:tell\s+me|show(?:\s+me)?|check|get|what(?:['’]s|\s+is|\s+are))\s+)?(?:my|this|the)\s+(?:device|computer|pc|laptop|system|machine)(?:['’]s)?\s+(?:config(?:uration)?|(?:hardware\s+)?spec(?:ification)?s|system\s+info(?:rmation)?)(?:\s+please)?[.?!]*$/i;
 
+// Match current desktop requests only. Explanations, background processes and
+// questions about other machines must not disclose window titles.
+const windowInventoryCommand = /^(?:(?:tell me |show me )?(?:what|which) (?:apps|applications|programs|windows) (?:are|do i have) (?:currently )?(?:open|running|active)|(?:(?:list|show(?: me)?|check|get|detect) )?(?:all )?(?:(?:my|the) )?(?:currently )?(?:running|open|active) (?:apps|applications|programs|windows))(?: on (?:my|this|the) (?:pc|computer|laptop|desktop|device|system))?(?: right now| now| currently)?(?: please)?[.?!]*$/i;
+
 function isExplicitSystemInfoRequest(value) {
-  if (deviceSpecsCommand.test(normalizeDeviceRequest(value))) return true;
+  const request = normalizeDeviceRequest(value);
+  if (deviceSpecsCommand.test(request) || windowInventoryCommand.test(request)) return true;
   const text = String(value || "");
   const metric = /\b(?:ram|memory|cpu|processor|battery|storage|disk\s+space|operating\s+system|system\s+info(?:rmation)?|system\s+status)\b/i.test(text);
   const host = /\b(?:this|my|the)\s+(?:pc|computer|laptop|device|machine|system)\b/i.test(text);
@@ -475,4 +480,4 @@ async function classify(text) {
   return { category: llmGuess, method: "llm" };
 }
 
-module.exports = { classify, heuristicClassify, normalizeDeviceRequest, isInformationalQuestion, deviceSpecsCommand };
+module.exports = { classify, heuristicClassify, normalizeDeviceRequest, isInformationalQuestion, deviceSpecsCommand, windowInventoryCommand };

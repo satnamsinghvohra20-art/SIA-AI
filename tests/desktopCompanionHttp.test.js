@@ -866,8 +866,26 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     assert.ok(answer.includes(detail) && answer.includes("2. " + number), path + " " + answer);
     if (path === "chat/stream" || path === "chat") assert.ok(payload.userMessageId);
   }
-  ws.off("message", handleInfo);
   assert.deepEqual(commands, ["list_running_apps", "get_system_info", "list_running_apps", "get_system_info"]);
+  for (const [path, key, instruction] of [
+    ["chat/stream", "message", "Which apps are running right now?"],
+    ["chat", "message", "What apps are open on my laptop?"],
+    ["device/command", "instruction", "Show me the active apps"],
+    ["voice-command", "text", "Sia, what programs are currently running?"],
+  ]) {
+    const before = commands.length;
+    const response = await fetch(base + "/api/" + path, {
+      method: "POST",
+      headers: { Cookie: cookie, "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: instruction, sessionId: pairing.sessionId }),
+    });
+    assert.equal(response.status, 200, path);
+    const body = await response.text();
+    assert.deepEqual(commands.slice(before), ["list_running_apps"], path);
+    assert.match(body, /Example app/, path);
+    assert.match(body, /older companion/, path);
+  }
+  ws.off("message", handleInfo);
   assert.equal(localInferenceRequests, priorInference);
 
   const localRequestsBeforeVoiceForcedDeviceCommand = localInferenceRequests;
