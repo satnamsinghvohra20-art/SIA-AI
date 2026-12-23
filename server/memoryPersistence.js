@@ -1,8 +1,10 @@
 const fs = require("fs");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const path = require("path");
 const { neon } = require("@neondatabase/serverless");
 const { resolveDataDirectory } = require("./dataDirectory");
 const { logStructuredEvent } = require("./structuredLogger");
+const { parseConversationIndex } = require("./conversationIndex");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSION_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -15,7 +17,11 @@ const ALLOWED_SESSION_FILES = new Set([
   "knowledge.json",
 ]);
 const syncQueue = new Map();
+const scheduled = new Map();
 const failedKeys = new Set();
+const writeScope = new AsyncLocalStorage();
+let recoveryTimer = null;
+let recoveryDelay = 2000;
 let sql = null;
 let readyPromise = null;
 let persistenceState = "disabled";
@@ -88,9 +94,14 @@ async function retry(operation, attempts = 3) {
   throw lastError;
 }
 
-async function persistFileKey(key) {
+async function persistFileKey(key, snapshot) {
   const absolutePath = path.resolve(DATA_DIR, ...key.split("/"));
-  const content = await fs.promises.readFile(absolutePath, "utf8");
+  // Windows cannot always replace a file during an asynchronous read. For
+  // append-only transcripts and retries, close the handle before yielding.
+  const content = snapshot ?? (process.platform === "win32"
+    ? fs.readFileSync(absolutePath, "utf8")
+    : await fs.promises.readFile(absolutePath, "utf8"));
+  if (key.endsWith("/conversations.json")) parseConversationIndex(content);
   await retry(() => sql.query(
     "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()",
     [key, content],
@@ -136,6 +147,14 @@ async function synchronizeMemoryFiles(remoteRows, localFiles, {
   },
   logEvent = logStructuredEvent,
 } = {}) {
+  function validIndex(file) {
+    if (!file.key.endsWith("/conversations.json")) return true;
+    try { parseConversationIndex(file.content); return true; }
+    catch {
+      logEvent("memory.persistence", { action: "restore", status: "rejected", code: "INVALID_CONVERSATION_INDEX" });
+      return false;
+    }
+  }
   const validRemoteRows = [];
   for (const row of Array.isArray(remoteRows) ? remoteRows : []) {
     const key = String(row?.file_key || "");
@@ -151,13 +170,20 @@ async function synchronizeMemoryFiles(remoteRows, localFiles, {
     if (typeof file?.key !== "string"
       || memoryKeyForPath(path.resolve(DATA_DIR, ...file.key.split("/"))) !== file.key
       || typeof file.content !== "string") continue;
-    localByKey.set(file.key, file);
+    if (validIndex(file)) localByKey.set(file.key, file);
   }
 
   let restored = 0;
   let localWins = 0;
   for (const remoteFile of validRemoteRows) {
     const localFile = localByKey.get(remoteFile.key);
+    // Do not replace a valid index based solely on the timestamp of a
+    // damaged copy. If neither copy is readable, retain the broken index
+    // locally so the store refuses writes instead of seeding an empty list.
+    if (!validIndex(remoteFile)) {
+      if (!localFile) await writeLocal(remoteFile.key, remoteFile.content);
+      continue;
+    }
     if (localFile && localFile.content !== remoteFile.content
       && timestampMs(localFile.updatedAt) > timestampMs(remoteFile.updatedAt)) {
       const rows = await updateRemote(localFile);
@@ -165,7 +191,8 @@ async function synchronizeMemoryFiles(remoteRows, localFiles, {
         // A different SIA instance updated this key while startup reconciliation
         // was in progress. Prefer that newer database copy over a stale local read.
         const latestRemote = await readRemote(remoteFile.key);
-        if (latestRemote && typeof latestRemote.content === "string") {
+        if (latestRemote && typeof latestRemote.content === "string"
+          && validIndex({ key: remoteFile.key, content: latestRemote.content })) {
           await writeLocal(remoteFile.key, latestRemote.content);
           restored += 1;
         }
@@ -183,18 +210,45 @@ async function synchronizeMemoryFiles(remoteRows, localFiles, {
 
   const missingLocalFiles = localFilesMissingFromRemote(
     validRemoteRows.map((row) => ({ file_key: row.key })),
-    localFiles,
+    [...localByKey.values()],
   );
   for (const file of missingLocalFiles) await insertRemote(file);
   return { restored, seeded: missingLocalFiles.length, localWins };
 }
 
-function trackFile(filePath) {
+// Retry only file writes, never the chat or device action that produced them.
+// Read the current file again so a later edit or deletion supersedes old data.
+function scheduleRecovery() {
+  if (!persistenceInitialized || !sql || recoveryTimer || !failedKeys.size) return;
+  recoveryTimer = writeScope.exit(() => setTimeout(() => {
+    recoveryTimer = null;
+    if (!persistenceInitialized || !sql) return;
+    recoveryDelay = Math.min(recoveryDelay * 2, 60000);
+    for (const key of failedKeys) {
+      if (!syncQueue.has(key)) trackFile(path.resolve(DATA_DIR, ...key.split("/")));
+    }
+  }, recoveryDelay));
+  recoveryTimer.unref();
+}
+
+function trackFile(filePath, snapshot) {
   if (!sql) return;
   const key = memoryKeyForPath(filePath);
   if (!key) return;
+  writeScope.getStore()?.add(key);
+  // Within one turn the user and assistant can update the same files.
+  // Coalesce pending snapshots, but serialize behind any in-flight upload.
+  if (scheduled.has(key)) {
+    scheduled.get(key).snapshot = snapshot;
+    return;
+  }
+  const batch = { snapshot };
+  scheduled.set(key, batch);
   const previous = syncQueue.get(key) || Promise.resolve();
-  const pending = previous.catch(() => {}).then(() => persistFileKey(key));
+  const pending = previous.catch(() => {}).then(() => new Promise(resolve => setImmediate(resolve))).then(() => {
+    scheduled.delete(key);
+    return persistFileKey(key, batch.snapshot);
+  });
   syncQueue.set(key, pending);
   pending.then(() => {
     failedKeys.delete(key);
@@ -204,6 +258,12 @@ function trackFile(filePath) {
     logStructuredEvent("memory.persistence", { action: "save", status: "failed", code: error?.code || "MEMORY_SAVE_FAILED" });
   }).finally(() => {
     if (syncQueue.get(key) === pending) syncQueue.delete(key);
+    if (failedKeys.size) scheduleRecovery();
+    else {
+      if (recoveryTimer) clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+      recoveryDelay = 2000;
+    }
     if (persistenceInitialized && sql && persistenceState === "degraded"
       && failedKeys.size === 0 && syncQueue.size === 0) {
       persistenceState = "connected";
@@ -211,15 +271,23 @@ function trackFile(filePath) {
   });
 }
 
+function withWriteScope(run) {
+  return writeScope.run(new Set(), run);
+}
+
 async function flush() {
+  // Reads and independent chats must not wait for, or report errors from,
+  // another request's saves. Outside HTTP requests, drain the whole queue.
+  const keys = writeScope.getStore();
   while (syncQueue.size) {
-    const current = [...syncQueue.entries()];
-    const results = await Promise.allSettled(current.map(([, pending]) => pending));
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure) {
-      persistenceState = "degraded";
-      throw new Error("SIA could not confirm saving memory to the configured database.");
-    }
+    const pending = keys ? [...keys].map(key => syncQueue.get(key)).filter(Boolean) : [...syncQueue.values()];
+    if (!pending.length) break;
+    await Promise.allSettled(pending);
+  }
+  // A write can finish (and leave the queue) before the handler calls flush.
+  // A subsequent successful write of the same file supersedes that failure.
+  if (keys ? [...keys].some(key => failedKeys.has(key)) : failedKeys.size) {
+    throw new Error("SIA could not confirm saving memory to the configured database.");
   }
 }
 
@@ -262,4 +330,4 @@ function getStatus() {
   return persistenceState;
 }
 
-module.exports = { initialize, flush, trackFile, getStatus, memoryKeyForPath, localFilesMissingFromRemote, synchronizeMemoryFiles };
+module.exports = { initialize, flush, trackFile, withWriteScope, getStatus, memoryKeyForPath, localFilesMissingFromRemote, synchronizeMemoryFiles };

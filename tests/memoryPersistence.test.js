@@ -89,6 +89,28 @@ test("Neon startup preserves and re-uploads a newer local conversation after a f
   assert.deepEqual(uploaded, [{ key, content: "latest local transcript", updatedAt: localTime }]);
 });
 
+test("startup prefers a readable chat list over a damaged copy, regardless of modification times", async () => {
+  const key = "sessions/example/conversations.json";
+  const valid = JSON.stringify({ conversations: [{ id: "default", title: "Saved" }] });
+  const damaged = '{"conversations":[';
+  for (const remoteValid of [true, false]) {
+    const restored = [];
+    const rejected = [];
+    await synchronizeMemoryFiles([{
+      file_key: key, content: remoteValid ? valid : damaged, updated_at: remoteValid ? 1 : 2,
+    }], [{
+      key, content: remoteValid ? damaged : valid, updatedAt: remoteValid ? 2 : 1,
+    }], {
+      writeLocal: async (_, text) => restored.push(text),
+      insertRemote: assert.fail,
+      updateRemote: assert.fail,
+      logEvent: (_, detail) => rejected.push(detail.code),
+    });
+    assert.deepEqual(rejected, ["INVALID_CONVERSATION_INDEX"]);
+    assert.deepEqual(restored, remoteValid ? [valid] : []);
+  }
+});
+
 test("private SIA backup migration rebuilds only allowlisted chat and memory records", () => {
   const backup = {
     schemaVersion: 1,

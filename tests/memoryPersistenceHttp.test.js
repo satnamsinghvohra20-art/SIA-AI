@@ -19,8 +19,8 @@ async function stopServer(child) {
   }
 }
 
-async function startServer(t, dataDir, environment = {}) {
-  const child = spawn(process.execPath, [serverPath], {
+async function startServer(t, dataDir, environment = {}, args = []) {
+  const child = spawn(process.execPath, [...args, serverPath], {
     cwd: path.join(__dirname, ".."),
     env: {
       ...process.env,
@@ -72,6 +72,54 @@ function cookieFrom(login) {
     : [login.headers.get("set-cookie")];
   return values.map((value) => value.split(";")[0]).filter(Boolean).join("; ");
 }
+
+test("a failed transcript sync preserves the reply, warns the client and recovers without resending", async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-recover-turn-"));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const { base } = await startServer(t, dataDir, {
+    NEON_DATABASE_URL: "postgres://test.invalid/isolated-memory",
+  }, ["--require", path.join(__dirname, "helpers", "offlineMemory.cjs")]);
+  const login = await fetch(base + "/api/login", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "memory-restart-test-password" }),
+  });
+  assert.equal(login.status, 200);
+  const headers = { Cookie: cookieFrom(login), "Content-Type": "application/json" };
+  const post = (route, payload) => fetch(base + "/api/" + route, {
+    method: "POST", headers, body: JSON.stringify(payload),
+  });
+  const { conversation } = await (await post("conversations", {})).json();
+  const message = "open my calendar";
+  const marker = path.join(dataDir, "pause-sync");
+  await fs.writeFile(marker, "");
+  const streamed = await (await post("chat/stream", { message, conversationId: conversation.id })).text();
+  assert.match(streamed, /event: done[\s\S]*Google Calendar[\s\S]*event: memory_pending/);
+  assert.equal((streamed.match(/event: done/g) || []).length, 1);
+  const health = async () => (await (await fetch(base + "/api/health")).json()).memoryDatabase;
+  assert.equal(await health(), "degraded");
+  const separate = await post("conversations", {});
+  assert.equal(separate.status, 201, "another chat must stay available");
+  const id = (await separate.json()).conversation.id;
+  const regular = await post("chat", { message, conversationId: id });
+  assert.equal(regular.status, 200);
+  assert.equal(regular.headers.get("x-sia-memory"), "pending");
+  assert.match((await regular.json()).answer, /Google Calendar/);
+  await fs.unlink(marker);
+  const deadline = Date.now() + 12000;
+  while (await health() !== "connected" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(await health(), "connected");
+  const synced = await fs.readFile(path.join(dataDir, "synced-transcripts"), "utf8");
+  const uploads = synced.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(uploads.length, 2, "one recovered transcript per chat");
+  for (const chat of [conversation.id, id]) {
+    const history = await (await fetch(base + "/api/history?conversationId=" + chat, { headers })).json();
+    assert.deepEqual(history.messages.map(m => m.role), ["user", "assistant"]);
+    const row = uploads.find(([key]) => key.endsWith("_" + chat.replace(/-/g, "") + "/chat-history.jsonl"));
+    assert.ok(row, "the recovered records include this chat");
+    const remote = row[1].trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(remote.map(m => [m.id, m.content]), history.messages.map(m => [m.id, m.content]));
+  }
+});
 
 test("temporary Neon outage leaves login available and retries memory restoration", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-memory-outage-"));

@@ -101,4 +101,19 @@ test("memory persistence initializes, restores remote files, and recovers after 
   await persistence.flush();
   assert.equal(memoryWrites.at(-1).params[1], "recovered transcript");
   assert.equal(persistence.getStatus(), "connected");
+
+  // A failed file may never be edited again. Recovery cannot depend on a
+  // new chat request, especially when another file has already succeeded.
+  failMemoryWrites = true;
+  await fs.promises.writeFile(localConversation, "last turn before the outage");
+  persistence.trackFile(localConversation);
+  await assert.rejects(persistence.flush(), /could not confirm saving memory/);
+  failMemoryWrites = false;
+  const deadline = Date.now() + 6500;
+  while (persistence.getStatus() !== "connected" && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(persistence.getStatus(), "connected");
+  assert.equal(memoryWrites.at(-1).params[1], "last turn before the outage");
+  assert.equal(memoryWrites.filter(write => write.params[1] === "last turn before the outage").length, 1);
 });

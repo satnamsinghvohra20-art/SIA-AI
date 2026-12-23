@@ -2896,6 +2896,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId: activeConversationId }),
     });
+    if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json();
 
     if (generation !== historyGeneration) return;
@@ -3696,6 +3697,7 @@ composer.addEventListener("submit", async (e) => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId }),
       });
+      if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
       const data = await res.json();
       thinkingEl.remove();
       if (generation !== historyGeneration) return;
@@ -3957,6 +3959,8 @@ composer.addEventListener("submit", async (e) => {
               }
             }
           }
+        } else if (eventName === "memory_pending") {
+          showMemorySyncStatus("degraded");
         } else if (eventName === "done") {
           streamFinished = true;
           if (!attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
@@ -4321,6 +4325,7 @@ async function submitApprovalDecision(decision, isCurrent, onWait) {
       body: JSON.stringify(decision),
       signal: globalThis.AbortSignal?.timeout?.(30000),
     });
+    if (response.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     result = await response.json();
   } catch { /* Check the original task below. */ }
   if (!isCurrent()) return;
@@ -4450,6 +4455,7 @@ async function executeDeviceInstruction(instruction) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId }),
     });
+    if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json();
     if (generation !== historyGeneration) return;
 
@@ -4858,6 +4864,13 @@ if (briefingCloseBtn && briefingOverlay) briefingCloseBtn.addEventListener("clic
 // ============================================================
 // Hiltron Real-Time Telemetry Polling (Health + Ambient Sentinel)
 // ============================================================
+function showMemorySyncStatus(status) {
+  const notice = document.getElementById("memory-sync-warning");
+  if (!notice) return;
+  if (status === "degraded") notice.hidden = false;
+  if (status === "connected" || status === "disabled") notice.hidden = true;
+}
+
 async function updateHiltronTelemetry() {
   const hudServerStatus = document.getElementById("hud-server-status");
   const hudMemory = document.getElementById("hud-memory");
@@ -4884,6 +4897,7 @@ async function updateHiltronTelemetry() {
 
     if (healthRes && healthRes.ok) {
       const data = healthResult.data;
+      showMemorySyncStatus(data.memoryDatabase);
       if (hudServerStatus) hudServerStatus.textContent = data.status === "healthy" ? "ONLINE" : "DEGRADED";
       if (hudMemory) hudMemory.textContent = Number.isFinite(data.processMemoryMB) ? `${data.processMemoryMB.toFixed(1)} MB` : "Unavailable";
       if (hudCpu) {

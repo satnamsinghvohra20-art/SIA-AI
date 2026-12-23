@@ -222,9 +222,12 @@ app.use(async (req, res, next) => {
   }
 });
 
-// Chat endpoints include streaming responses. Flush any memory-file writes to
-// Neon before the HTTP response finishes, so a successful response confirms
-// that this turn's chat and memory data reached durable storage.
+// Keep task results separate from save status. Repeating an already executed
+// action because history could not sync may cause an external side effect twice.
+const taskResponsePaths = new Set([
+  "/api/chat", "/api/chat/consensus", "/api/device/command", "/api/device/confirm",
+  "/api/voice-command", "/api/voice-command/confirm",
+]);
 app.use((req, res, next) => {
   if (!requiresMemoryPersistence(req.path)) return next();
   const originalEnd = res.end.bind(res);
@@ -236,13 +239,18 @@ app.use((req, res, next) => {
       () => originalEnd(...args),
       (error) => {
         logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "flush", status: "failed", code: error?.code || "MEMORY_FLUSH_FAILED" });
-        if (!res.headersSent) res.statusCode = 503;
+        if (!res.headersSent) {
+          res.setHeader("X-SIA-Memory", "pending");
+          if (!taskResponsePaths.has(req.path) && res.statusCode < 400) res.statusCode = 503;
+        } else if (!res.destroyed && !res.writableEnded && req.path === "/api/chat/stream") {
+          res.write('event: memory_pending\ndata: {"pending":true}\n\n');
+        }
         originalEnd(...args);
       },
     );
     return res;
   };
-  next();
+  memoryPersistence.withWriteScope(next);
 });
 
 if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured" && !process.env.NEON_DATABASE_URL) {
@@ -591,6 +599,12 @@ function scheduleDeviceWork(req, run) {
   req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run);
 }
 
+function chatIndexUnavailable(res, error) {
+  if (error?.code !== "CHAT_INDEX_UNAVAILABLE") return false;
+  res.status(503).json({ code: error.code, error: error.message });
+  return true;
+}
+
 function getConversationScope(req, res, conversationId) {
   try {
     const scope = conversations.resolveSessionId(req.sessionId, conversationId);
@@ -608,6 +622,7 @@ function getConversationScope(req, res, conversationId) {
     }
     return scope;
   } catch (error) {
+    if (chatIndexUnavailable(res, error)) return null;
     const status = /not found/i.test(error.message) ? 404 : 400;
     res.status(status).json({ error: error.message });
     return null;
@@ -698,6 +713,7 @@ app.get("/api/conversations", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     res.json({ conversations: conversations.list(req.sessionId) });
   } catch (error) {
+    if (chatIndexUnavailable(res, error)) return;
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_list", status: "failed", code: error?.code || "CONVERSATION_LIST_FAILED" });
     res.status(500).json({ error: "Could not load chat history." });
   }
@@ -708,6 +724,7 @@ app.post("/api/conversations", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     res.status(201).json({ conversation: conversations.create(req.sessionId) });
   } catch (error) {
+    if (chatIndexUnavailable(res, error)) return;
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_create", status: "failed", code: error?.code || "CONVERSATION_CREATE_FAILED" });
     res.status(500).json({ error: "Could not create a new chat." });
   }
@@ -748,6 +765,7 @@ app.patch("/api/conversations/:conversationId", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     return res.json({ conversation });
   } catch (error) {
+    if (chatIndexUnavailable(res, error)) return;
     const status = /not found/i.test(error.message) ? 404 : 400;
     return res.status(status).json({ error: error.message || "Could not rename this chat." });
   }
@@ -759,6 +777,7 @@ app.post("/api/conversations/:conversationId/pin", (req, res) => {
     res.set("Cache-Control", "no-store, private");
     return res.json({ conversation });
   } catch (error) {
+    if (chatIndexUnavailable(res, error)) return;
     const status = /not found/i.test(error.message) ? 404 : 400;
     return res.status(status).json({ error: error.message || "Could not update the pinned chat." });
   }

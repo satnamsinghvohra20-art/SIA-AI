@@ -16,6 +16,7 @@ const RECENT_MESSAGE_LIMIT = 20; // keep this many raw messages before folding i
 const MODEL_CONTEXT_RECENT_LIMIT = 8; // send the latest four turns; retrieve older relevant turns separately
 const DEFAULT_SESSION = "cli"; // used by loop.js when run standalone outside any HTTP session
 const HISTORY_CACHE = new Map();
+const HISTORY_NEEDS_SEPARATOR = new WeakSet();
 const HISTORY_CACHE_LIMIT = 24;
 const HISTORY_TERM_INDEX = new Map();
 const SUMMARY_QUEUES = new Map();
@@ -67,7 +68,15 @@ function loadHistoryCache(sessionId) {
   let messages = [];
   if (fs.existsSync(file)) {
     const raw = fs.readFileSync(file, "utf8");
-    messages = raw.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch (_) { return []; } });
+    messages = raw.split("\n").filter(Boolean).flatMap(line => {
+      try {
+        const record = JSON.parse(line);
+        return typeof record?.role === "string" ? [record] : [];
+      } catch { return []; }
+    });
+    // A restored or interrupted archive may end with a complete record or
+    // a fragment. Leave its bytes intact and start the next record separately.
+    if (raw && !raw.endsWith("\n")) HISTORY_NEEDS_SEPARATOR.add(messages);
   } else {
     // One-time migration for conversations saved before transcript archives existed.
     const legacy = readState(sessionId).recent_messages || [];
@@ -91,7 +100,9 @@ function appendHistory(sessionId, message) {
   ensureSessionDir(sessionId);
   const record = { id: randomUUID(), ...message };
   const cache = loadHistoryCache(sessionId);
-  fs.appendFileSync(historyPath(sessionId), JSON.stringify(record) + "\n");
+  const prefix = HISTORY_NEEDS_SEPARATOR.has(cache) ? "\n" : "";
+  fs.appendFileSync(historyPath(sessionId), prefix + JSON.stringify(record) + "\n");
+  HISTORY_NEEDS_SEPARATOR.delete(cache);
   trackFile(historyPath(sessionId));
   cache.push(record);
   indexHistoryMessage(sessionId, record);
@@ -254,9 +265,10 @@ function ensureSessionDir(sessionId) {
  */
 function atomicWriteJSON(filePath, obj) {
   const tmp = filePath + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  const serialized = JSON.stringify(obj, null, 2);
+  fs.writeFileSync(tmp, serialized);
   fs.renameSync(tmp, filePath);
-  trackFile(filePath);
+  trackFile(filePath, serialized);
 }
 
 function atomicWriteText(filePath, text) {

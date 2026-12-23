@@ -273,6 +273,34 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     if (calls.length !== 1 || !/Which calendar should I open/i.test(calls[0])) {
       throw new Error("A finished sentence was missing or repeated during streaming speech.");
     }
+    // A completed action can still have an unsaved transcript. Display the
+    // warning separately, and clear it when the health check recovers.
+    await devtools.evaluate(`(() => {
+      const original = window.fetch;
+      window.memoryProbe = { original, requests: 0 };
+      window.fetch = (url, options) => {
+        if (url === "/api/health") return Promise.resolve(Response.json({ status: "healthy", memoryDatabase: "connecting" }));
+        if (url !== "/api/chat/stream") return original(url, options);
+        window.memoryProbe.requests++;
+        const events = 'event: done\\ndata: {"ok":true,"answer":"Verified action result"}\\n\\n' +
+          'event: memory_pending\\ndata: {"pending":true}\\n\\n';
+        return Promise.resolve(new Response(events));
+      };
+      document.getElementById("message-input").value = "Synthetic memory warning";
+      document.getElementById("send-btn").click();
+      return true;
+    })()`);
+    await waitForPageValue(devtools, `!document.getElementById("send-btn").disabled
+      && document.getElementById("memory-sync-warning").offsetHeight > 0
+      && document.getElementById("chat-window").innerText.includes("Verified action result")`, "a sync warning alongside the completed reply");
+    const recoveredOnce = await devtools.evaluate(`(async () => {
+      const probe = window.memoryProbe;
+      window.fetch = probe.original;
+      delete window.memoryProbe;
+      await updateHiltronTelemetry();
+      return probe.requests === 1 && document.getElementById("memory-sync-warning").hidden;
+    })()`);
+    if (!recoveredOnce) throw new Error("Storage recovery repeated a request or left a stale warning.");
     // Simulate a conflict with another tab, then a dropped browser connection.
     // The original draft should survive the first, and the second must never
     // display a partial result as a completed answer.

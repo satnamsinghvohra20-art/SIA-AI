@@ -642,6 +642,15 @@ body {
   color: var(--text-dim);
 }
 
+#memory-sync-warning {
+  margin: 4px 12px 8px;
+  padding: 8px 12px;
+  background: rgba(245, 166, 35, 0.1);
+  border-left: 3px solid #f5b650;
+  color: var(--text);
+  font: 13px/1.45 var(--sans);
+}
+
 #dictation-note {
   flex-basis: 100%;
   font: 12px/1.4 var(--sans);

@@ -8,8 +8,7 @@ const { logStructuredEvent } = require("./structuredLogger");
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
-const CONVERSATION_ID_PATTERN = /^[a-f0-9-]{36}$/i;
-const LEGACY_CONVERSATION_ID = "default";
+const { parseConversationIndex, CONVERSATION_ID_PATTERN, LEGACY_CONVERSATION_ID } = require("./conversationIndex");
 
 function assertSessionId(sessionId) {
   if (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid SIA session.");
@@ -23,11 +22,13 @@ function indexPath(sessionId) {
 function readIndex(sessionId) {
   const file = indexPath(sessionId);
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return Array.isArray(parsed.conversations) ? parsed.conversations : [];
+    return parseConversationIndex(fs.readFileSync(file, "utf8"));
   } catch (error) {
-    if (error.code !== "ENOENT") logStructuredEvent("conversation.storage", { action: "read", status: "failed", code: error?.code || "CONVERSATION_READ_FAILED" });
-    return [];
+    if (error.code === "ENOENT") return [];
+    logStructuredEvent("conversation.storage", { action: "read", status: "failed", code: error?.code || "CONVERSATION_READ_FAILED" });
+    throw Object.assign(new Error("SIA could not read the saved chat list. The list was left unchanged."), {
+      code: "CHAT_INDEX_UNAVAILABLE",
+    });
   }
 }
 
@@ -35,9 +36,10 @@ function writeIndex(sessionId, conversations) {
   const file = indexPath(sessionId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify({ conversations }, null, 2), { mode: 0o600 });
+  const serialized = JSON.stringify({ conversations }, null, 2);
+  fs.writeFileSync(temp, serialized, { mode: 0o600 });
   fs.renameSync(temp, file);
-  trackFile(file);
+  trackFile(file, serialized);
 }
 
 function list(sessionId) {
@@ -75,7 +77,8 @@ function resolveSessionId(sessionId, conversationId = LEGACY_CONVERSATION_ID) {
   assertSessionId(sessionId);
   const id = conversationId || LEGACY_CONVERSATION_ID;
   if (id !== LEGACY_CONVERSATION_ID && !CONVERSATION_ID_PATTERN.test(id)) throw new Error("Invalid conversation id.");
-  if (id !== LEGACY_CONVERSATION_ID && !readIndex(sessionId).some((item) => item.id === id)) throw new Error("Conversation not found.");
+  const index = readIndex(sessionId);
+  if (id !== LEGACY_CONVERSATION_ID && !index.some((item) => item.id === id)) throw new Error("Conversation not found.");
   return id === LEGACY_CONVERSATION_ID ? sessionId : `${sessionId}_${id.replace(/-/g, "")}`;
 }
 

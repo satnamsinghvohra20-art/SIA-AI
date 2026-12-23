@@ -56,3 +56,66 @@ test("new chats keep transcripts separate and can be restored by id", async (t) 
   assert.deepEqual(brain.readHistory("owner-session-a").messages, []);
   assert.equal(brain.readHistory(firstScope).messages.length, 1);
 });
+
+test("a transcript missing a final newline cannot swallow the next saved message on reload", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-history-tail-"));
+  const previous = process.env.SIA_DATA_DIR;
+  const file = require.resolve("../server/memory/brainStore");
+  const original = require.cache[file];
+  t.after(async () => {
+    delete require.cache[file];
+    if (original) require.cache[file] = original;
+    if (previous === undefined) delete process.env.SIA_DATA_DIR;
+    else process.env.SIA_DATA_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  process.env.SIA_DATA_DIR = dir;
+  const fresh = () => { delete require.cache[file]; return require(file); };
+  const complete = JSON.stringify({ role: "user", id: "1", content: "old" });
+  for (const [session, tail] of [["missing", ""], ["partial", '\n{"role":"user","content":']]) {
+    const folder = path.join(dir, "sessions", session);
+    await fs.mkdir(folder, { recursive: true });
+    const archive = path.join(folder, "chat-history.jsonl");
+    await fs.writeFile(archive, complete + tail);
+    const brain = fresh();
+    assert.equal(brain.readHistory(session).messages.length, 1);
+    assert.equal(await fs.readFile(archive, "utf8"), complete + tail);
+    await brain.appendMessage(session, "user", "next");
+    await brain.appendMessage(session, "user", "last");
+    assert.deepEqual(fresh().readHistory(session).messages.map(m => m.content), ["old", "next", "last"]);
+  }
+});
+
+test("an unreadable chat index cannot be replaced with an empty or default-only list", async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-corrupt-index-"));
+  const prior = process.env.SIA_DATA_DIR;
+  const modulePath = require.resolve("../server/conversationStore");
+  const cached = require.cache[modulePath];
+  t.after(async () => {
+    if (prior === undefined) delete process.env.SIA_DATA_DIR;
+    else process.env.SIA_DATA_DIR = prior;
+    delete require.cache[modulePath];
+    if (cached) require.cache[modulePath] = cached;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  process.env.SIA_DATA_DIR = dataDir;
+  delete require.cache[modulePath];
+  const store = require(modulePath);
+  const session = "corruption-check";
+  const existing = store.create(session);
+  const directory = path.join(dataDir, "sessions", session);
+  const index = path.join(directory, "conversations.json");
+  const priorIndex = await fs.readFile(index, "utf8");
+  await fs.writeFile(path.join(directory, "chat-history.jsonl"), '{"role":"user","content":"Earlier chat"}\n');
+  for (const damaged of ['{"conversations":[', '{}', '{"conversations":[null]}', '{"conversations":[{"id":"bad"}]}']) {
+    await fs.writeFile(index, damaged);
+    for (const action of [
+      () => store.list(session), () => store.create(session),
+      () => store.touch(session, "default", "user", "A different message"),
+      () => store.resolveSessionId(session, existing.id),
+    ]) assert.throws(action, { code: "CHAT_INDEX_UNAVAILABLE" });
+    assert.equal(await fs.readFile(index, "utf8"), damaged);
+  }
+  await fs.writeFile(index, priorIndex);
+  assert.ok(store.list(session).some(chat => chat.id === existing.id));
+});

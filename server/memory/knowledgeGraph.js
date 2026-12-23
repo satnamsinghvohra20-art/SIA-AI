@@ -198,7 +198,7 @@ function writeKnowledge(sessionId, data) {
     const tempPath = `${targetPath}.tmp`;
     fs.writeFileSync(tempPath, serialized, { mode: 0o600 });
     fs.renameSync(tempPath, targetPath);
-    trackFile(targetPath);
+    trackFile(targetPath, serialized);
   } catch (e) {
     logStructuredEvent("memory.knowledge", { action: "write", status: "failed", code: e?.code || "KNOWLEDGE_WRITE_FAILED" });
     throw new Error("SIA could not save its long-term memory. Check the data directory and available storage.");
