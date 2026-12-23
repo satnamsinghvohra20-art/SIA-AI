@@ -6,7 +6,7 @@ chat draft before starting a workflow.
 
 | Workflow | Required input | Result |
 | --- | --- | --- |
-| Customer follow-up | Exact contact and message | WhatsApp send approval, then companion verification |
+| Customer follow-up | Exact contact and message | Send WhatsApp submits once and the companion checks the recipient and outgoing message |
 | Meeting brief | Topic and notes, optional files | Proposed agenda, decisions, questions and action checklist |
 | Document review | Question and document/PDF/image | Source-based findings, uncertainties and next actions |
 | Spreadsheet review | Question and CSV/TSV/XLSX | Calculation report, data-quality checks and optional CSV output |
@@ -16,6 +16,15 @@ Meeting preparation does not create calendar invitations. Spreadsheet review
 does not modify the original workbook. Shopping stops at the cart and does
 not authorize checkout or payment. WhatsApp and shopping require a connected,
 authorized browser companion and signed-in websites.
+
+Customer follow-up shows the destination as you type. Ten-digit Indian
+mobile numbers starting with 6–9 use +91. Include + and the country code
+for other numbers. **Send WhatsApp** is the final send action.
+In regular chat, clicking **Send** on an explicit command such as
+`Send WhatsApp message to Alex: I am on my way` also sends directly when
+the resolved name and text match. Speech, indirect requests and older clients
+retain their review step. A missing or ambiguous recipient can still stop a send.
+If SIA cannot verify the result, check WhatsApp before submitting again.
 
 Use SIA Companion 1.4.8 or later for cart pages that display a title,
 price and quantity in separate elements. The comparison uses visible

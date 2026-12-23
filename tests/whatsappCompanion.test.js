@@ -190,6 +190,9 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     send(params) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_SEND", params }, {}, resolve));
     },
+    checkNumber(number) {
+      return new Promise((resolve) => onMessage({ type: "SIA_WA_CHECK_NUMBER", number }, {}, resolve));
+    },
     resolveContacts(candidates) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_RESOLVE_CONTACT", candidates }, {}, resolve));
     },
@@ -271,6 +274,23 @@ for (const scriptPath of scripts) {
     });
   }
 
+  test(`${browser} verifies India self-chat labels without accepting a group or a partial number`, async () => {
+    const request = { to: "+919876543210", number: "919876543210", message: "Reference 1234" };
+    for (const initialRecipient of ["+91 98765 43210 (You)\nMessage yourself", "\u200e+91\u00a098765\u202f43210\u200f (You)", "+91 98765 43210\n(You)"]) {
+      const page = makePage(scriptPath, [], { initialRecipient, statusIcon: "msg-dblcheck", fastClock: true });
+      assert.equal((await page.checkNumber(request.number)).matches, true);
+      assert.equal(page.wasSent(), false);
+      const result = await page.send(request);
+      assert.equal(result.verified, true, result.error);
+      assert.equal(page.wasSent(), true);
+    }
+    for (const initialRecipient of ["+91 98765 43211 (You)", "Friends\n+91 98765 43210 (You)", "9876543210 (You)", "Group +91 98765 43210 (You)"]) {
+      const page = makePage(scriptPath, [], { initialRecipient, fastClock: true });
+      assert.equal((await page.checkNumber(request.number)).matches, false);
+      assert.equal((await page.send(request)).verified, false);
+      assert.equal(page.wasSent(), false);
+    }
+  });
   test(`${browser} a phone number must match the whole number in the header`, async () => {
     const page = makePage(scriptPath, [], { initialRecipient: "+91 1234567890", fastClock: true });
     const result = await page.send({ to: "1234567", number: "1234567", message: "Hello" });

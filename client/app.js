@@ -3624,6 +3624,12 @@ composer.addEventListener("submit", async (e) => {
   cancelVoiceCapture();
   const submittedWorkflow = pendingWorkflow;
   pendingWorkflow = null;
+  // A form send applies only to the visible recipient and exact message.
+  // Microphone submissions, model steps and recovered drafts never inherit it.
+  const explicitSend = submittedWorkflow?.id === "customer_followup" && submittedWorkflow.sendNow === true;
+  const typedSend = !submittedWorkflow && e.submitter === sendBtn && !editingMessageId && !attachedFiles.length &&
+    /^send\s+(?:a\s+)?whatsapp\s+message\s+to\s+[^:\n]+:\s*\S/i.test(message);
+  const whatsAppSendId = explicitSend || typedSend ? crypto.randomUUID() : undefined;
 
   let editedElement = null;
   const editedMessageId = editingMessageId;
@@ -3684,12 +3690,12 @@ composer.addEventListener("submit", async (e) => {
     userElement.remove();
     input.value = message;
     pendingAttachedFiles = attachedFiles;
-    pendingWorkflow = submittedWorkflow;
+    pendingWorkflow = !explicitSend ? submittedWorkflow : null;
     renderFileChips();
   }
 
   // 1. Council of AI Consensus Path
-  if (isConsensusModeActive && !submittedWorkflow?.action) {
+  if (isConsensusModeActive && !submittedWorkflow?.action && !typedSend) {
     const thinkingEl = addThinking();
     try {
       const res = await fetch("/api/chat/consensus", {
@@ -3799,6 +3805,7 @@ composer.addEventListener("submit", async (e) => {
         conversationId,
         editedMessageId,
         workflow: submittedWorkflow,
+        whatsAppSendId,
       }),
     });
 
@@ -4633,6 +4640,7 @@ function renderWorkflowFields() {
   if (!definition) return;
   const fields = document.getElementById("workflow-fields");
   fields.replaceChildren();
+  workflowRun.textContent = definition.id === "customer_followup" ? "Send WhatsApp" : "Start workflow";
   document.getElementById("workflow-description").textContent = definition.description;
   document.getElementById("workflow-attachments").hidden = definition.files === "none";
   workflowError.textContent = "";
@@ -4645,6 +4653,16 @@ function renderWorkflowFields() {
     control.required = true;
     control.maxLength = field.max;
     label.append(control);
+    if (definition.id === "customer_followup" && field.key === "recipient") {
+      const destination = document.createElement("small");
+      destination.setAttribute("aria-live", "polite");
+      control.addEventListener("input", () => {
+        const value = control.value.trim();
+        try { destination.textContent = value ? "Sending to " + SiaWorkflows.followUpRecipient(value) : ""; }
+        catch (error) { destination.textContent = error.message; }
+      });
+      label.append(destination);
+    }
     fields.append(label);
   }
 }
@@ -4720,7 +4738,8 @@ if (workflowDialog) {
       if (input.value.trim() || pendingAttachedFiles.length || editingMessageId) throw new Error("Send or clear the existing chat draft before starting a workflow.");
       const values = Object.fromEntries(new FormData(workflowForm));
       const request = SiaWorkflows.buildRequest(workflowSelect.value, values, workflowFiles);
-      pendingWorkflow = { ...request.workflow, action: request.action };
+      pendingWorkflow = { ...request.workflow, action: request.action,
+        sendNow: request.workflow.id === "customer_followup" && event.submitter === workflowRun };
       input.value = request.message;
       pendingAttachedFiles = [...workflowFiles];
       renderFileChips();

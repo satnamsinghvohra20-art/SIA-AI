@@ -5,7 +5,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
   const workflows = [
-    { id: "customer_followup", title: "Customer follow-up", description: "Send one exact WhatsApp message after checking the contact and your approval.", fields: [
+    { id: "customer_followup", title: "Customer follow-up", description: "Use an exact WhatsApp name or a number with + and its country code. Ten-digit Indian mobiles use +91. Send WhatsApp sends immediately after the recipient check.", fields: [
       { key: "recipient", label: "Contact name or phone number", max: 100 },
       { key: "message", label: "Exact message to send", max: 4000, multiline: true },
     ], files: "none", action: true },
@@ -25,6 +25,19 @@
       { key: "stores", label: "Retailers to compare", max: 350 },
     ], files: "none", action: true },
   ];
+  function followUpRecipient(value) {
+    const digits = value.replace(/\D/g, "");
+    // Never turn digits embedded in a name, note or list into a phone URL.
+    const phone = /^\+?[\d().\s-]+$/.test(value);
+    if (!phone && !value.startsWith("+") && digits.length < 7) return value;
+    if (phone && !value.startsWith("+") && /^0?[6-9]\d{9}$/.test(digits)) {
+      return "+91" + digits.slice(-10);
+    }
+    if (phone && value.startsWith("+") && /^[1-9]\d{6,14}$/.test(digits) &&
+        (!digits.startsWith("91") || digits.length === 12)) return "+" + digits;
+    throw new Error("Enter one exact contact name or a complete WhatsApp number starting with + and the country code. For India, you can also use a 10-digit mobile number.");
+  }
+
   function buildRequest(id, values = {}, files = []) {
     const workflow = workflows.find(item => item.id === id);
     if (!workflow) throw new Error("Choose a supported workflow.");
@@ -45,6 +58,7 @@
     }
     let message;
     if (id === "customer_followup") {
+      data.recipient = followUpRecipient(data.recipient);
       message = "Send WhatsApp message to " + JSON.stringify(data.recipient) + ": " + JSON.stringify(data.message);
     } else if (id === "shopping_compare") {
       message = "Compare current prices for " + data.product + " from these retailers: " + data.stores +
@@ -64,5 +78,5 @@
     return { message, files, forceCategory: workflow.action ? "device_control" : id === "spreadsheet_review" ? "data" : "long_context",
       workflow: { id, values: data }, action: Boolean(workflow.action) };
   }
-  return { workflows, buildRequest };
+  return { workflows, buildRequest, followUpRecipient };
 });

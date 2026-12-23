@@ -287,8 +287,13 @@ function activeRecipientMatches(expected) {
   if (!value || !name) return false;
   if (value === name) return true;
   const digits = name.replace(/\D/g, "");
-  return digits.length >= 7 && /^[+()\d.\s-]+$/.test(name) &&
-    /^[+()\d.\s-]+$/.test(value) && value.replace(/\D/g, "") === digits;
+  // WhatsApp appends "(You)" to the full number of the self-chat.
+  // Ignore only that suffix and formatting marks. Never compare just the
+  // last digits, a subtitle, a saved name or the requested navigation URL.
+  const phoneTitle = value.replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "")
+    .replace(/\s*\(you\)\s*$/i, "").trim();
+  return digits.length >= 7 && /^\+?[\d().\s-]+$/.test(name) &&
+    /^\+?[\d().\s-]+$/.test(phoneTitle) && phoneTitle.replace(/\D/g, "") === digits;
 }
 function bubbleId(row) {
   return row.getAttribute("data-id") || row.closest("[data-id]")?.getAttribute("data-id")
@@ -326,7 +331,7 @@ async function send(params) {
     const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
   } else if (params.number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
-    throw new Error("The open WhatsApp chat does not match the requested phone number. No message was typed or sent.");
+    throw new Error("I couldn't verify the full number in WhatsApp’s chat title. Check the country code. If WhatsApp shows a saved name, use that exact name. No message was typed or sent.");
   }
   const field = await waitFor(composer);
   if (!field) throw new Error("Could not find WhatsApp's message field.");
@@ -366,6 +371,14 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     const ready = document.readyState !== "loading" && (whatsappSignedOut()
       || !!document.querySelector("#pane-side") || !!document.querySelector("#main footer"));
     respond({ ready });
+    return false;
+  }
+  if (message?.type === "SIA_WA_CHECK_NUMBER") {
+    const number = String(message.number || "");
+    respond({
+      matches: !whatsappSignedOut() && /^[1-9]\d{6,14}$/.test(number) && activeRecipientMatches(number),
+      occupied: busy || Boolean(normalizeMessage(composer()?.innerText)),
+    });
     return false;
   }
   if (message?.type === "SIA_WA_SEND" || message?.type === "SIA_WA_RESOLVE_CONTACT") {

@@ -149,6 +149,35 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   await approve(pending, followup.conversationId);
   assert.equal(actions.filter(command => command.type === "send_whatsapp").length, 1, "repeated approval must not repeat the send");
   assert.match((await history(followup.conversationId)).messages.at(-1).content, /Confirmed.*Anuj.*sent/i);
+  const localPhone = await run("customer_followup", { recipient: "98765 43210", message: "Reference 1234" });
+  const phone = localPhone.data.find(event => event.type === "steps");
+  assert.equal(phone.pendingConfirmation.params.to, "+919876543210");
+  assert.equal(phone.pendingConfirmation.params.message, "Reference 1234");
+  assert.equal(actions.filter(command => command.type === "send_whatsapp").length, 1, "wait for approval");
+  assert.equal((await approve(phone, localPhone.conversationId)).data.status, "done");
+  const sentByNumber = actions.filter(command => command.type === "send_whatsapp");
+  assert.equal(sentByNumber.length, 2);
+  assert.equal(sentByNumber[1].params.number, "919876543210");
+  assert.equal(sentByNumber[1].params.message, "Reference 1234");
+  const directChat = await create();
+  const directRequest = buildRequest("customer_followup", { recipient: "98765 43210", message: "Reference 4567" });
+  const direct = { ...directRequest, workflow: { ...directRequest.workflow, sendNow: true },
+    conversationId: directChat, whatsAppSendId: require("node:crypto").randomUUID() };
+  const stream = async payload => events(await (await request("/api/chat/stream", payload)).text());
+  const mismatched = await request("/api/chat/stream", { ...direct, message: direct.message + " changed" });
+  assert.equal(mismatched.status, 400);
+  const sent = await stream(direct);
+  assert.equal(sent.find(e => e.type === "steps").pendingConfirmation, null);
+  assert.match(sent.find(e => e.type === "done").answer, /Confirmed.*sent/);
+  assert.equal((await history(directChat)).pendingApprovals.length, 0);
+  assert.equal((await history(directChat)).messages.length, 2);
+  assert.ok((await stream(direct)).some(e => e.code === "DUPLICATE_SEND"));
+  assert.equal(actions.filter(c => c.type === "send_whatsapp").length, 3);
+  const manual = await stream({ message: "Send WhatsApp message to Anuj: Test 123", conversationId: await create(),
+    whatsAppSendId: require("node:crypto").randomUUID() });
+  assert.match(manual.find(e => e.type === "done").answer, /Confirmed.*sent/);
+  const lastSend = actions.filter(c => c.type === "send_whatsapp").at(-1);
+  assert.deepEqual(lastSend.params, { to: "Anuj", message: "Test 123" });
   const shopping = await run("shopping_compare", { product: "Nova headphones", market: "India INR Delhi", stores: "Shop Example, Retail Example" });
   const cartPending = shopping.data.find(event => event.type === "steps");
   assert.equal(cartPending?.pendingConfirmation?.action, "add_to_cart", JSON.stringify(shopping.data));

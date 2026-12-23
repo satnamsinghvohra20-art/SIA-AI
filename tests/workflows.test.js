@@ -3,6 +3,24 @@ const assert = require("node:assert/strict");
 const { workflows, buildRequest } = require("../client/workflows");
 const document = { kind: "document", name: "notes.txt", rawText: "SOURCE_NOTES: Follow up on delivery." };
 const table = { kind: "tabular", name: "sales.csv", rawText: "item,units,amount\nWidget,2,125\nGadget,1,75", summary: "Two sales rows" };
+test("customer follow-up shows one complete recipient before approval, keeping the exact message separate", () => {
+  const message = 'The reference is 98765 43210.\nKeep "this" unchanged.';
+  const build = recipient => buildRequest("customer_followup", { recipient, message });
+  for (const [input, expected] of [
+    ["98765 43210", "+919876543210"], ["09876543210", "+919876543210"],
+    ["+91 98765-43210", "+919876543210"], ["+1 (202) 555-0123", "+12025550123"],
+    ["Customer 2", "Customer 2"],
+  ]) {
+    const request = build(input);
+    assert.deepEqual(request.workflow.values, { recipient: expected, message });
+    assert.ok(request.message.includes(JSON.stringify(expected)));
+    assert.deepEqual(build(request.workflow.values.recipient), request);
+  }
+  for (const input of ["123", "1234567890", "+91 123", "+001234567890", "9876543210 or 9999999999",
+    "Example +91 98765 43210", "+1 202 555 0123 +1 202 555 0140", "+1234567890123456"]) {
+    assert.throws(() => build(input), /country code/);
+  }
+});
 test("five workflows validate sources and keep recipient and message separate", () => {
   assert.equal(workflows.length, 5);
   const sent = buildRequest("customer_followup", { recipient: "Anuj Hi Anuj", message: 'Hello, please ask "Meera".\nThanks!' });

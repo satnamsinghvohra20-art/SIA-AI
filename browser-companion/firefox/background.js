@@ -279,12 +279,21 @@ async function sendViaWhatsApp(params) {
     if (!target || !Number.isInteger(target.id)) throw new Error("Could not open a WhatsApp tab.");
   }
   try {
-    if (reuseWhatsApp && number && new URL(target.url).searchParams.get("phone") !== number) {
-      await updateTabAndWait(target.id, { url: destination, active: true });
-    } else if (reuseWhatsApp) {
+    if (reuseWhatsApp) {
       await api.tabs.update(target.id, { active: true });
     }
     await waitForReady(target.id);
+    if (reuseWhatsApp && number) {
+      // A WhatsApp deep link can disappear or remain after switching chats.
+      // Check the visible title before deciding to navigate this same tab.
+      const current = await api.tabs.sendMessage(target.id, { type: "SIA_WA_CHECK_NUMBER", number });
+      if (current?.occupied) throw new Error("WhatsApp is busy or has a draft. I left it untouched.");
+      if (typeof current?.matches !== "boolean") throw new Error("Refresh the open WhatsApp tab to load the updated companion. No message was sent.");
+      if (!current.matches) {
+        await updateTabAndWait(target.id, { url: destination, active: true });
+        await waitForReady(target.id);
+      }
+    }
     const result = await api.tabs.sendMessage(target.id, {
       type: "SIA_WA_SEND", params: { to: to, message: message, number: number }
     });

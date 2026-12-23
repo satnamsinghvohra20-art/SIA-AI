@@ -1561,7 +1561,7 @@ async function stepLoop(task, {
   return snapshot(task);
 }
 
-async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
+async function startWhatsAppTask(task, parsed, { onStep = null, explicitSend = false } = {}) {
   const params = { to: parsed.to, message: parsed.message };
   if (parsed.number) params.number = parsed.number;
   const connected = browserBridge.isConnected(task.sessionId) || mobileBridge.isDeviceConnected(task.sessionId);
@@ -1584,10 +1584,20 @@ async function startWhatsAppTask(task, parsed, { onStep = null } = {}) {
     }],
   });
   const approval = await executeAction("send_whatsapp_message", params, {
-    confirmed: false,
+    confirmed: explicitSend,
     sessionId: task.sessionId,
     ownerId: task.ownerId,
   });
+  if (explicitSend) {
+    const entry = { type: "action", action: "send_whatsapp_message", params, result: approval, confirmed: true };
+    const receipt = knownActionOutcome(entry);
+    task.hasExecutedAction = true;
+    task.status = receipt ? "done" : "error";
+    task.finalAnswer = receipt || approval?.error || "WhatsApp did not confirm the send. Check the chat before trying again.";
+    task.log.push(entry);
+    if (onStep) onStep(entry);
+    return snapshot(task);
+  }
   if (!approval?.needsConfirmation) {
     const error = approval?.error || "SIA could not create a safe approval request for the WhatsApp message; nothing was sent.";
     task.status = "error";
@@ -1628,6 +1638,7 @@ async function startTask({
   invokeModel = null,
   executeActionImpl = executeAction,
   parsedWhatsAppRequest = null,
+  explicitWhatsAppSend = false,
   shoppingWorkflow = null,
 } = {}) {
   const task = existingTask || taskStore.createTask(sessionId, instruction, ownerId);
@@ -1652,7 +1663,7 @@ async function startTask({
       if (onStep) onStep(entry);
       return snapshot(task);
     }
-    return startWhatsAppTask(task, whatsAppRequest, { onStep });
+    return startWhatsAppTask(task, whatsAppRequest, { onStep, explicitSend: explicitWhatsAppSend });
   }
   if (!background) return stepLoop(task, { onStep, invokeModel, executeActionImpl });
 

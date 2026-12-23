@@ -186,6 +186,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
           if (!whatsappContentReady) throw new Error("Could not establish connection. Receiving end does not exist.");
           return { ready: true };
         }
+        if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: true, occupied: false };
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
@@ -483,6 +484,19 @@ for (const browserName of ["edge", "firefox"]) {
     assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
   });
 
+  test(`${browserName} an already verified number keeps the open chat without navigating or sending twice`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ]);
+    assert.equal((await harness.connect()).ok, true);
+    const result = await harness.command({ id: "number", type: "send_whatsapp",
+      params: { to: "+919876543210", number: "919876543210", message: "Fixture only" } });
+    assert.ok(result.ok, result.error);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.equal(harness.tabs.find(tab => tab.id === 2).url, "https://web.whatsapp.com/");
+    assert.deepEqual(harness.tabMessages.map(({ message }) => message.type), ["SIA_WA_READY", "SIA_WA_CHECK_NUMBER", "SIA_WA_SEND"]);
+  });
   test(`${browserName} contact lookup opens one missing WhatsApp tab and never sends`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },

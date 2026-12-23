@@ -922,15 +922,37 @@ app.get("/api/desktop-companion/status", (req, res) => {
   return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId, req.ownerId) });
 });
 
+// Only the explicit WhatsApp form or an exact recipient: message command
+// can submit a send. A retry of one submission must not trigger another send.
+const directMessageReceipts = new Map();
+function claimWhatsAppSubmit(sessionId, sendId) {
+  const now = Date.now();
+  for (const [key, expires] of directMessageReceipts) {
+    if (expires > now) break;
+    directMessageReceipts.delete(key);
+  }
+  const key = sessionId + "/" + sendId;
+  if (directMessageReceipts.has(key)) return false;
+  directMessageReceipts.set(key, now + 10 * 60_000);
+  return true;
+}
+
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
 app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }), withChatWork(async (req, res) => {
   const requestStartedAt = Date.now();
   let targetModel = null;
   let categoryName = "general";
   let { message, files = [], forceCategory, forceModel, conversationId, workflow } = req.body || {};
+  const sendId = req.body?.whatsAppSendId;
+  const directSubmit = typeof sendId === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sendId)
+    && !req.body?.editedMessageId;
+  const formSend = directSubmit && workflow?.id === "customer_followup" && workflow.sendNow === true;
   if (workflow) {
     try {
       const request = buildWorkflowRequest(workflow.id, workflow.values, files);
+      if (formSend && request.message !== message) {
+        return res.status(400).json({ error: "The recipient or message changed. Open Customer follow-up and check the fields again. Nothing was sent." });
+      }
       message = request.message;
       forceCategory = request.forceCategory;
       forceModel = null;
@@ -976,7 +998,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
   });
 
   try {
-    const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
+    const mediaReply = files.length || workflow ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       const answer = mediaReply.answer;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -1013,16 +1035,25 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       sendEvent("token", { content: "Checking the contact in your existing WhatsApp tab…" });
     }
     const whatsAppRequest = workflow?.id === "customer_followup"
-      ? { recognized: true, to: workflow.values.recipient, message: workflow.values.message }
+      ? directWhatsAppIntent
       : files.length ? { recognized: false } : await resolveWhatsAppMessageRequest(userText, sessionId, memorySessionId);
     if (files.length === 0 && whatsAppRequest.recognized) {
+      const typed = directSubmit && !workflow && userText.match(/^send\s+(?:a\s+)?whatsapp\s+message\s+to\s+([^:\n]+):\s*([\s\S]+)$/i);
+      const explicitWhatsAppSend = !whatsAppRequest.error && Boolean(formSend || (typed &&
+        typed[1].trim().toLocaleLowerCase() === whatsAppRequest.to?.trim().toLocaleLowerCase() &&
+        typed[2].trim() === whatsAppRequest.message));
+      if (explicitWhatsAppSend && !claimWhatsAppSubmit(sessionId, sendId)) {
+        sendEvent("error", { code: "DUPLICATE_SEND", error: "This WhatsApp request was already submitted. Check the chat before trying again. I did not send it twice." });
+        return res.end();
+      }
       if (!needsWhatsAppContactLookup) {
         sendEvent("routing", {
           category: "device_control",
           classifiedBy: "whatsapp_intent",
-          model: "approval-gated-whatsapp",
-          modelLabel: "WhatsApp Action · approval required",
-          why: "Recognized the recipient and message directly; SIA will verify the companion and request approval before sending.",
+          model: explicitWhatsAppSend ? "direct-whatsapp" : "approval-gated-whatsapp",
+          modelLabel: explicitWhatsAppSend ? "WhatsApp · Direct send" : "WhatsApp Action · approval required",
+          why: explicitWhatsAppSend ? "Checking the WhatsApp recipient and message before sending."
+            : "Review the recipient and exact message before sending.",
         });
       }
       const snapshot = await deviceAgent.startTask({
@@ -1032,6 +1063,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         instruction: userText,
         requestId: req.requestId,
         parsedWhatsAppRequest: whatsAppRequest,
+        explicitWhatsAppSend,
       });
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;

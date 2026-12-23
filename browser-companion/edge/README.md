@@ -2,7 +2,7 @@
 
 This browser extension connects the signed-in SIA page to the browser companion. Before a browser task, it searches for an already-open tab for the requested site and focuses/reuses it; if that site is not open, it creates a new tab. WhatsApp tasks reuse an existing WhatsApp Web tab, or open one when none exists. Other tabs are left alone. It can also read visible page listings and interact with visible browser controls after you approve access to that specific site in the extension popup.
 
-For WhatsApp messages, SIA can search the signed-in WhatsApp Web contact picker to resolve a spoken multi-word name. Contact matching runs in the browser and returns only the exact matching name (or an ambiguity result) to SIA; it does not upload the contact list. SIA shows the resolved name and exact message for approval before sending.
+SIA can search WhatsApp Web for a spoken contact name. Only a match or ambiguity result goes back to SIA. In Customer follow-up, **Send WhatsApp** is the final send action. Explicit typed WhatsApp commands can also send directly. Voice requests still require review. The companion checks the visible chat title and the entire outgoing text. A phone number must match in full, even when WhatsApp adds the self-chat label “(You)”. Use the exact saved contact name if the chat title only shows a name.
 
 ## Supported browsers
 

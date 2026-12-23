@@ -47,7 +47,7 @@ async function loadTestShop(page) {
 
 module.exports = async function smokeWorkflows(page, wait, base) {
   const values = {
-    customer_followup: { recipient: "Anuj", message: 'Hi Anuj, ask "Meera".\nThanks!' },
+    customer_followup: { recipient: "98765 43210", message: 'Hello, ask "Meera".\nThanks!' },
     meeting_brief: { title: "Delivery review", notes: "SOURCE_MEETING: Discuss the delay. Date is not agreed." },
     document_review: { question: "Extract the delivery commitment." },
     spreadsheet_review: { question: "Calculate units times amount in INR." },
@@ -69,7 +69,8 @@ module.exports = async function smokeWorkflows(page, wait, base) {
     if (!command.id) return;
     let result;
     if (command.type === "send_whatsapp") {
-      assert.equal(command.params.to, values.customer_followup.recipient);
+      assert.equal(command.params.to, "+919876543210");
+      assert.equal(command.params.number, "919876543210");
       assert.equal(command.params.message, values.customer_followup.message);
       sent++; result = { sent: true, verified: true, reusedTab: true };
     } else if (command.type === "SIA_OPEN_URL") {
@@ -133,7 +134,12 @@ module.exports = async function smokeWorkflows(page, wait, base) {
         assert.equal(await page.evaluate(`document.getElementById("workflow-dialog").getBoundingClientRect().right <= innerWidth`), true);
         await page.send("Emulation.clearDeviceMetricsOverride");
       }
-      await page.evaluate(`document.getElementById("workflow-form").requestSubmit(); true`);
+      if (id === "customer_followup") {
+        assert.equal(await page.evaluate('document.getElementById("workflow-run").textContent'), "Send WhatsApp");
+        await page.evaluate('document.querySelector("#workflow-fields [name=recipient]").dispatchEvent(new Event("input")); true');
+        assert.match(await page.evaluate('document.querySelector("#workflow-fields small").textContent'), /\+919876543210/);
+      }
+      await page.evaluate('document.getElementById("workflow-run").click(); true');
       try {
         await wait(page, `!document.getElementById("workflow-dialog").open && !sendBtn.disabled && document.querySelector("#chat-window .assistant")`, "the workflow response");
       } catch (error) {
@@ -143,8 +149,11 @@ module.exports = async function smokeWorkflows(page, wait, base) {
           busy: sendBtn.disabled, chat: chatWindow.innerText
         })`)));
       }
-      if (id === "customer_followup" || id === "shopping_compare") {
-        assert.equal(id === "customer_followup" ? sent : cart, 0);
+      if (id === "customer_followup") {
+        assert.equal(sent, 1);
+        assert.equal(await page.evaluate('Boolean(document.querySelector(".chat-approval-card"))'), false);
+      } else if (id === "shopping_compare") {
+        assert.equal(cart, 0);
         await wait(page, `document.querySelector(".chat-approval-approve") && !document.querySelector(".chat-approval-approve").disabled`, "the action approval");
         if (id === "shopping_compare") {
           const prompt = await page.evaluate('document.querySelector(".chat-approval-card p").innerText');
@@ -154,7 +163,7 @@ module.exports = async function smokeWorkflows(page, wait, base) {
         }
         await page.evaluate(`document.querySelector(".chat-approval-approve").click(); true`);
         await wait(page, `!document.querySelector(".chat-approval-card") && !sendBtn.disabled`, "the confirmed workflow result");
-        assert.equal(id === "customer_followup" ? sent : cart, 1);
+        assert.equal(cart, 1);
       } else {
         assert.equal(await page.evaluate(`Boolean(document.querySelector(".download-response-btn"))`), true);
       }
