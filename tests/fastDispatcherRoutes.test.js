@@ -42,7 +42,7 @@ test("running-app replies show window evidence and identify older process-only i
     delete process.env[key];
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
-  let inventory = { success: true, scope: "desktop_windows", windows: [
+  let inventory = { success: true, scope: "desktop_windows", observedAt: "2026-04-03T05:01:09.145Z", windows: [
     { name: "msedge", title: "SIA — Edge", minimized: false },
     { name: "chrome", title: "Example — Chrome", minimized: true },
   ] };
@@ -50,6 +50,7 @@ test("running-app replies show window evidence and identify older process-only i
   const current = await tryFastDispatch("list running apps");
   assert.equal(current.ok, true);
   assert.match(current.answer, /2 open desktop windows/);
+  assert.match(current.answer, /Snapshot taken 2026-04-03 05:01:09 UTC\./);
   assert.match(current.answer, /1 minimized\. Hidden windows and background processes are excluded\./);
   assert.deepEqual(current.answer.split("\n").slice(1), [
     "- SIA — Edge — msedge",
@@ -75,6 +76,7 @@ test("running-app replies show window evidence and identify older process-only i
   inventory.windows.push({ name: "MSEdge", title: "Another browser window" });
   const count = await tryFastDispatch("How many apps are running right now?");
   assert.match(count.answer, /3 open desktop windows.*2 distinct process names/);
+  assert.match(count.answer, /Snapshot taken 2026-04-03 05:01:09 UTC\./);
   assert.doesNotMatch(count.answer, /SIA — Edge|Another browser window/);
   delete inventory.scope;
   const legacy = await tryFastDispatch("list running apps");
@@ -85,6 +87,9 @@ test("running-app replies show window evidence and identify older process-only i
   assert.equal(missing.ok, false);
   assert.doesNotMatch(missing.answer, /0 open desktop windows/);
   for (const bad of [
+    { success: true, scope: "desktop_windows", count: 7, windows: [] },
+    { success: true, scope: "desktop_windows", observedAt: "invalid", windows: [] },
+    { success: true, scope: "desktop_windows", windows: [{ name: "editor", title: "Example", pid: -1 }] },
     { success: false, windows: [] }, { windows: [null] }, { windows: [{}] },
     { success: true, scope: "desktop_windows", windows: [{ name: "editor", title: " " }] },
     { success: true, scope: "desktop_windows", windows: [{ name: "editor", title: "Example", minimized: "false" }] },

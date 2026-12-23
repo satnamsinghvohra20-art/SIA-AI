@@ -742,19 +742,26 @@ async function executeSingleIntent(rawInput, context = {}) {
     const res = await dispatchDeviceAction("list_running_apps", {}, context);
     const payload = actionPayload(res);
     const verifiedScope = payload?.scope === "desktop_windows";
+    // History may show an old answer. Only display a time supplied by the PC.
+    const observedAt = verifiedScope && payload.observedAt !== undefined
+      ? new Date(typeof payload.observedAt === "string" ? payload.observedAt : NaN) : null;
     const validEntry = w => w && typeof w.name === "string" && w.name.trim() &&
       (!verifiedScope || (typeof w.title === "string" && w.title.trim() &&
+        (w.pid === undefined || (Number.isSafeInteger(w.pid) && w.pid > 0)) &&
         (w.minimized === undefined || typeof w.minimized === "boolean")));
-    if (!stepSucceeded(res) || !Array.isArray(payload?.windows) || !payload.windows.every(validEntry)) {
+    if (!stepSucceeded(res) || !Array.isArray(payload?.windows) || !payload.windows.every(validEntry) ||
+        (verifiedScope && payload.count !== undefined && payload.count !== payload.windows.length) ||
+        (observedAt && !Number.isFinite(observedAt.getTime()))) {
       const error = payload?.error || res?.error || "The PC did not return a window inventory.";
       return { action: "list_running_apps", params: {}, summary: error, result: { ok: false, error } };
     }
     const count = payload.windows.length;
     const processes = new Set(payload.windows.map(w => w.name.trim().toLowerCase())).size;
     const minimized = payload.windows.filter(w => w.minimized === true).length;
-    const scopeNote = payload.windows.every(w => typeof w.minimized === "boolean")
+    const timestamp = observedAt ? " Snapshot taken " + observedAt.toISOString().slice(0, 19).replace("T", " ") + " UTC." : "";
+    const scopeNote = (payload.windows.every(w => typeof w.minimized === "boolean")
       ? `${minimized} minimized. Hidden windows and background processes are excluded.`
-      : "Includes minimized windows. Hidden windows and background processes are excluded.";
+      : "Includes minimized windows. Hidden windows and background processes are excluded.") + timestamp;
     const header = verifiedScope
       ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles across ${processes} distinct process name${processes === 1 ? "" : "s"}. ${scopeNote}`
       : `The companion reported ${count} titled process entries. This older companion does not verify which windows are visible; update it for an accurate window list.`;
