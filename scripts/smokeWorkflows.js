@@ -176,6 +176,12 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       const history = await page.evaluate(`fetch("/api/history?conversationId="+activeConversationId).then(r=>r.json())`);
       assert.equal(history.inProgress, false);
       assert.equal(history.messages.length, 2);
+      if (id !== "shopping_compare") {
+        const clocks = await page.evaluate(`[...document.querySelectorAll("#chat-window .msg time.message-time")]
+          .map(el => ({ at: el.dateTime, text: el.textContent, title: el.title, separate: !el.closest(".bubble") }))`);
+        assert.deepEqual(clocks.map(clock => clock.at), history.messages.map(m => m.at));
+        assert.ok(clocks.every(clock => clock.text && clock.title && clock.separate));
+      }
       assert.match(history.messages.at(-1).content,
         id === "customer_followup" ? /Confirmed.*sent/i : id === "shopping_compare" ? /cart/i
           : id === "spreadsheet_review" ? /INR 325/ : /SOURCE_/);

@@ -440,9 +440,9 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId } = {}) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString() } = {}) {
   const state = readState(sessionId);
-  const record = appendHistory(sessionId, { role, content, at: new Date().toISOString() });
+  const record = appendHistory(sessionId, { role, content, at });
   state.recent_messages.push(record);
 
   let overflow = null;

@@ -576,6 +576,7 @@ const writingChats = new Set();
 function withChatWork(handler) {
   return async (req, res) => {
     req.trackChatWork = true;
+    req.chatReceivedAt = new Date().toISOString();
     try {
       await handler(req, res);
       if (req.backgroundWork) await req.backgroundWork;
@@ -644,11 +645,23 @@ function chatContext(req, memorySessionId, message) {
   });
 }
 
+function chatMessageInfo(req) {
+  return { userMessageId: req.userMessageId, userMessageAt: req.userMessageAt, assistantMessageAt: req.assistantMessageAt };
+}
+
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
   if (deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
-  const state = await brain.appendMessage(memorySessionId, role, content, { knowledgeSessionId: req.sessionId });
-  if (role === "user") req.userMessageId = state.recent_messages.at(-1)?.id;
+  // Some routes save both sides only after inference. Keep the receipt time
+  // of the prompt separate from the time the answer actually finished.
+  const state = await brain.appendMessage(memorySessionId, role, content, {
+    knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
+  });
+  const saved = state.recent_messages.at(-1);
+  if (role === "user") {
+    req.userMessageId = saved.id;
+    req.userMessageAt = saved.at;
+  } else if (role === "assistant") req.assistantMessageAt = saved.at;
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
@@ -968,7 +981,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
   const sendEvent = (event, data) => {
     if (res.destroyed || res.writableEnded) return;
-    if (event === "done" && req.userMessageId) data = { ...data, userMessageId: req.userMessageId };
+    if (event === "done" && req.userMessageId) data = { ...data, ...chatMessageInfo(req) };
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const streamController = new AbortController();
@@ -1401,7 +1414,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
-        userMessageId: req.userMessageId,
+        ...chatMessageInfo(req),
         mediaIntent: mediaReply.intent,
         routing: {
           category: "media_generation",
@@ -1425,7 +1438,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     res.json({
       ok: true,
       answer: result.masterAnswer,
-      userMessageId: req.userMessageId,
+      ...chatMessageInfo(req),
       perspectives: result.perspectives,
       consensusCount: result.consensusCount,
       perspectiveCount: result.perspectiveCount,
@@ -1577,7 +1590,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
-        userMessageId: req.userMessageId,
+        ...chatMessageInfo(req),
         mediaIntent: mediaReply.intent,
         routing: {
           category: "media_generation",
@@ -1615,7 +1628,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
       return res.json({
         answer,
-        userMessageId: req.userMessageId,
+        ...chatMessageInfo(req),
         awaitingConfirmation: Boolean(awaitingApproval),
         routing: whatsAppRouting(submission),
         steps: snapshot.log,
@@ -1631,7 +1644,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
           await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
         }
         return res.json({
-          userMessageId: req.userMessageId,
+          ...chatMessageInfo(req),
           ok: executionReport.completed,
           awaitingConfirmation: Boolean(executionReport.awaitingConfirmation),
           answer: executionReport.summary,
@@ -1654,7 +1667,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
         return res.json({
-          userMessageId: req.userMessageId,
+          ...chatMessageInfo(req),
           ok: fastResult.ok !== false,
           answer: fastResult.answer,
           routing: {
@@ -1674,7 +1687,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       if (cached) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
-        return res.json({ ...cached, cached: true, userMessageId: req.userMessageId });
+        return res.json({ ...cached, cached: true, ...chatMessageInfo(req) });
       }
     }
 
@@ -1736,7 +1749,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       semanticCache.set(message, result, { scope: memorySessionId });
     }
 
-    res.json({ ...result, userMessageId: req.userMessageId });
+    res.json({ ...result, ...chatMessageInfo(req) });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "chat", status: "failed", code: err?.code || "CHAT_FAILED" });
     brain.logBlocker(memorySessionId, "Chat request failed; see sanitized server event.");
@@ -1851,7 +1864,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
           await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer);
         }
-        return res.json({ ...snapshot, conversationId, userMessageId: req.userMessageId });
+        return res.json({ ...snapshot, conversationId, ...chatMessageInfo(req) });
       }
       return res.json(snapshot);
     };

@@ -325,9 +325,10 @@ function loadHistory(before = null) {
       const existingCount = chatWindow.querySelectorAll(".msg").length;
       for (const m of messages) {
         if (m.role === "user") {
-          addUserMessage(m.content, { id: m.id, editable: m.editable });
+          addUserMessage(m.content, { id: m.id, editable: m.editable, at: m.at ?? null });
         } else {
-          addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null, m.id);
+          addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null,
+            { id: m.id, at: m.at ?? null });
         }
       }
       if (before || (existingCount && !recovering)) {
@@ -342,7 +343,8 @@ function loadHistory(before = null) {
       for (const { taskId, pendingConfirmation } of approvals) {
         if (!taskId || !pendingConfirmation?.confirmationId) continue;
         if ([...document.querySelectorAll(".chat-approval-card")].some(card => card.dataset.taskId === taskId)) continue;
-        addAssistantMessage("Waiting for your decision.", { modelLabel: "Device Control", category: "device_control" }, false);
+        addAssistantMessage("Waiting for your decision.", { modelLabel: "Device Control", category: "device_control" }, false,
+          [], false, null, { at: null });
         renderChatApprovalCard(chatWindow.lastElementChild?.querySelector(".bubble"), taskId, pendingConfirmation);
         scrollToBottom();
       }
@@ -1393,15 +1395,44 @@ function beginMessageEdit(element, messageId) {
   input.setSelectionRange(input.value.length, input.value.length);
 }
 
-function addUserMessage(text, { id = null, editable = false } = {}) {
+// Keep the clock outside the bubble so editing, copying and reading aloud
+// use just the message. Saved chats with no timestamp must not look new.
+const messageClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const messageDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const messageYearDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+const fullMessageTime = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
+
+function setMessageTime(el, at = Date.now()) {
+  if (at == null || at === "") return;
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return;
+  const today = new Date();
+  const calendar = date.getFullYear() === today.getFullYear() ? messageDate : messageYearDate;
+  const prefix = date.toDateString() === today.toDateString() ? "" : calendar.format(date) + " · ";
+  let time = el.querySelector(".message-time");
+  if (!time) {
+    time = document.createElement("time");
+    time.className = "message-time";
+    const footer = el.querySelector(".message-footer");
+    if (footer) footer.prepend(time);
+    else el.appendChild(time);
+  }
+  time.dateTime = date.toISOString();
+  time.textContent = prefix + messageClock.format(date);
+  time.title = fullMessageTime.format(date);
+  time.setAttribute("aria-label", time.title);
+}
+
+function addUserMessage(text, { id = null, editable = false, at } = {}) {
   if (emptyState && emptyState.parentElement) {
     emptyState.remove();
   }
   const el = document.createElement("div");
   el.className = "msg user";
   if (id) el.dataset.messageId = id;
-  el.innerHTML = `<div class="bubble"></div>`;
+  el.innerHTML = `<div class="bubble"></div><div class="message-footer"></div>`;
   el.querySelector(".bubble").textContent = text;
+  setMessageTime(el, at);
   if (id && editable) enableMessageEdit(el, id);
   chatWindow.appendChild(el);
   scrollToBottom();
@@ -1417,7 +1448,7 @@ function enableMessageEdit(el, id) {
   button.textContent = "Edit & resend";
   button.setAttribute("aria-label", "Edit and resend this message");
   button.addEventListener("click", () => beginMessageEdit(el, id));
-  el.appendChild(button);
+  el.querySelector(".message-footer").appendChild(button);
 }
 
 function addThinking() {
@@ -2914,8 +2945,9 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       return;
     }
 
+    if (data.userMessageAt) setMessageTime(liveUserElement, data.userMessageAt);
     if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
-    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag);
+    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { at: data.assistantMessageAt });
     if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
     if (data.pendingConfirmation?.confirmationId && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
@@ -3490,10 +3522,10 @@ if (addFactBtn) {
   });
 }
 
-function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, messageId = null) {
+function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at } = {}) {
   const el = document.createElement("div");
   el.className = "msg assistant";
-  if (messageId) el.dataset.messageId = messageId;
+  if (id) el.dataset.messageId = id;
   const requestedCategory = String((routing && routing.category) || "general");
   const category = /^[a-z0-9_-]{1,64}$/i.test(requestedCategory) ? requestedCategory : "general";
   const color = `var(--route-${category}, var(--accent))`;
@@ -3546,6 +3578,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   `;
 
   const bubble = el.querySelector(".bubble");
+  setMessageTime(el, at);
   el.dataset.downloadText = String(answer || "");
 
   // Render Auto-DAG Checklist in REST mode if present
@@ -3608,6 +3641,7 @@ function addErrorMessage(text) {
   const el = document.createElement("div");
   el.className = "msg assistant error";
   el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+  setMessageTime(el);
   chatWindow.appendChild(el);
   scrollToBottom();
 }
@@ -3669,6 +3703,7 @@ composer.addEventListener("submit", async (e) => {
         card.textContent = "This pending action was cancelled when the chat was edited.";
       });
       editedElement.querySelector(".bubble").textContent = message;
+      setMessageTime(editedElement, data.message?.at);
       cancelMessageEdit(false);
     } catch (error) {
       if (generation === historyGeneration) {
@@ -3711,6 +3746,7 @@ composer.addEventListener("submit", async (e) => {
       const data = await res.json();
       thinkingEl.remove();
       if (generation !== historyGeneration) return;
+      if (data.userMessageAt) setMessageTime(userElement, data.userMessageAt);
       if (!attachedFiles.length) enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
@@ -3722,7 +3758,7 @@ composer.addEventListener("submit", async (e) => {
       // Render Consensus Master Answer + Perspective Cards
       const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
       const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
-      addAssistantMessage(data.answer, data.routing, true);
+      addAssistantMessage(data.answer, data.routing, true, [], false, null, { at: data.assistantMessageAt });
       if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
       refreshConversationList().catch(() => {});
 
@@ -3974,6 +4010,8 @@ composer.addEventListener("submit", async (e) => {
           showMemorySyncStatus("degraded");
         } else if (eventName === "done") {
           streamFinished = true;
+          if (eventData.userMessageAt) setMessageTime(userElement, eventData.userMessageAt);
+          setMessageTime(streamMsgEl, eventData.assistantMessageAt);
           if (!attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
           accumulatedContent = eventData.answer || accumulatedContent;
           bubbleText.innerHTML = formatMarkdown(accumulatedContent);
@@ -4008,6 +4046,7 @@ composer.addEventListener("submit", async (e) => {
       accumulatedContent = "";
       modelNameSpan.textContent = "Reply interrupted";
       streamMsgEl.classList.add("error");
+      setMessageTime(streamMsgEl);
       bubbleText.textContent = streamFailure;
     } else if (!accumulatedContent.trim()) {
       streamMsgEl.remove();

@@ -896,6 +896,24 @@ form.chat-history-row button {
   border-bottom-right-radius: 3px;
 }
 
+.message-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.message-footer:empty { display: none; }
+
+.message-time {
+  padding-inline: 3px;
+  color: var(--text-dim);
+  font: 11px/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .edit-message-btn {
   align-self: flex-end;
   padding: 3px 7px;

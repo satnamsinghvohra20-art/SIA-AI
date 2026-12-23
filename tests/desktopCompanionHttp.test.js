@@ -955,7 +955,10 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     const answer = payload.answer || payload.finalAnswer;
     assert.equal(payload.ok ?? (payload.status === "done"), true, path + " " + answer);
     assert.ok(answer.includes(detail) && answer.includes("2. " + number), path + " " + answer);
-    if (path === "chat/stream" || path === "chat") assert.ok(payload.userMessageId);
+    if (path === "chat/stream" || path === "chat") {
+      assert.ok(payload.userMessageId);
+      assert.ok(Date.parse(payload.userMessageAt) <= Date.parse(payload.assistantMessageAt));
+    }
   }
   assert.deepEqual(commands, ["list_running_apps", "get_system_info", "list_running_apps", "get_system_info"]);
   for (const [path, key, instruction] of [

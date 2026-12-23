@@ -249,6 +249,13 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     if (requests.length !== 1 || messages.length !== 2 || !/list running apps/i.test(messages[0]) || !messages[1].includes("Recovery test editor")) {
       throw new Error("The task or its saved result was duplicated, misplaced or lost after reload.");
     }
+    const timesRestored = await devtools.evaluate(`(async () => {
+      const { messages } = await fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r => r.json());
+      const clocks = [...document.querySelectorAll("#chat-window .msg time.message-time")];
+      return clocks.length === 2 && clocks.every((time, index) => time.dateTime === messages[index].at &&
+        time.textContent && time.title && time.getBoundingClientRect().height > 0 && !time.closest(".bubble"));
+    })()`);
+    if (!timesRestored) throw new Error("Restored chat did not show both saved timestamps.");
     // Simulate a voice finishing before the stream's final event. The final
     // answer must not be read aloud again just because the queue is empty.
     await devtools.evaluate(`(() => {
