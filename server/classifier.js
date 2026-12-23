@@ -304,7 +304,16 @@ const deviceSpecsCommand = /^(?:(?:tell\s+me|show(?:\s+me)?|check|get|what(?:['â
 
 // Match current desktop requests only. Explanations, background processes and
 // questions about other machines must not disclose window titles.
-const windowInventoryCommand = /^(?:(?:tell me |show me )?(?:what|which) (?:apps|applications|programs|windows) (?:are|do i have) (?:currently )?(?:open|running|active)|(?:(?:list|show(?: me)?|check|get|detect) )?(?:all )?(?:(?:my|the) )?(?:currently )?(?:running|open|active) (?:apps|applications|programs|windows))(?: on (?:my|this|the) (?:pc|computer|laptop|desktop|device|system))?(?: right now| now| currently)?(?: please)?[.?!]*$/i;
+const windowNoun = "(?:apps|applications|programs|windows)";
+const windowState = "(?:currently )?(?:open|runn?ing|active)";
+const desktopTarget = "on (?:my|this|the) (?:pc|computer|laptop|desktop|device|system)";
+const windowInventoryCommand = new RegExp(
+  "^(?:(?:tell me|show me) )?(?:" +
+    `(?:what|which|how many) ${windowNoun} (?:are|do i have) ${windowState}(?: ${desktopTarget})?|` +
+    `what(?: is|['â€™]s) ${windowState} ${desktopTarget}|` +
+    `(?:(?:list|show|check|get|detect) )?(?:all )?(?:(?:my|the) )?(?:detected )?${windowState} ${windowNoun}(?: ${desktopTarget})?` +
+  ")(?: right now| now| currently)?(?: please)?[.?!]*$", "i"
+);
 
 function isExplicitSystemInfoRequest(value) {
   const request = normalizeDeviceRequest(value);

@@ -56,6 +56,7 @@ test("running-app replies show window evidence and identify older process-only i
   for (const request of [
     "Sia, what apps are running right now?", "Show me the active apps", "which apps are open on my laptop?",
     "Tell me what programs are currently running", "list running applications", "What windows do I have open?", "Open windows",
+    "tell me the running apps", "what's running on my PC?", "detected runing apps", "show me all the running apps",
   ]) {
     assert.equal(heuristicClassify(request), "device_control", request);
     assert.equal(isSafeDeterministicFastIntent(request), true, request);
@@ -64,6 +65,10 @@ test("running-app replies show window evidence and identify older process-only i
   for (const request of ["How do I check running apps?", "What apps are running on the server?", "What apps are open source?"]) {
     assert.equal(isSafeDeterministicFastIntent(request), false, request);
   }
+  inventory.windows.push({ name: "MSEdge", title: "Another browser window" });
+  const count = await tryFastDispatch("How many apps are running right now?");
+  assert.match(count.answer, /3 open desktop windows.*2 distinct process names/);
+  assert.doesNotMatch(count.answer, /SIA — Edge|Another browser window/);
   delete inventory.scope;
   const legacy = await tryFastDispatch("list running apps");
   assert.match(legacy.answer, /older companion does not verify/);

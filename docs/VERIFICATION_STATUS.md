@@ -7,8 +7,8 @@ Results describe the tested revision and observations, not permanent service ava
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | 669 tests passed after the window-question and WhatsApp fixes. The browser smoke test passed chat history, deletion, task recovery, media routing and voice pause/resume | Many provider and companion responses are simulated. The microphone test used synthetic input |
-| Hosted deployment | Public health returned HTTP 200 and revision `6a73c019c0150969075f1585f23337006a3f7a2a` | Liveness does not prove every feature works |
+| Automated regression suite | 670 tests passed after the screen reader, window-question and WhatsApp fixes. The browser smoke test passed chat history, deletion, task recovery, media routing and voice pause/resume | Many provider and companion responses are simulated. The microphone test used synthetic input |
+| Hosted deployment | Public health returned HTTP 200 and revision `f5aceb43486d2998962044a2c9b3cf13ea1023ca` before the screen reader changes | Liveness does not prove every feature works |
 | Hosted memory | Health reported the memory database connected; authenticated create/list/history/delete round trip passed using a temporary empty chat | This live round trip did not test recovery after a hosting restart; restart persistence has automated coverage |
 | Council attachments | Live synthetic document question returned the owner and unagreed meeting date correctly and cited the attached filename | Does not establish accuracy on arbitrary documents |
 | Council model reporting | Live test at `bccc63e` returned three replies from two reported model identifiers; counts and fallback labels matched | Router identifiers do not prove distinct underlying models |
@@ -17,7 +17,7 @@ Results describe the tested revision and observations, not permanent service ava
 | Incomplete model output | Targeted provider tests rejected output-limit, filtered and failed replies, including incomplete tool calls; streamed failures emitted no done result | Controlled failures, not forced production outages |
 | Failed-reply history | Local authenticated HTTP test reloaded the interruption notice without saving partial answer tokens | No production failure was deliberately induced |
 | Five workflow forms | Isolated Chrome smoke passed uploads, source requirements, approval flows, saved history and mobile bounds | Simulated inference and browser actions; see WORKFLOWS.md |
-| Desktop windows | A Windows check returned four titled windows, three minimized. Live SIA also reported four at the time of the earlier check. A separate HTTP test verified one PC lookup per request through chat, streaming chat, Device Control and the voice endpoint | A window count is a snapshot. It excludes hidden and background processes and can contain multiple windows from one app. HTTP tests used a simulated companion and transcribed text |
+| Desktop windows | The desktop companion reconnected with its saved credential. Live Device Control matched the local query on four window titles, process IDs and minimized states. Live chat returned the same answer. The updated screen reader also matched all titles and marked three minimized windows locally | Counts are snapshots and omit background processes. The voice endpoint was checked with transcribed text and a simulated companion. No screenshot was sent to a model for this comparison |
 | PC information | The paired PC supplied device configuration details to the hosted service. The observed values were compared with local system readings | This verifies the tested PC only |
 | WhatsApp in Edge | A signed-in lookup reached the approval prompt with the expected contact and exact message. Denying the request produced a cancellation response | No live send was attempted during this check. Signed-out, missing-tab, tab reuse and clarification cases use simulated browser states |
 

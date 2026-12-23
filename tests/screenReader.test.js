@@ -4,14 +4,13 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const childProcess = require("node:child_process");
 const system = require("../server/deviceControl/handlers/system");
 const openrouter = require("../server/openrouterClient");
 const registry = require("../server/modelRegistry");
 const screenReaderPath = require.resolve("../server/deviceControl/handlers/screenReader");
 
 const original = {
-  execFile: childProcess.execFile,
+  listRunningApps: system.listRunningApps,
   focusExistingWindow: system.focusExistingWindow,
   takeScreenshot: system.takeScreenshot,
   callOpenRouter: openrouter.callOpenRouter,
@@ -20,7 +19,7 @@ const original = {
 };
 
 function restore() {
-  childProcess.execFile = original.execFile;
+  system.listRunningApps = original.listRunningApps;
   system.focusExistingWindow = original.focusExistingWindow;
   system.takeScreenshot = original.takeScreenshot;
   openrouter.callOpenRouter = original.callOpenRouter;
@@ -39,9 +38,10 @@ test("screen reader captures a target app and sends the image to the vision mode
 
   system.focusExistingWindow = async (name) => { focused.push(name); };
   system.takeScreenshot = async () => ({ screenshot: screenshotPath });
-  childProcess.execFile = (...args) => {
-    args.at(-1)(null, JSON.stringify([{ ProcessName: "msedge", MainWindowTitle: "WhatsApp Web" }]), "");
-  };
+  system.listRunningApps = async () => ({ success: true, scope: "desktop_windows", windows: [
+    { name: "msedge", title: "WhatsApp Web" },
+    { name: "msedge", title: "Other window", minimized: true },
+  ] });
   openrouter.isFreeTierAccount = () => true;
   registry.getModelForCategory = (category, options) => {
     assert.equal(category, "vision");
@@ -59,7 +59,8 @@ test("screen reader captures a target app and sends the image to the vision mode
   assert.equal(calls[0].model, "test/vision-model");
   const parts = calls[0].messages[0].content;
   assert.match(parts[0].text, /Read Anuj's latest message/);
-  if (process.platform === "win32") assert.match(parts[0].text, /WhatsApp Web/);
+  assert.match(parts[0].text, /WhatsApp Web/);
+  assert.match(parts[0].text, /Other window" \[minimized\]/);
   assert.equal(parts[1].image_url.url, `data:image/png;base64,${Buffer.from([137, 80, 78, 71]).toString("base64")}`);
 });
 
@@ -67,7 +68,7 @@ test("screen reader uses a screenshot supplied by the paired desktop and its win
   const calls = [];
   t.after(restore);
   system.takeScreenshot = async () => { throw new Error("Hosted analysis must use the paired PC capture."); };
-  childProcess.execFile = (...args) => { args.at(-1)(null, "", ""); };
+  const inventory = t.mock.method(system, "listRunningApps", async () => ({ success: false }));
   openrouter.isFreeTierAccount = () => false;
   registry.getModelForCategory = () => ({ model: "test/vision-model" });
   openrouter.callOpenRouter = async (request) => { calls.push(request); return "A browser window is open."; };
@@ -85,6 +86,20 @@ test("screen reader uses a screenshot supplied by the paired desktop and its win
   assert.equal(calls[0].messages[0].content[1].image_url.url, `data:image/png;base64,${imageBuffer.toString("base64")}`);
   assert.equal(Object.hasOwn(result, "screenshotPath"), false);
   assert.equal(calls[0].max_tokens, 450);
+  await readScreenText({}, { imageBuffer, activeWindows: "" });
+  assert.match(calls[1].messages[0].content[0].text, /Window inventory unavailable/);
+  assert.equal(inventory.mock.callCount(), 0);
+});
+
+test("window summaries distinguish missing evidence from an observed empty desktop", async t => {
+  const { getActiveWindowSummary } = require(screenReaderPath);
+  let data = { success: true, scope: "desktop_windows", windows: [] };
+  t.mock.method(system, "listRunningApps", async () => data);
+  assert.match(await getActiveWindowSummary(), /no open titled desktop windows/);
+  data = { success: false, windows: [] };
+  assert.equal(await getActiveWindowSummary(), "");
+  data = { success: true, windows: [{ name: "Legacy", title: "Do not report as visible" }] };
+  assert.equal(await getActiveWindowSummary(), "");
 });
 
 test("screen reader fails instead of sending a fake image when the captured file is missing", async (t) => {

@@ -747,9 +747,13 @@ async function executeSingleIntent(rawInput, context = {}) {
     }
     const count = payload.windows.length;
     const verifiedScope = payload.scope === "desktop_windows";
+    const processes = new Set(payload.windows.map(w => w.name.trim().toLowerCase())).size;
     const header = verifiedScope
-      ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles, including minimized windows. This excludes background processes.`
+      ? `Windows reported ${count} open desktop window${count === 1 ? "" : "s"} with titles across ${processes} distinct process name${processes === 1 ? "" : "s"}. This includes minimized windows and excludes background processes.`
       : `The companion reported ${count} titled process entries. This older companion does not verify which windows are visible; update it for an accurate window list.`;
+    if (/\bhow many\b/i.test(text)) {
+      return { action: "list_running_apps", params: {}, summary: header, result: res };
+    }
     const rows = payload.windows.slice(0, 30).map(w => `- ${String(w.title || "(title unavailable)").replace(/[\r\n]+/g, " ")} — ${w.name || "unknown process"}${w.minimized ? " [minimized]" : ""}`);
     const omitted = count > 30 ? `\nShowing 30 of ${count} entries.` : "";
     return { action: "list_running_apps", params: {}, summary: header + (rows.length ? "\n" + rows.join("\n") : "") + omitted, result: res };
