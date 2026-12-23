@@ -406,6 +406,11 @@ function heuristicClassify(text) {
   const lower = text.toLowerCase().trim();
   const normalizedRequest = normalizeDeviceRequest(lower);
   const informational = isInformationalQuestion(lower) || isInformationalQuestion(normalizedRequest);
+  if (!informational && /^compare\s+(?:current\s+)?prices?\b/i.test(normalizedRequest)
+    && /\b(?:add|put|place)\b[^.!?]*\b(?:cart|basket|bag)\b/i.test(normalizedRequest)
+    && !/\b(?:do not|don't|never)\s+(?:add|put|place)\b[^.!?]*\b(?:cart|basket|bag)\b/i.test(normalizedRequest)) {
+    return "device_control";
+  }
   const explicitSystemInfo = isExplicitSystemInfoRequest(lower);
   const explicitPersonalIntegration = isExplicitPersonalIntegrationRequest(lower);
   const canRouteDevice = (!informational && DEVICE_COMMAND_PREFIX.test(normalizedRequest))

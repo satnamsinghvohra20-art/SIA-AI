@@ -17,6 +17,13 @@ does not modify the original workbook. Shopping stops at the cart and does
 not authorize checkout or payment. WhatsApp and shopping require a connected,
 authorized browser companion and signed-in websites.
 
+Use SIA Companion 1.4.8 or later for cart pages that display a title,
+price and quantity in separate elements. The comparison uses visible
+matching offers. When all delivery fees are unknown, only item prices
+are compared. When just some fees are missing, SIA pauses the comparison.
+Review the item, store and price before approving. If the cart cannot
+be verified, inspect it directly before trying again to avoid a duplicate.
+
 Council and Super-Blend retain validated attachments for both specialist
 responses and final synthesis. Images use the provider's image fallback
 routes when a requested model cannot process them. Actual model availability,
@@ -29,7 +36,8 @@ file interpretation and provider quotas still affect results.
   duplicate-send prevention, cart verification and saved history.
 - `npm run smoke:workflows` exercises all five forms in isolated Chrome,
   including uploads, Council documents, approvals and small-screen bounds.
-- These tests use explicitly simulated model and companion responses. They
-  do not send real WhatsApp messages, purchase products, or establish model
-  answer quality. Live provider and real website checks must be reported
-  separately.
+- The shopping smoke test runs the companion page script in a local
+  storefront. It checks the price in the approval prompt, a single click
+  and the resulting cart row. It simulates navigation, extension transport
+  and model replies. Messaging uses a simulated companion. Tests never
+  send real WhatsApp messages or purchase products.

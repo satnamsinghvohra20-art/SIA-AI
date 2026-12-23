@@ -1229,7 +1229,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           chatScope: memorySessionId,
           ownerId: req.ownerId,
           instruction: userText,
-          shoppingWorkflow: workflow?.id === "shopping_compare" ? { product: workflow.values.product } : null,
+          shoppingWorkflow: workflow?.id === "shopping_compare" ? { product: workflow.values.product, market: workflow.values.market } : null,
           requestId: req.requestId,
           onStep: (entry) => {
             sendEvent("agent_step", entry);

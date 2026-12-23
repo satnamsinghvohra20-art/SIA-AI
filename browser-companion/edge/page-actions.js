@@ -48,6 +48,37 @@
       rows.push({ name, role, ...(isControl ? { enabled } : {}), ...point(element) });
     };
 
+    // Keep a visible cart item's title, price and quantity together even
+    // when the store renders them in separate elements. Never join across
+    // rows or read form fields, hidden text or recommendations.
+    const cartHeading = /^(?:(?:your|my|the)\s+)?(?:shopping\s+)?(?:cart|basket|bag)(?:$|\s*[:(]|\s+\d+\s+items?\b|\s+(?:items|contents|summary)\b)/i;
+    const cartHeads = [...document.querySelectorAll("h1,h2,[role='heading']")]
+      .filter(element => visible(element) && cartHeading.test(label(element)));
+    if (cartHeads.length) {
+      for (const heading of cartHeads) push(heading, "Heading");
+      const cartItems = document.querySelectorAll([
+        '[data-testid*="cart-item"]', '[data-testid*="cartItem"]', '[data-qa="cart-item"]',
+        '[data-cart-item]', '.cart-item', '.cartItem', '.cart-line-item', '.sc-list-item',
+        '[role="listitem"]', 'main li', 'main tr',
+      ].join(","));
+      for (const item of cartItems) {
+        if (rows.length >= MAX_ROWS - 30) break;
+        if (!visible(item) || item.closest('[hidden],[aria-hidden="true"],aside,[data-saved-for-later]')) continue;
+        const text = [];
+        const collect = node => {
+          if (node.nodeType === 3) { text.push(node.nodeValue); return; }
+          if (!(node instanceof Element) || node.matches('input,textarea,select,script,style,[contenteditable],[hidden],[aria-hidden="true"]') ||
+              !visible(node)) return;
+          for (const child of node.childNodes) collect(child);
+        };
+        collect(item);
+        const line = text.join(" ").replace(/\s+/g, " ").trim();
+        if (line.length > MAX_ROW_TEXT || !/\b(?:qty|quantity|count)\s*[:#-]?\s*\d+\b/i.test(line)
+            || /\b(?:saved for later|add to (?:cart|basket|bag))\b/i.test(line)) continue;
+        push(item, "Cart item", line);
+      }
+    }
+
     const cardSelectors = [
       '[data-component-type="s-search-result"]', "article", '[role="article"]',
       '[data-testid*="product"]', '[data-qa*="product"]', '[class*="product-card"]',

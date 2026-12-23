@@ -84,8 +84,8 @@ function pendingForChat(sessionId, scope) {
     .filter(task => scope && !task.parentTaskId && task.sessionId === sessionId && task.chatScope === scope &&
       task.status === "awaiting_confirmation" && task.pendingConfirmation)
     .map(task => {
-      const { confirmationId, action, params } = task.pendingConfirmation;
-      return { taskId: task.id, pendingConfirmation: { confirmationId, action, params } };
+      const { confirmationId, action, params, comparison } = task.pendingConfirmation;
+      return { taskId: task.id, pendingConfirmation: { confirmationId, action, params, ...(comparison ? { comparison } : {}) } };
     });
 }
 

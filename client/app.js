@@ -4201,6 +4201,12 @@ function renderNewLogEntries(log) {
 
 function confirmationDescription(pending) {
   const p = pending?.params || {};
+  if (pending?.action === "add_to_cart") {
+    const item = p.item || "the selected item";
+    const store = p.store ? " at " + p.store : "";
+    const prompt = "Add " + (p.quantity || 1) + " × " + item + store + " to your cart?";
+    return [pending.comparison, prompt, "This stops before checkout."].filter(Boolean).join("\n\n");
+  }
   if (pending?.action === "send_whatsapp_message") {
     const recipient = p.number
       ? `${p.to || "the selected contact"} (+${String(p.number).replace(/\D/g, "")})`

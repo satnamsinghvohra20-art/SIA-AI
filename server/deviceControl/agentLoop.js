@@ -33,18 +33,18 @@ const PRICE_COMPARISON_PROMPT = "For requests to find and add the lowest-priced 
 
 // Retailers in India commonly group rupees as 1,29,999; support that as well
 // as western 129,999 / 129999 and European 129.999,00 formats.
-const PRICE_NUMBER = "((?:\\d{1,2}(?:,\\d{2})+,\\d{3}|\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{1,2})";
+const PRICE_NUMBER = "(?<![\\d.,])((?:\\d{1,2}(?:,\\d{2})+,\\d{3}|\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{1,2})(?!\\d|[.,]\\d)";
 const CURRENCY_PATTERNS = [
-  { code: "INR", pattern: new RegExp("(?:₹|INR\\s*|Rs\\.?\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:INR|Rs\\.?)", "gi") },
-  { code: "USD", pattern: new RegExp("(?:US\\$\\s*|USD\\s*\\$?\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:USD|US\\$)", "gi") },
+  { code: "INR", pattern: new RegExp("(?:₹|\\bINR\\s*₹?|\\bRs\\.?)\\s*" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:INR|Rs\\.?)\\b(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "USD", pattern: new RegExp("(?:US\\$\\s*|USD\\s*\\$?\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:USD|US\\$)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
   { code: "DOLLAR_SYMBOL", pattern: new RegExp("(?<![A-Za-z])\\$\\s*" + PRICE_NUMBER, "gi") },
-  { code: "CAD", pattern: new RegExp("(?:C\\$\\s*|CAD\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:CAD|C\\$)", "gi") },
-  { code: "AUD", pattern: new RegExp("(?:A\\$\\s*|AUD\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:AUD|A\\$)", "gi") },
-  { code: "EUR", pattern: new RegExp("(?:€\\s*|EUR\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:EUR|€)", "gi") },
-  { code: "GBP", pattern: new RegExp("(?:£\\s*|GBP\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:GBP|£)", "gi") },
-  { code: "AED", pattern: new RegExp("(?:AED\\s*|د\\.إ\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:AED|د\\.إ)", "gi") },
-  { code: "CNY", pattern: new RegExp("(?:CNY\\s*|CN¥\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:CNY|CN¥)", "gi") },
-  { code: "JPY", pattern: new RegExp("JPY\\s*" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*JPY", "gi") },
+  { code: "CAD", pattern: new RegExp("(?:C\\$\\s*|CAD\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:CAD|C\\$)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "AUD", pattern: new RegExp("(?:A\\$\\s*|AUD\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:AUD|A\\$)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "EUR", pattern: new RegExp("(?:€\\s*|EUR\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:EUR|€)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "GBP", pattern: new RegExp("(?:£\\s*|GBP\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:GBP|£)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "AED", pattern: new RegExp("(?:AED\\s*|د\\.إ\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:AED|د\\.إ)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "CNY", pattern: new RegExp("(?:CNY\\s*|CN¥\\s*)" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*(?:CNY|CN¥)(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
+  { code: "JPY", pattern: new RegExp("JPY\\s*" + PRICE_NUMBER + "|" + PRICE_NUMBER + "\\s*JPY(?!\\s*[₹$€£¥]?\\s*\\d)", "gi") },
   { code: "YEN_SYMBOL", pattern: new RegExp("(?<![A-Za-z])¥\\s*" + PRICE_NUMBER, "gi") },
 ];
 
@@ -60,16 +60,14 @@ function parsePriceNumber(raw) {
 
 function moneyAmounts(text) {
   const value = String(text || "");
+  // In "Qty 1 INR 2,499" the currency belongs to the following amount.
+  // Reject a suffix match there so the next search can consume the prefix.
   return CURRENCY_PATTERNS.flatMap(({ code, pattern }) => [...value.matchAll(pattern)].flatMap((match) => {
     if (code === "DOLLAR_SYMBOL" && /USD\s*$/i.test(value.slice(0, match.index))) return [];
     const raw = match.slice(1).find(Boolean);
     const amount = parsePriceNumber(raw);
     return amount === null ? [] : [{ amount, currency: code, index: match.index, endIndex: match.index + match[0].length }];
   })).sort((left, right) => left.index - right.index);
-}
-
-function currencyAmounts(text) {
-  return moneyAmounts(text).map((price) => price.amount);
 }
 
 function visibleDeliveryCost(text, itemCurrency) {
@@ -92,19 +90,23 @@ function visibleDeliveryCost(text, itemCurrency) {
 }
 
 function visibleItemPrice(text, candidates) {
-  if (candidates.length === 1) return candidates[0];
   const currentPriceLabel = /(?:now|sale|offer|deal|current|price)\s*[:\-]?\s*$/i;
-  const priorPriceLabel = /(?:mrp|was|list(?:\s+price)?|regular(?:\s+price)?|original(?:\s+price)?)\s*[:\-]?\s*$/i;
+  const priorPriceLabel = /\b(?:m\.?r\.?p\.?|was|list(?:\s+price)?|regular(?:\s+price)?|original(?:\s+price)?)\s*[:\-]?\s*$/i;
+  if (candidates.length === 1) {
+    return priorPriceLabel.test(text.slice(0, candidates[0].index)) ? null : candidates[0];
+  }
   const current = [];
   for (const candidate of candidates) {
     const prefix = String(text || "").slice(Math.max(0, candidate.index - 40), candidate.index);
-    if (currentPriceLabel.test(prefix)) current.push(candidate);
+    if (!priorPriceLabel.test(prefix) && currentPriceLabel.test(prefix)) current.push(candidate);
   }
   const regular = candidates.filter((candidate) => {
     const prefix = String(text || "").slice(Math.max(0, candidate.index - 40), candidate.index);
     return priorPriceLabel.test(prefix);
   });
-  return current.length === 1 && regular.length > 0 ? current[0] : null;
+  return current.length === 1 && regular.length === candidates.length - 1 &&
+    regular.every(old => old.currency === current[0].currency && old.amount >= current[0].amount)
+    ? current[0] : null;
 }
 
 function shoppingScreenText(result) {
@@ -113,11 +115,11 @@ function shoppingScreenText(result) {
 }
 
 function isUnavailableListing(text) {
-  return /\b(?:out\s+of\s+stock|sold\s+out|currently\s+unavailable|temporarily\s+unavailable|discontinued|not\s+available)\b/i.test(String(text || ""));
+  return /\b(?:out[ -]+of[ -]+stock|sold[ -]+out|unavailable|discontinued|not\s+(?:currently\s+)?(?:available|in stock)|coming soon|pre[ -]?order)\b/i.test(String(text || ""));
 }
 
 function hasConditionalPrice(text) {
-  return /\b(?:bank|credit\s+card|debit\s+card|exchange|trade[ -]?in|coupon|promo(?:tion)?\s+code|membership|cashback|after\s+card\s+discount)\b/i.test(String(text || ""));
+  return /\b(?:bank|credit[ -]+card|debit[ -]+card|exchange|trade[ -]?in|coupon|promo(?:tion)?\s+code|membership|cashback|with\s+card|card\s+(?:offer|discount)|emi|instalments?|installments?|per\s+month|monthly)\b|\/\s*(?:mo|month)\b/i.test(String(text || ""));
 }
 
 function hasEnabledCartControl(result) {
@@ -159,8 +161,16 @@ function productCondition(text = "", fallback = "new") {
 const SHOPPING_INTENT_WORDS = new Set("find search compare check tell show lowest cheapest least less best price priced deal offer add put place into to my the cart basket bag exact same for at from and with buy purchase order please it item one option product model version phone headphones laptop shoes shirt dress retailer retailers india amazon flipkart new brand renewed refurb refurbished used pre owned open box second hand reconditioned condition me you i we they he she this that these those its their our your is are was were be been being do does did can could should would will then now where when how what which who why all every everywhere any on in of a an as if than thanx just also really very lower higher cost costs less more tell them".split(" "));
 const GENERIC_PRODUCT_TERMS = new Set("phone headphones laptop shoes shirt dress".split(" "));
 
+function shoppingProductText(instruction) {
+  const normalized = normalizeDeviceRequest(instruction, { preserveEnding: true });
+  // Separate the product from instructions about retailers, offers and
+  // checkout. Do not turn exclusions into mandatory product keywords.
+  const match = normalized.match(/\bprices?\s+(?:for|of)\s+(.+?)(?=\s+(?:from|across|at|excluding|without|among|and\s+(?:then\s+)?(?:add|put|tell|show|place))\b|,\s*(?:excluding|then|tell|without|add|and)\b|[.!?](?:\s|$)|$)/i);
+  return (match?.[1] || normalized).replace(/(\d)\s*[-.]?\s*(gb|tb|mb)\b/gi, "$1$2");
+}
+
 function productIdentityTerms(instruction = "") {
-  const tokens = String(instruction).match(/[A-Za-z0-9]+/g) || [];
+  const tokens = shoppingProductText(instruction).match(/[A-Za-z0-9]+/g) || [];
   const identityTerms = [...new Set(tokens
     .filter((term) => (term.length > 1 || /^[A-Z]$/.test(term)) && !SHOPPING_INTENT_WORDS.has(term.toLowerCase()))
     .map((term) => term.toLowerCase()))];
@@ -172,6 +182,19 @@ function productIdentityTerms(instruction = "") {
     .filter((term) => GENERIC_PRODUCT_TERMS.has(term)))];
 }
 
+function matchesProduct(text, terms, instruction) {
+  if (!containsProductTerms(text, terms)) return false;
+  const requested = shoppingProductText(instruction);
+  if (productCondition(text) !== productCondition(requested)) return false;
+  const accessories = /\b(?:cases?|covers?|screen protectors?|tempered glass|charging cables?|camera protectors?|replacement screens?)\b/i;
+  if (accessories.test(text) && !accessories.test(requested)) return false;
+  const capacities = terms.filter(t => /^\d+(?:gb|tb|mb)$/i.test(t));
+  const storage = normalizeProductText(text).replace(/\b\d+(?:gb|tb|mb) ram\b/g, "");
+  if (capacities.length && storage.split(" ").some(t =>
+    /^\d+(?:gb|tb|mb)$/.test(t) && !capacities.includes(t))) return false;
+  return true;
+}
+
 function productLinkedPriceRows(result, identityTerms, instruction = "") {
   // Generic product requests often have only one useful identity term
   // ("headphones", "shoes", etc.). Requiring two terms silently made those
@@ -179,11 +202,9 @@ function productLinkedPriceRows(result, identityTerms, instruction = "") {
   if (identityTerms.length < 1) return [];
   const rows = result?.result?.visibleElements;
   if (!Array.isArray(rows)) return [];
-  const requestedCondition = productCondition(instruction);
   return rows.flatMap((row) => {
     const name = String(row?.name || "");
-    if (!containsProductTerms(name, identityTerms)) return [];
-    if (productCondition(name) !== requestedCondition) return [];
+    if (!matchesProduct(name, identityTerms, instruction)) return [];
     if (isUnavailableListing(name)) return [];
     if (hasConditionalPrice(name)) return [];
     // Search snippets can show product price and delivery as separate amounts.
@@ -199,12 +220,12 @@ function productLinkedPriceRows(result, identityTerms, instruction = "") {
     if (delivery?.mismatch) return [];
     const itemCandidates = amounts.filter((price) => price.index !== delivery?.index);
     const itemPrice = visibleItemPrice(name, itemCandidates);
-    if (!itemPrice) return [];
+    if (!itemPrice || itemPrice.amount <= 0) return [];
     if (delivery && delivery.currency !== itemPrice.currency) return [];
     const deliveryAmount = delivery?.amount ?? null;
     return [{
       name,
-      amount: itemPrice.amount + (deliveryAmount ?? 0),
+      amount: Math.round((itemPrice.amount + (deliveryAmount ?? 0)) * 100) / 100,
       itemAmount: itemPrice.amount,
       currency: itemPrice.currency,
       deliveryAmount,
@@ -213,22 +234,42 @@ function productLinkedPriceRows(result, identityTerms, instruction = "") {
 }
 
 function initPriceCartState(task) {
-  if (!isLowestPriceCartRequest(task.instruction)) return null;
-  return { searchSucceeded: false, identityTerms: productIdentityTerms(task.shoppingWorkflow?.product || task.instruction), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0, currencyConflict: false, productOpened: false, productPageInspected: false, productPageUrl: "", productPageVerified: false, priceReported: false };
+  if (!task.shoppingWorkflow && !isLowestPriceCartRequest(task.instruction)) return null;
+  const market = task.shoppingWorkflow?.market || task.instruction;
+  return {
+    requiredCurrency: /\b(?:india|indian|inr)\b|₹/i.test(market) ? "INR" : null,
+    searchSucceeded: false, identityTerms: productIdentityTerms(task.shoppingWorkflow?.product || task.instruction),
+    offers: new Map(), comparisonAmount: null, lowestOffer: null, comparedListingCount: 0,
+    currencyConflict: false, productOpened: false, productPageInspected: false,
+    productPageUrl: "", productPageVerified: false, priceReported: false,
+  };
 }
 
-function hasLowestOfferAnnouncement(content, offer) {
-  const text = String(content || "");
-  const reportedPrices = moneyAmounts(text);
-  const saysLowest = /\b(lowest|cheapest|best\s+(?:price|offer|deal))\b/i.test(text);
-  const namesStore = /\b(?:at|from)\s+[A-Z][\w&.' -]{1,45}/i.test(text);
-  const amount = typeof offer === "number" ? offer : offer?.amount;
-  const currency = typeof offer === "object" ? offer?.currency : null;
-  if (!saysLowest || !namesStore || !reportedPrices.some((reported) => reported.amount === amount && (!currency || reported.currency === currency))) return false;
-  if (typeof offer !== "object" || offer.deliveryAmount === null || offer.deliveryAmount === undefined) return true;
-  if (offer.deliveryAmount === 0) return /\bfree\s+(?:standard\s+)?(?:shipping|delivery)\b/i.test(text);
-  return reportedPrices.some((reported) => reported.amount === offer.deliveryAmount && reported.currency === currency)
-    && /\b(?:shipping|delivery)\b/i.test(text);
+function compareVisibleOffers(state, rows) {
+  // A retailer may be on its own search page. Accumulate the evidence over
+  // this task only. A repeat read or revised price is not another listing.
+  for (const row of rows) {
+    if (state.requiredCurrency && row.currency !== state.requiredCurrency) continue;
+    let key = row.name;
+    for (const price of moneyAmounts(row.name).reverse()) {
+      key = key.slice(0, price.index) + " " + key.slice(price.endIndex);
+    }
+    key = normalizeProductText(key.replace(/\b(?:free\s+)?(?:shipping|delivery)\b/gi, ""));
+    state.offers.set(row.currency + " " + key, row);
+  }
+  const offers = [...state.offers.values()];
+  state.currencyConflict = new Set(offers.map(row => row.currency)).size > 1;
+  state.comparedListingCount = offers.length;
+  state.priceReported = false;
+  state.lowestOffer = null;
+  state.comparisonAmount = null;
+  if (offers.length < 2 || state.currencyConflict) return;
+  // Unknown shipping cannot be assumed free. Compare like with like.
+  const delivered = offers.every(row => row.deliveryAmount !== null);
+  if (!delivered && offers.some(row => row.deliveryAmount !== null)) return;
+  const [lowest] = offers.sort((a, b) => a.amount - b.amount || a.name.localeCompare(b.name));
+  state.lowestOffer = lowest;
+  state.comparisonAmount = lowest.amount;
 }
 
 function verifiedStoreMatchesOffer(store, offer) {
@@ -269,27 +310,57 @@ function announceLowestOffer(priceCartState, store, awaitingApproval = false) {
     : priceCartState.lowestOffer.deliveryAmount > 0
       ? ` including ${formatPrice(priceCartState.lowestOffer.deliveryAmount, priceCartState.lowestOffer.currency)} delivery`
       : " (delivery was not shown)";
-  return `Lowest verified visible delivered price: ${amount} at ${store}${delivery}${comparison}. I checked the product and its Add to Cart option; ${awaitingApproval ? "waiting for your approval before adding it." : "adding this item now."}`;
+  const label = priceCartState.lowestOffer.deliveryAmount === null ? "Lowest visible item price" : "Lowest visible delivered price";
+  return label + " is " + amount + " at " + store + delivery + comparison + ". " +
+    (awaitingApproval ? "Review the item before adding it." : "I’ll check the cart after adding it.");
 }
 
-function cartContainsItem(result, item) {
-  const visibleElements = result?.result?.visibleElements;
-  if (!Array.isArray(visibleElements)) return false;
-  const productCore = normalizeProductText(item).replace(/^(?:(?:the|a|an)\s+)+/, "");
-  const productTerms = productCore.split(/\s+/).filter(Boolean);
-  const screenHasCart = visibleElements.some((element) => /\b(?:cart|basket|bag)\b/i.test(String(element?.name || "")));
-  if (!productTerms.length || !screenHasCart) return false;
-  return visibleElements.some((element) => {
-    const rowText = normalizeProductText(element?.name || "");
-    const containsItem = productTerms.every((term) => rowText.split(/\s+/).includes(term));
-    const visibleQuantity = String(element?.name || "").match(/\b(?:quantity|qty|count)\s*[:#-]?\s*(\d{1,2})\b/i);
-    return containsItem && visibleQuantity?.[1] === "1";
-  });
+function cartContainsItem(result, item, offer) {
+  const { visibleElements, url } = result?.result || {};
+  if (!Array.isArray(visibleElements) || !item) return false;
+  if (url && offer?.store && !urlMatchesStore(url, offer.store)) return false;
+  const terms = normalizeProductText(item).replace(/^(?:(?:the|a|an)\s+)+/, "").split(/\s+/).filter(Boolean);
+  const labels = visibleElements.map(row => String(row?.name || "").trim());
+  // "Add to cart" next to a quantity selector is still a product page.
+  const heading = /^(?:(?:your|my|the)\s+)?(?:shopping\s+)?(?:cart|basket|bag)(?:\s+(?:items|contents|summary))?(?:$|\s*[:(]|\s+\d+\s+items?\b)/i;
+  const cartScreen = labels.some((label, i) => heading.test(label) &&
+    !/^(?:button|link|hyperlink|menuitem)$/i.test(visibleElements[i]?.role || "")) &&
+    !labels.some(label => /\b(?:cart|basket|bag)\s+(?:is\s+)?empty\b|\bempty\s+(?:cart|basket|bag)\b/i.test(label));
+  if (!cartScreen) return false;
+  const matching = labels.filter(label => matchesProduct(label, terms, item) && /\b(?:qty|quantity|count)\b/i.test(label));
+  if (matching.length !== 1) return false;
+  const [row] = matching;
+  if (isUnavailableListing(row) || /\bsaved for later\b/i.test(row)) return false;
+  if (labels.some(label => /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(label)) && !heading.test(row) &&
+      !visibleElements.some(entry => entry.role === "Cart item" && entry.name === row)) return false;
+  const quantities = [...row.matchAll(/\b(?:quantity|qty|count)\s*[:#-]?\s*(\d+(?:[.,]\d+)?)\b/gi)];
+  if (quantities.length !== 1 || quantities[0][1] !== "1") return false;
+  if (offer?.itemAmount && moneyAmounts(row).length) {
+    const prices = productLinkedPriceRows({ result: { visibleElements: [{ name: row }] } }, terms, item);
+    if (prices.length !== 1 || prices[0].currency !== offer.currency || prices[0].itemAmount !== offer.itemAmount) return false;
+    if (prices[0].deliveryAmount !== null && offer.deliveryAmount != null && prices[0].deliveryAmount !== offer.deliveryAmount) return false;
+  }
+  return true;
 }
+
+function recordCartClick(task, params) {
+  task.cartVerificationPendingItem = params?.item || "the selected item";
+  task.cartOffer = { ...task.priceCartState?.lowestOffer, store: params?.store };
+}
+
+function verifiedCartSummary(task) {
+  const item = task.cartVerifiedItem;
+  const offer = task.cartOffer;
+  const quantity = /\bheadphones\b/i.test(item) ? "one pair of " : "one ";
+  const price = offer?.itemAmount ? " The checked listing was " + formatPrice(offer.itemAmount, offer.currency) + "." : "";
+  return "Added " + quantity + item + " at " + offer.store + ". I verified quantity 1 in the cart." + price;
+}
+
+const COMPARISON_ACTIONS = new Set(["search_web", "open_url", "ui_read_screen", "add_to_cart"]);
 
 function isLowestPriceCartRequest(instruction = "") {
   const mentionsCart = /\b(?:cart|basket|bag)\b/i.test(instruction);
-  const asksForLowPrice = /\b(?:cheapest|lowest|least|less|best|cheaper)\s+(?:priced\s+)?(?:price|priced|deal|offer|one|item)?\b|\b(?:price|deal|offer)\s+(?:comparison|compare|check)\b/i.test(instruction);
+  const asksForLowPrice = /\b(?:cheapest|lowest|least|less|best|cheaper)\b|\b(?:price|deal|offer)\s+(?:comparison|compare|check)\b|\bcompare\s+(?:current\s+)?prices?\b/i.test(instruction);
   return mentionsCart && asksForLowPrice;
 }
 
@@ -608,6 +679,7 @@ function localToolsForInstruction(instruction, tools) {
 }
 
 function toolsForTaskTurn(instruction, tools, confirmedOpenApps = new Map()) {
+  if (isLowestPriceCartRequest(instruction)) return tools.filter(tool => COMPARISON_ACTIONS.has(tool?.function?.name));
   const selected = localToolsForInstruction(instruction, tools);
   if (confirmedOpenApps.size > 0 && selected.length === 1 && selected[0]?.function?.name === "open_app") return [];
   return selected;
@@ -695,6 +767,7 @@ function snapshot(task) {
         confirmationId: task.pendingConfirmation.confirmationId,
         action: task.pendingConfirmation.action,
         params: task.pendingConfirmation.params,
+        ...(task.pendingConfirmation.comparison ? { comparison: task.pendingConfirmation.comparison } : {}),
       }
       : null,
   };
@@ -1162,32 +1235,13 @@ async function stepLoop(task, {
 
     const calls = buildToolCalls(message);
 
-    // In a cheapest-item shopping flow, show the model's price/store update
-    // before its following tool call changes the cart. Keep this user-facing
-    // progress separate from hidden reasoning; only explicit message.content
-    // is forwarded.
-    if (calls.length > 0 && typeof message.content === "string" && message.content.trim()) {
-      const progressText = message.content.trim();
-      // Some models emit "Done" alongside a tool call before the tool has
-      // run. Never display that as progress; only report completion after a
-      // confirming tool result.
-      const prematureCompletion = isUnverifiedCompletionClaim(progressText);
-      if (priceCartState && priceCartState.comparisonAmount !== null
-        && priceCartState.productPageVerified
-        && calls.some((call) => call.name === "add_to_cart"
-          && verifiedStoreMatchesOffer(call.args?.store, priceCartState.lowestOffer)
-          && urlMatchesStore(priceCartState.productPageUrl, call.args?.store))
-        && !prematureCompletion
-        && hasLowestOfferAnnouncement(progressText, priceCartState.lowestOffer)) {
-        priceCartState.priceReported = true;
-        const progress = { type: "progress", content: progressText };
-        task.log.push(progress);
-        if (onStep) onStep(progress);
-      } else if (!priceCartState && !prematureCompletion) {
-        const progress = { type: "progress", content: progressText };
-        task.log.push(progress);
-        if (onStep) onStep(progress);
-      }
+    // In a comparison, announce the price and retailer from measured data
+    // only. Model narration may name a different store or imply a purchase.
+    if (!priceCartState && calls.length && typeof message.content === "string" &&
+        message.content.trim() && !isUnverifiedCompletionClaim(message.content.trim())) {
+      const progress = { type: "progress", content: message.content.trim() };
+      task.log.push(progress);
+      if (onStep) onStep(progress);
     }
 
     if (calls.length === 0) {
@@ -1204,6 +1258,18 @@ async function stepLoop(task, {
         break;
       }
       const failedAction = !succeeded && task.hasExecutedAction ? latestFailedAction(task) : null;
+      if (priceCartState && !task.cartVerifiedItem && !failedAction) {
+        task.status = "error";
+        const reason = priceCartState.currencyConflict ? "The listings use different currencies."
+          : priceCartState.comparedListingCount < 2 ? "I couldn't verify two matching offers."
+          : !priceCartState.lowestOffer ? "Delivery charges were missing for some listings."
+          : "I couldn't verify an addition to the cart.";
+        task.finalAnswer = reason + " No cart addition was confirmed.";
+        const entry = { type: "error", content: task.finalAnswer };
+        task.log.push(entry);
+        if (onStep) onStep(entry);
+        break;
+      }
       const systemInfoAnswer = succeeded ? verifiedSystemInfoAnswer(task) : null;
       task.finalAnswer = succeeded
         ? (systemInfoAnswer || modelReply || "The device action completed successfully.")
@@ -1274,7 +1340,11 @@ async function stepLoop(task, {
         const selectedOfferStoreVerified = priceCartState
           && verifiedStoreMatchesOffer(call.args?.store, priceCartState.lowestOffer)
           && urlMatchesStore(priceCartState.productPageUrl, call.args?.store);
-        if (call.name === "add_to_cart" && hasComparedOffer && selectedOfferStoreVerified && !priceCartState.priceReported) {
+        const matchesSelection = hasComparedOffer &&
+          containsProductTerms(call.args?.item, priceCartState.identityTerms) &&
+          matchesProduct(priceCartState.productLabel, normalizeProductText(call.args?.item).split(" "),
+            task.shoppingWorkflow?.product || task.instruction);
+        if (call.name === "add_to_cart" && matchesSelection && selectedOfferStoreVerified && !priceCartState.priceReported) {
           const progressText = announceLowestOffer(priceCartState, call.args?.store, Boolean(task.shoppingWorkflow));
           if (progressText) {
             priceCartState.priceReported = true;
@@ -1284,9 +1354,11 @@ async function stepLoop(task, {
           }
         }
         const canAddComparedOffer = !priceCartState || (hasComparedOffer && priceCartState.priceReported);
-        if (task.shoppingWorkflow && (call.name === "submit_order" ||
-            (call.name === "ui_click" && /\b(?:buy|checkout|check out|pay|place.*order|submit.*order)\b/i.test(call.args?.buttonText || "")))) {
+        if (priceCartState && !COMPARISON_ACTIONS.has(call.name)) {
           result = { ok: false, error: "This workflow stops at the cart. Checkout and payment are not permitted." };
+        } else if (priceCartState && call.name === "add_to_cart" &&
+            /\b(?:do\s+not|don['’]t|never|without)\s+(?:add(?:ing)?|put(?:ting)?|plac(?:e|ing))\b[^.!?]*\b(?:cart|basket|bag)\b/i.test(task.instruction)) {
+          result = { ok: false, error: "You asked me to leave the cart unchanged." };
         } else if (call.name === "add_to_cart" && task.cartVerifiedItem) {
           result = { ok: false, error: "The requested item is already verified in the cart. I did not add another." };
         } else if (call.name === "add_to_cart" && task.cartVerificationPendingItem) {
@@ -1309,6 +1381,8 @@ async function stepLoop(task, {
             ok: false,
             error: "I haven't added anything. I couldn't confirm the same price, product and enabled Add to Cart button. The listing may have changed or be out of stock.",
           };
+        } else if (call.name === "add_to_cart" && hasComparedOffer && !matchesSelection) {
+          result = { ok: false, error: "The proposed cart item does not match the inspected product and variant." };
         } else if (call.name === "add_to_cart" && !canAddComparedOffer) {
           result = {
             ok: false,
@@ -1345,9 +1419,10 @@ async function stepLoop(task, {
       task.hasExecutedAction = true;
       if (!actionResultSucceeded(result)) batchSucceeded = false;
 
-      if (priceCartState && actionResultSucceeded(result)) {
+      if (priceCartState && actionResultSucceeded(result) && !task.cartVerificationPendingItem) {
         if (call.name === "search_web") {
-          Object.assign(priceCartState, initPriceCartState(task), { searchSucceeded: true });
+          const offers = priceCartState.offers;
+          Object.assign(priceCartState, initPriceCartState(task), { searchSucceeded: true, offers });
         }
         if (call.name === "open_url" && priceCartState.searchSucceeded) {
           priceCartState.productOpened = true;
@@ -1357,35 +1432,30 @@ async function stepLoop(task, {
         }
         if (call.name === "ui_read_screen") {
           const screenText = shoppingScreenText(result);
-          const requestedCondition = productCondition(task.shoppingWorkflow?.product || task.instruction);
+          const requestedCondition = productCondition(shoppingProductText(task.shoppingWorkflow?.product || task.instruction));
           const priceRows = productLinkedPriceRows(result, priceCartState.identityTerms, task.shoppingWorkflow?.product || task.instruction);
-          const distinctRows = new Set(priceRows.map((row) => row.name));
-          const currencies = new Set(priceRows.map((row) => row.currency));
-          if (!priceCartState.productOpened && priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size > 1) {
-            priceCartState.currencyConflict = true;
-          } else if (!priceCartState.productOpened && priceCartState.searchSucceeded && distinctRows.size >= 2 && currencies.size === 1 && priceCartState.comparisonAmount === null) {
-            const amounts = [...new Set(priceRows.map((row) => row.amount))].sort((a, b) => a - b);
-            if (amounts.length > 0) {
-              priceCartState.comparisonAmount = amounts[0];
-              priceCartState.lowestOffer = priceRows
-                .filter((row) => row.amount === amounts[0])
-                .sort((left, right) => left.name.localeCompare(right.name))[0];
-              priceCartState.comparedListingCount = distinctRows.size;
-            }
+          if (!priceCartState.productOpened && priceCartState.searchSucceeded) {
+            compareVisibleOffers(priceCartState, priceRows);
           }
           if (priceCartState.productOpened) {
             priceCartState.productPageInspected = true;
+            if (result.result?.url) priceCartState.productPageUrl = result.result.url;
+            priceCartState.priceReported = false;
             const matchingProduct = containsProductTerms(screenText, priceCartState.identityTerms);
             const matchingCondition = productCondition(screenText) === requestedCondition;
             const offer = priceCartState.lowestOffer;
             // A later screen can change the variant, availability or price.
             // Never carry a previous successful inspection into a new one.
-            const pageRows = priceRows.length ? priceRows : productLinkedPriceRows(
+            const details = result.result.visibleElements?.filter(row => row?.role === "Product details") || [];
+            const pageRows = details.length ? productLinkedPriceRows({ result: { visibleElements: details } },
+              priceCartState.identityTerms, task.shoppingWorkflow?.product || task.instruction)
+              : priceRows.length ? priceRows : productLinkedPriceRows(
               { result: { visibleElements: [{ name: screenText }] } }, priceCartState.identityTerms, task.shoppingWorkflow?.product || task.instruction);
+            priceCartState.productLabel = pageRows[0]?.name || "";
             const delivery = offer && visibleDeliveryCost(screenText, offer.currency);
             const matchingPrice = offer && pageRows.length === 1 && pageRows[0].currency === offer.currency &&
               pageRows[0].itemAmount === offer.itemAmount &&
-              (!delivery || (!delivery.mismatch && offer.itemAmount + delivery.amount === offer.amount)) &&
+              (!delivery || (!delivery.mismatch && Math.round((offer.itemAmount + delivery.amount) * 100) / 100 === offer.amount)) &&
               (pageRows[0].deliveryAmount === null || pageRows[0].amount === offer.amount);
             priceCartState.productPageVerified = Boolean(matchingPrice && matchingProduct && matchingCondition &&
               !isUnavailableListing(screenText) && hasEnabledCartControl(result));
@@ -1393,10 +1463,10 @@ async function stepLoop(task, {
         }
       }
       if (call.name === "add_to_cart" && actionResultSucceeded(result)) {
-        task.cartVerificationPendingItem = call.args?.item || "the selected item";
+        recordCartClick(task, call.args);
       }
       if (call.name === "ui_read_screen" && task.cartVerificationPendingItem && actionResultSucceeded(result)
-        && cartContainsItem(result, task.cartVerificationPendingItem)) {
+        && cartContainsItem(result, task.cartVerificationPendingItem, task.cartOffer)) {
         task.cartVerifiedItem = task.cartVerificationPendingItem;
         task.cartVerificationPendingItem = null;
       }
@@ -1436,6 +1506,8 @@ async function stepLoop(task, {
         toolCallId: active.call.id,
         action: active.call.name,
         params: active.call.args,
+        ...(active.call.name === "add_to_cart" && priceCartState?.lowestOffer
+          ? { comparison: announceLowestOffer(priceCartState, active.call.args.store, true) } : {}),
         batchSucceededBeforeApproval: batchSucceeded && deferredCount === 0,
         deferredCount,
       };
@@ -1451,6 +1523,15 @@ async function stepLoop(task, {
     }
 
     task.lastToolBatchSucceeded = batchSucceeded;
+
+    if (batchSucceeded && priceCartState && task.cartVerifiedItem) {
+      task.status = "done";
+      task.finalAnswer = verifiedCartSummary(task);
+      const entry = { type: "final", content: task.finalAnswer };
+      task.log.push(entry);
+      if (onStep) onStep(entry);
+      break;
+    }
 
     // A plain app-launch request is complete as soon as the local action
     // confirms which app it opened. Avoid a second model round-trip that can
@@ -1633,7 +1714,7 @@ async function confirmPending({
     task.log.push({ type: "action", action, params, result, confirmed: true });
     task.hasExecutedAction = true;
     task.lastToolBatchSucceeded = batchSucceededBeforeApproval && actionResultSucceeded(result);
-    if (action === "add_to_cart" && actionResultSucceeded(result)) task.cartVerificationPendingItem = params?.item || "the selected item";
+    if (action === "add_to_cart" && actionResultSucceeded(result)) recordCartClick(task, params);
     logStructuredEvent("device_agent.tool", { requestId: task.requestId, action, status: actionResultSucceeded(result) ? "completed" : "failed" });
   } else {
     const denial = { ok: false, error: "User denied this action." };

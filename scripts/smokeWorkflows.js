@@ -1,5 +1,49 @@
 const assert = require("node:assert/strict");
 const WebSocket = require("ws");
+const fs = require("node:fs");
+const path = require("node:path");
+
+// Use the shipping page script and a local DOM storefront. Only navigation,
+// the extension message channel and the model are simulated. A successful
+// response requires an actual button click and an independent cart read.
+async function loadTestShop(page) {
+  const companion = fs.readFileSync(path.join(__dirname, "../browser-companion/edge/page-actions.js"), "utf8");
+  await page.evaluate(`(() => {
+    const frame = window.document.createElement("iframe");
+    frame.style.cssText = "position:fixed;left:0;top:0;width:620px;height:420px;pointer-events:none;z-index:-1";
+    window.document.body.appendChild(frame);
+    const { document, Element, innerWidth, innerHeight } = frame.contentWindow;
+    const getComputedStyle = frame.contentWindow.getComputedStyle.bind(frame.contentWindow);
+    const location = { href: "https://search.example/" };
+    let listener;
+    const globalThis = { browser: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } } };
+    ${companion}
+    document.body.innerHTML = '<article>Shop Example: Nova headphones INR 2,499 free delivery</article>' +
+      '<article>Retail Example: Nova headphones INR 2,999 free delivery</article>';
+    window.testShop = {
+      clicks: 0,
+      open() {
+        location.href = "https://shop.example/nova";
+        document.body.innerHTML = '<h1 style="margin-top:100px">Nova headphones</h1>' +
+          '<strong class="price">INR 2,499</strong><p id="delivery">Free delivery</p>' +
+          '<button style="position:absolute;left:10px;top:30px;width:105px;height:42px">Add to Cart</button>';
+        document.querySelector("button").onclick = () => {
+          this.clicks++;
+          location.href = "https://shop.example/cart";
+          document.body.innerHTML = '<h1>Shopping Cart</h1>' +
+            '<div class="cart-item"><a href="/nova">Nova headphones</a><span class="price">INR 2,499</span>' +
+            '<span>Quantity: 1</span></div><button>Checkout</button>';
+          document.querySelector("button").onclick = () => { this.checkout = true; };
+        };
+      },
+      send(action, params) {
+        return new Promise(resolve => listener({ type: "SIA_PAGE_ACTION", action, params }, {}, resolve));
+      },
+      close() { frame.remove(); delete window.testShop; }
+    };
+    return true;
+  })()`);
+}
 
 module.exports = async function smokeWorkflows(page, wait, base) {
   const values = {
@@ -18,9 +62,10 @@ module.exports = async function smokeWorkflows(page, wait, base) {
   url.searchParams.set("sessionId", pair.sessionId); url.searchParams.set("pairToken", pair.pairToken);
   const socket = new WebSocket(url);
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-  let sent = 0, cart = 0, product = false;
-  socket.on("message", raw => {
-    const command = JSON.parse(String(raw));
+  await loadTestShop(page);
+  let sent = 0, cart = 0;
+  let failure;
+  const handleCommand = async command => {
     if (!command.id) return;
     let result;
     if (command.type === "send_whatsapp") {
@@ -28,17 +73,27 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       assert.equal(command.params.message, values.customer_followup.message);
       sent++; result = { sent: true, verified: true, reusedTab: true };
     } else if (command.type === "SIA_OPEN_URL") {
-      product = command.params.url === "https://shop.example/nova";
+      if (command.params.url === "https://shop.example/nova") await page.evaluate("window.testShop.open(); true");
       result = { openedUrl: command.params.url, reusedTab: true };
-    } else if (command.params?.action === "add_to_cart") {
-      cart++; result = { clicked: true };
-    } else if (command.params?.action === "ui_read_screen") {
-      result = { url: product ? "https://shop.example/nova" : "https://search.example", cartReviewToken: "fixture-review",
-        visibleElements: cart ? [{ name: "Cart" }, { name: "Nova headphones Quantity 1" }]
-          : product ? [{ name: "Nova headphones INR 2,499 free delivery" }, { name: "Add to Cart", role: "Button", enabled: true, x: 30, y: 50 }]
-            : [{ name: "Shop Example: Nova headphones INR 2,499 free delivery" }, { name: "Retail Example: Nova headphones INR 2,999 free delivery" }] };
+    } else if (["add_to_cart", "ui_read_screen"].includes(command.params?.action)) {
+      const { action, params } = command.params;
+      result = await page.evaluate(`window.testShop.send(${JSON.stringify(action)},${JSON.stringify(params)})`);
+      assert.equal(result.ok, true, result.error);
+      cart = await page.evaluate("window.testShop.clicks");
+      if (cart && action === "ui_read_screen") {
+        assert.ok(result.visibleElements.some(row => row.role === "Cart item" && /Nova headphones.*Quantity: 1/i.test(row.name)),
+          "SIA Companion did not capture the cart item and quantity together");
+        assert.equal(await page.evaluate("Boolean(window.testShop.checkout)"), false);
+      }
     } else { socket.send(JSON.stringify({id:command.id,ok:false,error:"Unexpected fixture command"})); return; }
     socket.send(JSON.stringify({ id: command.id, ok: true, result }));
+  };
+  socket.on("message", raw => {
+    const command = JSON.parse(String(raw));
+    handleCommand(command).catch(error => {
+      failure = error;
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: command.id, ok: false, error: error.message }));
+    });
   });
   try {
     await page.evaluate(`autoVoiceEnabled = false; true`);
@@ -91,6 +146,12 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       if (id === "customer_followup" || id === "shopping_compare") {
         assert.equal(id === "customer_followup" ? sent : cart, 0);
         await wait(page, `document.querySelector(".chat-approval-approve") && !document.querySelector(".chat-approval-approve").disabled`, "the action approval");
+        if (id === "shopping_compare") {
+          const prompt = await page.evaluate('document.querySelector(".chat-approval-card p").innerText');
+          assert.match(prompt, /INR 2,499 at Shop Example including free delivery/);
+          assert.match(prompt, /Nova headphones/);
+          assert.doesNotMatch(prompt, /"x":|_cartReview/);
+        }
         await page.evaluate(`document.querySelector(".chat-approval-approve").click(); true`);
         await wait(page, `!document.querySelector(".chat-approval-card") && !sendBtn.disabled`, "the confirmed workflow result");
         assert.equal(id === "customer_followup" ? sent : cart, 1);
@@ -108,5 +169,9 @@ module.exports = async function smokeWorkflows(page, wait, base) {
     // Closing an upload and changing chat must discard its sources.
     await page.evaluate(`document.getElementById("workflows-btn").click(); document.getElementById("workflow-close").click(); true`);
     assert.equal(await page.evaluate(`document.getElementById("workflow-dialog").open`), false);
-  } finally { socket.terminate(); }
+  } finally {
+    socket.terminate();
+    await page.evaluate("window.testShop.close(); true");
+    if (failure) throw failure;
+  }
 };

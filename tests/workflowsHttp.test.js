@@ -153,7 +153,9 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   const cartPending = shopping.data.find(event => event.type === "steps");
   assert.equal(cartPending?.pendingConfirmation?.action, "add_to_cart", JSON.stringify(shopping.data));
   assert.equal(cartAdded, false);
-  assert.ok(shopping.data.some(event => JSON.stringify(event).includes("2,499")));
+  assert.match(cartPending.pendingConfirmation.comparison, /INR 2,499 at Shop Example including free delivery/);
+  const saved = (await history(shopping.conversationId)).pendingApprovals;
+  assert.equal(saved[0].pendingConfirmation.comparison, cartPending.pendingConfirmation.comparison);
   const cartResult = await approve(cartPending, shopping.conversationId);
   assert.equal(cartResult.data.status, "done", JSON.stringify(cartResult.data));
   assert.equal(cartAdded, true);
