@@ -6,7 +6,8 @@ const WebSocket = require("ws");
 const { ACTIONS } = require("../server/deviceControl/actionRegistry");
 const system = require("../server/deviceControl/handlers/system");
 const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
-const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION } = require("../server/deviceControl/companionProtocol");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
+const { transcribePcm } = require("./windowsDictation");
 const { captureScreenForAnalysis } = require("./screenCapture");
 const { installStartupAfterPairing } = require("./installStartupAfterPairing");
 const { warm: warmWindowsControls, close: closeWindowsControls } = require("../server/deviceControl/powershellRunner");
@@ -127,6 +128,8 @@ function connect() {
       let result;
       if (msg.action === "local_model_infer") {
         result = await invokeLocalModel(msg.params || {});
+      } else if (msg.action === PC_DICTATION_ACTION) {
+        result = await transcribePcm(msg.params?.pcm);
       } else if (msg.action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) {
         if (!allowed.has("take_screenshot")) throw new Error("Screen capture is not enabled in this desktop companion.");
         result = await captureScreenForAnalysis({

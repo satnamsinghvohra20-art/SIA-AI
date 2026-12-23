@@ -627,11 +627,29 @@ body {
 .chat-session-controls {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 20px 0;
   z-index: 5;
 }
 
+.mic-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font: 12px var(--sans);
+  color: var(--text-dim);
+}
+
+#dictation-note {
+  flex-basis: 100%;
+  font: 12px/1.4 var(--sans);
+  color: var(--text-dim);
+  text-align: right;
+}
+
+.mic-source select,
 .chat-session-controls > button,
 .chat-history-item,
 .chat-history-rename,

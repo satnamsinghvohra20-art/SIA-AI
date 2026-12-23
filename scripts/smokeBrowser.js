@@ -434,6 +434,7 @@ async function removeScratchDirectory(directory) {
 
 async function main() {
   const workflowSmoke = process.argv.includes("--workflows");
+  const pcVoice = process.argv.includes("--pc-voice");
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
 
@@ -442,7 +443,8 @@ async function main() {
   const profileDir = path.join(scratchRoot, "chrome-profile");
   const fakeMicrophonePath = path.join(scratchRoot, "fake-microphone.wav");
   await fs.mkdir(dataDir, { recursive: true });
-  await writeFakeMicrophoneAudio(fakeMicrophonePath);
+  if (pcVoice) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath);
+  else await writeFakeMicrophoneAudio(fakeMicrophonePath);
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -507,7 +509,9 @@ async function main() {
     let devtoolsPort;
     const chromeDeadline = Date.now() + timeoutMs;
     while (Date.now() < chromeDeadline && !devtoolsPort) {
-      if (chrome.exitCode !== null) throw new Error(`Chrome exited before starting (code ${chrome.exitCode}).`);
+      // Edge can hand the isolated profile to a child process and exit 0.
+      // The profile's own port file remains authoritative in that case.
+      if (chrome.exitCode !== null && chrome.exitCode !== 0) throw new Error(`Browser exited before starting (code ${chrome.exitCode}).`);
       try { devtoolsPort = Number((await fs.readFile(activePortFile, "utf8")).split(/\r?\n/)[0]); }
       catch { await delay(100); }
     }
@@ -582,6 +586,14 @@ async function main() {
       return overlay && overlay.hidden ? true : null;
     })()`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
+
+    if (pcVoice) {
+      await require("./smokePcVoice").checkPcVoice(devtools, waitForPageValue, baseUrl);
+      if (Object.values(browserErrors).some(errors => errors.length)) {
+        throw new Error("PC dictation browser errors: " + JSON.stringify(browserErrors));
+      }
+      return;
+    }
 
     if (workflowSmoke) {
       await require("./smokeWorkflows")(devtools, waitForPageValue, baseUrl);

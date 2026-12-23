@@ -1950,6 +1950,24 @@ async function startVoiceActivityDetection(capture) {
   }
 }
 
+const dictationSource = document.getElementById("dictation-source");
+if (dictationSource) {
+  const syncDictationMode = () => {
+    const pc = SiaVoiceActivity.usesPcDictation();
+    document.getElementById("dictation-note").hidden = !pc;
+    if (liveRecognitionLanguageSelect) liveRecognitionLanguageSelect.hidden = pc;
+  };
+  try {
+    if (localStorage.getItem("siaDictationSource") === "pc") dictationSource.value = "pc";
+  } catch (_) { }
+  syncDictationMode();
+  dictationSource.addEventListener("change", () => {
+    cancelVoiceCapture();
+    syncDictationMode();
+    try { localStorage.setItem("siaDictationSource", dictationSource.value); } catch (_) { }
+  });
+}
+
 async function toggleVoiceCapture(button, onTranscript) {
   if (!button) return;
   if (activeVoiceCapture) {
@@ -1975,11 +1993,11 @@ async function toggleVoiceCapture(button, onTranscript) {
   }
   // Own the request from permission prompt through transcription. Another
   // recording can use the same button after a panel change, so compare identity.
-  const capture = { button, chunks: [], failure: null, scope: inputScope };
+  const capture = { button, chunks: [], failure: null, scope: inputScope, pc: SiaVoiceActivity.usesPcDictation() };
   activeVoiceCapture = capture;
   setVoiceCaptureStatus(button, "starting", "Waiting for microphone access…");
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: SiaVoiceActivity.recordingConstraints(capture.pc) });
     if (activeVoiceCapture !== capture) {
       stream.getTracks().forEach(track => track.stop());
       return;
@@ -2010,11 +2028,12 @@ async function toggleVoiceCapture(button, onTranscript) {
       setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
       const transcription = capture.transcription = new AbortController();
       const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out. Please try again.")), 40_000);
-      let transcript;
+      let transcript, needsReview = false;
       try {
-        const audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
+        let audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
         if (!audio.size) throw new Error("No audio was captured. Try again and speak after recording starts.");
-        const response = await fetch("/api/voice/transcribe", {
+        if (capture.pc) audio = await SiaVoiceActivity.encodePcAudio(audio, transcription.signal);
+        const response = await fetch(capture.pc ? "/api/voice/transcribe/pc" : "/api/voice/transcribe", {
           method: "POST",
           credentials: "same-origin",
           signal: transcription.signal,
@@ -2032,6 +2051,7 @@ async function toggleVoiceCapture(button, onTranscript) {
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using voice input."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         transcript = String(result.text || "").trim();
+        needsReview = capture.pc && result.needsReview !== false;
         if (!transcript) throw new Error("SIA did not hear any words. Try again closer to your microphone.");
       } catch (error) {
         if (activeVoiceCapture !== capture) return;
@@ -2044,6 +2064,15 @@ async function toggleVoiceCapture(button, onTranscript) {
       activeVoiceCapture = null;
       setVoiceCaptureStatus(button, "idle");
       try {
+        if (needsReview) {
+          const field = button === deviceMicBtn ? deviceInstruction : input;
+          field.value = [field.value.trim(), transcript].filter(Boolean).join(" ");
+          field.focus();
+          const message = "Windows was unsure. Check the words before you submit. No task has started.";
+          if (button === deviceMicBtn) deviceLogLine(message, "info");
+          else addErrorMessage(message);
+          return;
+        }
         await onTranscript(transcript);
       } catch (error) {
         if (capture.scope === inputScope && !activeVoiceCapture) showVoiceCaptureError(button, error);
@@ -2123,6 +2152,7 @@ if (SpeechRecognition) {
   };
   recognition.onresult = (event) => {
     if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) return;
+    if (SiaVoiceActivity.usesPcDictation()) return;
     let interim = "";
     let final = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -2142,6 +2172,7 @@ if (SpeechRecognition) {
     // request; some browsers finalize a long task in several separate chunks.
   };
   recognition.onerror = (event) => {
+    if (SiaVoiceActivity.usesPcDictation()) return;
     if (event.error === "no-speech") return;
     isListening = false;
     if (!SiaVoiceActivity.canCaptureLiveInput({ active: isLiveModeActive, muted: isLiveMuted, state: liveState })) {
@@ -2187,10 +2218,12 @@ function startListening() {
   if (!isLiveModeActive || isLiveMuted || liveState === "THINKING" || liveState === "SPEAKING") return;
   if (liveState !== "LISTENING") setLiveState("LISTENING");
   startLiveSpeechSegment();
-  if (!recognition || liveSpeechFallbackActive) {
+  if (SiaVoiceActivity.usesPcDictation() || !recognition || liveSpeechFallbackActive) {
     if (isLiveModeActive && liveAssistantCaption) {
       if (typeof MediaRecorder !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-        liveAssistantCaption.textContent = "Speak your full request; SIA will act after you pause.";
+        liveAssistantCaption.textContent = SiaVoiceActivity.usesPcDictation()
+          ? "Windows dictation is on. Speak your request in English, then pause."
+          : "Speak your full request; SIA will act after you pause.";
       } else {
         setLiveState("ERROR", "Voice input unavailable");
         liveAssistantCaption.textContent = "This browser cannot record audio for Live Voice. Use the chat microphone instead.";
@@ -2302,6 +2335,7 @@ function startLiveSpeechSegment() {
     const mimeType = preferredTypes.find((type) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(liveMicStream, { mimeType }) : new MediaRecorder(liveMicStream);
     const segmentTurn = liveTurn;
+    const pc = SiaVoiceActivity.usesPcDictation();
     liveSegmentRecorder = recorder;
     recorder.speechStartedAt = Date.now();
     liveSegmentChunks = [];
@@ -2322,7 +2356,7 @@ function startLiveSpeechSegment() {
       const chunks = liveSegmentChunks;
       const discard = liveSegmentDiscard;
       const hadVoice = liveSegmentHadVoice;
-      const nativeFinal = liveSegmentNativeFinal;
+      const nativeFinal = !pc && liveSegmentNativeFinal;
       const nativeText = String(lastSpokenText || accumulatedTranscript || "").trim();
       liveSegmentChunks = [];
       liveSegmentRecorder = null;
@@ -2345,7 +2379,7 @@ function startLiveSpeechSegment() {
         return;
       }
 
-      const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      let audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       if (discard || !audio.size) {
         const message = "Recording failed. Please repeat your full request.";
         liveAssistantCaption.textContent = message;
@@ -2364,7 +2398,8 @@ function startLiveSpeechSegment() {
         setLiveMicStatus("Converting speech to text. No task has started yet.");
       }
       try {
-        const response = await fetch("/api/voice/transcribe", {
+        if (pc) audio = await SiaVoiceActivity.encodePcAudio(audio, transcription.signal);
+        const response = await fetch(pc ? "/api/voice/transcribe/pc" : "/api/voice/transcribe", {
           method: "POST",
           signal: transcription.signal,
           credentials: "same-origin",
@@ -2384,6 +2419,13 @@ function startLiveSpeechSegment() {
         if (response.status === 401) { showLogin(); throw new Error("Sign in to SIA before using Live Voice."); }
         if (!response.ok) throw new Error(result.error || "SIA could not transcribe that recording.");
         const transcript = String(result.text || "").trim();
+        if (pc && result.needsReview !== false) {
+          liveUserCaption.textContent = transcript;
+          const warning = "Windows was unsure. Nothing ran. Please repeat your full request.";
+          liveAssistantCaption.textContent = warning;
+          scheduleLiveListening(1500, warning);
+          return;
+        }
         if (transcript && isLiveModeActive && !isLiveMuted && liveState === "THINKING") {
           accumulatedTranscript = transcript;
           lastSpokenText = transcript;
@@ -2499,7 +2541,7 @@ async function startMicVisualizer() {
     if (liveMicStream) return;
 
     const requestedStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: SiaVoiceActivity.recordingConstraints(SiaVoiceActivity.usesPcDictation()),
     });
     if (!isLiveModeActive || requestId !== liveMicRequestId) {
       requestedStream.getTracks().forEach((track) => track.stop());

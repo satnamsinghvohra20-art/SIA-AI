@@ -10,7 +10,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-health-test-"));
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, OPENROUTER_API_KEY: "", OLLAMA_HOST: "127.0.0.1", OLLAMA_PORT: "1", SIA_FREE_ONLY: "true", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: "0" },
+    env: { ...process.env, OPENROUTER_API_KEY: "", ELEVENLABS_API_KEY: "", OLLAMA_HOST: "127.0.0.1", OLLAMA_PORT: "1", SIA_FREE_ONLY: "true", RUNWAYML_API_SECRET: "", SIA_MEDIA_PROVIDER: "runway", NEON_DATABASE_URL: "", DATABASE_URL: "", NODE_ENV: "production", SIA_PASSWORD: "test-only-password", SESSION_SECRET: "test-only-session-secret", SIA_DATA_DIR: dataDir, RAILWAY_VOLUME_MOUNT_PATH: dataDir, RAILWAY_SERVICE_ID: "health-test-service", RAILWAY_GIT_COMMIT_SHA: "test-commit-revision", HOST: "127.0.0.1", PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let startupOutput = "";
@@ -90,8 +90,11 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(typeof sampledHealth.serverCpuMeasuredAt, "string");
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /id="media-studio-btn"/);
-  const mediaScript = await fetch(`${base}/app.js?v=2.7.68`);
+  const html = await page.text();
+  assert.match(html, /id="media-studio-btn"/);
+  const appAsset = html.match(/src="(app\.js\?v=[\d.]+)"/);
+  assert.ok(appAsset);
+  const mediaScript = await fetch(`${base}/${appAsset[1]}`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
@@ -108,6 +111,7 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const unauthenticatedTranscription = await fetch(`${base}/api/voice/transcribe`, {
     method: "POST",
     headers: { "Content-Type": "audio/webm" },
+    body: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
   });
   assert.equal(unauthenticatedTranscription.status, 401);
   const largeAnonymousUpload = await fetch(`${base}/api/files/process`, {
@@ -162,6 +166,16 @@ test("health probe is public while private APIs remain authenticated", async (t)
     headers: { Cookie: cookie, "Content-Type": "audio/webm" },
   });
   assert.equal(emptyTranscription.status, 400, "authenticated empty recordings should fail before contacting a speech provider");
+  for (const mime of ["audio/webm;codecs=opus", "audio/ogg", "audio/mp4", "audio/wav"]) {
+    const recording = await fetch(`${base}/api/voice/transcribe`, {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": mime },
+      body: Buffer.alloc(1024 * 1024 + 1, 0xa3),
+    });
+    // With both keys explicitly unset, a recording reaching the transcriber
+    // returns its no-key error. The JSON parser would return HTML 400 or 413.
+    assert.equal(recording.status, 503, mime);
+    assert.match((await recording.json()).error, /no speech provider key/);
+  }
   const streamFailure = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },

@@ -191,7 +191,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.ok(html.indexOf("voiceActivity.js?v=1.0.17") < html.indexOf('src="app.js?v='));
+  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.18"[\s\S]*src="app\.js\?v=/);
 });
 
 test("chat microphone explains automatic submission after speech", () => {
@@ -241,7 +241,7 @@ test("Live Voice retains finalized speech chunks until the pause submits the ful
   assert.match(app, /liveSegmentNativeFinal = Boolean\(final && !interim\)/);
   assert.match(app, /if \(!discard && nativeFinal && nativeText\) \{\s*dispatchLiveConversation\(nativeText, null, capturedAt\)/);
   assert.match(app, /const transcript = String\(result\.text \|\| ""\)\.trim\(\)/);
-  assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\("\/api\/voice\/transcribe"/);
+  assert.match(app, /setLiveState\("THINKING"\);[\s\S]*?fetch\(pc \? "\/api\/voice\/transcribe\/pc" : "\/api\/voice\/transcribe"/);
   assert.match(app, /I caught only part of that request\. Please repeat the full task\./);
   assert.match(app, /Converting speech to text\. No task has started yet/);
   assert.equal((app.match(/addErrorMessage\(message\);\s*scheduleLiveListening\(1200, message\);/g) || []).length, 2);
@@ -314,7 +314,8 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes('? (localStorage.getItem("sia_voice_engine") || "elevenlabs")'));
   assert.ok(app.includes(': true;'));
   assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
-  assert.ok(app.includes("echoCancellation: true, noiseSuppression: true, autoGainControl: true"));
+  assert.deepEqual(voiceActivity.recordingConstraints(false), { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+  assert.deepEqual(voiceActivity.recordingConstraints(true), { echoCancellation: true, noiseSuppression: false, autoGainControl: false });
   assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_200"));
   assert.ok(app.includes("const LIVE_INTERIM_PAUSE_MS = 2_500"));
   assert.ok(app.includes("SiaVoiceActivity.getLiveSilenceEndMs"));

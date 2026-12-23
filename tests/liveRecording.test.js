@@ -31,6 +31,26 @@ function setup() {
   return {ctx,recorders,timers,sent,resumed};
 }
 
+test("PC mode ignores stale browser speech and never runs an uncertain transcript", async () => {
+  const {ctx,recorders,sent,resumed} = setup();
+  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true, encodePcAudio: async audio => audio };
+  const requests = [];
+  ctx.fetch = async url => {
+    requests.push(url);
+    return { ok: true, json: async () => ({ text: "Wrong words", needsReview: true }) };
+  };
+  ctx.startLiveSpeechSegment();
+  ctx.liveSegmentHadVoice = ctx.liveSegmentNativeFinal = true;
+  ctx.lastSpokenText = "old speech";
+  recorders[0].events.dataavailable({ data: new Blob(["audio"]) });
+  ctx.stopLiveSpeechSegment();
+  await recorders[0].events.stop();
+  assert.deepEqual(requests, ["/api/voice/transcribe/pc"]);
+  assert.deepEqual(sent, []);
+  assert.equal(resumed.length, 1);
+  assert.match(ctx.liveAssistantCaption.textContent, /Nothing ran/);
+});
+
 test("Live Voice records the lead-in before speech and recycles silence without uploading", async () => {
   const { ctx, recorders, timers, sent } = setup();
   ctx.startLiveSpeechSegment();

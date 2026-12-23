@@ -62,6 +62,14 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     .map((value) => value.split(";")[0]).join("; ");
   assert.ok(cookie.includes("sia_session="));
 
+  const dictate = (bytes, signedIn = true) => fetch(base + "/api/voice/transcribe/pc", {
+    method: "POST", body: Buffer.from(bytes),
+    headers: { "content-type": "application/octet-stream", ...(signedIn ? { Cookie: cookie } : {}) },
+  });
+  assert.equal((await dictate([1, 2], false)).status, 401);
+  assert.equal((await dictate([1])).status, 400);
+  assert.equal((await dictate([1, 2])).status, 503);
+
   const deviceImageResponse = await fetch(`${base}/api/device/command`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -483,6 +491,37 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     ws.once("error", reject);
   });
   const credential = await credentialPromise;
+
+  await t.test("PC dictation relays only PCM and returns review flags without issuing an action", async () => {
+    const frames = [];
+    let result;
+    const reply = raw => {
+      const command = JSON.parse(raw);
+      if (!command.id) return;
+      frames.push(command);
+      ws.send(JSON.stringify({ id: command.id, ok: true, result }));
+    };
+    ws.on("message", reply);
+    try {
+      for (const [confidence, review, needsReview] of [[0.8,false,false],[0.3,false,true],[0.9,true,true]]) {
+        result = { text: "Open calendar", confidence, review };
+        const response = await dictate([1, 0, 2, 0]);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { text: result.text, provider: "windows", needsReview });
+      }
+      result = { text: "Missing evidence" };
+      assert.equal((await dictate([1, 0, 2, 0])).status, 502);
+      result = { text: " ", confidence: 1, review: false };
+      assert.equal((await dictate([1, 0, 2, 0])).status, 422);
+      result = { unavailable: true };
+      assert.equal((await dictate([1, 0, 2, 0])).status, 503);
+      assert.equal(frames.length, 6);
+      for (const frame of frames) {
+        assert.equal(frame.action, "transcribe_pcm");
+        assert.deepEqual(frame.params, { pcm: Buffer.from([1, 0, 2, 0]).toString("base64") });
+      }
+    } finally { ws.off("message", reply); }
+  });
 
   // Delay a simulated PC result until the original HTTP connection is gone.
   // The next tab must be able to observe and recover it without a second launch.

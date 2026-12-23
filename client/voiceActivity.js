@@ -66,6 +66,38 @@
     return active === true && muted !== true && state === "LISTENING";
   }
 
+  function usesPcDictation() {
+    return root.document?.getElementById("dictation-source")?.value === "pc";
+  }
+
+  function recordingConstraints(pc) {
+    // Keep echo cancellation. Windows scored the browser's gain- and
+    // noise-processed recording much lower in the synthetic mic test.
+    return { echoCancellation: true, noiseSuppression: !pc, autoGainControl: !pc };
+  }
+
+  async function encodePcAudio(audio, signal) {
+    const OfflineContext = root.OfflineAudioContext || root.webkitOfflineAudioContext;
+    if (!OfflineContext) throw new Error("Your browser cannot prepare recordings for Windows dictation.");
+    const decoder = new OfflineContext(1, 1, 16000);
+    const data = await audio.arrayBuffer();
+    signal.throwIfAborted();
+    const decoded = await decoder.decodeAudioData(data);
+    signal.throwIfAborted();
+    if (decoded.sampleRate !== 16000 || !decoded.length || decoded.length > 200 * 16000 || !decoded.numberOfChannels) {
+      throw new Error("This recording cannot be processed. Try a shorter request.");
+    }
+    const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) => decoded.getChannelData(channel));
+    const pcm = new DataView(new ArrayBuffer(decoded.length * 2));
+    for (let index = 0; index < decoded.length; index++) {
+      let sample = 0;
+      for (const channel of channels) sample += channel[index];
+      sample = Math.min(1, Math.max(-1, sample / channels.length));
+      pcm.setInt16(index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+    }
+    return new Blob([pcm.buffer], { type: "application/octet-stream" });
+  }
+
   function getTranscriptionLanguageCode(...locales) {
     const locale = locales
       .map((value) => String(value || "").trim())
@@ -137,7 +169,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
+  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

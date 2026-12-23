@@ -283,12 +283,33 @@ JSON-schema params, and `risk` level) in `actionRegistry.js`.
 
 ## Voice input and device actions
 
-SIA can pass recognized speech into the same chat and device-task flows as
-typed requests. Browser voice needs a supported browser speech service and
-microphone access; the optional standalone service needs a configured
-speech-to-text provider and microphone access. Actions are limited to the
-registered tools and connected, permissioned companions; voice does not make
-every app or device controllable.
+SIA sends recognized speech through the same task and approval checks as typed
+requests. Allow microphone access in your browser. The **Mic** selector above
+the chat applies to chat, Device Control and SIA Live. It remembers your choice
+in this browser.
+
+- **Automatic** keeps browser recognition for Live Voice where available.
+  Chat, Device Control and the Live Voice fallback use the server's configured
+  speech providers, which may consume credits.
+- **Windows PC · English** transcribes with the paired Windows computer's
+  installed English speech recognizer. Audio travels through the SIA server
+  to the PC. This option uses no external speech-to-text service and does
+  not fall back to one when the PC is unavailable. The desktop helper reads
+  the submitted recording, without opening the PC's microphone. Your browser
+  still needs microphone access. Replies and optional voice output have their
+  own provider settings.
+
+After updating the repository on a previously paired Windows PC, run
+`node scripts/startDesktopCompanion.js` once to load the updated helper.
+On a new PC, use **Device Control → Pair this PC**. If Windows is unsure,
+review the editable words before choosing Send or Run. Live Voice asks you to
+repeat the request. Recognition can still make mistakes, especially with
+names and numbers.
+
+On Windows with English speech and Chrome installed, `npm run smoke:pc-voice`
+uses a synthesized voice in a temporary browser profile. The test exercises
+recording, automatic stopping, Windows transcription and task dispatch with
+a simulated window list. It never uses your real microphone.
 
 | Device | How it's controlled | Setup |
 |---|---|---|

@@ -50,6 +50,7 @@ const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAp
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
 const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
+const { MAX_DICTATION_BYTES, PC_DICTATION_ACTION } = require("./deviceControl/companionProtocol");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { prepareMediaIntent } = require("./mediaIntent");
@@ -81,7 +82,9 @@ app.use(createRequestLogger());
 app.use(cookieParser());
 app.use(express.json({
   limit: "1mb",
-  type: (req) => !LARGE_JSON_API_PATHS.has(req.path),
+  // A custom type callback replaces Express's MIME check. Do not consume
+  // microphone bytes here. Authenticated audio routes read their own bodies.
+  type: (req) => !LARGE_JSON_API_PATHS.has(req.path) && Boolean(req.is("application/json", "application/*+json")),
 }));
 app.use(express.urlencoded({ limit: "100kb", extended: true }));
 app.use(express.static(path.join(__dirname, "..", "client")));
@@ -790,6 +793,36 @@ app.get("/api/conversations/search", chatLimiter, (req, res) => {
     res.status(500).json({ error: "Could not search previous chats." });
   }
 });
+// An explicit PC-only route must never forward recordings to speech providers.
+app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
+  type: "application/octet-stream", limit: MAX_DICTATION_BYTES, inflate: false,
+}), async (req, res) => {
+  res.set("Cache-Control", "no-store, private");
+  if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length % 2) {
+    return res.status(400).json({ error: "The PC needs a complete 16 kHz mono recording." });
+  }
+  if (!desktopBridge.isConnected(req.sessionId, req.ownerId)) {
+    return res.status(503).json({ error: "PC dictation needs a connection. Pair your Windows PC in Device Control." });
+  }
+  try {
+    const result = await desktopBridge.sendCommand(req.sessionId, PC_DICTATION_ACTION,
+      { pcm: req.body.toString("base64") }, req.ownerId);
+    if (result?.unavailable) {
+      return res.status(503).json({ error: "No English speech recognizer is installed on the paired PC." });
+    }
+    if (typeof result?.text !== "string" || !Number.isFinite(result.confidence) ||
+        result.confidence < 0 || result.confidence > 1 || typeof result.review !== "boolean") {
+      throw new Error("Missing recognition evidence");
+    }
+    const text = result.text.trim();
+    if (!text) return res.status(422).json({ error: "Windows didn’t catch any English speech. Please repeat the full request." });
+    // Confidence is a recognizer score, not a calibrated probability.
+    return res.json({ text, needsReview: result.review || result.confidence < 0.55, provider: "windows" });
+  } catch {
+    return res.status(502).json({ error: "PC dictation failed. Check the Windows companion and retry. No cloud transcription was attempted." });
+  }
+});
+
 // Transcribe browser-recorded audio for the chat and Device Control microphones.
 // The browser sends raw audio bytes; provider credentials remain on the server.
 app.post("/api/voice/transcribe", chatLimiter, express.raw({

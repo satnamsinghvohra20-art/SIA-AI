@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.20" />
+  <link rel="stylesheet" href="style.css?v=2.6.21" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -122,6 +122,14 @@
       <button id="new-chat-btn" type="button">＋ New chat</button>
       <button id="chat-history-btn" type="button" aria-expanded="false" aria-controls="chat-history-list">Previous chats</button>
       <button id="workflows-btn" type="button">Workflows</button>
+      <label class="mic-source" title="Applies to Chat, Device Control and SIA Live. PC dictation routes your recording through SIA to the paired Windows computer, without a speech provider.">
+        Mic
+        <select id="dictation-source" aria-label="Microphone transcription for chat, Device Control and Live Voice">
+          <option value="auto">Automatic</option>
+          <option value="pc">Windows PC · English</option>
+        </select>
+      </label>
+      <span id="dictation-note" role="status" hidden>English audio travels through SIA to your paired PC for transcription. No speech provider is used.</span>
       <div id="chat-history-list" class="chat-history-list" hidden>
         <input id="chat-history-search" class="chat-history-search" type="search" placeholder="Search previous chats…" aria-label="Search previous chats" autocomplete="off" />
         <div id="chat-history-items"></div>
@@ -542,8 +550,8 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
-  <script src="voiceActivity.js?v=1.0.17"></script>
+  <script src="voiceActivity.js?v=1.0.18"></script>
   <script src="workflows.js?v=1.0.0"></script>
-  <script src="app.js?v=2.7.68"></script>
+  <script src="app.js?v=2.7.69"></script>
 </body>
 </html>

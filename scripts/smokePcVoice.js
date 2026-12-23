@@ -1,0 +1,111 @@
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const assert = require("node:assert/strict");
+const WebSocket = require("ws");
+const { PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
+const { transcribePcm } = require("../desktop-companion/windowsDictation");
+
+const phrase = "What programs are currently running";
+
+async function writeSpeechFixture(destination) {
+  if (process.platform !== "win32") throw new Error("This smoke test needs Windows with English speech installed.");
+  await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName System.Speech
+    $speaker = [System.Speech.Synthesis.SpeechSynthesizer]::new()
+    try {
+      $speaker.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Male, [System.Speech.Synthesis.VoiceAge]::Adult, 0, [cultureinfo]'en-US')
+      $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(16000,16,1)
+      $speaker.SetOutputToWaveFile($env:SIA_TEST_WAV, $format)
+      $prompt = [System.Speech.Synthesis.PromptBuilder]::new()
+      $prompt.AppendBreak([TimeSpan]::FromMilliseconds(850))
+      $prompt.AppendText($env:SIA_TEST_PHRASE)
+      # Keep the fake microphone from looping the same command during a test.
+      $prompt.AppendBreak([TimeSpan]::FromSeconds(40))
+      $speaker.Speak($prompt)
+    } finally { $speaker.Dispose() }
+  `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: phrase }, windowsHide: true, timeout: 15000 });
+}
+
+async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
+  const pairing = await devtools.evaluate(`fetch("/api/desktop-companion/pair", { method: "POST" }).then(r => r.json())`);
+  const endpoint = new URL("/ws/desktop", baseUrl.replace(/^http/, "ws"));
+  endpoint.searchParams.set("sessionId", pairing.sessionId);
+  endpoint.searchParams.set("pairToken", pairing.pairToken);
+  endpoint.searchParams.set("ownerId", pairing.command.split(" ").at(-1));
+  const pc = new WebSocket(endpoint);
+  const actions = [], transcripts = [], uploads = [];
+  pc.on("message", async raw => {
+    const { id, action, params } = JSON.parse(raw.toString());
+    if (!id) return;
+    actions.push(action);
+    try {
+      let result;
+      if (action === PC_DICTATION_ACTION) {
+        result = await transcribePcm(params.pcm);
+        transcripts.push(result);
+      } else if (action === "list_running_apps") {
+        result = { success: true, scope: "desktop_windows", windows: [{ title: "Voice test editor", name: "editor" }] };
+      } else {
+        throw new Error("Unexpected desktop action");
+      }
+      pc.send(JSON.stringify({ id, ok: true, result }));
+    } catch (error) {
+      pc.send(JSON.stringify({ id, ok: false, error: error.message }));
+    }
+  });
+  try {
+    await new Promise((resolve, reject) => { pc.once("open", resolve); pc.once("error", reject); });
+    devtools.on("Network.requestWillBeSent", ({ request }) => {
+      if (request.url.includes("/api/voice/transcribe")) uploads.push(new URL(request.url).pathname);
+    });
+    await devtools.evaluate(`(() => {
+      // The streamed chat can also speak through the browser's speech queue.
+      // Disable that separate output before moving to the next microphone.
+      if (autoVoiceEnabled) voiceToggleBtn.click();
+      const mode = document.getElementById("dictation-source");
+      mode.value = "pc";
+      mode.dispatchEvent(new Event("change"));
+      window.voiceTestReplies = [];
+      speakText = (text, button, done) => { window.voiceTestReplies.push(text); done?.(); };
+      document.getElementById("live-voice-btn").click();
+      return true;
+    })()`);
+    const outcome = await waitForPageValue(devtools, `liveAssistantCaption.textContent.includes("Windows was unsure")
+      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening");
+    assert.equal(outcome, "complete", "Windows did not return a confident result");
+    const replies = await devtools.evaluate(`document.getElementById("live-end-btn").click(); window.voiceTestReplies`);
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], /Voice test editor/);
+    assert.deepEqual(uploads, ["/api/voice/transcribe/pc"]);
+    assert.deepEqual(actions, [PC_DICTATION_ACTION, "list_running_apps"]);
+    assert.equal(transcripts[0].text.toLowerCase(), phrase.toLowerCase());
+    const history = await devtools.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(x=>x.messages)`);
+    assert.equal(history.at(-2).content.toLowerCase(), phrase.toLowerCase());
+    assert.equal(history.at(-1).content, replies[0]);
+
+    // Each new stream starts at the beginning of the same synthetic WAV.
+    // Require exactly one request per surface and no use of cloud dictation.
+    await devtools.evaluate(`document.getElementById("mic-btn").click(); true`);
+    await waitForPageValue(devtools, `!activeVoiceCapture && !sendBtn.disabled &&
+      (document.getElementById("chat-window").innerText.match(/Voice test editor/g) || []).length === 2`,
+      "chat microphone dispatch");
+    await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
+    await waitForPageValue(devtools, `!deviceOverlay.hidden && !deviceMicBtn.disabled`, "the Device Control mic");
+    await devtools.evaluate(`deviceMicBtn.click(); true`);
+    await waitForPageValue(devtools, `document.getElementById("device-log").innerText.includes("Voice test editor")`,
+      "device microphone dispatch");
+    assert.deepEqual(uploads, Array(3).fill("/api/voice/transcribe/pc"));
+    assert.deepEqual(actions, Array(3).fill([PC_DICTATION_ACTION, "list_running_apps"]).flat());
+    assert.deepEqual(transcripts.map(result => result.text.toLowerCase()), Array(3).fill(phrase.toLowerCase()));
+    console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads });
+  } catch (error) {
+    const status = await devtools.evaluate(`[liveState,liveAssistantCaption.textContent,liveMicStatus.textContent,
+      document.getElementById("device-log").innerText,deviceMicBtn.title,activeVoiceCapture?.recorder?.state,input.placeholder]`);
+    throw new Error(error.message + " " + JSON.stringify({ actions, uploads, transcripts, status }));
+  } finally {
+    pc.close();
+  }
+}
+
+module.exports = { writeSpeechFixture, checkPcVoice };

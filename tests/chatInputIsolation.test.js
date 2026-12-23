@@ -48,6 +48,22 @@ test("a chat change drops attached, processing and unread files", async () => {
   assert.equal(ctx.pendingAttachedFiles.length,0);
 });
 
+for (const device of [false, true]) test("uncertain PC dictation stays editable with no action, device = " + device, async () => {
+  const {ctx, events, response} = setup();
+  ctx.deviceInstruction = { value: "", focus(){} };
+  ctx.deviceLogLine = ctx.addErrorMessage = message => { events.notice = message; };
+  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true, encodePcAudio: async blob => blob };
+  const sent = [];
+  await ctx.toggleVoiceCapture(device ? ctx.deviceMicBtn : ctx.micBtn, text => sent.push(text));
+  events.dataavailable({data:new Blob(["test"])});
+  response.resolve({ok:true,json:async () => ({text:"please check",needsReview:true})});
+  await events.stop();
+  assert.deepEqual(sent, []);
+  assert.equal(events.failure, undefined);
+  assert.equal((device ? ctx.deviceInstruction : ctx.input).value, "please check");
+  assert.match(events.notice, /No task has started/);
+});
+
 for (const switchChat of [true,false]) test("voice transcription with chat switch = " + switchChat, async () => {
   const {ctx, events, response} = setup();
   const sent = [];
