@@ -5,6 +5,7 @@ const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
+const { replaceMemoryFile } = require("../replaceMemoryFile");
 const { logStructuredEvent } = require("../structuredLogger");
 const { mergeTaskPlaybook, playbookMessage } = require("./taskPlaybook");
 
@@ -163,7 +164,7 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
   const file = historyPath(sessionId);
   const temporaryFile = `${file}.${process.pid}.edit.tmp`;
   fs.writeFileSync(temporaryFile, retainedHistory.map((message) => JSON.stringify(message)).join("\n") + "\n", { mode: 0o600 });
-  fs.renameSync(temporaryFile, file);
+  replaceMemoryFile(temporaryFile, file);
   trackFile(file);
 
   HISTORY_CACHE.set(sessionId, retainedHistory);
@@ -267,14 +268,14 @@ function atomicWriteJSON(filePath, obj) {
   const tmp = filePath + ".tmp";
   const serialized = JSON.stringify(obj, null, 2);
   fs.writeFileSync(tmp, serialized);
-  fs.renameSync(tmp, filePath);
+  replaceMemoryFile(tmp, filePath);
   trackFile(filePath, serialized);
 }
 
 function atomicWriteText(filePath, text) {
   const tmp = filePath + ".tmp";
   fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, filePath);
+  replaceMemoryFile(tmp, filePath);
 }
 
 function readState(sessionId = DEFAULT_SESSION) {
@@ -314,7 +315,14 @@ function writeState(sessionId = DEFAULT_SESSION, state) {
   ensureSessionDir(sessionId); // must not assume readState() ran first in this same process
   state.last_updated = new Date().toISOString();
   atomicWriteJSON(statePath(sessionId), state);
-  regenerateBrainMdSnapshot(sessionId, state);
+  // The human-readable summary can be regenerated on the next turn. The
+  // JSON state and transcript are authoritative and their errors propagate.
+  try {
+    regenerateBrainMdSnapshot(sessionId, state);
+  } catch (error) {
+    if (!error?.syscall && !["EPERM", "EACCES", "EBUSY"].includes(error?.code)) throw error;
+    logStructuredEvent("memory.snapshot", { action: "write", status: "failed", code: error.code || "SNAPSHOT_WRITE_FAILED" });
+  }
   return state;
 }
 

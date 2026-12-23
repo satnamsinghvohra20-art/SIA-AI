@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { resolveDataDirectory } = require("./dataDirectory");
 const { trackFile } = require("./memoryPersistence");
+const { replaceMemoryFile } = require("./replaceMemoryFile");
 const { randomUUID } = require("crypto");
 const { logStructuredEvent } = require("./structuredLogger");
 
@@ -38,7 +39,7 @@ function writeIndex(sessionId, conversations) {
   const temp = `${file}.${process.pid}.tmp`;
   const serialized = JSON.stringify({ conversations }, null, 2);
   fs.writeFileSync(temp, serialized, { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceMemoryFile(temp, file);
   trackFile(file, serialized);
 }
 

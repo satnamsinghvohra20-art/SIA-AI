@@ -31,6 +31,28 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
+  await t.test("a locked Markdown snapshot cannot turn a saved message into a failed chat", async locked => {
+    const sync = require("node:fs");
+    const original = sync.renameSync;
+    let denied = 0;
+    locked.mock.method(sync, "renameSync", (source, target) => {
+      if (target === path.join(dataDir, "sessions", "locked-preview", "brain.md")) {
+        denied++;
+        throw Object.assign(new Error("Test sharing conflict"), { code: "EPERM" });
+      }
+      return original(source, target);
+    });
+    await brain.appendMessage("locked-preview", "user", "Keep this message once.");
+    assert.ok(denied > 0);
+    assert.equal(brain.readState("locked-preview").recent_messages.length, 1);
+    assert.deepEqual(brain.readHistory("locked-preview").messages.map(m => m.content), ["Keep this message once."]);
+  });
+  await brain.appendMessage("locked-preview", "user", "New message.");
+  assert.equal(brain.readHistory("locked-preview").messages.length, 2);
+  const regenerated = await fs.readFile(path.join(dataDir, "sessions", "locked-preview", "brain.md"), "utf8");
+  assert.match(regenerated, /## snapshot: session\r?\nlocked-preview/);
+  assert.ok(regenerated.includes(brain.readState("locked-preview").last_updated));
+
   for (let i = 0; i < 30; i++) {
     await brain.appendMessage("memory-test-a", "user", i === 0
       ? "Remember the blue orchid project uses a PostgreSQL archive."
@@ -85,4 +107,28 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
   graph.addFact("memory-test-a", "user_preference", "tone", "concise");
   assert.match(graph.formatKnowledgeForPrompt("memory-test-a"), /concise/);
   assert.doesNotMatch(graph.formatKnowledgeForPrompt("memory-test-b") || "", /concise/);
+});
+
+test("memory replacement retries Windows sharing conflicts without rewriting the destination", () => {
+  const { replaceMemoryFile } = require("../server/replaceMemoryFile");
+  const delays = [];
+  const calls = [];
+  const options = {
+    platform: "win32", wait: delay => delays.push(delay),
+    rename: (src, dest) => {
+      calls.push([src, dest]);
+      if (calls.length < 3) throw Object.assign(new Error("locked"), { code: "EPERM" });
+    },
+  };
+  replaceMemoryFile("staged", "original", options);
+  assert.deepEqual(delays, [4, 8]);
+  assert.deepEqual(calls, Array(3).fill(["staged", "original"]));
+  for (const [platform, code, retries] of [["win32", "EBUSY", 3], ["win32", "ENOSPC", 0], ["linux", "EPERM", 0]]) {
+    delays.length = 0;
+    const failure = Object.assign(new Error("save failed"), { code });
+    assert.throws(() => replaceMemoryFile("staged", "original", {
+      ...options, platform, rename() { throw failure; },
+    }), error => error === failure);
+    assert.equal(delays.length, retries);
+  }
 });

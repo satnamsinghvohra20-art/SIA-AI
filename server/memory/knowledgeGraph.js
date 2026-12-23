@@ -4,6 +4,7 @@ const { callOpenRouter, isFreeTierAccount } = require("../openrouterClient");
 const { getModelForCategory } = require("../modelRegistry");
 const { resolveDataDirectory } = require("../dataDirectory");
 const { trackFile } = require("../memoryPersistence");
+const { replaceMemoryFile } = require("../replaceMemoryFile");
 const { logStructuredEvent } = require("../structuredLogger");
 
 const DATA_DIR = resolveDataDirectory();
@@ -197,7 +198,7 @@ function writeKnowledge(sessionId, data) {
   try {
     const tempPath = `${targetPath}.tmp`;
     fs.writeFileSync(tempPath, serialized, { mode: 0o600 });
-    fs.renameSync(tempPath, targetPath);
+    replaceMemoryFile(tempPath, targetPath);
     trackFile(targetPath, serialized);
   } catch (e) {
     logStructuredEvent("memory.knowledge", { action: "write", status: "failed", code: e?.code || "KNOWLEDGE_WRITE_FAILED" });
