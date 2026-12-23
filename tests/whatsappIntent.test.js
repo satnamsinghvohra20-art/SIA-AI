@@ -347,6 +347,29 @@ test("a name-only WhatsApp clarification is checked against the signed-in contac
   ]);
 });
 
+test("signed-out contact lookup gives one login instruction and keeps clarifications available", async t => {
+  const session = "signed-out-lookup";
+  const instruction = "Send WhatsApp message to Anuj: hello there.";
+  const reason = "WhatsApp Web is signed out. Link your phone in the existing WhatsApp tab, then retry. No message was sent.";
+  t.mock.method(browserBridge, "isConnected", () => true);
+  let signedIn = false;
+  t.mock.method(browserBridge, "sendCommand", async (_id, action, params) => {
+    assert.equal(action, "resolve_whatsapp_contact");
+    if (!signedIn) throw new Error(reason);
+    return params.candidates[0] === "Anuj Singh"
+      ? { contact: "Anuj Singh" }
+      : { ambiguous: true, matches: ["Anuj", "Anuj Singh"] };
+  });
+  assert.deepEqual(await resolveWhatsAppMessageRequest(instruction, session), { recognized: true, error: reason });
+  signedIn = true;
+  assert.match((await resolveWhatsAppMessageRequest(instruction, session)).error, /Reply with the exact contact name/);
+  signedIn = false;
+  assert.deepEqual(await resolveWhatsAppMessageRequest("Anuj Singh", session), { recognized: true, error: reason });
+  signedIn = true;
+  assert.deepEqual(await resolveWhatsAppMessageRequest("Anuj Singh", session),
+    { recognized: true, to: "Anuj Singh", message: "hello there." });
+});
+
 test("WhatsApp contact lookup reports companion failures clearly and confirms nothing was sent", async (t) => {
   const originalBrowserConnected = browserBridge.isConnected;
   const originalSendCommand = browserBridge.sendCommand;

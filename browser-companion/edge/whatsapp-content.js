@@ -5,6 +5,15 @@ const api = globalThis.browser || globalThis.chrome;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function isVisible(el) { return !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+function whatsappSignedOut() {
+  const loginUI = document.querySelectorAll('#link-device-instructions-list, [data-testid="qrcode"], [data-testid="qrcode-container"], [aria-label="Scan this QR code to link a device"]');
+  return [...loginUI].some(isVisible);
+}
+function requireWhatsAppLogin() {
+  if (whatsappSignedOut()) {
+    throw new Error("WhatsApp Web is signed out. Link your phone in the existing WhatsApp tab, then retry. No message was sent.");
+  }
+}
 function normalizeMessage(value) {
   return String(value || "").normalize("NFC").replace(/[\u200b\u200e\u200f\u2060\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").trim();
 }
@@ -146,6 +155,7 @@ function exactContactRows(name) {
   return contactRowsFor(name, root).map((row) => ({ row, name: String(name || "").trim() }));
 }
 async function resolveContact(candidates) {
+  requireWhatsAppLogin();
   const names = [...new Set((Array.isArray(candidates) ? candidates : [])
     .map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8);
   if (!names.length) return { contact: "", ambiguous: false, matches: [] };
@@ -171,6 +181,7 @@ async function resolveContact(candidates) {
   return result || { contact: "", ambiguous: false, matches: [] };
 }
 async function openContactSearch() {
+  requireWhatsAppLogin();
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find(isVisible);
   const existingDirectoryField = findContactDirectoryField(dialog || document);
   if (existingDirectoryField) return existingDirectoryField;
@@ -303,6 +314,7 @@ function sendControl() {
       (/^send$/i.test(el.getAttribute("aria-label") || el.title || "") || el.querySelector('[data-icon="send"]')));
 }
 async function send(params) {
+  requireWhatsAppLogin();
   const expected = normalizeMessage(params.message);
   if (!expected) throw new Error("Message cannot be empty.");
   // A phone number may have been supplied specifically to disambiguate
@@ -351,7 +363,9 @@ async function send(params) {
 let busy = false;
 api.runtime.onMessage.addListener((message, sender, respond) => {
   if (message && message.type === "SIA_WA_READY") {
-    respond({ ready: document.readyState !== "loading" && !!document.querySelector("#app") });
+    const ready = document.readyState !== "loading" && (whatsappSignedOut()
+      || !!document.querySelector("#pane-side") || !!document.querySelector("#main footer"));
+    respond({ ready });
     return false;
   }
   if (message?.type === "SIA_WA_SEND" || message?.type === "SIA_WA_RESOLVE_CONTACT") {

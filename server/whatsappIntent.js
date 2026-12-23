@@ -196,6 +196,15 @@ function clearWhatsAppClarification(sessionId, chatScope) {
   pendingContactClarifications.delete(clarificationKey(sessionId, chatScope));
 }
 
+function whatsappSignInRequired(error) {
+  if (!/^WhatsApp Web is signed out\b/i.test(error?.message || "")) return null;
+  logStructuredEvent("whatsapp.contact_lookup", { status: "failed", code: "WHATSAPP_SIGNED_OUT" });
+  return {
+    recognized: true,
+    error: "WhatsApp Web is signed out. Link your phone in the existing WhatsApp tab, then retry. No message was sent.",
+  };
+}
+
 async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope = null) {
   prunePendingClarifications();
   const key = clarificationKey(sessionId, chatScope);
@@ -250,7 +259,9 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
           recognized: true,
           error: `I couldn't find “${clarifiedName}” in the connected WhatsApp contacts. Reply with the exact displayed name or phone number. The message is still waiting for your choice; nothing was sent.`,
         };
-      } catch {
+      } catch (error) {
+        const login = whatsappSignInRequired(error);
+        if (login) return login;
         return {
           recognized: true,
           error: "I couldn't check that name in WhatsApp right now. Keep WhatsApp Web open and reply with the exact name or phone number again. Nothing was sent.",
@@ -331,6 +342,8 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
     }
     return resolved;
   } catch (error) {
+    const login = whatsappSignInRequired(error);
+    if (login) return login;
     const detail = String(error?.message || "").replace(/\s+/g, " ").trim().slice(0, 180);
     const code = /timed?\s*out/i.test(detail)
       ? "COMPANION_TIMEOUT"

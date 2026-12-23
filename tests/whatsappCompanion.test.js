@@ -13,7 +13,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   directory = false, recentContactNames = contactNames, chatSearchNames = recentContactNames,
   chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text,
   initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false,
-  beforeSend, afterSend, fastClock = false, initialRecipient,
+  beforeSend, afterSend, fastClock = false, initialRecipient, signedOut = false, initializing = false,
 } = {}) {
   let onMessage;
   let searchOpen = false;
@@ -138,6 +138,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   const document = {
     activeElement: null,
     querySelectorAll(selector) {
+      if (selector.startsWith('#link-device-instructions-list')) return signedOut ? [new Element()] : [];
       if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') {
         return [searchField, ...(newChatOpen && directory ? [directorySearchField] : [])];
       }
@@ -148,6 +149,8 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
       return [];
     },
     querySelector(selector) {
+      if (selector === "#app") return new Element();
+      if (initializing || signedOut) return null;
       if (selector === "#pane-side") return sidePane;
       if (selector === "#main footer") return footer;
       if (selector.includes("#main header") || selector.includes("conversation-info-header")) return contactSelected ? header : null;
@@ -181,6 +184,9 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   vm.runInNewContext(fs.readFileSync(scriptPath, "utf8"), context);
 
   return {
+    ready() {
+      return new Promise(resolve => onMessage({ type: "SIA_WA_READY" }, {}, result => resolve(result.ready)));
+    },
     send(params) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_SEND", params }, {}, resolve));
     },
@@ -195,6 +201,22 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
 
 for (const scriptPath of scripts) {
   const browser = path.basename(path.dirname(scriptPath));
+  test(`${browser} WhatsApp readiness waits for the contact UI or a login prompt`, async () => {
+    assert.equal(await makePage(scriptPath, [], { initializing: true }).ready(), false);
+    assert.equal(await makePage(scriptPath, [], { signedOut: true }).ready(), true);
+    assert.equal(await makePage(scriptPath).ready(), true);
+  });
+  test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
+    const page = makePage(scriptPath, ["Anuj"], { signedOut: true });
+    const lookup = await page.resolveContacts(["Anuj"]);
+    const send = await page.send({ to: "Anuj", message: "Never send this signed-out fixture" });
+    for (const result of [lookup, send]) {
+      assert.match(result.error, /WhatsApp Web is signed out/);
+      assert.match(result.error, /Link your phone/);
+    }
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
+  });
   test(`${browser} WhatsApp companion finds an icon-only Search button and verifies the exact message`, async () => {
     const page = makePage(scriptPath);
     const result = await page.send({ to: "Anuj", message: "Hey bro, I will be there at 5." });

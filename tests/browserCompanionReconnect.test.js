@@ -483,6 +483,22 @@ for (const browserName of ["edge", "firefox"]) {
     assert.equal(harness.tabs.find((tab) => tab.id === 1).active, true);
   });
 
+  test(`${browserName} contact lookup opens one missing WhatsApp tab and never sends`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+    ]);
+    assert.equal((await harness.connect()).ok, true);
+    for (const id of ["lookup-first", "lookup-again"]) {
+      const result = await harness.command({ id, type: "resolve_whatsapp_contact", params: { candidates: ["Anuj"] } });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.result.available, true);
+      assert.equal(harness.tabs.find(tab => tab.active).id, 1);
+    }
+    assert.deepEqual(harness.createdUrls, ["https://web.whatsapp.com/"]);
+    assert.deepEqual(harness.tabMessages.map(entry => entry.message.type),
+      ["SIA_WA_READY", "SIA_WA_RESOLVE_CONTACT", "SIA_WA_READY", "SIA_WA_RESOLVE_CONTACT"]);
+  });
+
   test(`${browserName} WhatsApp contact lookup repairs a missing page script in the existing tab`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },

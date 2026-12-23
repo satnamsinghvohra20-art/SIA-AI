@@ -7,7 +7,7 @@ Results describe the tested revision and observations, not permanent service ava
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | 659 tests passed for the changes in `6a73c01`; the HTTP interruption-history test also passed independently | Many provider and companion responses are simulated |
+| Automated regression suite | 669 tests passed after the window-question and WhatsApp fixes. The browser smoke test passed chat history, deletion, task recovery, media routing and voice pause/resume | Many provider and companion responses are simulated. The microphone test used synthetic input |
 | Hosted deployment | Public health returned HTTP 200 and revision `6a73c019c0150969075f1585f23337006a3f7a2a` | Liveness does not prove every feature works |
 | Hosted memory | Health reported the memory database connected; authenticated create/list/history/delete round trip passed using a temporary empty chat | This live round trip did not test recovery after a hosting restart; restart persistence has automated coverage |
 | Council attachments | Live synthetic document question returned the owner and unagreed meeting date correctly and cited the attached filename | Does not establish accuracy on arbitrary documents |
@@ -17,17 +17,16 @@ Results describe the tested revision and observations, not permanent service ava
 | Incomplete model output | Targeted provider tests rejected output-limit, filtered and failed replies, including incomplete tool calls; streamed failures emitted no done result | Controlled failures, not forced production outages |
 | Failed-reply history | Local authenticated HTTP test reloaded the interruption notice without saving partial answer tokens | No production failure was deliberately induced |
 | Five workflow forms | Isolated Chrome smoke passed uploads, source requirements, approval flows, saved history and mobile bounds | Simulated inference and browser actions; see WORKFLOWS.md |
+| Desktop windows | A Windows check returned four titled windows, three minimized. Live SIA also reported four at the time of the earlier check. A separate HTTP test verified one PC lookup per request through chat, streaming chat, Device Control and the voice endpoint | A window count is a snapshot. It excludes hidden and background processes and can contain multiple windows from one app. HTTP tests used a simulated companion and transcribed text |
+| PC information | The paired PC supplied device configuration details to the hosted service. The observed values were compared with local system readings | This verifies the tested PC only |
+| WhatsApp in Edge | A signed-in lookup reached the approval prompt with the expected contact and exact message. Denying the request produced a cancellation response | No live send was attempted during this check. Signed-out, missing-tab, tab reuse and clarification cases use simulated browser states |
 
 ## Pending live verification
 
-- **Browser companion and real websites:** the separate API test session reported
-  disconnected. Browser pairing is session-scoped; this does not establish the
-  state of the user's existing Edge tab. The UI inspection was blocked because
-  that Edge window was minimized.
-- **Desktop actions:** the hosted status endpoint reported a connected desktop
-  companion. This is connection evidence only, not proof of action execution.
-- **WhatsApp:** verify recipient resolution, exact message, approval and sent
-  evidence on the real signed-in site. Do not send an unspecified test message.
+- **Browser and desktop actions** still need testing on other PCs and browsers.
+  A connected companion in one session does not verify another session.
+- **WhatsApp** needs fresh authorization for a separate real send and verification
+  of its outgoing message. Do not repeat a previously sent test.
 - **Shopping:** compare current matching listings, show price conditions, obtain
   cart approval, and inspect the exact cart item. Do not order or pay.
 - **Voice:** microphone capture, full utterance recognition, silence stopping,

@@ -1,5 +1,6 @@
 const api = globalThis.browser || globalThis.chrome;
 const connections = new Map();
+let whatsappBusy = false;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const companionTabPatterns = [
   "https://sia-production-b745073e.up.railway.app/*",
@@ -101,10 +102,16 @@ function connect(data) {
         let result;
         if (command.type === "SIA_OPEN_URL") {
           result = await openOrReuseSiteTab(command.params || {});
-        } else if (command.type === "send_whatsapp") {
-          result = await sendViaWhatsApp(command.params || {});
-        } else if (command.type === "resolve_whatsapp_contact") {
-          result = await resolveWhatsAppContact(command.params || {});
+        } else if (command.type === "send_whatsapp" || command.type === "resolve_whatsapp_contact") {
+          // Guard tab discovery too, before the page script can reject a second action.
+          if (whatsappBusy) throw new Error("WhatsApp is handling another request. Wait for its result before retrying.");
+          whatsappBusy = true;
+          try {
+            const action = command.type === "send_whatsapp" ? sendViaWhatsApp : resolveWhatsAppContact;
+            result = await action(command.params || {});
+          } finally {
+            whatsappBusy = false;
+          }
         } else if (command.type === "SIA_DEVICE_ACTION") {
           result = await runPageAction(command.params || {});
         } else {
@@ -291,15 +298,14 @@ async function sendViaWhatsApp(params) {
 }
 
 async function resolveWhatsAppContact(params) {
-  const tabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
-  const target = tabs.find((tab) => tab.active) || tabs[0];
-  if (!target || !Number.isInteger(target.id)) {
-    return { contact: "", ambiguous: false, matches: [], available: false };
-  }
   const [activeTab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  const tabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
+  const target = tabs.find((tab) => tab.active) || tabs[0]
+    || await api.tabs.create({ url: "https://web.whatsapp.com/", active: true });
+  if (!Number.isInteger(target?.id)) throw new Error("Could not open a WhatsApp tab.");
   try {
     // WhatsApp Web throttles and sometimes suspends background tabs. Bring
-    // its already-open tab forward for the read-only lookup, then restore SIA.
+    // its tab forward for the read-only lookup, then restore SIA.
     if (!target.active) await api.tabs.update(target.id, { active: true });
     await waitForReady(target.id, 8000);
     const result = await api.tabs.sendMessage(target.id, {
