@@ -348,7 +348,17 @@ async function checkDeviceRecovery(devtools, baseUrl) {
       return true;
     })()`);
     await waitForPageValue(devtools, `!document.getElementById("device-confirm-card").hidden
-      && deviceCurrentTask?.pendingConfirmation?.action === "window_control"`, "a Device Control approval");
+      && deviceCurrentTask?.pendingConfirmation?.action === "window_control"`, "a Device Control approval").catch(async error => {
+      const state = await devtools.evaluate(`({
+        task: deviceCurrentTask && { status: deviceCurrentTask.status, instruction: deviceCurrentTask.instruction,
+          pending: deviceCurrentTask.pendingConfirmation, answer: deviceCurrentTask.finalAnswer },
+        panelOpen: !document.getElementById("device-control-panel").hidden,
+        runDisabled: document.getElementById("device-run-btn").disabled,
+        log: [...document.querySelectorAll("#device-log > *")].slice(-8).map(node => node.innerText),
+        desktopRequests: ${JSON.stringify(requests.map(request => request.action))}
+      })`);
+      throw new Error(error.message + " " + JSON.stringify(state));
+    });
     await devtools.evaluate(`(() => {
       window.decisionProbe = { fetch: window.fetch.bind(window), decisions: [], reads: 0 };
       window.fetch = async (url, options) => {

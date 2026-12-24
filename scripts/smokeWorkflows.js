@@ -109,7 +109,19 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       await page.evaluate(`document.getElementById("new-chat-btn").click(); true`);
       await wait(page, `activeConversationId && activeConversationId !== ${JSON.stringify(previousChat)} && !historyLoading && !sendBtn.disabled && !document.querySelector("#chat-window .msg")`, "an empty workflow chat");
       // Council must retain document attachments. Actions must bypass Council.
-      await page.evaluate(`isConsensusModeActive = ${id === "document_review" || id === "customer_followup"}; document.getElementById("workflows-btn").click(); true`);
+      await page.evaluate(`(() => {
+        isConsensusModeActive = ${id === "document_review" || id === "customer_followup"};
+        const dialog = document.getElementById("workflow-dialog");
+        window.__workflowSmokeTrace = [];
+        const showModal = dialog.showModal.bind(dialog);
+        dialog.showModal = (...args) => {
+          window.__workflowSmokeTrace.push("showModal called");
+          try { return showModal(...args); }
+          catch (error) { window.__workflowSmokeTrace.push(error.name + ": " + error.message); throw error; }
+        };
+        document.getElementById("workflows-btn").click();
+        return true;
+      })()`);
       try {
         await wait(page, 'document.getElementById("workflow-dialog").open', "the workflow form");
       } catch (error) {
@@ -118,6 +130,7 @@ module.exports = async function smokeWorkflows(page, wait, base) {
           buttonDisabled: document.getElementById("workflows-btn")?.disabled,
           dialog: document.getElementById("workflow-dialog")?.outerHTML.slice(0, 500),
           dialogOpen: document.getElementById("workflow-dialog")?.open,
+          trace: window.__workflowSmokeTrace,
           activeTag: document.activeElement?.tagName, activeId: document.activeElement?.id }))()`);
         throw new Error(error.message + " " + JSON.stringify(state));
       }
