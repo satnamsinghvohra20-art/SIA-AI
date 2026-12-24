@@ -96,7 +96,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.7", whatsappDraft = false, checkResult } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.11", whatsappDraft = false, checkResult } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -143,7 +143,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     runtime: {
       onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
-      getManifest() { return { version: "1.5.7" }; },
+      getManifest() { return { version: "1.5.11" }; },
     },
     tabs: {
       async query(options = {}) {
@@ -197,7 +197,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.7"; },
+      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.11"; },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },

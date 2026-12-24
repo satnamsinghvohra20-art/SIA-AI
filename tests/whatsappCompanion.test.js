@@ -16,6 +16,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   beforeSend, afterSend, fastClock = false, initialRecipient, signedOut = false, initializing = false,
   whatsappUrl = "https://web.whatsapp.com/",
   profilePhone, profileName = initialRecipient, group = false, initialDraft = "", profileOpen = false,
+  cardText, accessibleRows = false, statusLabel = "", secondStatus = "",
 } = {}) {
   let onMessage;
   let searchOpen = false;
@@ -88,6 +89,12 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     const body = new Element({ text: renderOutgoing(text) });
     const marker = new Element({ attributes: { "data-icon": statusIcon } });
     const row = new Element({ attributes: { "data-id": String(id) }, text: body.innerText + "\n12:45", children: [marker] });
+    if (accessibleRows) {
+      row.attributes = { role: "row" };
+      marker.attributes = { "aria-label": statusLabel };
+      if (secondStatus) row.children.push(new Element({ attributes: { "data-icon": secondStatus } }));
+      for (const child of row.children) child.closest = selector => selector.includes('[role="row"]') ? row : null;
+    }
     row.querySelector = selector => selector.includes("selectable-text") ? body : null;
     return row;
   }
@@ -142,7 +149,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     },
   };
   composer.innerText = initialDraft;
-  const panel = new Element({ text: ["Contact info", profileName, profilePhone].join("\n") });
+  const panel = new Element({ text: cardText || ["Contact info", profileName, profilePhone].join("\n") });
   const heading = new Element({ text: "Contact info" });
   heading.parentElement = panel;
   const close = new Element({ attributes: { "aria-label": "Close" } });
@@ -166,13 +173,19 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
       if (selector === '[contenteditable="true"]') return [composer];
       if (selector === 'button,[role="button"],[tabindex="0"],[data-testid]') return [searchButton, ...(directory ? [newChatButton] : []), sendButton];
       if (selector === 'button,[role="button"]') return [searchButton, ...footer.querySelectorAll(selector)];
-      if (selector === "#main .message-out") return outgoingMessages;
+      if (selector === "#main .message-out") return accessibleRows ? [] : outgoingMessages;
       return [];
     },
     querySelector(selector) {
       if (selector === "#app") return new Element();
       if (initializing || signedOut) return null;
       if (selector === "#pane-side") return sidePane;
+      if (selector === "#main" && accessibleRows) {
+        return {
+          querySelectorAll: () => outgoingMessages.flatMap(row => row.children),
+          contains: el => outgoingMessages.includes(el),
+        };
+      }
       if (selector === "#main footer") return footer;
       if (selector.includes("#main header") || selector.includes("conversation-info-header")) return contactSelected ? header : null;
       return null;
@@ -183,7 +196,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     },
   };
   const api = { runtime: {
-    getManifest() { return { version: "1.5.7" }; },
+    getManifest() { return { version: "1.5.11" }; },
     onMessage: { addListener(callback) { onMessage = callback; } },
   } };
   const context = {
@@ -221,6 +234,12 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     checkNumber(number, select = false) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_CHECK_NUMBER", number, select }, {}, resolve));
     },
+    checkName(name, select = false) {
+      return new Promise((resolve) => onMessage({ type: "SIA_WA_CHECK_NAME", name, select }, {}, resolve));
+    },
+    receipts(text = "") {
+      return new Promise((resolve) => onMessage({ type: "SIA_WA_RECEIPTS", text }, {}, resolve));
+    },
     profileOpen: () => profileOpen,
     draft: () => composer.innerText,
     resolveContacts(candidates) {
@@ -240,7 +259,7 @@ for (const scriptPath of scripts) {
     assert.equal(await makePage(scriptPath).ready(), true);
     const info = await makePage(scriptPath).readyInfo();
     assert.equal(info.ready, true);
-    assert.equal(info.version, "1.5.7");
+    assert.equal(info.version, "1.5.11");
   });
   test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
     const page = makePage(scriptPath, ["Anuj"], { signedOut: true });
@@ -404,6 +423,98 @@ for (const scriptPath of scripts) {
       assert.equal(rejected.verified, false);
       assert.equal(staleLink.wasSent(), false);
       assert.equal(staleLink.draft(), "");
+    }
+  });
+  test(browser + " verifies multiple contact card layouts without trusting About text or partial matches", async () => {
+    for (const [initialRecipient, number, block] of [
+      ["Priya Rao", "919876543210", "PR\nPriya Rao\n+91 98765 43210"],
+      ["Maya", "442079460123", "M\nMaya\n+44 20 7946 0123"],
+      ["Nina", "12025550123", "Nina +1 (202) 555-0123"],
+      ["José", "34912345678", "José\n+34\u202f912\u00a034\u00a056\u00a078"],
+      ["अमन", "919876543211", "अमन\n+91 98765 43211"],
+    ]) {
+      const page = makePage(scriptPath, [], { initialRecipient, profilePhone: number, fastClock: true,
+        cardText: "Contact info\n" + block + "\nAbout\n+1 202 555 0155" });
+      assert.equal((await page.checkNumber(number)).matches, true, initialRecipient);
+      assert.equal((await page.checkNumber("12025550155")).matches, false);
+      assert.equal(page.wasSent(), false);
+      const result = await page.send({ to: "+" + number, message: "Test fixture" });
+      assert.equal(result.verified, true, result.error);
+    }
+    for (const block of ["Nina\nAbout\n+1 202 555 0123", "About\nNina\n+1 202 555 0123",
+      "N\nDifferent\n+1 202 555 0123", "N\nNina\n+1 202 555 0155\nAbout\n+1 202 555 0123"]) {
+      const page = makePage(scriptPath, [], { initialRecipient: "Nina", profilePhone: "other", fastClock: true,
+        cardText: "Contact info\n" + block });
+      assert.equal((await page.send({ to: "+12025550123", message: "Test fixture" })).verified, false);
+      assert.equal(page.wasSent(), false);
+      assert.equal(page.draft(), "");
+    }
+  });
+  test(browser + " switches to a unique saved name and stops on duplicates, group titles and drafts", async () => {
+    const page = makePage(scriptPath, ["Mary Jones 🌺"], { initialRecipient: "Previous", fastClock: true });
+    assert.equal((await page.checkName("Mary Jones")).matches, false);
+    assert.equal((await page.checkName("Mary Jones", true)).matches, true);
+    assert.equal(page.wasSent(), false);
+    assert.equal(page.draft(), "");
+    assert.equal((await page.send({ to: "Mary Jones", message: "Test fixture" })).verified, true);
+    for (const options of [
+      { recentContactNames: ["Mary Jones", "Mary Jones 🌺"] },
+      { group: true }, { initialDraft: "Unfinished" },
+    ]) {
+      const busy = makePage(scriptPath, ["Mary Jones"], { initialRecipient: "Mary Jones", fastClock: true, ...options });
+      assert.equal((await busy.send({ to: "Mary Jones", message: "Test fixture" })).verified, false);
+      assert.equal(busy.wasSent(), false);
+      assert.equal(busy.draft(), options.initialDraft || "");
+    }
+  });
+  test(browser + " routes 100 distinct simulated recipients by full number across saved and unsaved chats", async () => {
+    // Reserved 555-01xx test numbers. makePage runs in an isolated VM with
+    // no browser, WhatsApp connection or external send capability.
+    for (let i = 0; i < 100; i++) {
+      const tail = String(100 + i).padStart(4, "0");
+      const number = "1202555" + tail;
+      const formatted = "+1 (202) 555-" + tail;
+      const saved = i % 2 === 0;
+      const recipient = saved ? "Demo Customer " + i : formatted;
+      const page = makePage(scriptPath, [recipient], {
+        initialRecipient: "+44 20 7946 0123", directory: true, nestedDirectoryRows: true,
+        recentContactNames: [], fastClock: true, profileName: recipient,
+        profilePhone: saved ? formatted : undefined,
+        accessibleRows: true, statusLabel: "10:12 Delivered",
+      });
+      const check = await page.checkNumber(number, true);
+      assert.equal(check.matches, true, check.error);
+      assert.equal(check.source, saved ? "Contact info" : "chat title");
+      assert.equal(page.wasSent(), false);
+      const message = "Fixture " + i + " — hello!";
+      const result = await page.send({ to: "+" + number, number, message });
+      assert.equal(result.verified, true, result.error);
+      assert.equal((await page.receipts(message)).confirmed, 1);
+    }
+  });
+  test(browser + " checks accessible WhatsApp receipts without disclosing any message text", async () => {
+    const page = makePage(scriptPath, [], { initialRecipient: "Person", accessibleRows: true,
+      statusLabel: "01:05 Delivered", secondStatus: "wds-ic-read", fastClock: true,
+      initialOutgoingMessages: ["Other", "Private test", "Private test extra"] });
+    const result = await page.receipts("Private test");
+    assert.deepEqual([result.checked, result.matching, result.confirmed], [3, 1, 1]);
+    assert.doesNotMatch(JSON.stringify(result), /Private|Other|Person/);
+    assert.equal((await page.receipts("Priv")).matching, 0);
+    assert.equal(page.wasSent(), false);
+    assert.equal(page.draft(), "");
+  });
+  test(browser + " verifies only new, exact, confirmed outgoing rows in accessible layouts", async () => {
+    for (const [statusLabel, secondStatus, verified] of [
+      ["01:05 Delivered", "wds-ic-read", true], ["1:05 PM, Sent", "", true],
+      ["", "wds-ic-sent", true], ["09:44 Read", "", true],
+      ["01:05 Delivered", "msg-time", false], ["01:05 Failed", "wds-ic-read", false],
+      ["01:05 Sending", "", false], ["Unrelated", "", false],
+    ]) {
+      const page = makePage(scriptPath, [], { initialRecipient: "+44 20 7946 0123", accessibleRows: true,
+        statusLabel, secondStatus, initialOutgoingMessages: ["Same text"], fastClock: true });
+      const result = await page.send({ to: "+442079460123", message: "Same text" });
+      assert.equal(result.verified, verified, statusLabel);
+      assert.equal(page.wasSent(), true);
     }
   });
   test(browser + " selects the saved result in place, verifies the number and protects drafts", async () => {

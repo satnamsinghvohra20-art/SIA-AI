@@ -25,10 +25,15 @@
   <section id="wa-check" hidden>
     <hr>
     <label for="wa-phone">Check the open WhatsApp chat</label>
-    <input type="tel" id="wa-phone" autocomplete="off" placeholder="Full number with country code">
-    <button id="wa-verify">Check number</button>
+    <input id="wa-phone" autocomplete="off" maxlength="100" placeholder="Saved name or full phone number">
+    <button id="wa-verify">Check chat</button>
     <button class="secondary" id="wa-find">Find chat</button>
-    <p id="wa-result" role="status">Check number compares the open chat locally. Find chat searches WhatsApp in this tab. Neither sends a message.</p>
+    <p id="wa-result" role="status">Check chat compares the open conversation. Find chat searches this tab. Neither sends a message.</p>
+    <hr>
+    <label for="wa-text">Check a past message in this chat</label>
+    <input id="wa-text" autocomplete="off" placeholder="Exact text (optional)" maxlength="4096">
+    <button type="button" class="secondary" id="wa-receipts">Check receipts</button>
+    <p id="wa-summary" role="status">Checks up to 20 loaded outgoing messages locally. Sends nothing.</p>
   </section>
   <hr>
   <p id="site">Page access is off by default.</p>

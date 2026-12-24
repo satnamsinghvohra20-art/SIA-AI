@@ -20,17 +20,40 @@ function setupWhatsAppCheck(tab) {
   const button = document.getElementById("wa-verify");
   const find = document.getElementById("wa-find");
   const result = document.getElementById("wa-result");
+  const past = document.getElementById("wa-text");
+  const receipts = document.getElementById("wa-receipts");
+  const summary = document.getElementById("wa-summary");
+  past.oninput = () => { summary.textContent = ""; };
+  receipts.onclick = async () => {
+    receipts.disabled = past.disabled = button.disabled = find.disabled = true;
+    try {
+      const text = past.value.trim();
+      const check = await api.tabs.sendMessage(tab.id, { type: "SIA_WA_RECEIPTS", text });
+      if (!check || check.error) throw new Error(check?.error || "The WhatsApp helper is unavailable.");
+      const details = text ? check.matching + " matching. " : check.readable + " text messages. ";
+      const draft = check.hasDraft ? " Draft present." : "";
+      const panel = check.panel ? " Contact info open." : check.directory ? " New chat open." : "";
+      summary.textContent = check.checked + " outgoing checked. " + details + check.confirmed +
+        " with a sent or delivered mark." + draft + panel + " No message sent.";
+    } catch (error) {
+      summary.textContent = error.message || "Could not read WhatsApp receipts.";
+    } finally {
+      receipts.disabled = past.disabled = button.disabled = find.disabled = false;
+    }
+  };
   field.oninput = () => { result.textContent = ""; };
   button.onclick = () => check(false);
   find.onclick = () => check(true);
   async function check(select) {
-    const raw = field.value.normalize("NFKC").trim().replace(/[\s().-]/g, "");
-    const number = raw.replace(/^(?:\+|00)/, "");
-    if (!/^[1-9]\d{6,14}$/.test(number)) {
+    const name = field.value.normalize("NFKC").trim();
+    const raw = name.replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff\s().‐‑‒–—−-]/g, "");
+    const byName = /\p{L}/u.test(name) && !/^\+/.test(name);
+    const number = /^0?[6-9]\d{9}$/.test(raw) ? "91" + raw.slice(-10) : raw.replace(/^(?:\+|00)/, "");
+    if (!byName && !/^[1-9]\d{6,14}$/.test(number)) {
       result.textContent = "Enter the number with its country code.";
       return;
     }
-    button.disabled = find.disabled = field.disabled = true;
+    button.disabled = find.disabled = field.disabled = receipts.disabled = true;
     result.textContent = select ? "Finding the chat in WhatsApp…" : "Checking the open chat…";
     try {
       const info = await api.tabs.sendMessage(tab.id, { type: "SIA_WA_READY" });
@@ -38,8 +61,11 @@ function setupWhatsAppCheck(tab) {
         result.textContent = "The WhatsApp helper isn't ready. Wait for WhatsApp to finish loading.";
         return;
       }
-      const check = await api.tabs.sendMessage(tab.id, { type: "SIA_WA_CHECK_NUMBER", number, select });
+      const check = await api.tabs.sendMessage(tab.id, byName
+        ? { type: "SIA_WA_CHECK_NAME", name, select }
+        : { type: "SIA_WA_CHECK_NUMBER", number, select });
       result.textContent = check?.error || (check?.occupied ? "WhatsApp is busy or has a draft."
+        : byName ? (check?.matches ? "Name matched in the chat title. No message sent." : "Different chat name. No message sent.")
         : check?.matches ? "Full number matched in " + check.source + ". No message sent."
         : check?.source ? "Different number in " + check.source + ". No message sent."
         : check?.canNavigate ? "No unique result in WhatsApp. No message sent."
@@ -47,7 +73,7 @@ function setupWhatsAppCheck(tab) {
     } catch {
       result.textContent = "Unable to reach the WhatsApp page helper. Reconnect SIA Companion.";
     } finally {
-      button.disabled = find.disabled = field.disabled = false;
+      button.disabled = find.disabled = field.disabled = receipts.disabled = false;
     }
   }
 }

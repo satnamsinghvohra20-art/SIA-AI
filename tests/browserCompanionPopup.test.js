@@ -20,7 +20,7 @@ function makeElement() {
 
 async function loadPopup(browser, activeTab = { id: 1, url: "https://example.com/" }) {
   const elements = new Map(["version", "status", "session", "copy", "reconnect", "site", "site-access",
-    "wa-phone", "wa-check", "wa-result", "wa-verify", "wa-find"].map((id) => [id, makeElement()]));
+    "wa-phone", "wa-check", "wa-result", "wa-verify", "wa-find", "wa-text", "wa-receipts", "wa-summary"].map((id) => [id, makeElement()]));
   const calls = [];
   const api = {
     runtime: {
@@ -38,6 +38,8 @@ async function loadPopup(browser, activeTab = { id: 1, url: "https://example.com
         calls.push([id, message.type, message.number, message.select]);
         if (message.type === "SIA_WA_READY") return { ready: true, version: api.runtime.getManifest().version };
         if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: true, source: "Contact info" };
+        if (message.type === "SIA_WA_CHECK_NAME") return { matches: message.name === "Sam Lee", source: "chat title" };
+        if (message.type === "SIA_WA_RECEIPTS") return { checked: 8, matching: 1, confirmed: 1, readable: 8 };
         throw new Error("Unexpected page request");
       },
     },
@@ -74,9 +76,20 @@ for (const browser of [
     await elements.get("wa-verify").onclick();
     assert.match(elements.get("wa-result").textContent, /matched in Contact info/);
     await elements.get("wa-find").onclick();
+    elements.get("wa-phone").value = "Sam Lee";
+    await elements.get("wa-find").onclick();
+    assert.match(elements.get("wa-result").textContent, /Name matched/);
+    elements.get("wa-phone").value = "98765 43210";
+    await elements.get("wa-verify").onclick();
+    elements.get("wa-text").value = "Fixture only";
+    await elements.get("wa-receipts").onclick();
+    assert.match(elements.get("wa-summary").textContent, /8 outgoing checked. 1 matching. 1 with a sent/);
     assert.deepEqual(calls.slice(2), [
       [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NUMBER", "12025550123", false],
       [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NUMBER", "12025550123", true],
+      [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NAME", undefined, true],
+      [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NUMBER", "919876543210", false],
+      [23, "SIA_WA_RECEIPTS", undefined, undefined],
     ]);
   });
   test(`${browser.name} companion popup automatically reconnects through an existing SIA tab`, async () => {

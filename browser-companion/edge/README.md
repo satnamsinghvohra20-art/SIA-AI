@@ -35,18 +35,21 @@ The companion gets a short-lived pairing code from the authenticated SIA page. I
 
 The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its paired session every 10 seconds. If the extension loses the connection, the page and popup can reconnect inside the existing tab.
 
-Version 1.5.7 attaches the current helper to open tabs without requesting a page refresh. It accepts international numbers with a country code, including a `00` prefix, and ten-digit Indian mobiles with an optional trunk prefix. In chat, separate the number and message with a colon, especially if the message starts with digits.
+Version 1.5.11 attaches the current helper to open tabs without requesting a page refresh. It accepts international numbers with a country code, including a `00` prefix, and ten-digit Indian mobiles with an optional trunk prefix. In chat, separate the number and message with a colon, especially if the message starts with digits.
+
+Use a command such as `Send WhatsApp message to Sam Lee: I'll be there at 6.` or `Send WhatsApp message to +1 202 555 0123: 2 tickets confirmed.` These are examples. For contacts with the same displayed name, use the full number. SIA checks the open conversation and leaves an existing draft intact.
 
 For a number, SIA checks the active chat first, then recent chats and **New chat** in the existing WhatsApp tab. If it cannot find a unique candidate in the directory, an explicit send may fall back to opening WhatsApp's direct-number address in that tab. This navigation can load the page again. A failed identity check or existing draft stops the request. SIA opens a new WhatsApp tab only if none exists. A browser may restore a discarded tab when activated.
 
-### Test a number without sending
+### Check a recipient or a past message
 
-Open the SIA Companion popup while WhatsApp Web is active. Enter the full international number with the country code.
+Open SIA Companion while WhatsApp Web is active. Enter the saved name or full number with the country code.
 
-- **Check number** compares the open direct chat locally. It can open Contact info to read the number.
+- **Check chat** compares the open direct chat locally. It can open Contact info to read the number.
 - **Find chat** can search WhatsApp and switch to the matching conversation in the same tab. It does not use the direct-link fallback.
+- **Check receipts** checks up to 20 loaded outgoing messages in the open conversation. Enter exact text to count matching messages and their receipt marks. An empty result can mean the message is outside the loaded history. A sent mark alone does not prove delivery or reading.
 
-Neither button enters a message or clicks Send. If WhatsApp hides the number or SIA cannot verify it, check the contact manually.
+These checks leave the message box untouched. The receipt check returns counts locally. If SIA reports an uncertain send, check the chat before retrying to avoid a duplicate.
 
 ## Android companion
 
