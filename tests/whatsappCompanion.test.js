@@ -320,6 +320,11 @@ for (const scriptPath of scripts) {
     }
   });
   test(`${browser} a phone number must match the whole number in the header`, async () => {
+    const exact = makePage(scriptPath, [], { initialRecipient: "+91 98765 43210", statusIcon: "msg-dblcheck", fastClock: true });
+    const verified = await exact.send({ to: "+919876543210", message: "Hello" });
+    assert.equal(verified.verified, true, verified.error);
+    assert.equal(exact.wasSent(), true);
+
     const page = makePage(scriptPath, [], { initialRecipient: "+91 1234567890", fastClock: true });
     const result = await page.send({ to: "1234567", number: "1234567", message: "Hello" });
     assert.equal(page.wasSent(), false);

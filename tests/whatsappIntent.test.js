@@ -107,6 +107,24 @@ test("incomplete WhatsApp requests never turn wording or a phone number into a m
   assert.equal(lookup.mock.callCount(), 0);
 });
 
+test("international WhatsApp numbers route directly instead of searching contacts", async (t) => {
+  t.mock.method(browserBridge, "isConnected", () => false);
+  const lookup = t.mock.method(browserBridge, "sendCommand", async () => {
+    throw new Error("numeric recipients must not use contact search");
+  });
+  const cases = [
+    ["Send WhatsApp message +91 77109 16655 Hello there.", "+91 77109 16655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message to 917710916655: Hello there.", "917710916655", "Hello there.", "917710916655"],
+    ["Send Hello there to +917710916655 on WhatsApp", "+917710916655", "Hello there", "917710916655"],
+    ["Text +917710916655 on WhatsApp: Hello there.", "+917710916655", "Hello there.", "917710916655"],
+  ];
+  for (const [instruction, to, message, number] of cases) {
+    const result = await resolveWhatsAppMessageRequest(instruction, `numeric-recipient-${Math.random()}`);
+    assert.deepEqual(result, { recognized: true, to, message, number }, instruction);
+  }
+  assert.equal(lookup.mock.callCount(), 0, "numeric recipients should go to WhatsApp's direct-chat route, not contact lookup");
+});
+
 test("WhatsApp preserves the full greeting and polite message endings without searching for the body", async (t) => {
   t.mock.method(browserBridge, "isConnected", () => true);
   const lookup = t.mock.method(browserBridge, "sendCommand", async (_id, _action, params) => ({ contact: params.candidates[0] }));

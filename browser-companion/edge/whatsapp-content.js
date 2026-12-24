@@ -335,12 +335,17 @@ async function send(params) {
   // identical display names. Never fall back to that name in this case.
   const recipient = String(params.number || params.to || "").trim();
   if (!recipient) throw new Error("A WhatsApp recipient is required.");
-  if (!activeRecipientMatches(recipient) && (!params.number || params.selectInPage)) {
+  // Direct callers may supply the number only in `to`. Never treat a full
+  // numeric WhatsApp recipient as a saved contact name and search the list.
+  const recipientDigits = recipient.replace(/\D/g, "");
+  const numericRecipient = /^\+?[\d\s().-]+$/.test(recipient) && recipientDigits.length >= 7 && recipientDigits.length <= 15;
+  const number = numericRecipient ? recipientDigits : "";
+  if (!activeRecipientMatches(recipient) && (!number || params.selectInPage)) {
     if (normalizeMessage(composer()?.innerText)) throw new Error("A draft is open in WhatsApp. I left that chat untouched.");
-    await chooseContact(params.number ? "+" + recipient.replace(/\D/g, "") : recipient);
+    await chooseContact(number ? "+" + number : recipient);
     const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
-  } else if (params.number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
+  } else if (number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
     throw new Error("I couldn't verify the full number in WhatsApp’s chat title. Check the country code. If WhatsApp shows a saved name, use that exact name. No message was typed or sent.");
   }
   const field = await waitFor(composer);

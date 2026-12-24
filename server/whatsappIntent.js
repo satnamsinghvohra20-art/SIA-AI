@@ -9,8 +9,8 @@ const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)
 const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s+(?:saying|that|with\s+(?:the\s+)?message|:\s*)\s*(?<message>[\s\S]+)$/iu;
 const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s*[.!?]*$/iu;
 const MESSAGE_TO_CONTACT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+(?<to>[\s\S]+?)\s+on\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
-const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?:to\s+)?(?<to>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
-const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
+const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?:to\s+)?(?<to>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+\p{L}\p{N}][+\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
+const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[+\p{L}\p{N}][+\p{L}\p{N}\s.'’()-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
 const MAX_CONTACT_NAME_WORDS = 8;
 const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
 const pendingContactClarifications = new Map();
@@ -20,13 +20,28 @@ function phoneNumberFromClarification(instruction) {
   const match = text.match(/^(?:(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*)?(\+?[\d(][\d\s().-]{5,}\d)$/i);
   if (!match) return "";
   const digits = match[1].replace(/\D/g, "");
-  return match[1].trim().startsWith("+") && digits.length >= 7 && digits.length <= 15 ? digits : "";
+  // WhatsApp's direct-chat URL consumes digits only. A leading plus marks an
+  // international number; without it, require enough digits to include a
+  // country calling code. Shorter local numbers are ambiguous across regions.
+  const international = match[1].trim().startsWith("+") || digits.length >= 11;
+  return international && digits.length >= 7 && digits.length <= 15 ? digits : "";
 }
 
 function looksLikeUnqualifiedPhone(instruction) {
   const text = normalizeDeviceRequest(instruction).trim();
   const digits = text.replace(/\D/g, "");
   return /^[\d\s().+-]+$/u.test(text) && digits.length >= 7 && digits.length <= 15;
+}
+
+function numericRecipientAndMessage(remainder) {
+  const tokens = String(remainder || "").trim().split(/\s+/u).filter(Boolean);
+  let boundary = 0;
+  while (boundary < tokens.length && /^[+\d().-]+[:,;]?$/u.test(tokens[boundary])) boundary += 1;
+  if (boundary === 0 || boundary === tokens.length) return null;
+  const recipient = tokens.slice(0, boundary).join(" ").replace(/[:,;]$/, "");
+  const digits = recipient.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return null;
+  return { to: recipient, message: tokens.slice(boundary).join(" ").trim() };
 }
 
 function contactNameFromClarification(instruction) {
@@ -127,6 +142,14 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   let remainder = (match?.[1] || openAndMessageMatch?.[1] || "").trim();
   if (!remainder) {
     return { recognized: true, error: "Tell me the WhatsApp contact and the message to send." };
+  }
+  const numericRequest = numericRecipientAndMessage(remainder.replace(/^to\s+/i, ""));
+  if (numericRequest) {
+    const digits = numericRequest.to.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15) {
+      return { recognized: true, error: "Use a complete WhatsApp number with its country code (7 to 15 digits). Nothing was sent." };
+    }
+    return { recognized: true, to: numericRequest.to, message: numericRequest.message };
   }
   const target = remainder.replace(/^to\s+/i, "").trim();
   if (/^(?:"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+()\d.\s-]+)[.!?:,]*$/u.test(target) ||
