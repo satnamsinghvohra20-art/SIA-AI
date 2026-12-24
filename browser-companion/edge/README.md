@@ -2,11 +2,11 @@
 
 This browser extension connects the signed-in SIA page to the browser companion. Before a browser task, it searches for an already-open tab for the requested site and focuses/reuses it; if that site is not open, it creates a new tab. WhatsApp tasks reuse an existing WhatsApp Web tab, or open one when none exists. Other tabs are left alone. It can also read visible page listings and interact with visible browser controls after you approve access to that specific site in the extension popup.
 
-SIA can search WhatsApp Web for a spoken contact name. Only a match or ambiguity result goes back to SIA. In Customer follow-up, **Send WhatsApp** is the final send action. Explicit typed WhatsApp commands can also send directly. Voice requests still require review. The companion checks the visible chat title and the entire outgoing text. A phone number must match in full, even when WhatsApp adds the self-chat label “(You)”. Use the exact saved contact name if the chat title only shows a name.
+SIA can search WhatsApp Web for a spoken contact name. Only a match or ambiguity result goes back to SIA. In Customer follow-up, **Send WhatsApp** is the final send action. Explicit typed WhatsApp commands can also send directly. Voice requests still require review. For a phone number, the companion verifies the full number in the active chat title or in the saved contact's **Contact info** panel. A name alone, a partial number, the URL, and messages in the chat cannot establish a match. SIA checks the recipient again before Send and looks for the complete outgoing message and sent status afterward.
 
 ## Supported browsers
 
-The Chromium package uses a Manifest V3 service worker and is intended for Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. The Firefox folder is a separate Manifest V3 package. Automated checks verify each manifest and all referenced files; an installed live-browser smoke test has not been performed in this checkout. Safari requires a separately signed Safari Web Extension package and is not included.
+The Chromium package uses a Manifest V3 service worker and is intended for Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, Arc, and other Chromium based browsers that support Manifest V3 extensions. The Firefox folder is a separate Manifest V3 package. Automated checks verify both manifests and referenced files. Live number lookup was tested in Edge with WhatsApp Web in English. Other browsers and languages still need live verification. Safari requires a separately signed Safari Web Extension package and is not included.
 
 ## Install in Chrome, Edge, Brave, Opera, Vivaldi, or Arc
 
@@ -19,7 +19,7 @@ The Chromium package uses a Manifest V3 service worker and is intended for Googl
 
 ## Update an existing installation
 
-Download or pull the latest repository files into the same permanent folder selected during installation, then open the browser extensions page and click **Reload** on SIA Companion. If the folder location changed, remove the old unpacked extension and load the updated `browser-companion/edge` folder. Reload the open SIA tab afterward so it reconnects using the updated companion.
+Download or pull the latest repository files into the same permanent folder selected during installation, then open the browser extensions page and click **Reload** on SIA Companion. If the folder location changed, remove the old unpacked extension and load the updated `browser-companion/edge` folder. Open the companion popup to check its version and connection. Use **Reconnect to SIA** if needed.
 
 ## Install in Firefox
 
@@ -35,7 +35,18 @@ The companion gets a short-lived pairing code from the authenticated SIA page. I
 
 The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its paired session every 10 seconds. If the extension loses the connection, the page and popup can reconnect inside the existing tab.
 
-After updating the unpacked files, click **Reload** on the extension. Version 1.5.5 displays its loaded version in the popup and verifies that WhatsApp's page helper matches. If the page helper is stale, the companion refreshes only the existing WhatsApp tab after confirming that the message composer is empty; it leaves the tab untouched if a draft exists or its state cannot be checked. Phone numbers are normalized before routing, including international punctuation, `00` prefixes, ten-digit Indian mobiles and Indian trunk-prefixed mobiles. Numbers always use direct-number handling and never fall back to a contact-name search. The existing WhatsApp tab is reused; it only navigates when the requested number is not already the active chat. A new tab opens only if WhatsApp Web is absent. A browser may still restore a discarded tab when activated.
+Version 1.5.7 attaches the current helper to open tabs without requesting a page refresh. It accepts international numbers with a country code, including a `00` prefix, and ten-digit Indian mobiles with an optional trunk prefix. In chat, separate the number and message with a colon, especially if the message starts with digits.
+
+For a number, SIA checks the active chat first, then recent chats and **New chat** in the existing WhatsApp tab. If it cannot find a unique candidate in the directory, an explicit send may fall back to opening WhatsApp's direct-number address in that tab. This navigation can load the page again. A failed identity check or existing draft stops the request. SIA opens a new WhatsApp tab only if none exists. A browser may restore a discarded tab when activated.
+
+### Test a number without sending
+
+Open the SIA Companion popup while WhatsApp Web is active. Enter the full international number with the country code.
+
+- **Check number** compares the open direct chat locally. It can open Contact info to read the number.
+- **Find chat** can search WhatsApp and switch to the matching conversation in the same tab. It does not use the direct-link fallback.
+
+Neither button enters a message or clicks Send. If WhatsApp hides the number or SIA cannot verify it, check the contact manually.
 
 ## Android companion
 

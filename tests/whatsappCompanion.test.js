@@ -15,6 +15,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false, replaceRow = false,
   beforeSend, afterSend, fastClock = false, initialRecipient, signedOut = false, initializing = false,
   whatsappUrl = "https://web.whatsapp.com/",
+  profilePhone, profileName = initialRecipient, group = false, initialDraft = "", profileOpen = false,
 } = {}) {
   let onMessage;
   let searchOpen = false;
@@ -64,6 +65,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
       if (contactRows.includes(this) || directoryRows.some(({ button }) => button === this)) {
         contactSelected = true;
         if (initialRecipient) header.innerText = this.innerText;
+        newChatOpen = false;
       }
       if (this === sendButton) {
         sent = true;
@@ -115,6 +117,8 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   const chatSearchRows = chatSearchNames.map((name) => new Element({ attributes: { "data-testid": "cell-frame-container" }, text: name }));
   const directoryRoot = {
     querySelectorAll(selector) {
+      if (selector.includes('[role="gridcell"]')) return newChatOpen && directory && directorySearchField.value
+        ? directoryRows.map(({ row }) => row).filter(row => row.getAttribute("role") === "listitem") : [];
       if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') return newChatOpen && directory ? [directorySearchField] : [];
       if (selector.includes("cell-frame-container") || selector.includes("listitem") || selector.includes("row") || selector.includes("button")) {
         return newChatOpen && directory ? [...directoryActions, ...directoryRows.flatMap(({ row, button }) => row === button ? [button] : [row, button])] : [];
@@ -131,12 +135,22 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     querySelectorAll(selector) {
       if (selector.includes("contenteditable")) return [composer];
       if (selector.includes("button")) {
-        beforeSend?.({ header, composer });
+        beforeSend?.({ header, composer, panel });
         return [sendButton];
       }
       return [];
     },
   };
+  composer.innerText = initialDraft;
+  const panel = new Element({ text: ["Contact info", profileName, profilePhone].join("\n") });
+  const heading = new Element({ text: "Contact info" });
+  heading.parentElement = panel;
+  const close = new Element({ attributes: { "aria-label": "Close" } });
+  close.click = () => { profileOpen = false; };
+  panel.querySelectorAll = selector => selector.includes("button") ? [close] : [];
+  const info = new Element({ attributes: { "aria-label": group ? "Group info" : "Contact info" } });
+  info.click = () => { profileOpen = true; };
+  header.querySelectorAll = selector => selector.includes("button") && (profilePhone || group) ? [info] : [];
   const sidePane = {
     querySelectorAll: () => (searchField.value ? chatSearchRows : contactRows)
       .filter((row) => row.innerText.toLowerCase().includes(searchField.value.toLowerCase())),
@@ -145,6 +159,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     activeElement: null,
     querySelectorAll(selector) {
       if (selector.startsWith('#link-device-instructions-list')) return signedOut ? [new Element()] : [];
+      if (selector.includes('[role="heading"]')) return profileOpen ? [heading] : [];
       if (selector === 'input,textarea,[role="textbox"],[contenteditable="true"]') {
         return [searchField, ...(newChatOpen && directory ? [directorySearchField] : [])];
       }
@@ -168,7 +183,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     },
   };
   const api = { runtime: {
-    getManifest() { return { version: "1.5.5" }; },
+    getManifest() { return { version: "1.5.7" }; },
     onMessage: { addListener(callback) { onMessage = callback; } },
   } };
   const context = {
@@ -203,9 +218,11 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     send(params) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_SEND", params }, {}, resolve));
     },
-    checkNumber(number) {
-      return new Promise((resolve) => onMessage({ type: "SIA_WA_CHECK_NUMBER", number }, {}, resolve));
+    checkNumber(number, select = false) {
+      return new Promise((resolve) => onMessage({ type: "SIA_WA_CHECK_NUMBER", number, select }, {}, resolve));
     },
+    profileOpen: () => profileOpen,
+    draft: () => composer.innerText,
     resolveContacts(candidates) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_RESOLVE_CONTACT", candidates }, {}, resolve));
     },
@@ -223,7 +240,7 @@ for (const scriptPath of scripts) {
     assert.equal(await makePage(scriptPath).ready(), true);
     const info = await makePage(scriptPath).readyInfo();
     assert.equal(info.ready, true);
-    assert.equal(info.version, "1.5.5");
+    assert.equal(info.version, "1.5.7");
   });
   test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
     const page = makePage(scriptPath, ["Anuj"], { signedOut: true });
@@ -313,7 +330,7 @@ for (const scriptPath of scripts) {
     const page = makePage(scriptPath, ["+91 98765 43210 (You)"], options);
     const sent = await page.send(target);
     assert.equal(sent.verified, false);
-    assert.match(sent.error, /did not open or verify the requested phone number/i);
+    assert.match(sent.error, /could not find WhatsApp's message field/i);
     assert.equal(page.wasContactSelected(), false);
     assert.equal(page.wasSent(), false);
     const directory = makePage(scriptPath, ["+91 98765 43210 (You)"], { ...options, directory: true, recentContactNames: [] });
@@ -354,25 +371,71 @@ for (const scriptPath of scripts) {
       assert.equal(page.wasSent(), true, to);
     }
   });
-  test(`${browser} verifies a saved-name chat from its exact direct-number route`, async () => {
+  test(`${browser} verifies a saved name from Contact info without relying on navigation`, async () => {
     const numberRoute = makePage(scriptPath, [], {
       initialRecipient: "Anuj Singh",
-      whatsappUrl: "https://web.whatsapp.com/send?phone=919876543210",
+      profilePhone: "+91 98765 43210",
       statusIcon: "msg-dblcheck",
       fastClock: true,
     });
+    const check = await numberRoute.checkNumber("919876543210", true);
+    assert.equal(check.matches, true);
+    assert.equal(check.source, "Contact info");
+    assert.equal(numberRoute.profileOpen(), false);
+    assert.equal(numberRoute.draft(), "");
+    assert.equal(numberRoute.wasSent(), false);
     const verified = await numberRoute.send({ to: "+91 98765 43210", message: "Fixture only" });
     assert.equal(verified.verified, true, verified.error);
     assert.equal(numberRoute.wasSent(), true);
+    assert.equal(numberRoute.profileOpen(), false);
 
-    const wrongRoute = makePage(scriptPath, [], {
-      initialRecipient: "Anuj Singh",
-      whatsappUrl: "https://web.whatsapp.com/send?phone=919876543211",
-      fastClock: true,
+    for (const options of [
+      {}, { initialRecipient: "+91 98765 43211" },
+      { profilePhone: "+91 98765 43211\nAbout\n+91 98765 43210" },
+      { profileName: "Different", profilePhone: "+91 98765 43210" },
+      { group: true, initialRecipient: "+91 98765 43210" },
+      { group: true, profilePhone: "+91 98765 43210" },
+    ]) {
+      const staleLink = makePage(scriptPath, [], {
+        initialRecipient: "Anuj Singh", whatsappUrl: "https://web.whatsapp.com/send?phone=919876543210",
+        fastClock: true, ...options,
+      });
+      const rejected = await staleLink.send({ to: "+91 98765 43210", message: "Fixture only" });
+      assert.equal(rejected.verified, false);
+      assert.equal(staleLink.wasSent(), false);
+      assert.equal(staleLink.draft(), "");
+    }
+  });
+  test(browser + " selects the saved result in place, verifies the number and protects drafts", async () => {
+    const options = { initialRecipient: "+1 202 555 0100", directory: true, recentContactNames: [],
+      nestedDirectoryRows: true, profileName: "Customer", profilePhone: "+1 202 555 0123", fastClock: true };
+    const start = makePage(scriptPath, ["Customer"], options);
+    const target = "12025550123";
+    const check = await start.checkNumber(target, true);
+    assert.equal(check.matches, true, check.error);
+    assert.equal(check.source, "Contact info");
+    assert.equal(start.wasSent(), false);
+    assert.equal(start.draft(), "");
+    const sent = await start.send({ to: "+" + target, number: target, message: "Fixture only" });
+    assert.equal(sent.verified, true, sent.error);
+    const busy = makePage(scriptPath, ["Customer"], { ...options, initialDraft: "Keep this" });
+    assert.equal((await busy.checkNumber(target, true)).occupied, true);
+    assert.equal(busy.draft(), "Keep this");
+    const wrong = makePage(scriptPath, ["Customer"], { ...options, profilePhone: "+1 202 555 0140" });
+    const mismatch = await wrong.checkNumber(target, true);
+    assert.match(mismatch.error, /couldn't confirm/i);
+    assert.equal(mismatch.canNavigate, undefined);
+    assert.equal(wrong.wasSent(), false);
+  });
+  test(`${browser} detects a saved contact changing before Send and preserves a user-opened panel`, async () => {
+    const page = makePage(scriptPath, [], {
+      initialRecipient: "Saved contact", profilePhone: "+91 98765 43210", profileOpen: true, fastClock: true,
+      beforeSend: ({ panel }) => { panel.innerText = "Contact info\nSaved contact\n+91 98765 43211"; },
     });
-    const rejected = await wrongRoute.send({ to: "+91 98765 43210", message: "Fixture only" });
-    assert.equal(rejected.verified, false);
-    assert.equal(wrongRoute.wasSent(), false);
+    const result = await page.send({ to: "+919876543210", message: "Fixture only" });
+    assert.match(result.error, /changed/);
+    assert.equal(page.wasSent(), false);
+    assert.equal(page.profileOpen(), true);
   });
   test(`${browser} a disambiguating number takes precedence over the displayed name`, async () => {
     const params = { to: "Anuj", number: "911234567890", message: "Hello" };

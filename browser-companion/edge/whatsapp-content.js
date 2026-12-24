@@ -299,26 +299,171 @@ async function chooseContact(name) {
     }
   }
 }
-function activeRecipientMatches(expected) {
+function activeChat() {
   const header = document.querySelector("#main header, [data-testid='conversation-info-header']");
-  if (!header) return false;
-  const name = String(expected || "").trim().toLocaleLowerCase();
+  if (!header) return {};
   // A group subtitle can list the requested person. Only the conversation
   // title identifies the destination, never a member list or toolbar label.
   const title = header.querySelector('[data-testid="conversation-info-header-chat-title"]');
-  const value = String(title?.innerText || header.innerText || "").trim().split("\n")[0]
-    .replace(/\s+/g, " ").trim().toLocaleLowerCase();
-  if (!value || !name) return false;
-  if (value === name) return true;
-  if (phoneTitleMatches(value, name)) return true;
-  const number = normalizeWhatsAppNumber(name);
-  if (!number || typeof location === "undefined") return false;
+  const buttons = [...header.querySelectorAll('button,[role="button"]')].filter(isVisible);
+  const labeled = (el, label) => ["aria-label", "title"].some(attr =>
+    (el.getAttribute(attr) || "").trim().toLowerCase().startsWith(label));
+  const info = buttons.find(el => labeled(el, "contact info"));
+  const group = buttons.some(el => labeled(el, "group info"));
+  const value = normalizeMessage(title?.innerText || info?.innerText || header.innerText)
+    .split("\n")[0].replace(/\s+/g, " ").trim().toLocaleLowerCase();
+  return { header, title: value, info, group };
+}
+function activeRecipientMatches(expected) {
+  const { title, group } = activeChat();
+  const name = String(expected || "").trim().toLocaleLowerCase();
+  if (!title || !name) return false;
+  if (isPhoneLike(name)) return !group && phoneTitleMatches(title, name);
+  return title === name;
+}
+
+// Read the identity block immediately below Contact info. A direct-chat URL
+// can still refer to a previous chat. Messages, group members and About text
+// are never evidence of the active recipient.
+function contactHeading() {
+  return [...document.querySelectorAll('h1,h2,h3,[role="heading"]')].find(el =>
+    isVisible(el) && /^contact info$/i.test(el.innerText.trim()) &&
+    !el.closest('#main,#pane-side,[role="row"],[role="listitem"]'));
+}
+function contactPanel(heading, title) {
+  if (!heading || heading.isConnected === false || !isVisible(heading)) return null;
+  let close;
+  for (let root = heading.parentElement; root && root !== document.body; root = root.parentElement) {
+    if (root.querySelector("#main,#pane-side")) break;
+    close ||= [...root.querySelectorAll('button,[role="button"]')].find(el =>
+      isVisible(el) && /^close$/i.test(el.getAttribute("aria-label") || el.title || ""));
+    const lines = normalizeMessage(root.innerText).split(/\n+/).map(line =>
+      line.trim().replace(/\s+/g, " ").toLocaleLowerCase()).filter(Boolean);
+    if (lines[0] !== "contact info" || lines.length < 3) continue;
+    if (lines[1] !== title) return null;
+    const phone = lines[2].normalize("NFKC").replace(/[\u061c\u2066-\u2069]/g, "");
+    if (!/^\+[\d().\s-]+$/.test(phone)) return null;
+    return { phone, close };
+  }
+  return null;
+}
+async function inspectNumber(number) {
+  const chat = activeChat();
+  const field = composer();
+  const sameChat = () => {
+    const current = activeChat();
+    return current.header === chat.header && current.title === chat.title && !current.group &&
+      field && composer() === field;
+  };
+  if (activeRecipientMatches(number)) {
+    return { matches: () => sameChat() && activeRecipientMatches(number), source: "chat title" };
+  }
+  if (!chat.info || !chat.title || chat.group || !field || isPhoneLike(chat.title.replace(/\s*\(you\)$/i, ""))) return null;
+  let heading = contactHeading();
+  const opened = !heading;
+  if (opened) {
+    chat.info.click();
+    heading = await waitFor(contactHeading, 1800);
+  }
+  if (!heading) return null;
+  const panel = await waitFor(() => contactPanel(heading, chat.title), 1200);
+  const close = () => {
+    if (!opened || !sameChat() || contactHeading() !== heading) return;
+    const button = panel?.close || heading.closest("header")?.querySelector('[aria-label="Close"]');
+    if (button && isVisible(button)) button.click();
+  };
+  if (!panel || !sameChat()) {
+    close();
+    return null;
+  }
+  return {
+    source: "Contact info", close,
+    matches: () => sameChat() && contactHeading() === heading &&
+      phoneTitleMatches(contactPanel(heading, chat.title)?.phone, number),
+  };
+}
+function draftPresent() {
+  const footer = document.querySelector("#main footer");
+  if (!footer) return false;
+  const field = composer();
+  return !field || Boolean(normalizeMessage(field.innerText)) ||
+    Boolean(footer.querySelector?.('[data-testid="quoted-message"],[data-testid="media-preview"]'));
+}
+function savedNumberResult(field) {
+  // Scope candidates to the New chat drawer, never the normal sidebar,
+  // messages, or unrelated buttons. The row is only a navigation hint.
+  for (let root = field.parentElement; root && root !== document.body; root = root.parentElement) {
+    if (root.querySelector?.("#main,#pane-side")) break;
+    const rows = [...root.querySelectorAll('[role="listitem"],[role="row"],[role="gridcell"],[data-testid="cell-frame-container"]')]
+      .filter(isVisible);
+    const distinct = rows.filter(row => !rows.some(other => row !== other && row.contains(other)));
+    if (!distinct.length) continue;
+    if (distinct.length !== 1) return null;
+    const row = distinct[0];
+    return row.closest('[role="button"],button,[data-testid="cell-frame-container"]') || row.querySelector('[role="button"],button') || row;
+  }
+  return null;
+}
+async function openNumberInPage(number) {
+  const before = activeChat();
+  const unchanged = () => {
+    const current = activeChat();
+    return !draftPresent() && before.header === current.header && before.title === current.title;
+  };
+  if (!unchanged() || contactHeading() || findContactDirectoryField()) {
+    throw new Error("WhatsApp has a draft or a panel open. I left it untouched.");
+  }
+  const recent = document.querySelector("#pane-side");
+  const rows = recent ? contactRowsFor("+" + number, recent) : [];
+  let target = rows.length === 1 ? rows[0] : null;
+  if (!target) {
+    const newChat = [...document.querySelectorAll('button,[role="button"],[tabindex="0"],[data-testid]')]
+      .find(el => isVisible(el) && /^new chat$/i.test(el.getAttribute("aria-label") || el.title || ""));
+    if (!newChat) return false;
+    newChat.click();
+    const field = await waitFor(findContactDirectoryField, 1200);
+    if (!field) return false;
+    const query = () => normalizeMessage(field.isContentEditable ? field.innerText : field.value);
+    if (query() || !unchanged() || field === composer()) throw new Error("The WhatsApp chat or search changed. Nothing was sent.");
+    const phone = "+" + number;
+    writeSearchField(field, phone);
+    await sleep(250);
+    target = await waitFor(() => savedNumberResult(field), 1600);
+    if (!unchanged() || field.isConnected === false || query() !== phone || field === composer()) {
+      throw new Error("The WhatsApp chat or search changed. Nothing was sent.");
+    }
+    if (!target) {
+      writeSearchField(field, "");
+      return false;
+    }
+  }
+  if (!unchanged()) throw new Error("The WhatsApp chat or draft changed. Nothing was sent.");
+  target.click();
+  await waitFor(() => composer() && (activeChat().title !== before.title || activeChat().header !== before.header), 1600);
+  return true;
+}
+async function checkNumber(number, select) {
+  requireWhatsAppLogin();
+  if (!/^[1-9]\d{6,14}$/.test(number)) throw new Error("Enter the full number with its country code.");
+  if (draftPresent()) return { occupied: true, matches: false };
+  const start = activeChat();
+  let proof = await inspectNumber(number);
   try {
-    const currentUrl = new URL(location.href);
-    return currentUrl.origin === "https://web.whatsapp.com" &&
-      normalizeWhatsAppNumber(currentUrl.searchParams.get("phone")) === number && Boolean(composer());
-  } catch (_) {
-    return false;
+    if (select && !proof?.matches()) {
+      proof?.close?.();
+      proof = null;
+      await waitFor(() => !contactHeading(), 600);
+      if (start.header !== activeChat().header || start.title !== activeChat().title) {
+        throw new Error("The WhatsApp chat changed during verification. Nothing was sent.");
+      }
+      if (!await openNumberInPage(number)) return { matches: false, canNavigate: true, occupied: draftPresent() };
+      proof = await inspectNumber(number);
+      if (!proof?.matches()) throw new Error("I couldn't confirm the full number in the selected WhatsApp chat. Nothing was typed or sent.");
+    }
+    return { matches: Boolean(proof?.matches()), source: proof?.source, occupied: draftPresent() };
+  } finally {
+    proof?.close?.();
+    if (proof?.close && contactHeading()) await waitFor(() => !contactHeading(), 600);
   }
 }
 function phoneTitleMatches(value, name) {
@@ -326,7 +471,8 @@ function phoneTitleMatches(value, name) {
   // WhatsApp appends "(You)" to the full number of the self-chat.
   // Ignore only that suffix and formatting marks. Never compare just the
   // last digits, a subtitle, a saved name or the requested navigation URL.
-  const phoneTitle = String(value || "").trim().replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "")
+  const phoneTitle = String(value || "").normalize("NFKC").trim().replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-")
     .replace(/\s*\(you\)\s*$/i, "").trim();
   return digits.length >= 7 && /^\+?[\d().\s-]+$/.test(name) &&
     /^\+?[\d().\s-]+$/.test(phoneTitle) && phoneTitle.replace(/\D/g, "") === digits;
@@ -362,23 +508,29 @@ async function send(params) {
   // identical display names. Never fall back to that name in this case.
   const recipient = String(params.number || params.to || "").trim();
   if (!recipient) throw new Error("A WhatsApp recipient is required.");
-  const number = normalizeWhatsAppNumber(recipient);
+  const number = params.number && /^[1-9]\d{6,14}$/.test(recipient) ? recipient : normalizeWhatsAppNumber(recipient);
   if ((params.number && !number) || (isPhoneLike(recipient) && !number)) {
     throw new Error("Use a complete WhatsApp number with its country code. No message was typed or sent.");
   }
-  const expectedRecipient = number || recipient;
-  if (number && !await waitFor(() => activeRecipientMatches(expectedRecipient), 5000)) {
-    throw new Error("WhatsApp did not open or verify the requested phone number. No message was typed or sent.");
-  }
-  if (!number && !activeRecipientMatches(expectedRecipient)) {
+  if (!number && !activeRecipientMatches(recipient)) {
     if (normalizeMessage(composer()?.innerText)) throw new Error("A draft is open in WhatsApp. I left that chat untouched.");
     await chooseContact(recipient);
-    const selected = await waitFor(() => activeRecipientMatches(expectedRecipient), 5000);
+    const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
   }
-  const field = await waitFor(composer);
+  const field = await waitFor(() => composer() && activeChat().title && composer());
   if (!field) throw new Error("Could not find WhatsApp's message field.");
-  if (!activeRecipientMatches(expectedRecipient)) throw new Error("The open chat changed. Nothing was typed or sent.");
+  if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
+  const proof = number ? await inspectNumber(number) : { matches: () => activeRecipientMatches(recipient) };
+  try {
+    if (!proof?.matches()) throw new Error("WhatsApp did not open or verify the requested phone number in the chat title or Contact info. Nothing was typed or sent.");
+    return await sendVerified(params, field, expected, proof.matches);
+  } finally {
+    proof?.close?.();
+  }
+}
+async function sendVerified(params, field, expected, matches) {
+  if (!matches() || composer() !== field) throw new Error("The open chat changed. Nothing was typed or sent.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   if (!await fillAndVerify(field, params.message)) {
     const actualLength = Array.from(normalizeMessage(field.innerText)).length;
@@ -387,7 +539,7 @@ async function send(params) {
   }
   const sendButton = await waitFor(sendControl);
   if (!sendButton) throw new Error("WhatsApp Send button is unavailable; the message was not sent.");
-  if (!activeRecipientMatches(expectedRecipient) || composer() !== field || normalizeMessage(field.innerText) !== expected) {
+  if (!matches() || composer() !== field || normalizeMessage(field.innerText) !== expected) {
     throw new Error("The WhatsApp chat or draft changed. SIA stopped before clicking Send.");
   }
   const previousOutgoing = new Set(document.querySelectorAll("#main .message-out"));
@@ -397,7 +549,7 @@ async function send(params) {
   const oldCount = [...previousOutgoing].filter(matching).length;
   sendButton.click();
   const verified = await waitFor(() => {
-    if (!activeRecipientMatches(expectedRecipient)) return false;
+    if (!matches()) return false;
     const rows = [...document.querySelectorAll("#main .message-out")];
     const latest = rows.at(-1);
     if (!latest || !isVisible(latest)) return false;
@@ -412,6 +564,7 @@ async function send(params) {
 }
 let busy = false;
 api.runtime.onMessage.addListener((message, sender, respond) => {
+  if (window.__siaWhatsAppCompanionInstalled !== version) return false;
   if (message && message.type === "SIA_WA_READY") {
     const ready = document.readyState !== "loading" && (whatsappSignedOut()
       || !!document.querySelector("#pane-side") || !!document.querySelector("#main footer"));
@@ -419,12 +572,14 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     return false;
   }
   if (message?.type === "SIA_WA_CHECK_NUMBER") {
-    const number = String(message.number || "");
-    respond({
-      matches: !whatsappSignedOut() && /^[1-9]\d{6,14}$/.test(number) && activeRecipientMatches(number),
-      occupied: busy || Boolean(normalizeMessage(composer()?.innerText)),
-    });
-    return false;
+    if (busy) {
+      respond({ occupied: true, matches: false });
+      return false;
+    }
+    busy = true;
+    checkNumber(String(message.number || ""), message.select === true).finally(() => { busy = false; })
+      .then(respond, error => respond({ error: error.message }));
+    return true;
   }
   if (message?.type === "SIA_WA_SEND" || message?.type === "SIA_WA_RESOLVE_CONTACT") {
     const sending = message.type === "SIA_WA_SEND";

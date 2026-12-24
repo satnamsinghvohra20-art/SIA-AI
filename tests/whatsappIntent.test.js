@@ -114,15 +114,20 @@ test("international WhatsApp numbers route directly instead of searching contact
     throw new Error("numeric recipients must not use contact search");
   });
   const cases = [
-    ["Send WhatsApp message +91 77109 16655 Hello there.", "+91 77109 16655", "Hello there.", "917710916655"],
-    ["Send WhatsApp message +91 77109‑16655 Hello there.", "+91 77109‑16655", "Hello there.", "917710916655"],
-    ["Send WhatsApp message ＋９１ ７７１０９ １６６５５ Hello there.", "＋９１ ７７１０９ １６６５５", "Hello there.", "917710916655"],
-    ["Send WhatsApp message 07710916655 Hello there.", "07710916655", "Hello there.", "917710916655"],
-    ["Send WhatsApp message to 917710916655: Hello there.", "917710916655", "Hello there.", "917710916655"],
-    ["Send WhatsApp message 7710916655 Hello there.", "7710916655", "Hello there.", "917710916655"],
-    ["Send WhatsApp message 77109 16655 Hello there.", "77109 16655", "Hello there.", "917710916655"],
-    ["Send Hello there to +917710916655 on WhatsApp", "+917710916655", "Hello there", "917710916655"],
-    ["Text +917710916655 on WhatsApp: Hello there.", "+917710916655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message to +1 202 555 0123: 12 boxes", "+1 202 555 0123", "12 boxes", "12025550123"],
+    ["Send WhatsApp message to +1 202 555 0123, 123", "+1 202 555 0123", "123", "12025550123"],
+    ["Send WhatsApp message to +1 202 555 0123:12:45  sharp\nBring lunch", "+1 202 555 0123", "12:45  sharp\nBring lunch", "12025550123"],
+    ["Send WhatsApp message to 0065 6123 4567 hello", "0065 6123 4567", "hello", "6561234567"],
+    ["Send WhatsApp message to +65 6123 4567 saying 2 items", "+65 6123 4567", "2 items", "6561234567"],
+    ["Send WhatsApp message +91 98765 43210 Hello there.", "+91 98765 43210", "Hello there.", "919876543210"],
+    ["Send WhatsApp message +91 98765‑43210 Hello there.", "+91 98765‑43210", "Hello there.", "919876543210"],
+    ["Send WhatsApp message ＋９１ ９８７６５ ４３２１０ Hello there.", "＋９１ ９８７６５ ４３２１０", "Hello there.", "919876543210"],
+    ["Send WhatsApp message 09876543210 Hello there.", "09876543210", "Hello there.", "919876543210"],
+    ["Send WhatsApp message to 919876543210: Hello there.", "919876543210", "Hello there.", "919876543210"],
+    ["Send WhatsApp message 9876543210 Hello there.", "9876543210", "Hello there.", "919876543210"],
+    ["Send WhatsApp message 98765 43210 Hello there.", "98765 43210", "Hello there.", "919876543210"],
+    ["Send Hello there to +919876543210 on WhatsApp", "+919876543210", "Hello there", "919876543210"],
+    ["Text +919876543210 on WhatsApp: Hello there.", "+919876543210", "Hello there.", "919876543210"],
   ];
   for (const [instruction, to, message, number] of cases) {
     const result = await resolveWhatsAppMessageRequest(instruction, `numeric-recipient-${Math.random()}`);
@@ -132,7 +137,7 @@ test("international WhatsApp numbers route directly instead of searching contact
 });
 
 test("chat submission preserves a spaced international number through the verified browser send", async (t) => {
-  const instruction = "Send WhatsApp message +91 77109 16655 Hello there.";
+  const instruction = "Send WhatsApp message +91 98765 43210 Hello there.";
   const sessionId = "numeric-chat-submit-test";
   const commands = [];
   t.mock.method(browserBridge, "isConnected", () => true);
@@ -151,7 +156,7 @@ test("chat submission preserves a spaced international number through the verifi
   assert.equal(task.status, "done");
   assert.match(task.finalAnswer, /was sent/);
   assert.deepEqual(commands, [[sessionId, "send_whatsapp", {
-    to: "+91 77109 16655", message: "Hello there.", number: "917710916655",
+    to: "+91 98765 43210", message: "Hello there.", number: "919876543210",
   }]]);
 });
 

@@ -96,7 +96,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.5", whatsappDraft = false } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.7", whatsappDraft = false, checkResult } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -143,7 +143,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     runtime: {
       onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
-      getManifest() { return { version: "1.5.5" }; },
+      getManifest() { return { version: "1.5.7" }; },
     },
     tabs: {
       async query(options = {}) {
@@ -190,12 +190,14 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
           if (!whatsappContentReady) throw new Error("Could not establish connection. Receiving end does not exist.");
           return { ready: true, version: loadedWhatsAppScriptVersion };
         }
-        if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: numberMatches, occupied };
+        if (message.type === "SIA_WA_CHECK_NUMBER") return checkResult || {
+          matches: numberMatches, occupied: occupied || whatsappDraft, canNavigate: !numberMatches && message.select === true,
+        };
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.5"; },
+      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.7"; },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
@@ -205,7 +207,10 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
       async executeScript(details) {
         scriptInjections.push(details);
         if (details.func) return [{ result: whatsappDraft }];
-        if (details.files?.includes("whatsapp-content.js")) whatsappContentReady = true;
+        if (details.files?.includes("whatsapp-content.js")) {
+          whatsappContentReady = true;
+          loadedWhatsAppScriptVersion = api.runtime.getManifest().version;
+        }
       },
     },
     permissions: { async contains() { return true; } },
@@ -591,17 +596,17 @@ for (const browserName of ["edge", "firefox"]) {
         }
         const sends = harness.tabMessages.filter(t => t.message.type === "SIA_WA_SEND");
         assert.equal(sends.length, occupied ? 0 : 1, to);
-        if (!occupied) assert.equal(sends[0].message.params.selectInPage, false, to);
+        if (!occupied) assert.equal(sends[0].message.params.number, number, to);
       }
     }
   });
   test(`${browserName} formats and Indian trunk prefixes always use the direct-number route`, async () => {
     for (const [to, number] of [
-      ["+91 77109‑16655", "917710916655"],
-      ["＋９１ ７７１０９ １６６５５", "917710916655"],
-      ["0091 77109 16655", "917710916655"],
-      ["07710916655", "917710916655"],
-      ["7710916655", "917710916655"],
+      ["+91 98765‑43210", "919876543210"],
+      ["＋９１ ９８７６５ ４３２１０", "919876543210"],
+      ["0091 98765 43210", "919876543210"],
+      ["09876543210", "919876543210"],
+      ["9876543210", "919876543210"],
     ]) {
       const harness = createBrowserActionHarness(browserName, [
         { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
@@ -616,30 +621,31 @@ for (const browserName of ["edge", "firefox"]) {
       assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_RESOLVE_CONTACT"), false, to);
     }
   });
-  test(`${browserName} refreshes a stale WhatsApp helper in the existing tab before direct-number routing`, async () => {
+  test(`${browserName} replaces a stale WhatsApp helper in place before direct-number routing`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
       { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
-  ], { numberMatches: false, whatsappScriptVersion: "1.5.4" });
+    ], { numberMatches: false, whatsappScriptVersion: "1.5.5" });
     await harness.connect();
     const result = await harness.command({ id: "stale-number-script", type: "send_whatsapp",
-      params: { to: "+917710916655", message: "Fixture only" } });
+      params: { to: "+919876543210", message: "Fixture only" } });
     assert.equal(result.ok, true, result.error);
-    assert.deepEqual(harness.reloaded, [2]);
+    assert.deepEqual(harness.reloaded, []);
+    assert.equal(harness.scriptInjections[0].files[0], "whatsapp-content.js");
     assert.deepEqual(harness.createdUrls, []);
-    assert.equal(harness.updatedTabs.some(item => item.changes.url === "https://web.whatsapp.com/send?phone=917710916655"), true);
+    assert.equal(harness.updatedTabs.some(item => item.changes.url === "https://web.whatsapp.com/send?phone=919876543210"), true);
     assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), true);
   });
   test(`${browserName} leaves a WhatsApp draft untouched when the page helper is stale`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
       { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
-  ], { whatsappScriptVersion: "1.5.4", whatsappDraft: true });
+    ], { whatsappScriptVersion: "1.5.5", whatsappDraft: true });
     await harness.connect();
     const result = await harness.command({ id: "stale-number-script-draft", type: "send_whatsapp",
-      params: { to: "+917710916655", message: "Fixture only" } });
+      params: { to: "+919876543210", message: "Fixture only" } });
     assert.equal(result.ok, false);
-    assert.match(result.error, /older SIA helper.*left the tab untouched/i);
+    assert.match(result.error, /draft.*left it untouched/i);
     assert.deepEqual(harness.reloaded, []);
     assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), false);
   });
@@ -671,7 +677,7 @@ for (const browserName of ["edge", "firefox"]) {
     assert.equal(navigation.length, 1);
     assert.equal(navigation[0].changes.url, "https://web.whatsapp.com/send?phone=919876543210");
     const send = harness.tabMessages.find(item => item.message.type === "SIA_WA_SEND");
-    assert.equal(send.message.params.selectInPage, false);
+    assert.equal(send.message.params.number, "919876543210");
   });
   test(`${browserName} WhatsApp send reuses its existing tab and restores the prior active tab`, async () => {
     const harness = createBrowserActionHarness(browserName, [
@@ -707,6 +713,31 @@ for (const browserName of ["edge", "firefox"]) {
     assert.deepEqual(harness.createdUrls, []);
     assert.equal(harness.tabs.find(tab => tab.id === 2).url, "https://web.whatsapp.com/");
     assert.deepEqual(harness.tabMessages.map(({ message }) => message.type), ["SIA_WA_READY", "SIA_WA_CHECK_NUMBER", "SIA_WA_SEND"]);
+    assert.equal(harness.tabMessages[1].message.select, true);
+    assert.equal(harness.tabMessages[1].message.number, "919876543210");
+    assert.deepEqual(harness.reloaded, []);
+    assert.equal(harness.updatedTabs.some(item => item.changes.url), false);
+  });
+  test(browserName + " never navigates or sends after failed or incomplete number verification", async () => {
+    for (const checkResult of [
+      { matches: false, occupied: false },
+      { matches: false, canNavigate: true },
+      { error: "Contact info did not match", canNavigate: true, matches: false, occupied: false },
+    ]) {
+      const harness = createBrowserActionHarness(browserName, [
+        { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+        { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+      ], { checkResult });
+      await harness.connect();
+      const result = await harness.command({ id: "blocked", type: "send_whatsapp",
+        params: { to: "+1 202 555 0123", message: "Fixture only" } });
+      assert.equal(result.ok, false);
+      assert.deepEqual(harness.reloaded, []);
+      assert.deepEqual(harness.createdUrls, []);
+      assert.equal(harness.updatedTabs.some(item => item.changes.url), false);
+      assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), false);
+      assert.equal(harness.tabs.find(tab => tab.id === 1).active, true);
+    }
   });
   test(`${browserName} contact lookup opens one missing WhatsApp tab and never sends`, async () => {
     const harness = createBrowserActionHarness(browserName, [

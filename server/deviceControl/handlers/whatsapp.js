@@ -4,26 +4,7 @@ const mobile = require("./mobile");
 const { tapLabel, sleep, hasVisibleNonEditableText } = require("./mobileUiHelpers");
 const screenReader = require("./screenReader");
 
-function normalizePhoneText(value) {
-  return String(value || "").normalize("NFKC")
-    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
-    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
-}
-
-function isPhoneLike(value) {
-  return /^\+?[\d\s().-]+$/.test(normalizePhoneText(value));
-}
-
-function toWaMeNumber(to) {
-  const raw = normalizePhoneText(to);
-  if (!/^\+?[\d\s().-]+$/.test(raw)) return null;
-  let digits = raw.replace(/\D/g, "");
-  if (raw.startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : null;
-  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) digits = digits.slice(2);
-  else if (digits.length === 10 && /^[6-9]/.test(digits)) digits = `91${digits}`;
-  else if (digits.length === 11 && digits.startsWith("0") && /^[6-9]/.test(digits.slice(1))) digits = `91${digits.slice(1)}`;
-  return digits.length >= 11 && digits.length <= 15 ? digits : null;
-}
+const { isPhoneLike, toWaMeNumber } = require("../../whatsappNumber");
 
 async function sendOnAndroid({ to, message, number }, context) {
   if (number) {
@@ -51,14 +32,18 @@ async function sendWhatsappMessage({ to, message, number: requestedNumber }, con
   if (!String(message || "").trim()) throw new Error("Message text is required.");
   const recipient = String(to || "").trim();
   if (!recipient) throw new Error("A WhatsApp contact name or phone number is required.");
-  const numberInput = requestedNumber || recipient;
-  const number = toWaMeNumber(numberInput);
-  if ((requestedNumber && !number) || (isPhoneLike(numberInput) && !number)) {
+  const numericTo = isPhoneLike(recipient);
+  const destination = numericTo ? toWaMeNumber(recipient) : null;
+  const number = requestedNumber ? toWaMeNumber(requestedNumber, { resolved: true }) : destination;
+  if ((requestedNumber && !number) || (numericTo && !destination)) {
     throw new Error("Use a complete WhatsApp phone number with its country code. Ten-digit Indian mobile numbers starting with 6–9 can be entered without +91. Nothing was sent.");
+  }
+  if (destination && destination !== number) {
+    throw new Error("The WhatsApp request contains two different phone numbers. Nothing was sent.");
   }
 
   // Prefer the signed-in WhatsApp Web session. The Edge companion reuses an
-  // existing WhatsApp tab, or an already-open tab if WhatsApp is not open.
+  // existing WhatsApp tab and opens a new one only when needed.
   if (context.sessionId && browserBridge.isConnected(context.sessionId)) {
     const result = await browserBridge.sendCommand(context.sessionId, "send_whatsapp", {
       to: recipient,

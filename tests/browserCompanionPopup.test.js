@@ -19,7 +19,8 @@ function makeElement() {
 }
 
 async function loadPopup(browser, activeTab = { id: 1, url: "https://example.com/" }) {
-  const elements = new Map(["version", "status", "session", "copy", "reconnect", "site", "site-access"].map((id) => [id, makeElement()]));
+  const elements = new Map(["version", "status", "session", "copy", "reconnect", "site", "site-access",
+    "wa-phone", "wa-check", "wa-result", "wa-verify", "wa-find"].map((id) => [id, makeElement()]));
   const calls = [];
   const api = {
     runtime: {
@@ -33,6 +34,12 @@ async function loadPopup(browser, activeTab = { id: 1, url: "https://example.com
     },
     tabs: {
       async query() { return activeTab ? [activeTab] : []; },
+      async sendMessage(id, message) {
+        calls.push([id, message.type, message.number, message.select]);
+        if (message.type === "SIA_WA_READY") return { ready: true, version: api.runtime.getManifest().version };
+        if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: true, source: "Contact info" };
+        throw new Error("Unexpected page request");
+      },
     },
     permissions: {
       async contains() { return true; },
@@ -59,6 +66,19 @@ for (const browser of [
   { name: "Edge", package: "edge" },
   { name: "Firefox", package: "firefox" },
 ]) {
+  test(browser.name + " checks and finds numbers locally without a send command", async () => {
+    const { elements, calls } = await loadPopup({ ...browser, reconnectResult: { connected: true } },
+      { id: 23, url: "https://web.whatsapp.com/" });
+    assert.equal(elements.get("wa-check").hidden, false);
+    elements.get("wa-phone").value = "+1 (202) 555-0123";
+    await elements.get("wa-verify").onclick();
+    assert.match(elements.get("wa-result").textContent, /matched in Contact info/);
+    await elements.get("wa-find").onclick();
+    assert.deepEqual(calls.slice(2), [
+      [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NUMBER", "12025550123", false],
+      [23, "SIA_WA_READY", undefined, undefined], [23, "SIA_WA_CHECK_NUMBER", "12025550123", true],
+    ]);
+  });
   test(`${browser.name} companion popup automatically reconnects through an existing SIA tab`, async () => {
     const { elements, calls } = await loadPopup({
       ...browser,
@@ -66,6 +86,7 @@ for (const browser of [
     });
 
     assert.deepEqual(calls, ["SIA_STATUS", "SIA_RECONNECT"]);
+    assert.equal(elements.get("wa-check").hidden, true);
     assert.equal(elements.get("version").textContent, "Version 1.5.3");
     assert.equal(elements.get("status").textContent, "Connected to SIA.");
     assert.equal(elements.get("reconnect").hidden, true);

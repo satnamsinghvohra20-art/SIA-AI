@@ -9,6 +9,8 @@
     h1{font-size:16px;margin:0 0 10px}p{color:#a9b5ca;line-height:1.45;margin:8px 0}
     button{background:#58d6c2;border:0;border-radius:6px;padding:8px 10px;cursor:pointer;color:#0a2420;font-weight:600}
     button.secondary{background:#242b38;color:#e8efff;border:1px solid #3b4658}
+    input{box-sizing:border-box;width:100%;margin:6px 0 10px;padding:8px;border:1px solid #53627b;border-radius:6px;background:#191f2a;color:inherit}
+    button:disabled{opacity:.6;cursor:wait}
     code{word-break:break-all;color:#72e0d1}.site{color:#72e0d1;font-weight:600}
   </style>
 </head>
@@ -20,6 +22,14 @@
   <button id="reconnect" class="secondary" hidden>Reconnect to SIA</button>
   <p class="hint">“Service worker (Inactive)” does not confirm whether SIA is connected. Check the status above. Opening this popup attempts to reconnect through an existing SIA tab; if that fails, refresh that tab and try again.</p>
   <button id="copy" class="secondary" hidden>Copy session ID for Android</button>
+  <section id="wa-check" hidden>
+    <hr>
+    <label for="wa-phone">Check the open WhatsApp chat</label>
+    <input type="tel" id="wa-phone" autocomplete="off" placeholder="Full number with country code">
+    <button id="wa-verify">Check number</button>
+    <button class="secondary" id="wa-find">Find chat</button>
+    <p id="wa-result" role="status">Check number compares the open chat locally. Find chat searches WhatsApp in this tab. Neither sends a message.</p>
+  </section>
   <hr>
   <p id="site">Page access is off by default.</p>
   <p>SIA can read visible text and click controls only on a site you approve here. Page text needed for your task is sent to your SIA hosted service. Password and form-field values are not collected.</p>

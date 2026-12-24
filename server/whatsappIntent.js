@@ -3,9 +3,10 @@
 const { normalizeDeviceRequest } = require("./classifier");
 const browserBridge = require("./deviceControl/browserBridge");
 const { logStructuredEvent } = require("./structuredLogger");
+const { normalizePhoneText, isPhoneLike, toWaMeNumber } = require("./whatsappNumber");
 
-const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+(?:(?:message|text)\b\s*|(?=to\s+))(.*)$/i;
-const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?(.+)$/i;
+const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+(?:(?:message|text)\b\s*|(?=to\s+))([\s\S]*)$/i;
+const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?([\s\S]+)$/i;
 const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s+(?:saying|that|with\s+(?:the\s+)?message|:\s*)\s*(?<message>[\s\S]+)$/iu;
 const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s*[.!?]*$/iu;
 const MESSAGE_TO_CONTACT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+(?<to>[\s\S]+?)\s+on\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
@@ -16,48 +17,35 @@ const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
 const pendingContactClarifications = new Map();
 
 function phoneNumberFromClarification(instruction) {
-  const text = normalizeDeviceRequest(instruction).normalize("NFKC")
-    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
-    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
-  const match = text.match(/^(?:(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*)?(\+?[\d(][\d\s().-]{5,}\d)$/i);
-  if (!match) return "";
-  let digits = match[1].replace(/\D/g, "");
-  // WhatsApp's direct-chat URL consumes digits only. A leading plus or 00
-  // marks an international number. The product also accepts a ten-digit
-  // Indian mobile beginning 6–9, matching the customer follow-up form.
-  if (match[1].trim().startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : "";
-  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) {
-    const internationalDigits = digits.slice(2);
-    return internationalDigits.length >= 7 && internationalDigits.length <= 15 ? internationalDigits : "";
-  }
-  if (digits.length === 10 && /^[6-9]/.test(digits)) return `91${digits}`;
-  if (digits.length === 11 && digits.startsWith("0") && /^[6-9]/.test(digits.slice(1))) digits = `91${digits.slice(1)}`;
-  return digits.length >= 11 && digits.length <= 15 ? digits : "";
+  const text = normalizePhoneText(normalizeDeviceRequest(instruction));
+  const phone = text.replace(/^(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*/i, "");
+  return toWaMeNumber(phone) || "";
 }
 
 function looksLikeUnqualifiedPhone(instruction) {
-  const text = normalizeDeviceRequest(instruction).normalize("NFKC")
-    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
-    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
-  const digits = text.replace(/\D/g, "");
-  return /^[\d\s().+-]+$/u.test(text) && digits.length >= 7 && digits.length <= 15;
+  return isPhoneLike(normalizeDeviceRequest(instruction));
 }
 
 function numericRecipientAndMessage(remainder) {
-  const tokens = String(remainder || "").trim().split(/\s+/u).filter(Boolean);
-  let boundary = 0;
-  while (boundary < tokens.length) {
-    const normalizedToken = tokens[boundary].normalize("NFKC")
-      .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
-      .replace(/[‐‑‒–—−﹘﹣－]/g, "-");
-    if (!/^[+\d().-]+[:,;]?$/u.test(normalizedToken)) break;
-    boundary += 1;
+  // A delimiter ends the phone number even when the message starts with
+  // digits. Slice the original text to preserve line breaks and spacing.
+  const text = remainder.trim();
+  const split = text.search(/[:,;\n]/u);
+  if (split > 0 && isPhoneLike(text.slice(0, split))) {
+    const message = text.slice(split + 1).trim();
+    return message ? { to: text.slice(0, split).trim(), message } : null;
   }
-  if (boundary === 0 || boundary === tokens.length) return null;
-  const recipient = tokens.slice(0, boundary).join(" ").replace(/[:,;]$/, "");
-  const digits = recipient.normalize("NFKC").replace(/[‐‑‒–—−﹘﹣－]/g, "-").replace(/\D/g, "");
-  if (digits.length < 7 || digits.length > 15) return null;
-  return { to: recipient, message: tokens.slice(boundary).join(" ").trim() };
+
+  let end = 0;
+  for (const token of text.matchAll(/\S+/gu)) {
+    if (!/^[+\d().-]+$/u.test(normalizePhoneText(token[0]))) break;
+    end = token.index + token[0].length;
+  }
+  if (!end || end === text.length) return null;
+  const to = text.slice(0, end);
+  if (!isPhoneLike(to)) return null;
+  const message = text.slice(end).trim().replace(/^saying\s+/i, "");
+  return { to, message };
 }
 
 function contactNameFromClarification(instruction) {
@@ -161,8 +149,7 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   }
   const numericRequest = numericRecipientAndMessage(remainder.replace(/^to\s+/i, ""));
   if (numericRequest) {
-    const digits = numericRequest.to.normalize("NFKC").replace(/[‐‑‒–—−﹘﹣－]/g, "-").replace(/\D/g, "");
-    if (digits.length < 7 || digits.length > 15) {
+    if (!toWaMeNumber(numericRequest.to)) {
       return { recognized: true, error: "Use a complete WhatsApp number with its country code (7 to 15 digits). Nothing was sent." };
     }
     return { recognized: true, to: numericRequest.to, message: numericRequest.message };

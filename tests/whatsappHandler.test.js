@@ -95,6 +95,25 @@ test("WhatsApp normalizes Indian local numbers and international dial strings be
   }
 });
 
+test("WhatsApp keeps an already resolved country code and refuses conflicting numbers", async (t) => {
+  const calls = [];
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    browserBridge: {
+      isConnected: () => true,
+      sendCommand: async (_id, _type, params) => { calls.push(params.number); return { sent: true, verified: true }; },
+    },
+  });
+  const send = (to, number) => sendWhatsappMessage({ to, number, message: "Fixture only" }, { sessionId: "exact" });
+  await send("+65 6123 4567", "6561234567");
+  await send("Saved recipient", "6561234567");
+  await send("0065 6123 4567");
+  await send("9876543210", "919876543210");
+  await assert.rejects(send("+1 202 555 0123", "12025550124"), /different|conflict/i);
+  await assert.rejects(send("+0012025550123"), /country code/i);
+  assert.deepEqual(calls, ["6561234567", "6561234567", "6561234567", "919876543210"]);
+});
+
 test("WhatsApp rejects a malformed explicit number instead of treating it as a contact name", async (t) => {
   const calls = [];
   t.after(restore);

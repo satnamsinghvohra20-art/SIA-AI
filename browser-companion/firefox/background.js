@@ -184,7 +184,6 @@ async function repair(sessionId) {
 async function waitForReady(tabId, timeoutMs = 20000) {
   const end = Date.now() + timeoutMs;
   let injected = false;
-  let refreshedStaleScript = false;
   const expectedVersion = api.runtime.getManifest?.().version || "";
   while (Date.now() < end) {
     let tab;
@@ -201,32 +200,10 @@ async function waitForReady(tabId, timeoutMs = 20000) {
     let result;
     try { result = await api.tabs.sendMessage(tabId, { type: "SIA_WA_READY" }); } catch (_) {}
     if (result && result.ready && (!expectedVersion || result.version === expectedVersion)) return;
-    if (result?.ready && !refreshedStaleScript) {
-      // The extension can update while an older WhatsApp page helper remains
-      // alive. Reload only the existing tab, and only after a direct DOM
-      // check confirms that the message composer contains no draft.
-      let draftCheck;
-      try {
-        const state = await api.scripting.executeScript({
-          target: { tabId },
-          func: () => {
-            const footer = document.querySelector("#main footer");
-            const fields = footer ? [...footer.querySelectorAll('[contenteditable="true"], textarea, input')] : [];
-            return fields.some(field => String(field.innerText || field.value || "").trim());
-          },
-        });
-        draftCheck = state?.[0]?.result;
-      } catch (_) {}
-      if (draftCheck !== false) {
-        throw new Error("WhatsApp is using an older SIA helper, and I could not confirm its message composer is empty. I left the tab untouched; save any draft before refreshing it.");
-      }
-      refreshedStaleScript = true;
-      injected = false;
-      await api.tabs.reload(tabId);
-      await sleep(150);
-      continue;
+    if (result?.ready && injected) {
+      throw new Error("WhatsApp is still using an older SIA helper. I left the tab untouched. Save any draft and refresh WhatsApp once.");
     }
-    if (result) {
+    if (result && !result.ready) {
       await sleep(150);
       continue;
     }
@@ -348,7 +325,7 @@ async function sendViaWhatsApp(params) {
   const message = String(params.message || "");
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
   const numberInput = String(params.number || to).trim();
-  const number = normalizeWhatsAppNumber(numberInput);
+  const number = params.number && /^[1-9]\d{6,14}$/.test(numberInput) ? numberInput : normalizeWhatsAppNumber(numberInput);
   if ((params.number && !number) || (isPhoneLike(numberInput) && !number)) {
     throw new Error("Use the full WhatsApp number with its country code (7 to 15 digits). No message was sent.");
   }
@@ -367,25 +344,22 @@ async function sendViaWhatsApp(params) {
       await api.tabs.update(target.id, { active: true });
     }
     await waitForReady(target.id);
-    let selectInPage = false;
     if (reuseWhatsApp && number) {
-      const current = await api.tabs.sendMessage(target.id, { type: "SIA_WA_CHECK_NUMBER", number });
+      const current = await api.tabs.sendMessage(target.id, { type: "SIA_WA_CHECK_NUMBER", number, select: true });
+      if (current?.error) throw new Error(current.error);
       if (current?.occupied) throw new Error("WhatsApp is busy or has a draft. I left it untouched.");
-      if (typeof current?.matches !== "boolean") throw new Error("The current WhatsApp chat could not be verified. No message was sent.");
-      if (!current.matches && number) {
-        // Search can find saved contacts, but WhatsApp's directory does not
-        // reliably return unsaved numbers. The exact number also takes
-        // precedence when a contact name is supplied for disambiguation.
-        // Reuse this WhatsApp tab for its direct-chat route instead of
-        // falling back to a contact-name search or creating another tab.
+      if (current?.matches !== true) {
+        // Only a directory miss permits navigation, never a failed identity
+        // check or an interrupted operation. No send is replayed.
+        if (current?.canNavigate !== true || current.matches !== false || current.occupied !== false) {
+          throw new Error("The current WhatsApp chat could not be verified. No message was sent.");
+        }
         await updateTabAndWait(target.id, { url: destination, active: true });
         await waitForReady(target.id);
-      } else {
-        selectInPage = !current.matches;
       }
     }
     const result = await api.tabs.sendMessage(target.id, {
-      type: "SIA_WA_SEND", params: { to, message, number, selectInPage }
+      type: "SIA_WA_SEND", params: { to, message, number }
     });
     if (!result || !result.sent || !result.verified) throw new Error((result && result.error) || "WhatsApp could not verify the message as sent.");
     return { sent: true, verified: true, reusedTab: reuseWhatsApp, createdNewTab: !reuseWhatsApp, whatsappTabWasOpen: reuseWhatsApp, recipient: to };
