@@ -607,7 +607,14 @@ async function executeSingleIntent(rawInput, context = {}) {
   // 13. Screen & Screenshots
   if (text.includes("take a screenshot") || text === "take screenshot" || text === "capture screen" || text === "screenshot") {
     const res = await dispatchDeviceAction("take_screenshot", {}, context);
-    return { action: "take_screenshot", params: {}, summary: "Captured screenshot", result: res };
+    const payload = actionPayload(res);
+    const screenshotPath = typeof payload?.screenshot === "string" ? payload.screenshot.trim() : "";
+    const summary = stepSucceeded(res)
+      ? screenshotPath
+        ? `Captured screenshot and saved it to ${screenshotPath}`
+        : "The screenshot action returned success, but the PC did not report where it saved the file."
+      : failureText(res, "Could not capture screenshot");
+    return { action: "take_screenshot", params: {}, summary, result: res };
   }
 
   // 14. System Info & Diagnostics

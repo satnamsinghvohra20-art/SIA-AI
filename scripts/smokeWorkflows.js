@@ -110,6 +110,17 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       await wait(page, `activeConversationId && activeConversationId !== ${JSON.stringify(previousChat)} && !historyLoading && !sendBtn.disabled && !document.querySelector("#chat-window .msg")`, "an empty workflow chat");
       // Council must retain document attachments. Actions must bypass Council.
       await page.evaluate(`isConsensusModeActive = ${id === "document_review" || id === "customer_followup"}; document.getElementById("workflows-btn").click(); true`);
+      try {
+        await wait(page, 'document.getElementById("workflow-dialog").open', "the workflow form");
+      } catch (error) {
+        const state = await page.evaluate(`(() => ({ ready: document.readyState,
+          button: document.getElementById("workflows-btn")?.outerHTML,
+          buttonDisabled: document.getElementById("workflows-btn")?.disabled,
+          dialog: document.getElementById("workflow-dialog")?.outerHTML.slice(0, 500),
+          dialogOpen: document.getElementById("workflow-dialog")?.open,
+          activeTag: document.activeElement?.tagName, activeId: document.activeElement?.id }))()`);
+        throw new Error(error.message + " " + JSON.stringify(state));
+      }
       await page.evaluate(`(() => {
         const select = document.getElementById("workflow-select");
         select.value = ${JSON.stringify(id)}; select.dispatchEvent(new Event("change"));
@@ -142,8 +153,22 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       }
       if (id === "customer_followup") {
         assert.equal(await page.evaluate('document.getElementById("workflow-run").textContent'), "Send WhatsApp");
-        await page.evaluate('document.querySelector("#workflow-fields [name=recipient]").dispatchEvent(new Event("input")); true');
-        assert.match(await page.evaluate('document.querySelector("#workflow-fields small").textContent'), /\+919876543210/);
+        await page.evaluate(`(() => {
+          const recipient = document.querySelector("#workflow-fields [name=recipient]");
+          recipient.value = ${JSON.stringify(values.customer_followup.recipient)};
+          recipient.dispatchEvent(new Event("input", { bubbles: true }));
+          return true;
+        })()`);
+        try {
+          await wait(page, 'document.querySelector("#workflow-fields small")?.textContent.includes("+919876543210")', "the normalized WhatsApp recipient");
+        } catch (error) {
+          const state = await page.evaluate(`(() => ({ workflow: workflowSelect.value,
+            dialogOpen: workflowDialog.open, recipient: document.querySelector("#workflow-fields [name=recipient]")?.value,
+            preview: document.querySelector("#workflow-fields small")?.textContent }))()`);
+          throw new Error(error.message + " " + JSON.stringify(state));
+        }
+        const preview = await page.evaluate('document.querySelector("#workflow-fields small").textContent');
+        assert.match(preview, /\+919876543210/);
       }
       await page.evaluate('document.getElementById("workflow-run").click(); true');
       try {

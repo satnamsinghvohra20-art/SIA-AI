@@ -230,6 +230,23 @@ test("device agent directly handles a supported simple app launch", async (t) =>
   assert.equal(localRequests, 0, "a simple known app launch does not need model inference");
 });
 
+test("device agent reports the saved file path after a screenshot action", async () => {
+  const savedPath = "C:\\SIA\\data\\device\\screenshots\\screenshot-123.png";
+  const task = taskStore.createTask("screenshot-saved-location", "take screenshot");
+  const result = await stepLoop(task, {
+    invokeModel: async () => { throw new Error("A simple screenshot should not need model inference."); },
+    tryFastDispatchImpl: async () => ({
+      matched: true,
+      ok: true,
+      answer: `Captured screenshot and saved it to ${savedPath}, sir.`,
+      steps: [{ action: "take_screenshot", params: {}, result: { ok: true, result: { screenshot: savedPath } } }],
+    }),
+  });
+
+  assert.equal(result.status, "done");
+  assert.match(result.finalAnswer, /saved it to C:\\SIA\\data\\device\\screenshots\\screenshot-123\.png/);
+});
+
 test("simple-launch completion does not swallow compound app requests", async (t) => {
   const originalConnected = desktopBridge.isConnected;
   const originalSend = desktopBridge.sendCommand;

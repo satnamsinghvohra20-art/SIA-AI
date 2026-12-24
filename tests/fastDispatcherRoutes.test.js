@@ -259,6 +259,7 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       assert.equal(result.matched, true, `${command} should be handled deterministically`);
       assert.equal(result.ok, true, `${command} should report the mocked action result`);
       assert.equal(result.steps[0].action, expectedAction, `${command} should route to ${expectedAction}`);
+      if (command === "take screenshot") assert.match(result.answer, /Captured screenshot and saved it to mock\.png/);
     }
     assert.deepEqual(calls.filter(([action]) => action === "window_control").slice(-3), [
       ["window_control", { action: "minimize", title: "calculator" }],

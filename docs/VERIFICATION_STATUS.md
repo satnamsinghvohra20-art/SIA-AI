@@ -7,11 +7,13 @@ Results describe the tested revision and observations, not permanent service ava
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | 691 tests passed after the WhatsApp, shopping and storage fixes. Chrome and Edge passed chat history, deletion, task recovery, pending-save warnings, media routing, muted permission handling, input disconnection, retry and voice pause/resume | Many provider and companion responses are simulated. The microphone test used synthetic input |
+| Automated regression suite | 709 tests passed in the current working tree. The full suite and broad browser smoke passed in Chrome and Edge; both workflow smoke runs passed for all five workflows | One earlier full run had three companion-server startup failures; the latest full run passed. Provider and companion responses are simulated. Browser microphone input is synthetic |
 | Save recovery | With transcript uploads temporarily failing, two test chats retained their replies. One streamed response and one JSON response warned of pending saves. Both uploaded once after recovery with matching message IDs and text. Tests also covered damaged chat lists and interrupted transcript lines | These failures were introduced in an isolated Windows server with simulated Neon writes. Recovery requires the local copy to survive until storage is reachable |
 | Audio uploads | Nonempty recordings now reach authentication and then the binary audio parser. HTTP tests used WebM, Ogg, MP4 and WAV content types with both provider keys disabled | The tests verify routing and error handling. They do not check cloud provider availability |
-| PC dictation | Isolated Chrome and Edge runs passed Live Voice, chat and Device Control using synthesized English, browser recording and the Windows speech recognizer. Each recording triggered one lookup. A separate test checked that uncertain transcripts stayed pending | Simulated microphone input and window list. This checks one voice and phrase, without testing room noise or personal names |
-| Hosted deployment | Health reported revision `30463a92020ef4ba3e1726753ce006504c5a7f43` with a connected database. The paired PC responded to a live window query | A healthy service can still have individual feature failures |
+| PC dictation | The dedicated Windows dictation check passed. SAPI generated “What programs are currently running”; SIA transcribed it exactly through Live Voice, chat dictation and Device Control, with one transcription request and app lookup per recording | The browser used a synthetic microphone fixture. It did not test the laptop microphone, room noise or personal names |
+| Hosted deployment | The live health endpoint reported healthy revision `902d171f847d5ade5e99827ded32294ec75dd17e` with `memoryDatabase` connected. The Edge page served the matching versioned chat and style assets | A healthy service can still have individual feature failures |
+| Chat timestamps | The live Edge chat showed sender time and reply time beneath messages after a page reload, with the full local date available to assistive technology | This verifies the open Edge session and saved conversation. It does not cover other locales or time-zone changes |
+| Screenshot save location | Local Windows capture saved `screenshot-1798087711026.png` in `data/device/screenshots`. The current code now includes the exact returned path in both fast-dispatch and agent replies; route and completion tests pass | The path-reporting change is in the working tree and has not yet been deployed to hosted SIA |
 | Hosted PC speech and chat | Synthesized English sent through the authenticated PC transcription endpoint returned the expected system information request. Its chat response matched local Windows platform, memory and processor readings. Reloading the temporary chat preserved both messages, then the test deleted it | The Windows recognizer and paired desktop were real. This test started with generated audio, bypassing the physical microphone and browser capture |
 | Hosted memory | A temporary chat retained its title, pin, message IDs and text across the rollout of `30463a9`. A second streamed reply saved after deployment. The test deleted the temporary conversation | This verified a single deployment with the configured database |
 | Council attachments | Live synthetic document question returned the owner and unagreed meeting date correctly and cited the attached filename | Does not establish accuracy on arbitrary documents |
@@ -20,7 +22,7 @@ Results describe the tested revision and observations, not permanent service ava
 | Spreadsheet report | Live synthetic CSV calculation returned 2 × 125 + 1 × 75 = INR 325 | No workbook editing was tested |
 | Incomplete model output | Targeted provider tests rejected output-limit, filtered and failed replies, including incomplete tool calls; streamed failures emitted no done result | Controlled failures, not forced production outages |
 | Failed-reply history | Local authenticated HTTP test reloaded the interruption notice without saving partial answer tokens | No production failure was deliberately induced |
-| Five workflow forms | Chrome and Edge passed uploads, source requirements, one-click customer follow-up, cart approval, saved history and mobile bounds in isolated profiles | Simulated inference and messaging. See WORKFLOWS.md |
+| Five workflow forms | Chrome and Edge passed customer follow-up, meeting brief, document review, spreadsheet review and shopping comparison in isolated profiles. Uploads, saved history, recipient preview, cart approval and mobile bounds passed | Inference, contact lookup, messaging and store responses were simulated. The smoke test now waits for the workflow dialog to open, then sets and dispatches the recipient input and waits for its normalized preview. See WORKFLOWS.md |
 | Customer follow-up | A read-only check of WhatsApp Web verified that the self-chat title included a country code and “(You)”. Simulations covered exact phone matches, name and number separation, mismatched titles, changing drafts and repeated submission IDs | No live message sent. Duplicate submission IDs are checked per session in the same server process for ten minutes |
 | Locked files | A Windows archive test encountered EPERM on replacement of the generated Markdown summary. A regression test held that file locked, verified a single saved message, and checked regeneration on the next turn | The Markdown preview can be stale during a lock. Persistent failures saving authoritative data remain errors |
 | Shopping and cart | The companion page script read two test offers, showed the selected price and store for approval, clicked once and read the item and quantity together on the resulting cart page. HTTP tests verified the comparison survived a chat reload. Negative cases covered wrong stores, accessories, inconsistent quantities, unverified model claims, mixed currencies and changed prices | The store ran locally. The model, extension transport and navigation were simulated. No real account, purchase or payment was involved |
@@ -38,8 +40,13 @@ Results describe the tested revision and observations, not permanent service ava
 - **Shopping:** compare current matching listings, show price conditions, obtain
   cart approval, and inspect the exact cart item. Do not order or pay.
 - **Voice** still needs a physical microphone test with the user's voice,
-  natural pauses, room noise and speaker playback. Windows dictation is
-  opt-in, English only and requires a connected PC with a speech recognizer.
+  natural pauses, room noise and speaker playback. After the user allowed Edge
+  microphone permission, Live Voice showed its listening state, but no controlled
+  phrase test finished. The session was interrupted by another request and a
+  later response showed the free AI quota exhausted, so this is not a pass or
+  fail for physical microphone transcription or task completion. Windows
+  dictation is opt-in, English only and requires a connected PC with a speech
+  recognizer.
 - **Second-PC setup, Android, media generation/editing and other integrations:**
   this audit does not establish end-to-end live operation for these capabilities.
 

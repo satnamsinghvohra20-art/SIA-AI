@@ -631,7 +631,11 @@ async function main() {
     }
 
     if (workflowSmoke) {
-      await require("./smokeWorkflows")(devtools, waitForPageValue, baseUrl);
+      try {
+        await require("./smokeWorkflows")(devtools, waitForPageValue, baseUrl);
+      } catch (error) {
+        throw new Error(error.message + " Browser diagnostics: " + JSON.stringify(browserErrors));
+      }
       if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
         throw new Error("Workflow browser errors: " + JSON.stringify(browserErrors));
       }

@@ -837,7 +837,9 @@ function knownActionOutcome(entry) {
   if (entry.action === "send_instagram_message" && payload.status === "sent" && payload.verified === true) {
     return `Confirmed the Instagram message to ${payload.username || entry.params?.username || "the selected account"} was sent.`;
   }
-  if (entry.action === "take_screenshot" && payload.screenshot) return "Captured a screenshot.";
+  if (entry.action === "take_screenshot" && typeof payload.screenshot === "string" && payload.screenshot.trim()) {
+    return `Captured a screenshot and saved it to ${payload.screenshot.trim()}.`;
+  }
   return null;
 }
 
