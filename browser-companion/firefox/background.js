@@ -184,6 +184,8 @@ async function repair(sessionId) {
 async function waitForReady(tabId, timeoutMs = 20000) {
   const end = Date.now() + timeoutMs;
   let injected = false;
+  let refreshedStaleScript = false;
+  const expectedVersion = api.runtime.getManifest?.().version || "";
   while (Date.now() < end) {
     let tab;
     try { tab = await api.tabs.get(tabId); } catch (_) {}
@@ -196,14 +198,38 @@ async function waitForReady(tabId, timeoutMs = 20000) {
       await sleep(150);
       continue;
     }
-    try {
-      const result = await api.tabs.sendMessage(tabId, { type: "SIA_WA_READY" });
-      if (result && result.ready) return;
-      if (result) {
-        await sleep(150);
-        continue;
+    let result;
+    try { result = await api.tabs.sendMessage(tabId, { type: "SIA_WA_READY" }); } catch (_) {}
+    if (result && result.ready && (!expectedVersion || result.version === expectedVersion)) return;
+    if (result?.ready && !refreshedStaleScript) {
+      // The extension can update while an older WhatsApp page helper remains
+      // alive. Reload only the existing tab, and only after a direct DOM
+      // check confirms that the message composer contains no draft.
+      let draftCheck;
+      try {
+        const state = await api.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            const footer = document.querySelector("#main footer");
+            const fields = footer ? [...footer.querySelectorAll('[contenteditable="true"], textarea, input')] : [];
+            return fields.some(field => String(field.innerText || field.value || "").trim());
+          },
+        });
+        draftCheck = state?.[0]?.result;
+      } catch (_) {}
+      if (draftCheck !== false) {
+        throw new Error("WhatsApp is using an older SIA helper, and I could not confirm its message composer is empty. I left the tab untouched; save any draft before refreshing it.");
       }
-    } catch (_) {}
+      refreshedStaleScript = true;
+      injected = false;
+      await api.tabs.reload(tabId);
+      await sleep(150);
+      continue;
+    }
+    if (result) {
+      await sleep(150);
+      continue;
+    }
     if (!injected) {
       try {
         await api.scripting.executeScript({ target: { tabId }, files: ["whatsapp-content.js"] });

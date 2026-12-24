@@ -387,7 +387,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
   if (message && message.type === "SIA_WA_READY") {
     const ready = document.readyState !== "loading" && (whatsappSignedOut()
       || !!document.querySelector("#pane-side") || !!document.querySelector("#main footer"));
-    respond({ ready });
+    respond({ ready, version });
     return false;
   }
   if (message?.type === "SIA_WA_CHECK_NUMBER") {

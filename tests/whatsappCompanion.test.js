@@ -166,7 +166,10 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
       return true;
     },
   };
-  const api = { runtime: { onMessage: { addListener(callback) { onMessage = callback; } } } };
+  const api = { runtime: {
+    getManifest() { return { version: "1.5.4" }; },
+    onMessage: { addListener(callback) { onMessage = callback; } },
+  } };
   const context = {
     browser: api,
     chrome: api,
@@ -192,6 +195,9 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     ready() {
       return new Promise(resolve => onMessage({ type: "SIA_WA_READY" }, {}, result => resolve(result.ready)));
     },
+    readyInfo() {
+      return new Promise(resolve => onMessage({ type: "SIA_WA_READY" }, {}, resolve));
+    },
     send(params) {
       return new Promise((resolve) => onMessage({ type: "SIA_WA_SEND", params }, {}, resolve));
     },
@@ -213,6 +219,9 @@ for (const scriptPath of scripts) {
     assert.equal(await makePage(scriptPath, [], { initializing: true }).ready(), false);
     assert.equal(await makePage(scriptPath, [], { signedOut: true }).ready(), true);
     assert.equal(await makePage(scriptPath).ready(), true);
+    const info = await makePage(scriptPath).readyInfo();
+    assert.equal(info.ready, true);
+    assert.equal(info.version, "1.5.4");
   });
   test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
     const page = makePage(scriptPath, ["Anuj"], { signedOut: true });

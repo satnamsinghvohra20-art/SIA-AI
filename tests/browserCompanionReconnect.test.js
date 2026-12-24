@@ -96,7 +96,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.4", whatsappDraft = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -108,6 +108,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
   const reloaded = [];
   let onInstalled;
   let whatsappContentReady = !missingWhatsAppScript;
+  let loadedWhatsAppScriptVersion = whatsappScriptVersion;
   let backgroundListener;
   let nextTabId = Math.max(0, ...tabs.map((tab) => tab.id || 0)) + 1;
 
@@ -142,6 +143,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     runtime: {
       onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
+      getManifest() { return { version: "1.5.4" }; },
     },
     tabs: {
       async query(options = {}) {
@@ -186,14 +188,14 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         tabMessages.push({ tabId, message });
         if (message.type === "SIA_WA_READY") {
           if (!whatsappContentReady) throw new Error("Could not establish connection. Receiving end does not exist.");
-          return { ready: true };
+          return { ready: true, version: loadedWhatsAppScriptVersion };
         }
         if (message.type === "SIA_WA_CHECK_NUMBER") return { matches: numberMatches, occupied };
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async id => { reloaded.push(id); },
+      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.4"; },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
@@ -202,6 +204,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     scripting: {
       async executeScript(details) {
         scriptInjections.push(details);
+        if (details.func) return [{ result: whatsappDraft }];
         if (details.files?.includes("whatsapp-content.js")) whatsappContentReady = true;
       },
     },
@@ -591,6 +594,33 @@ for (const browserName of ["edge", "firefox"]) {
         if (!occupied) assert.equal(sends[0].message.params.selectInPage, false, to);
       }
     }
+  });
+  test(`${browserName} refreshes a stale WhatsApp helper in the existing tab before direct-number routing`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ], { numberMatches: false, whatsappScriptVersion: "1.5.3" });
+    await harness.connect();
+    const result = await harness.command({ id: "stale-number-script", type: "send_whatsapp",
+      params: { to: "+917710916655", message: "Fixture only" } });
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(harness.reloaded, [2]);
+    assert.deepEqual(harness.createdUrls, []);
+    assert.equal(harness.updatedTabs.some(item => item.changes.url === "https://web.whatsapp.com/send?phone=917710916655"), true);
+    assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), true);
+  });
+  test(`${browserName} leaves a WhatsApp draft untouched when the page helper is stale`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ], { whatsappScriptVersion: "1.5.3", whatsappDraft: true });
+    await harness.connect();
+    const result = await harness.command({ id: "stale-number-script-draft", type: "send_whatsapp",
+      params: { to: "+917710916655", message: "Fixture only" } });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /older SIA helper.*left the tab untouched/i);
+    assert.deepEqual(harness.reloaded, []);
+    assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), false);
   });
   test(`${browserName} rejects malformed phone-number lengths without opening or sending`, async () => {
     for (const to of ["+123456", "+1234567890123456"]) {
