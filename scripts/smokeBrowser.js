@@ -106,7 +106,7 @@ class DevToolsClient {
   }
 
   close() {
-    this.socket.close();
+    this.socket.terminate();
   }
 }
 
@@ -159,7 +159,7 @@ async function closeBrowser(devtools) {
     // Closing Chrome can close the DevTools socket before its reply arrives.
   } finally {
     clearTimeout(timeout);
-    devtools.close();
+    await devtools.close();
   }
 }
 

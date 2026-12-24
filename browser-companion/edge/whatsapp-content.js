@@ -87,6 +87,24 @@ function normalizeContactName(value) {
     .replace(/[\p{Extended_Pictographic}\u200d]/gu, "")
     .trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }
+function normalizeWhatsAppNumber(value) {
+  const raw = String(value || "").normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
+  if (!/^\+?[\d\s().-]+$/.test(raw)) return null;
+  let digits = raw.replace(/\D/g, "");
+  if (raw.startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : null;
+  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) digits = digits.slice(2);
+  else if (digits.length === 10 && /^[6-9]/.test(digits)) digits = `91${digits}`;
+  else if (digits.length === 11 && digits.startsWith("0") && /^[6-9]/.test(digits.slice(1))) digits = `91${digits.slice(1)}`;
+  return digits.length >= 11 && digits.length <= 15 ? digits : null;
+}
+function isPhoneLike(value) {
+  const raw = String(value || "").normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
+  return /^\+?[\d\s().-]+$/.test(raw);
+}
 function contactRowsFor(name, root) {
   const expected = normalizeContactName(name);
   const numeric = /^\+?\d{7,15}$/.test(expected);
@@ -292,7 +310,16 @@ function activeRecipientMatches(expected) {
     .replace(/\s+/g, " ").trim().toLocaleLowerCase();
   if (!value || !name) return false;
   if (value === name) return true;
-  return phoneTitleMatches(value, name);
+  if (phoneTitleMatches(value, name)) return true;
+  const number = normalizeWhatsAppNumber(name);
+  if (!number || typeof location === "undefined") return false;
+  try {
+    const currentUrl = new URL(location.href);
+    return currentUrl.origin === "https://web.whatsapp.com" &&
+      normalizeWhatsAppNumber(currentUrl.searchParams.get("phone")) === number && Boolean(composer());
+  } catch (_) {
+    return false;
+  }
 }
 function phoneTitleMatches(value, name) {
   const digits = name.replace(/\D/g, "");
@@ -335,22 +362,23 @@ async function send(params) {
   // identical display names. Never fall back to that name in this case.
   const recipient = String(params.number || params.to || "").trim();
   if (!recipient) throw new Error("A WhatsApp recipient is required.");
-  // Direct callers may supply the number only in `to`. Never treat a full
-  // numeric WhatsApp recipient as a saved contact name and search the list.
-  const recipientDigits = recipient.replace(/\D/g, "");
-  const numericRecipient = /^\+?[\d\s().-]+$/.test(recipient) && recipientDigits.length >= 7 && recipientDigits.length <= 15;
-  const number = numericRecipient ? recipientDigits : "";
-  if (!activeRecipientMatches(recipient) && (!number || params.selectInPage)) {
+  const number = normalizeWhatsAppNumber(recipient);
+  if ((params.number && !number) || (isPhoneLike(recipient) && !number)) {
+    throw new Error("Use a complete WhatsApp number with its country code. No message was typed or sent.");
+  }
+  const expectedRecipient = number || recipient;
+  if (number && !await waitFor(() => activeRecipientMatches(expectedRecipient), 5000)) {
+    throw new Error("WhatsApp did not open or verify the requested phone number. No message was typed or sent.");
+  }
+  if (!number && !activeRecipientMatches(expectedRecipient)) {
     if (normalizeMessage(composer()?.innerText)) throw new Error("A draft is open in WhatsApp. I left that chat untouched.");
-    await chooseContact(number ? "+" + number : recipient);
-    const selected = await waitFor(() => activeRecipientMatches(recipient), 5000);
+    await chooseContact(recipient);
+    const selected = await waitFor(() => activeRecipientMatches(expectedRecipient), 5000);
     if (!selected) throw new Error("WhatsApp did not open the requested chat. No message was typed or sent.");
-  } else if (number && !await waitFor(() => activeRecipientMatches(recipient), 5000)) {
-    throw new Error("I couldn't verify the full number in WhatsApp’s chat title. Check the country code. If WhatsApp shows a saved name, use that exact name. No message was typed or sent.");
   }
   const field = await waitFor(composer);
   if (!field) throw new Error("Could not find WhatsApp's message field.");
-  if (!activeRecipientMatches(recipient)) throw new Error("The open chat changed. Nothing was typed or sent.");
+  if (!activeRecipientMatches(expectedRecipient)) throw new Error("The open chat changed. Nothing was typed or sent.");
   if (normalizeMessage(field.innerText)) throw new Error("The WhatsApp message field contains an existing draft. It was left untouched.");
   if (!await fillAndVerify(field, params.message)) {
     const actualLength = Array.from(normalizeMessage(field.innerText)).length;
@@ -359,7 +387,7 @@ async function send(params) {
   }
   const sendButton = await waitFor(sendControl);
   if (!sendButton) throw new Error("WhatsApp Send button is unavailable; the message was not sent.");
-  if (!activeRecipientMatches(recipient) || composer() !== field || normalizeMessage(field.innerText) !== expected) {
+  if (!activeRecipientMatches(expectedRecipient) || composer() !== field || normalizeMessage(field.innerText) !== expected) {
     throw new Error("The WhatsApp chat or draft changed. SIA stopped before clicking Send.");
   }
   const previousOutgoing = new Set(document.querySelectorAll("#main .message-out"));
@@ -369,7 +397,7 @@ async function send(params) {
   const oldCount = [...previousOutgoing].filter(matching).length;
   sendButton.click();
   const verified = await waitFor(() => {
-    if (!activeRecipientMatches(recipient)) return false;
+    if (!activeRecipientMatches(expectedRecipient)) return false;
     const rows = [...document.querySelectorAll("#main .message-out")];
     const latest = rows.at(-1);
     if (!latest || !isVisible(latest)) return false;

@@ -16,21 +16,29 @@ const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
 const pendingContactClarifications = new Map();
 
 function phoneNumberFromClarification(instruction) {
-  const text = normalizeDeviceRequest(instruction).trim();
+  const text = normalizeDeviceRequest(instruction).normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
   const match = text.match(/^(?:(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*)?(\+?[\d(][\d\s().-]{5,}\d)$/i);
   if (!match) return "";
-  const digits = match[1].replace(/\D/g, "");
+  let digits = match[1].replace(/\D/g, "");
   // WhatsApp's direct-chat URL consumes digits only. A leading plus or 00
   // marks an international number. The product also accepts a ten-digit
   // Indian mobile beginning 6–9, matching the customer follow-up form.
   if (match[1].trim().startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : "";
-  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) return digits.slice(2);
+  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) {
+    const internationalDigits = digits.slice(2);
+    return internationalDigits.length >= 7 && internationalDigits.length <= 15 ? internationalDigits : "";
+  }
   if (digits.length === 10 && /^[6-9]/.test(digits)) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0") && /^[6-9]/.test(digits.slice(1))) digits = `91${digits.slice(1)}`;
   return digits.length >= 11 && digits.length <= 15 ? digits : "";
 }
 
 function looksLikeUnqualifiedPhone(instruction) {
-  const text = normalizeDeviceRequest(instruction).trim();
+  const text = normalizeDeviceRequest(instruction).normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
   const digits = text.replace(/\D/g, "");
   return /^[\d\s().+-]+$/u.test(text) && digits.length >= 7 && digits.length <= 15;
 }
@@ -38,10 +46,16 @@ function looksLikeUnqualifiedPhone(instruction) {
 function numericRecipientAndMessage(remainder) {
   const tokens = String(remainder || "").trim().split(/\s+/u).filter(Boolean);
   let boundary = 0;
-  while (boundary < tokens.length && /^[+\d().-]+[:,;]?$/u.test(tokens[boundary])) boundary += 1;
+  while (boundary < tokens.length) {
+    const normalizedToken = tokens[boundary].normalize("NFKC")
+      .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+      .replace(/[‐‑‒–—−﹘﹣－]/g, "-");
+    if (!/^[+\d().-]+[:,;]?$/u.test(normalizedToken)) break;
+    boundary += 1;
+  }
   if (boundary === 0 || boundary === tokens.length) return null;
   const recipient = tokens.slice(0, boundary).join(" ").replace(/[:,;]$/, "");
-  const digits = recipient.replace(/\D/g, "");
+  const digits = recipient.normalize("NFKC").replace(/[‐‑‒–—−﹘﹣－]/g, "-").replace(/\D/g, "");
   if (digits.length < 7 || digits.length > 15) return null;
   return { to: recipient, message: tokens.slice(boundary).join(" ").trim() };
 }
@@ -147,7 +161,7 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   }
   const numericRequest = numericRecipientAndMessage(remainder.replace(/^to\s+/i, ""));
   if (numericRequest) {
-    const digits = numericRequest.to.replace(/\D/g, "");
+    const digits = numericRequest.to.normalize("NFKC").replace(/[‐‑‒–—−﹘﹣－]/g, "-").replace(/\D/g, "");
     if (digits.length < 7 || digits.length > 15) {
       return { recognized: true, error: "Use a complete WhatsApp number with its country code (7 to 15 digits). Nothing was sent." };
     }

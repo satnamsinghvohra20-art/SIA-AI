@@ -323,18 +323,35 @@ async function restorePreviousTab(previousId, targetId) {
   if (current?.active) await api.tabs.update(previousId, { active: true }).catch(() => {});
 }
 
+function normalizeWhatsAppNumber(value) {
+  const raw = String(value || "").normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
+  if (!/^\+?[\d\s().-]+$/.test(raw)) return null;
+  let digits = raw.replace(/\D/g, "");
+  if (raw.startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : null;
+  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) digits = digits.slice(2);
+  else if (digits.length === 10 && /^[6-9]/.test(digits)) digits = `91${digits}`;
+  else if (digits.length === 11 && digits.startsWith("0") && /^[6-9]/.test(digits.slice(1))) digits = `91${digits.slice(1)}`;
+  return digits.length >= 11 && digits.length <= 15 ? digits : null;
+}
+
+function isPhoneLike(value) {
+  const raw = String(value || "").normalize("NFKC")
+    .replace(/[\u200b\u200e\u200f\u061c\u2060\ufeff]/g, "")
+    .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
+  return /^\+?[\d\s().-]+$/.test(raw);
+}
+
 async function sendViaWhatsApp(params) {
   const to = String(params.to || "").trim();
   const message = String(params.message || "");
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
-  const explicitDigits = String(params.number || "").replace(/\D/g, "");
-  const recipientDigits = to.replace(/\D/g, "");
-  const numericRecipient = /^\+?[\d\s().-]+$/.test(to) && recipientDigits.length > 0;
-  if ((explicitDigits && (explicitDigits.length < 7 || explicitDigits.length > 15)) ||
-      (numericRecipient && (recipientDigits.length < 7 || recipientDigits.length > 15))) {
+  const numberInput = String(params.number || to).trim();
+  const number = normalizeWhatsAppNumber(numberInput);
+  if ((params.number && !number) || (isPhoneLike(numberInput) && !number)) {
     throw new Error("Use the full WhatsApp number with its country code (7 to 15 digits). No message was sent.");
   }
-  const number = explicitDigits.length >= 7 ? explicitDigits : numericRecipient ? recipientDigits : null;
   const waTabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
   const active = (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const reuseWhatsApp = waTabs.length > 0;

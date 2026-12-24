@@ -96,7 +96,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.4", whatsappDraft = false } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.5", whatsappDraft = false } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -143,7 +143,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     runtime: {
       onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
-      getManifest() { return { version: "1.5.4" }; },
+      getManifest() { return { version: "1.5.5" }; },
     },
     tabs: {
       async query(options = {}) {
@@ -195,7 +195,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.4"; },
+      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.5"; },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
@@ -595,11 +595,32 @@ for (const browserName of ["edge", "firefox"]) {
       }
     }
   });
+  test(`${browserName} formats and Indian trunk prefixes always use the direct-number route`, async () => {
+    for (const [to, number] of [
+      ["+91 77109‑16655", "917710916655"],
+      ["＋９１ ７７１０９ １６６５５", "917710916655"],
+      ["0091 77109 16655", "917710916655"],
+      ["07710916655", "917710916655"],
+      ["7710916655", "917710916655"],
+    ]) {
+      const harness = createBrowserActionHarness(browserName, [
+        { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+        { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+      ], { numberMatches: false });
+      await harness.connect();
+      const result = await harness.command({ id: "formatted-number", type: "send_whatsapp",
+        params: { to, message: "Fixture only" } });
+      assert.equal(result.ok, true, `${to}: ${result.error}`);
+      assert.deepEqual(harness.createdUrls, []);
+      assert.equal(harness.updatedTabs.some(item => item.changes.url === `https://web.whatsapp.com/send?phone=${number}`), true, to);
+      assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_RESOLVE_CONTACT"), false, to);
+    }
+  });
   test(`${browserName} refreshes a stale WhatsApp helper in the existing tab before direct-number routing`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
       { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
-    ], { numberMatches: false, whatsappScriptVersion: "1.5.3" });
+  ], { numberMatches: false, whatsappScriptVersion: "1.5.4" });
     await harness.connect();
     const result = await harness.command({ id: "stale-number-script", type: "send_whatsapp",
       params: { to: "+917710916655", message: "Fixture only" } });
@@ -613,7 +634,7 @@ for (const browserName of ["edge", "firefox"]) {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
       { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
-    ], { whatsappScriptVersion: "1.5.3", whatsappDraft: true });
+  ], { whatsappScriptVersion: "1.5.4", whatsappDraft: true });
     await harness.connect();
     const result = await harness.command({ id: "stale-number-script-draft", type: "send_whatsapp",
       params: { to: "+917710916655", message: "Fixture only" } });

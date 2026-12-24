@@ -115,6 +115,9 @@ test("international WhatsApp numbers route directly instead of searching contact
   });
   const cases = [
     ["Send WhatsApp message +91 77109 16655 Hello there.", "+91 77109 16655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message +91 77109‑16655 Hello there.", "+91 77109‑16655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message ＋９１ ７７１０９ １６６５５ Hello there.", "＋９１ ７７１０９ １６６５５", "Hello there.", "917710916655"],
+    ["Send WhatsApp message 07710916655 Hello there.", "07710916655", "Hello there.", "917710916655"],
     ["Send WhatsApp message to 917710916655: Hello there.", "917710916655", "Hello there.", "917710916655"],
     ["Send WhatsApp message 7710916655 Hello there.", "7710916655", "Hello there.", "917710916655"],
     ["Send WhatsApp message 77109 16655 Hello there.", "77109 16655", "Hello there.", "917710916655"],

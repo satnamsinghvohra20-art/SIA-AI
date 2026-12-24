@@ -14,6 +14,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
   chatSearchQuery = "", nestedDirectoryRows = false, renderOutgoing = (text) => text,
   initialOutgoingMessages = [], statusIcon = "msg-check", reuseMessageId = false, replaceRow = false,
   beforeSend, afterSend, fastClock = false, initialRecipient, signedOut = false, initializing = false,
+  whatsappUrl = "https://web.whatsapp.com/",
 } = {}) {
   let onMessage;
   let searchOpen = false;
@@ -167,13 +168,14 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     },
   };
   const api = { runtime: {
-    getManifest() { return { version: "1.5.4" }; },
+    getManifest() { return { version: "1.5.5" }; },
     onMessage: { addListener(callback) { onMessage = callback; } },
   } };
   const context = {
     browser: api,
     chrome: api,
     document,
+    location: new URL(whatsappUrl),
     window: { PointerEvent: class {}, MouseEvent: class {}, KeyboardEvent: class {} },
     Element,
     HTMLInputElement,
@@ -221,7 +223,7 @@ for (const scriptPath of scripts) {
     assert.equal(await makePage(scriptPath).ready(), true);
     const info = await makePage(scriptPath).readyInfo();
     assert.equal(info.ready, true);
-    assert.equal(info.version, "1.5.4");
+    assert.equal(info.version, "1.5.5");
   });
   test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
     const page = makePage(scriptPath, ["Anuj"], { signedOut: true });
@@ -305,15 +307,20 @@ for (const scriptPath of scripts) {
       assert.equal(page.wasSent(), false);
     }
   });
-  test(`${browser} selects a full number from recent chats on the same page and checks the new title`, async () => {
+  test(`${browser} never searches contacts for a phone number, even with the legacy in-page selection flag`, async () => {
     const target = { to: "+919876543210", number: "919876543210", message: "Fixture only", selectInPage: true };
-    const options = { initialRecipient: "Previous chat", fastClock: true };
+    const options = { fastClock: true };
     const page = makePage(scriptPath, ["+91 98765 43210 (You)"], options);
     const sent = await page.send(target);
-    assert.equal(sent.verified, true, sent.error);
+    assert.equal(sent.verified, false);
+    assert.match(sent.error, /did not open or verify the requested phone number/i);
+    assert.equal(page.wasContactSelected(), false);
+    assert.equal(page.wasSent(), false);
     const directory = makePage(scriptPath, ["+91 98765 43210 (You)"], { ...options, directory: true, recentContactNames: [] });
     const found = await directory.send(target);
-    assert.equal(found.verified, true, found.error);
+    assert.equal(found.verified, false);
+    assert.equal(directory.wasContactSelected(), false);
+    assert.equal(directory.wasSent(), false);
     for (const names of [["+91 98765 43211"], ["Team\n+91 98765 43210"], ["9876543210"], ["+91 98765 43210", "+919876543210"]]) {
       const wrong = makePage(scriptPath, names, options);
       assert.equal((await wrong.send(target)).verified, false);
@@ -338,6 +345,34 @@ for (const scriptPath of scripts) {
     const result = await page.send({ to: "1234567", number: "1234567", message: "Hello" });
     assert.equal(page.wasSent(), false);
     assert.equal(result.verified, false);
+  });
+  test(`${browser} normalizes formatted and local Indian numbers before checking the WhatsApp chat`, async () => {
+    for (const to of ["+91 98765 43210", "＋９１ ９８７６５ ４３２１０", "0091 98765 43210", "09876543210", "9876543210"]) {
+      const page = makePage(scriptPath, [], { initialRecipient: "+91 98765 43210", statusIcon: "msg-dblcheck", fastClock: true });
+      const result = await page.send({ to, message: "Fixture only" });
+      assert.equal(result.verified, true, `${to}: ${result.error}`);
+      assert.equal(page.wasSent(), true, to);
+    }
+  });
+  test(`${browser} verifies a saved-name chat from its exact direct-number route`, async () => {
+    const numberRoute = makePage(scriptPath, [], {
+      initialRecipient: "Anuj Singh",
+      whatsappUrl: "https://web.whatsapp.com/send?phone=919876543210",
+      statusIcon: "msg-dblcheck",
+      fastClock: true,
+    });
+    const verified = await numberRoute.send({ to: "+91 98765 43210", message: "Fixture only" });
+    assert.equal(verified.verified, true, verified.error);
+    assert.equal(numberRoute.wasSent(), true);
+
+    const wrongRoute = makePage(scriptPath, [], {
+      initialRecipient: "Anuj Singh",
+      whatsappUrl: "https://web.whatsapp.com/send?phone=919876543211",
+      fastClock: true,
+    });
+    const rejected = await wrongRoute.send({ to: "+91 98765 43210", message: "Fixture only" });
+    assert.equal(rejected.verified, false);
+    assert.equal(wrongRoute.wasSent(), false);
   });
   test(`${browser} a disambiguating number takes precedence over the displayed name`, async () => {
     const params = { to: "Anuj", number: "911234567890", message: "Hello" };
