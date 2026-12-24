@@ -72,6 +72,35 @@ test("WhatsApp Web sends only through the paired browser and verifies the send",
   assert.equal(result.reusedTab, true);
 });
 
+test("WhatsApp normalizes Indian local numbers and international dial strings before dispatch", async (t) => {
+  const calls = [];
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler({
+    browserBridge: {
+      isConnected: () => true,
+      sendCommand: async (...args) => { calls.push(args); return { sent: true, verified: true }; },
+    },
+  });
+  for (const [to, expected] of [
+    ["9876543210", "919876543210"],
+    ["+91 98765 43210", "919876543210"],
+    ["0091 98765 43210", "919876543210"],
+    ["12125551234", "12125551234"],
+  ]) {
+    await sendWhatsappMessage({ to, message: "Fixture only" }, { sessionId: "number-normalization-test" });
+    assert.equal(calls.at(-1)[2].number, expected, to);
+  }
+});
+
+test("WhatsApp does not treat an ambiguous local number as a contact name", async (t) => {
+  t.after(restore);
+  const { sendWhatsappMessage } = loadHandler();
+  await assert.rejects(
+    sendWhatsappMessage({ to: "1234567890", message: "Fixture only" }, { sessionId: "ambiguous-number-test" }),
+    /complete WhatsApp phone number with its country code/i,
+  );
+});
+
 test("WhatsApp reports failure when the browser cannot verify a message", async (t) => {
   t.after(restore);
   const { sendWhatsappMessage } = loadHandler({

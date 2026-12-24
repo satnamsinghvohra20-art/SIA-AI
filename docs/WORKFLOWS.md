@@ -18,8 +18,9 @@ not authorize checkout or payment. WhatsApp and shopping require a connected,
 authorized browser companion and signed-in websites.
 
 Customer follow-up shows the destination as you type. Ten-digit Indian
-mobile numbers starting with 6–9 use +91. Include + and the country code
-for other numbers. **Send WhatsApp** is the final send action.
+mobile numbers starting with 6–9 use +91 in Customer follow-up, chat, dictation,
+Live Voice, and Device Control. Include the country code for other numbers.
+**Send WhatsApp** is the final send action.
 Chat, dictation, Live Voice and Device Control also send a clear instruction
 directly after checking the recipient and text. For example, say
 “Send a WhatsApp to Alex saying I am on my way.” A missing or ambiguous

@@ -116,6 +116,8 @@ test("international WhatsApp numbers route directly instead of searching contact
   const cases = [
     ["Send WhatsApp message +91 77109 16655 Hello there.", "+91 77109 16655", "Hello there.", "917710916655"],
     ["Send WhatsApp message to 917710916655: Hello there.", "917710916655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message 7710916655 Hello there.", "7710916655", "Hello there.", "917710916655"],
+    ["Send WhatsApp message 77109 16655 Hello there.", "77109 16655", "Hello there.", "917710916655"],
     ["Send Hello there to +917710916655 on WhatsApp", "+917710916655", "Hello there", "917710916655"],
     ["Text +917710916655 on WhatsApp: Hello there.", "+917710916655", "Hello there.", "917710916655"],
   ];
@@ -326,14 +328,25 @@ test("WhatsApp contact ambiguity keeps the message for a phone-number choice and
     "Send WhatsApp message Anuj Singh hello there.",
     "ambiguous-phone-followup-test",
   );
-  assert.match(ambiguous.error, /reply with the full phone number starting with \+/i);
+  assert.match(ambiguous.error, /reply with the complete phone number and country code/i);
   assert.match(ambiguous.error, /message while you choose/i);
 
-  const incompleteNumber = await resolveWhatsAppMessageRequest(
+  const indianMobile = await resolveWhatsAppMessageRequest(
     "9876543210",
     "ambiguous-phone-followup-test",
   );
-  assert.match(incompleteNumber.error, /starting with \+ and the country code/i);
+  assert.deepEqual(indianMobile, {
+    recognized: true,
+    to: "Anuj Singh",
+    number: "919876543210",
+    message: "hello there.",
+  });
+
+  const ambiguousAgain = await resolveWhatsAppMessageRequest(
+    "Send WhatsApp message Anuj Singh hello there.",
+    "ambiguous-phone-followup-test",
+  );
+  assert.match(ambiguousAgain.error, /reply with the complete phone number and country code/i);
 
   const clarified = await resolveWhatsAppMessageRequest(
     "+91 98765 43210",

@@ -20,11 +20,13 @@ function phoneNumberFromClarification(instruction) {
   const match = text.match(/^(?:(?:the\s+)?(?:phone|mobile|whatsapp)?\s*(?:number\s*)?(?:is\s*)?[:,-]?\s*)?(\+?[\d(][\d\s().-]{5,}\d)$/i);
   if (!match) return "";
   const digits = match[1].replace(/\D/g, "");
-  // WhatsApp's direct-chat URL consumes digits only. A leading plus marks an
-  // international number; without it, require enough digits to include a
-  // country calling code. Shorter local numbers are ambiguous across regions.
-  const international = match[1].trim().startsWith("+") || digits.length >= 11;
-  return international && digits.length >= 7 && digits.length <= 15 ? digits : "";
+  // WhatsApp's direct-chat URL consumes digits only. A leading plus or 00
+  // marks an international number. The product also accepts a ten-digit
+  // Indian mobile beginning 6–9, matching the customer follow-up form.
+  if (match[1].trim().startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : "";
+  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) return digits.slice(2);
+  if (digits.length === 10 && /^[6-9]/.test(digits)) return `91${digits}`;
+  return digits.length >= 11 && digits.length <= 15 ? digits : "";
 }
 
 function looksLikeUnqualifiedPhone(instruction) {
@@ -250,7 +252,7 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
     if (looksLikeUnqualifiedPhone(instruction)) {
       return {
         recognized: true,
-        error: "Please include the full phone number starting with + and the country code. I’m still holding the original message; nothing was sent.",
+        error: "Please include the complete phone number with its country code. Ten-digit Indian mobiles starting with 6–9 can be sent without +91. I’m still holding the original message; nothing was sent.",
       };
     }
 
@@ -275,7 +277,7 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
         if (result?.ambiguous) {
           return {
             recognized: true,
-            error: `That name still matches more than one WhatsApp contact${names.length ? ` (${names.slice(0, 4).join(", ")})` : ""}. Reply with the person's complete phone number, including country code. The message is still waiting for your choice; nothing was sent.`,
+            error: `That name still matches more than one WhatsApp contact${names.length ? ` (${names.slice(0, 4).join(", ")})` : ""}. Reply with the person's complete phone number and country code. Ten-digit Indian mobiles starting with 6–9 are also accepted. The message is still waiting for your choice; nothing was sent.`,
           };
         }
         return {
@@ -299,7 +301,7 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
     const number = phoneNumberFromClarification(parsed.to);
     if (number) return { ...parsed, number };
     if (looksLikeUnqualifiedPhone(parsed.to)) {
-      return { recognized: true, error: "Include the full WhatsApp number starting with + and the country code. Nothing was sent." };
+      return { recognized: true, error: "Include the full WhatsApp number with its country code. Ten-digit Indian mobiles starting with 6–9 can omit +91. Nothing was sent." };
     }
   }
   const hasDirectRecipientAndMessage = parsed.recognized && parsed.to && parsed.message && !parsed.number;
@@ -335,8 +337,8 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
         return {
           recognized: true,
           error: sameDisplayedName
-            ? `I found multiple WhatsApp contacts displayed as “${matchedName}”. Reply with the full phone number starting with + and the country code. I’ll keep the message while you choose. No message was sent.`
-            : `I found more than one WhatsApp contact matching that name (${matches.join(", ")}). Reply with the exact contact name or full phone number starting with + and the country code. I’ll keep the message while you choose. No message was sent.`,
+            ? `I found multiple WhatsApp contacts displayed as “${matchedName}”. Reply with the complete phone number and country code. Ten-digit Indian mobiles starting with 6–9 are also accepted. I’ll keep the message while you choose. No message was sent.`
+            : `I found more than one WhatsApp contact matching that name (${matches.join(", ")}). Reply with the exact contact name or complete phone number and country code. Ten-digit Indian mobiles starting with 6–9 are also accepted. I’ll keep the message while you choose. No message was sent.`,
         };
       }
       const names = matches.join(", ");

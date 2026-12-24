@@ -314,7 +314,7 @@ const ACTIONS = {
 
   send_whatsapp_message: {
     description:
-      "Send or draft a WhatsApp message to a contact name or phone number on WhatsApp Web or WhatsApp Desktop. Reuses the already open WhatsApp window if present without opening a new browser tab.",
+      "Send or draft a WhatsApp message to a contact name or phone number on WhatsApp Web or WhatsApp Desktop. Accepts international numbers and ten-digit Indian mobile numbers starting with 6–9 (normalized to +91); ambiguous local numbers need a country code. Reuses the already open WhatsApp window if present without opening a new browser tab.",
     risk: "risky",
     params: {
       type: "object",

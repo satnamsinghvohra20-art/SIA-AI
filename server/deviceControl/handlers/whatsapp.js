@@ -5,8 +5,13 @@ const { tapLabel, sleep, hasVisibleNonEditableText } = require("./mobileUiHelper
 const screenReader = require("./screenReader");
 
 function toWaMeNumber(to) {
-  const digits = String(to || "").replace(/\D/g, "");
-  return digits.length >= 7 ? digits : null;
+  const raw = String(to || "").trim();
+  if (!/^\+?[\d\s().-]+$/.test(raw)) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (raw.startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? digits : null;
+  if (digits.startsWith("00") && digits.length >= 9 && digits.length <= 17) return digits.slice(2);
+  if (digits.length === 10 && /^[6-9]/.test(digits)) return `91${digits}`;
+  return digits.length >= 11 && digits.length <= 15 ? digits : null;
 }
 
 async function sendOnAndroid({ to, message, number }, context) {
@@ -35,7 +40,11 @@ async function sendWhatsappMessage({ to, message, number: requestedNumber }, con
   if (!String(message || "").trim()) throw new Error("Message text is required.");
   const recipient = String(to || "").trim();
   if (!recipient) throw new Error("A WhatsApp contact name or phone number is required.");
-  const number = toWaMeNumber(requestedNumber || recipient);
+  const numberInput = requestedNumber || recipient;
+  const number = toWaMeNumber(numberInput);
+  if (/^\+?[\d\s().-]+$/.test(String(numberInput || "").trim()) && !number) {
+    throw new Error("Use a complete WhatsApp phone number with its country code. Ten-digit Indian mobile numbers starting with 6–9 can be entered without +91. Nothing was sent.");
+  }
 
   // Prefer the signed-in WhatsApp Web session. The Edge companion reuses an
   // existing WhatsApp tab, or an already-open tab if WhatsApp is not open.
