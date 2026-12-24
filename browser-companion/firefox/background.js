@@ -303,7 +303,12 @@ async function sendViaWhatsApp(params) {
   if (!to || !message) throw new Error("A WhatsApp contact and message are required.");
   const explicitDigits = String(params.number || "").replace(/\D/g, "");
   const recipientDigits = to.replace(/\D/g, "");
-  const number = explicitDigits.length >= 7 ? explicitDigits : recipientDigits.length >= 7 ? recipientDigits : null;
+  const numericRecipient = /^\+?[\d\s().-]+$/.test(to) && recipientDigits.length > 0;
+  if ((explicitDigits && (explicitDigits.length < 7 || explicitDigits.length > 15)) ||
+      (numericRecipient && (recipientDigits.length < 7 || recipientDigits.length > 15))) {
+    throw new Error("Use the full WhatsApp number with its country code (7 to 15 digits). No message was sent.");
+  }
+  const number = explicitDigits.length >= 7 ? explicitDigits : numericRecipient ? recipientDigits : null;
   const waTabs = await api.tabs.query({ url: ["https://web.whatsapp.com/*"] });
   const active = (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const reuseWhatsApp = waTabs.length > 0;
@@ -321,12 +326,18 @@ async function sendViaWhatsApp(params) {
     await waitForReady(target.id);
     let selectInPage = false;
     if (reuseWhatsApp && number) {
-      // Only a newly created tab may use the phone link. For an open tab,
-      // choose the recipient inside WhatsApp and recheck the title there.
       const current = await api.tabs.sendMessage(target.id, { type: "SIA_WA_CHECK_NUMBER", number });
       if (current?.occupied) throw new Error("WhatsApp is busy or has a draft. I left it untouched.");
       if (typeof current?.matches !== "boolean") throw new Error("The current WhatsApp chat could not be verified. No message was sent.");
-      selectInPage = !current.matches;
+      if (!current.matches && numericRecipient) {
+        // Search can find saved contacts, but WhatsApp's directory does not
+        // reliably return unsaved numbers. Reuse this WhatsApp tab for its
+        // official direct-chat route instead of creating another tab.
+        await updateTabAndWait(target.id, { url: destination, active: true });
+        await waitForReady(target.id);
+      } else {
+        selectInPage = !current.matches;
+      }
     }
     const result = await api.tabs.sendMessage(target.id, {
       type: "SIA_WA_SEND", params: { to, message, number, selectInPage }

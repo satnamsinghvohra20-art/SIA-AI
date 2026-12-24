@@ -566,24 +566,59 @@ for (const browserName of ["edge", "firefox"]) {
     assert.deepEqual(harness.scriptInjections.map(d => [d.target.tabId, d.files[0]]),
       [[1, "sia-content.js"], [2, "whatsapp-content.js"]]);
   });
-  test(`${browserName} different numbers use the open page without a deep-link reload and never overwrite drafts`, async () => {
-    for (const occupied of [false, true]) {
-      const current = "https://web.whatsapp.com/";
+  test(`${browserName} direct phone numbers reuse the WhatsApp tab through the direct-chat route and leave drafts untouched`, async () => {
+    for (const to of ["+919876543210", "+12125551234", "+447911123456", "+4915112345678"]) {
+      const number = to.replace(/\D/g, "");
+      for (const occupied of [false, true]) {
+        const current = "https://web.whatsapp.com/";
+        const harness = createBrowserActionHarness(browserName, [
+          { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+          { id: 2, active: false, status: "complete", url: current },
+        ], { numberMatches: false, occupied });
+        await harness.connect();
+        const result = await harness.command({ id: "switch", type: "send_whatsapp",
+          params: { to, number, message: "Fixture only" } });
+        assert.equal(result.ok, !occupied, to);
+        assert.deepEqual(harness.createdUrls, [], to);
+        const navigation = harness.updatedTabs.filter(item => item.changes.url);
+        assert.equal(navigation.length, occupied ? 0 : 1, to);
+        if (!occupied) {
+          assert.equal(navigation[0].tabId, 2, to);
+          assert.equal(navigation[0].changes.url, `https://web.whatsapp.com/send?phone=${number}`, to);
+        }
+        const sends = harness.tabMessages.filter(t => t.message.type === "SIA_WA_SEND");
+        assert.equal(sends.length, occupied ? 0 : 1, to);
+        if (!occupied) assert.equal(sends[0].message.params.selectInPage, false, to);
+      }
+    }
+  });
+  test(`${browserName} rejects malformed phone-number lengths without opening or sending`, async () => {
+    for (const to of ["+123456", "+1234567890123456"]) {
       const harness = createBrowserActionHarness(browserName, [
         { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
-        { id: 2, active: false, status: "complete", url: current },
-      ], { numberMatches: false, occupied });
+        { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+      ]);
       await harness.connect();
-      const result = await harness.command({ id: "switch", type: "send_whatsapp",
-        params: { to: "+919876543210", number: "919876543210", message: "Fixture only" } });
-      assert.equal(result.ok, !occupied);
-      assert.deepEqual(harness.reloaded, []);
-      assert.deepEqual(harness.createdUrls, []);
-      assert.ok(harness.updatedTabs.every(item => !item.changes.url));
-      const sends = harness.tabMessages.filter(t => t.message.type === "SIA_WA_SEND");
-      assert.equal(sends.length, occupied ? 0 : 1);
-      if (!occupied) assert.equal(sends[0].message.params.selectInPage, true);
+      const result = await harness.command({ id: "invalid-number", type: "send_whatsapp",
+        params: { to, message: "Fixture only" } });
+      assert.equal(result.ok, false, to);
+      assert.match(result.error, /7 to 15 digits/i, to);
+      assert.deepEqual(harness.updatedTabs.filter(item => item.changes.url), [], to);
+      assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), false, to);
     }
+  });
+  test(`${browserName} named contacts with a disambiguating number still use WhatsApp contact search`, async () => {
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
+      { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
+    ], { numberMatches: false });
+    await harness.connect();
+    const result = await harness.command({ id: "named-number", type: "send_whatsapp",
+      params: { to: "Anuj Singh", number: "919876543210", message: "Fixture only" } });
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(harness.updatedTabs.filter(item => item.changes.url), []);
+    const send = harness.tabMessages.find(item => item.message.type === "SIA_WA_SEND");
+    assert.equal(send.message.params.selectInPage, true);
   });
   test(`${browserName} WhatsApp send reuses its existing tab and restores the prior active tab`, async () => {
     const harness = createBrowserActionHarness(browserName, [
