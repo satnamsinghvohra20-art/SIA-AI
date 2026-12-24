@@ -4,6 +4,7 @@ const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest } = require("
 const { startTask, confirmPending } = require("../server/deviceControl/agentLoop");
 const browserBridge = require("../server/deviceControl/browserBridge");
 const mobileBridge = require("../server/deviceControl/mobileBridge");
+const { prepareWhatsAppSubmission } = require("../server/whatsappSubmission");
 
 test("WhatsApp intent parser understands the compact request and clear multi-word names", () => {
   assert.deepEqual(parseWhatsAppMessageRequest("Send WhatsApp message anuj hello."), {
@@ -123,6 +124,30 @@ test("international WhatsApp numbers route directly instead of searching contact
     assert.deepEqual(result, { recognized: true, to, message, number }, instruction);
   }
   assert.equal(lookup.mock.callCount(), 0, "numeric recipients should go to WhatsApp's direct-chat route, not contact lookup");
+});
+
+test("chat submission preserves a spaced international number through the verified browser send", async (t) => {
+  const instruction = "Send WhatsApp message +91 77109 16655 Hello there.";
+  const sessionId = "numeric-chat-submit-test";
+  const commands = [];
+  t.mock.method(browserBridge, "isConnected", () => true);
+  t.mock.method(browserBridge, "sendCommand", async (...args) => {
+    commands.push(args);
+    if (args[1] === "resolve_whatsapp_contact") throw new Error("numeric recipients must skip contact lookup");
+    return { sent: true, verified: true, reusedTab: true };
+  });
+  t.mock.method(mobileBridge, "isDeviceConnected", () => false);
+
+  const parsedWhatsAppRequest = await resolveWhatsAppMessageRequest(instruction, sessionId);
+  const submission = prepareWhatsAppSubmission(sessionId, {}, instruction, parsedWhatsAppRequest);
+  assert.equal(submission.explicitWhatsAppSend, true);
+  const task = await startTask({ sessionId, instruction, ...submission });
+
+  assert.equal(task.status, "done");
+  assert.match(task.finalAnswer, /was sent/);
+  assert.deepEqual(commands, [[sessionId, "send_whatsapp", {
+    to: "+91 77109 16655", message: "Hello there.", number: "917710916655",
+  }]]);
 });
 
 test("WhatsApp preserves the full greeting and polite message endings without searching for the body", async (t) => {
