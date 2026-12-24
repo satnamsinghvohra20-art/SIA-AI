@@ -607,7 +607,7 @@ for (const browserName of ["edge", "firefox"]) {
       assert.equal(harness.tabMessages.some(item => item.message.type === "SIA_WA_SEND"), false, to);
     }
   });
-  test(`${browserName} named contacts with a disambiguating number still use WhatsApp contact search`, async () => {
+  test(`${browserName} explicit disambiguating numbers use the direct chat route instead of contact search`, async () => {
     const harness = createBrowserActionHarness(browserName, [
       { id: 1, active: true, status: "complete", url: "https://sia-production-b745073e.up.railway.app/" },
       { id: 2, active: false, status: "complete", url: "https://web.whatsapp.com/" },
@@ -616,9 +616,11 @@ for (const browserName of ["edge", "firefox"]) {
     const result = await harness.command({ id: "named-number", type: "send_whatsapp",
       params: { to: "Anuj Singh", number: "919876543210", message: "Fixture only" } });
     assert.equal(result.ok, true, result.error);
-    assert.deepEqual(harness.updatedTabs.filter(item => item.changes.url), []);
+    const navigation = harness.updatedTabs.filter(item => item.changes.url);
+    assert.equal(navigation.length, 1);
+    assert.equal(navigation[0].changes.url, "https://web.whatsapp.com/send?phone=919876543210");
     const send = harness.tabMessages.find(item => item.message.type === "SIA_WA_SEND");
-    assert.equal(send.message.params.selectInPage, true);
+    assert.equal(send.message.params.selectInPage, false);
   });
   test(`${browserName} WhatsApp send reuses its existing tab and restores the prior active tab`, async () => {
     const harness = createBrowserActionHarness(browserName, [

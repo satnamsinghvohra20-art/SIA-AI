@@ -28,7 +28,7 @@ function loadManifest(browser) {
 
 test("Chromium companion manifest points only to files present in its package", () => {
   const { folder, manifest } = loadManifest("edge");
-  assert.equal(manifest.version, "1.5.1");
+  assert.equal(manifest.version, "1.5.2");
   assert.equal(manifest.background.service_worker, "background.js");
   assert.ok(manifest.host_permissions.includes("https://web.whatsapp.com/*"));
   assert.ok(manifest.permissions.includes("scripting"));
@@ -58,7 +58,7 @@ test("Chromium companion manifest points only to files present in its package", 
 
 test("Firefox companion is self-contained and uses Firefox Manifest V3 background scripts", () => {
   const { folder, manifest } = loadManifest("firefox");
-  assert.equal(manifest.version, "1.5.1");
+  assert.equal(manifest.version, "1.5.2");
   assert.deepEqual(manifest.background.scripts, ["background.js"]);
   assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "128.0");
 

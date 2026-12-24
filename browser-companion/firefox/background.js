@@ -329,10 +329,12 @@ async function sendViaWhatsApp(params) {
       const current = await api.tabs.sendMessage(target.id, { type: "SIA_WA_CHECK_NUMBER", number });
       if (current?.occupied) throw new Error("WhatsApp is busy or has a draft. I left it untouched.");
       if (typeof current?.matches !== "boolean") throw new Error("The current WhatsApp chat could not be verified. No message was sent.");
-      if (!current.matches && numericRecipient) {
+      if (!current.matches && number) {
         // Search can find saved contacts, but WhatsApp's directory does not
-        // reliably return unsaved numbers. Reuse this WhatsApp tab for its
-        // official direct-chat route instead of creating another tab.
+        // reliably return unsaved numbers. The exact number also takes
+        // precedence when a contact name is supplied for disambiguation.
+        // Reuse this WhatsApp tab for its direct-chat route instead of
+        // falling back to a contact-name search or creating another tab.
         await updateTabAndWait(target.id, { url: destination, active: true });
         await waitForReady(target.id);
       } else {
