@@ -19,10 +19,11 @@ function makeElement() {
 }
 
 async function loadPopup(browser, activeTab = { id: 1, url: "https://example.com/" }) {
-  const elements = new Map(["status", "session", "copy", "reconnect", "site", "site-access"].map((id) => [id, makeElement()]));
+  const elements = new Map(["version", "status", "session", "copy", "reconnect", "site", "site-access"].map((id) => [id, makeElement()]));
   const calls = [];
   const api = {
     runtime: {
+      getManifest() { return { version: "1.5.3" }; },
       async sendMessage(message) {
         calls.push(message.type);
         if (message.type === "SIA_STATUS") return { connected: false };
@@ -65,6 +66,7 @@ for (const browser of [
     });
 
     assert.deepEqual(calls, ["SIA_STATUS", "SIA_RECONNECT"]);
+    assert.equal(elements.get("version").textContent, "Version 1.5.3");
     assert.equal(elements.get("status").textContent, "Connected to SIA.");
     assert.equal(elements.get("reconnect").hidden, true);
     assert.equal(elements.get("session").textContent, "Session ID for the Android companion:");
@@ -77,6 +79,7 @@ for (const browser of [
     }, null);
 
     assert.deepEqual(calls, ["SIA_STATUS", "SIA_RECONNECT"]);
+    assert.equal(elements.get("version").textContent, "Version 1.5.3");
     assert.equal(elements.get("status").textContent, "Open SIA in this browser and sign in before reconnecting.");
     assert.equal(elements.get("reconnect").hidden, false);
   });

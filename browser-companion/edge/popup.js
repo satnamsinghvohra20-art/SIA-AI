@@ -5,6 +5,11 @@ const copy = document.getElementById("copy");
 const reconnect = document.getElementById("reconnect");
 const siteLabel = document.getElementById("site");
 const siteAccess = document.getElementById("site-access");
+const versionLabel = document.getElementById("version");
+if (versionLabel) {
+  const version = api.runtime.getManifest?.().version || "unknown";
+  versionLabel.textContent = `Version ${version}`;
+}
 
 async function showStatus({ autoReconnect = true } = {}) {
   let connection = await api.runtime.sendMessage({ type: "SIA_STATUS" }).catch(() => null);
