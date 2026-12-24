@@ -105,6 +105,24 @@ module.exports = async function smokeWorkflows(page, wait, base) {
   try {
     await page.evaluate(`autoVoiceEnabled = false; true`);
     for (const [id, fields] of Object.entries(values)) {
+      // Hold the chat-list refresh until the follow-up form has a draft.
+      // A slow refresh used to close the newly opened form and erase it.
+      if (id === "customer_followup") {
+        await page.evaluate(`(() => {
+          const original = window.fetch;
+          const hold = new Promise(resolve => { window.releaseList = resolve; });
+          window.fetch = async (url, options) => {
+            const response = await original(url, options);
+            if (url === "/api/conversations" && (!options?.method || options.method === "GET")) {
+              window.fetch = original;
+              window.listHeld = true;
+              await hold;
+            }
+            return response;
+          };
+          return true;
+        })()`);
+      }
       const previousChat = await page.evaluate("activeConversationId");
       await page.evaluate(`document.getElementById("new-chat-btn").click(); true`);
       await wait(page, `activeConversationId && activeConversationId !== ${JSON.stringify(previousChat)} && !historyLoading && !sendBtn.disabled && !document.querySelector("#chat-window .msg")`, "an empty workflow chat");
@@ -165,6 +183,12 @@ module.exports = async function smokeWorkflows(page, wait, base) {
         await page.send("Emulation.clearDeviceMetricsOverride");
       }
       if (id === "customer_followup") {
+        await wait(page, "window.listHeld === true", "the delayed chat list");
+        await page.evaluate("window.releaseList(); true");
+        await wait(page, `!document.getElementById("new-chat-btn").disabled &&
+          document.getElementById("workflow-dialog").open &&
+          document.querySelector("#workflow-fields [name=message]").value === ${JSON.stringify(fields.message)}`,
+          "the preserved follow-up draft");
         assert.equal(await page.evaluate('document.getElementById("workflow-run").textContent'), "Send WhatsApp");
         await page.evaluate(`(() => {
           const recipient = document.querySelector("#workflow-fields [name=recipient]");

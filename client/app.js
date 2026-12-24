@@ -23,6 +23,7 @@ let conversationItems = [];
 let historyGeneration = 0;
 let conversationSearchTimer = null;
 let conversationSearchGeneration = 0;
+let conversationListRequest = 0;
 
 // Available Models Catalog Elements
 const modelsCatalogBtn = document.getElementById("models-catalog-btn");
@@ -538,10 +539,13 @@ async function searchConversations(query) {
 }
 
 async function refreshConversationList() {
+  const request = ++conversationListRequest;
   const response = await fetch("/api/conversations", { credentials: "same-origin", cache: "no-store" });
+  if (request !== conversationListRequest) return;
   if (response.status === 401) { showLogin(); return; }
   if (!response.ok) throw new Error("Could not load previous chats.");
   const data = await response.json();
+  if (request !== conversationListRequest) return;
   conversationItems = Array.isArray(data.conversations) ? data.conversations : [];
   if (!conversationItems.some((item) => item.id === activeConversationId)) {
     activeConversationId = conversationItems[0]?.id || "default";
@@ -551,17 +555,20 @@ async function refreshConversationList() {
 }
 
 async function initializeConversations() {
+  const generation = historyGeneration;
   try {
     await refreshConversationList();
+    if (generation !== historyGeneration) return;
     historyGeneration += 1;
     loadHistory();
   } catch (error) {
     console.warn("SIA chat history could not be loaded:", error.message);
-    loadHistory();
+    if (generation === historyGeneration) loadHistory();
   }
 }
 
 function resetConversationView() {
+  conversationListRequest++;
   stopWatchingChatWork();
   resetDevicePanel();
   sendBtn.disabled = false;
@@ -721,6 +728,9 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
 if (newChatBtn) {
   newChatBtn.addEventListener("click", async () => {
     newChatBtn.disabled = true;
+    const workflows = document.getElementById("workflows-btn");
+    if (workflows) workflows.disabled = true;
+    const previousChat = activeConversationId;
     try {
       const response = await fetch("/api/conversations", {
         method: "POST",
@@ -730,17 +740,26 @@ if (newChatBtn) {
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 401) { showLogin(); return; }
-      if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create a new chat.");
+      if (!response.ok || !data.conversation?.id) throw new Error(data.error || "Could not create a new chat.");
+      // A late list response must never reset a workflow opened in the new
+      // chat. Commit the ID and its view together before starting a refresh.
+      if (previousChat !== activeConversationId) {
+        refreshConversationList().catch(() => {});
+        return;
+      }
+      resetConversationView();
       activeConversationId = data.conversation.id;
       localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
-      await refreshConversationList();
-      resetConversationView();
+      conversationItems = [data.conversation, ...conversationItems.filter(item => item.id !== activeConversationId)];
+      renderConversationList();
       loadHistory();
       input.focus();
+      refreshConversationList().catch(error => console.warn("SIA chat list could not be refreshed:", error.message));
     } catch (error) {
       addErrorMessage(error.message || "Could not create a new chat.");
     } finally {
       newChatBtn.disabled = false;
+      if (workflows) workflows.disabled = false;
     }
   });
 }
@@ -3800,7 +3819,7 @@ composer.addEventListener("submit", async (e) => {
     <div class="msg-meta">
       <div class="route-chip stream-route-chip" style="--route-color:var(--accent)">
         <span class="dot"></span>
-        <span class="model-name">Sia Orchestrating...</span>
+        <span class="model-name">Waiting for SIA…</span>
       </div>
       <button class="speak-btn" type="button" title="Read aloud" style="display:none;">
         ${getSpeakerIcon(false)}
@@ -3831,6 +3850,13 @@ composer.addEventListener("submit", async (e) => {
   let streamFailure = "";
   let streamFinished = false;
   let currentRouting = { modelLabel: "Sia", category: "general" };
+  let pcWaitTimer;
+  function stopPcWait() {
+    if (pcWaitTimer == null) return;
+    clearInterval(pcWaitTimer);
+    pcWaitTimer = null;
+    modelNameSpan.textContent = "SIA";
+  }
 
   try {
     const response = await fetch("/api/chat/stream", {
@@ -3884,6 +3910,18 @@ composer.addEventListener("submit", async (e) => {
           eventData = JSON.parse(dataMatch[1].trim());
         } catch { continue; }
 
+        if (eventName === "device_wait" && eventData.target === "pc") {
+          if (pcWaitTimer != null) continue;
+          const since = performance.now();
+          modelNameSpan.textContent = "Waiting for your PC…";
+          pcWaitTimer = setInterval(() => {
+            if (generation !== historyGeneration || !streamMsgEl.isConnected) return stopPcWait();
+            const seconds = Math.floor((performance.now() - since) / 1000);
+            modelNameSpan.textContent = "Waiting for your PC · " + seconds + "s";
+          }, 1000);
+          continue;
+        }
+        stopPcWait();
         if (eventName === "routing") {
           currentRouting = eventData;
           const category = String(eventData.category || "general");
@@ -4037,6 +4075,7 @@ composer.addEventListener("submit", async (e) => {
       }
     }
 
+    stopPcWait();
     if (generation !== historyGeneration) return;
     if (!streamFinished && !streamFailure) {
       streamFailure = "The connection closed before SIA confirmed the result. Check the chat or device before retrying.";
@@ -4066,6 +4105,7 @@ composer.addEventListener("submit", async (e) => {
       addErrorMessage("Network connection error: " + err.message + ". Check the chat or device before retrying.");
     }
   } finally {
+    stopPcWait();
     if (generation === historyGeneration && !chatWorkWatch) {
       sendBtn.disabled = false;
       input.focus();

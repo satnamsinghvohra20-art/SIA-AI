@@ -16,7 +16,7 @@ const browserBridge = require("./browserBridge");
 const mobileBridge = require("./mobileBridge");
 const { resolveWhatsAppMessageRequest } = require("../whatsappIntent");
 const { splitCompoundClauses, startsQuestion } = require("../taskClauses");
-const { formatUptime, normalizeAppName, resolveApp, WEB_SERVICES } = require("./handlers/system");
+const { formatUptime, normalizeAppName, normalizeLaunchTarget, resolveApp, WEB_SERVICES } = require("./handlers/system");
 
 const MAX_ITERATIONS = 50;
 const UNVERIFIED_COMPLETION_CLAIM = /^\s*(?:done\b|completed\b|successfully\b|sent\b|opened\b|launched\b|deleted\b|saved\b|created\b|finished\b|added\b|placed\b|submitted\b|i(?:\s+(?:have|just|already|did)|['’]ve)?\s+(?:done|completed|sent|opened|launched|deleted|saved|created|finished|added|placed|submitted)\b|(?:your|the|this|that|it)\s+.{1,80}\s+(?:is|was|has been|have been|were)\s+(?:open|sent|opened|launched|deleted|saved|created|added|placed|submitted)\b|your\s+.{0,30}\s+(?:sent|opened|saved|created)\b)/i;
@@ -871,7 +871,7 @@ function getSimpleOpenAppTarget(instruction) {
   // desktop app launcher. Keep this check ahead of app-name normalization,
   // which otherwise treats the entire suffix as a fuzzy app name.
   if (/\b(?:on|in|using|via|through)\s+(?:(?:my|the|a|an)\s+)?(?:android|phone|mobile|paired\s+phone)\b/i.test(match[1])) return "";
-  return normalizeAppIntentName(match[1]);
+  return normalizeAppIntentName(normalizeLaunchTarget(match[1]));
 }
 
 function isSimpleOpenAppRequest(instruction, app) {

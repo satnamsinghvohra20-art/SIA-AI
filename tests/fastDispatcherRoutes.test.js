@@ -8,6 +8,78 @@ const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastDispatch } = require("../server/fastDispatcher");
 
+test("PC launch wording is separated from app names, including aliases and compound steps", async t => {
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test-service";
+  t.after(() => {
+    if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = saved;
+  });
+  const sent = [];
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  t.mock.method(desktopBridge, "sendCommand", async (session, action, params, owner) => {
+    sent.push([session, action, params.app, owner]);
+    return { opened: params.app, verifiedWindow: true };
+  });
+  const ctx = { sessionId: "chat", ownerId: "owner" };
+  for (const [request, app] of [
+    ["Please open Calculator on my PC.", "calculator"],
+    ["Sia, can you open the calculater app on this laptop for me?", "calculator"],
+    ["Open the Notepad app on this laptop", "notepad"],
+    ["Launch the Task Manager for me", "task manager"],
+    ["Bring up Windows Calculator", "calculator"],
+    ["Switch to calc on my computer", "calculator"],
+    ["Launch Paint on this Windows 11 computer", "paint"],
+    ["Open Krita on my PC", "krita"],
+    ["Open the file explorer on the desktop", "file explorer"],
+  ]) {
+    assert.equal(isSafeDeterministicFastIntent(request), true, request);
+    const result = await tryFastDispatch(request, ctx);
+    assert.equal(result.ok, true, request);
+    assert.deepEqual(sent.splice(0), [["chat", "open_app", app, "owner"]], request);
+    assert.equal(result.steps[0].params.app, app);
+  }
+  const compound = await tryFastDispatch("Open the calculator and then launch Notepad on my PC.", ctx);
+  assert.equal(compound.ok, true);
+  assert.deepEqual(sent.splice(0).map(entry => entry[2]), ["calculator", "notepad"]);
+  for (const request of ["Open Calculator on my Android phone", "Open WhatsApp on my phone"]) {
+    assert.equal(isSafeDeterministicFastIntent(request), false, request);
+    assert.equal((await tryFastDispatch(request, ctx)).matched, false, request);
+  }
+  assert.deepEqual(sent, []);
+});
+
+test("a timed out PC launch stays unconfirmed and is never dispatched twice", async t => {
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "hosted-timeout";
+  t.after(() => {
+    if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = saved;
+  });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  const events = [];
+  t.mock.method(desktopBridge, "sendCommand", async () => {
+    events.push("dispatch");
+    throw new Error("Local desktop companion timed out.");
+  });
+  const result = await tryFastDispatch("Please open Calculator on my PC.", {
+    sessionId: "time-limit", onPcWait: () => events.push("waiting"),
+  });
+  assert.deepEqual(events, ["waiting", "dispatch"]);
+  assert.equal(result.ok, false);
+  assert.match(result.answer, /confirmation.*check the pc before retrying/i);
+  assert.doesNotMatch(result.answer, /opened|did not complete/i);
+});
+
+test("launch normalization preserves embedded queries and app names containing common words", () => {
+  for (const text of ["youtube how to use paint on my pc", "the weather app pro", "my calendar", "my files",
+    "google how to take a screenshot on my laptop", "the app", "https://example.com/path"]) {
+    assert.equal(system.normalizeLaunchTarget(text), text);
+  }
+  assert.equal(system.normalizeLaunchTarget("the Whats App application on my PC"), "whatsapp");
+  assert.equal(system.normalizeLaunchTarget("the Google Calendar app on my laptop"), "google calendar");
+});
+
 test("spoken configuration requests read only the paired PC's reported fields", async t => {
   const { heuristicClassify } = require("../server/classifier");
   const saved = process.env.RAILWAY_SERVICE_ID;

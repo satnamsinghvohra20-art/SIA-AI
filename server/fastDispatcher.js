@@ -39,21 +39,29 @@ function stepSucceeded(result) {
 function failureText(result, fallback) {
   const nested = result && typeof result === "object" ? result.result : null;
   const error = result?.error || nested?.error;
+  if (/desktop companion timed out/i.test(error || "")) {
+    return "I didn't receive confirmation from your PC in time. Check the PC before retrying to avoid repeating the action.";
+  }
+  if (/disconnected before confirming|could not verify|couldn't verify/i.test(error || "")) return error;
   return error
     ? `The action did not complete: ${error}`
     : `${fallback}; the action reported that it did not complete.`;
 }
 
+function phoneLaunchIntent(value) {
+  return /^(?:open|launch|start|switch to|bring up|go to|visit)\s+.+?\s+(?:on|in|using|via|through)\s+(?:(?:my|the|this|a|an)\s+)?(?:android|phone|mobile|paired\s+phone|iphone)\b/i.test(value);
+}
+
 function nativeAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
-  const app = match?.[1] ? system.normalizeAppName(match[1]) : null;
+  const app = match?.[1] ? system.normalizeLaunchTarget(match[1]) : null;
   if (!app || splitCompoundClauses(value).length !== 1) return null;
   return system.resolveApp(app, { isDesktopCompanion: true }) ? app : null;
 }
 
 function browserAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
-  const app = match?.[1]?.trim().toLowerCase();
+  const app = match?.[1] ? system.normalizeLaunchTarget(match[1]) : null;
   if (!app || system.resolveApp(app) || /^(?:calculator|calculater|calc|notepad|explorer|file explorer)$/i.test(app)) return null;
   return system.WEB_SERVICES[app] || /^https?:\/\//i.test(app) || /\.[a-z]{2,}(?:\/|$)/i.test(app) ? app : null;
 }
@@ -159,14 +167,14 @@ function needsApprovalBeforeFastDispatch(text) {
 
 function isSafeDeterministicFastIntent(rawText) {
   const text = cleanCommandRaw(rawText);
-  if (!text || needsApprovalBeforeFastDispatch(text) || splitCompoundClauses(text).length !== 1) return false;
+  if (!text || phoneLaunchIntent(text) || needsApprovalBeforeFastDispatch(text) || splitCompoundClauses(text).length !== 1) return false;
 
   if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) return true;
   if (explicitUrlLaunch(text)) return true;
 
   const openMatch = text.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]*)$/iu);
   if (openMatch) {
-    const app = openMatch[1].trim().toLowerCase();
+    const app = system.normalizeLaunchTarget(openMatch[1]);
     if (/^(?:my|your)\s+/i.test(app)) return false;
     if (system.resolveApp(app, { isDesktopCompanion: true }) || system.WEB_SERVICES[app]) return true;
   }
@@ -512,7 +520,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   // 9. Universal App & Website Launcher
   const openMatch = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
   if (openMatch && !text.startsWith("open file") && !windowInventoryCommand.test(text)) {
-    const rawApp = system.normalizeAppName(openMatch[1].trim());
+    const rawApp = system.normalizeLaunchTarget(openMatch[1]);
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
     if (/^https?:\/\//i.test(rawApp)) {
@@ -525,7 +533,9 @@ async function executeSingleIntent(rawInput, context = {}) {
     const prettyApp = /^whatsapp(?: web)?$/.test(rawApp) ? "WhatsApp" : rawApp.charAt(0).toUpperCase() + rawApp.slice(1);
     const summary = res?.launchRequested
       ? "Asked your PC to open " + prettyApp + ". The new tab is not yet verified"
-      : res?.reused
+      : res?.mode === "existing_window_visible"
+      ? prettyApp + " was already open"
+      : res?.reused || res?.mode === "existing_window_focused"
       ? `Switched to active ${prettyApp}`
       : query
         ? `Opened ${prettyApp} with ${query}`
@@ -805,6 +815,11 @@ async function tryFastDispatch(rawText, context = {}) {
     return { matched: false, deferredForApproval: true };
   }
 
+  // Let the mobile router handle explicit phone targets. Never treat the
+  // phone qualifier as part of a Windows Start menu label.
+  const clauses = splitCompoundClauses(text);
+  if (clauses.some(phoneLaunchIntent)) return { matched: false };
+
   const isPairedOpenAndType =
     /^(?:open|launch|switch to|start)\s+.+?\s+and\s+type\s+.+$/i.test(text) &&
     desktopBridge.isConnected(context.sessionId, context.ownerId);
@@ -814,6 +829,7 @@ async function tryFastDispatch(rawText, context = {}) {
         await desktopBridge.waitForReconnect(context.sessionId, context.ownerId)) {
       // Continue into the deterministic parser; its device actions route via
       // executeAction and therefore run on this session's paired PC.
+      context.onPcWait?.();
     } else {
       const nativeApp = nativeAppLaunchIntent(text);
       const error = nativeApp
@@ -830,7 +846,6 @@ async function tryFastDispatch(rawText, context = {}) {
     }
   }
 
-  const clauses = splitCompoundClauses(text);
   const directMatch = clauses.length === 1 && await executeIntentWithDeviceError(text, context);
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);

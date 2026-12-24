@@ -999,7 +999,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     method: "POST",
     headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: "open calculator",
+      text: "Sia, can you open the Calculator app on my computer?",
       sessionId: pairing.sessionId,
       forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
     }),
@@ -1074,10 +1074,12 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const calculatorResponse = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: "open calculater" }),
+    body: JSON.stringify({ message: "Please open calculater on my PC." }),
   });
   const calculatorEvents = await calculatorResponse.text();
   await calculatorCommandPromise;
+  assert.match(calculatorEvents, /^event: device_wait\ndata: \{"target":"pc"\}\n\n/);
+  assert.equal(calculatorEvents.match(/event: device_wait/g).length, 1);
   const calculatorDone = calculatorEvents.split("\n\n").find((block) => block.startsWith("event: done\n"));
   assert.ok(calculatorDone, "paired app launch should return a completed chat result");
   const calculatorResult = JSON.parse(calculatorDone.split("data: ")[1]);
@@ -1152,7 +1154,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
     body: JSON.stringify({
-      message: "open calculator",
+      message: "Please open Calculator on my PC.",
       forceModel: "nvidia/nemotron-3-ultra-550b-a55b:free",
     }),
   });

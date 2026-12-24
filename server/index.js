@@ -1113,7 +1113,10 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       }
 
       // 1B. Direct dispatch for supported safe actions
-      const fastResult = await tryFastDispatch(userText, { sessionId, ownerId: req.ownerId });
+      const fastResult = await tryFastDispatch(userText, {
+        sessionId, ownerId: req.ownerId,
+        onPcWait: () => sendEvent("device_wait", { target: "pc" }),
+      });
       if (fastResult.matched) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);

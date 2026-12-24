@@ -127,7 +127,7 @@ function wait(ms) {
 
 function normalizeAppName(appName) {
   const key = String(appName || "").trim().toLowerCase();
-  return APP_NAME_ALIASES[key] || key;
+  return Object.hasOwn(APP_NAME_ALIASES, key) ? APP_NAME_ALIASES[key] : key;
 }
 
 function isSafeWindowsStartAppName(value) {
@@ -235,6 +235,31 @@ const WEB_SERVICES = {
   "google news": "https://news.google.com",
   weather: "https://www.google.com/search?q=weather+today",
 };
+
+const QUERY_SERVICES = ["youtube", "spotify", "google", "bing", "reddit", "twitter", "amazon", "github", "maps", "wikipedia"];
+const launchNames = new Set([
+  ...Object.values(APP_MAP).flatMap(Object.keys),
+  ...Object.keys(WINDOWS_START_APP_ALIASES),
+  ...Object.keys(WEB_SERVICES),
+]);
+
+// Only normalize an app target. Search text, filenames and text to type
+// must not lose words just because they end with a device description.
+function normalizeLaunchTarget(value) {
+  const original = normalizeAppName(value);
+  if (!original || /[\\/:]/.test(original)) return original;
+  const target = original.replace(/\s+on\s+(?:(?:my|the|this)\s+)?(?:windows(?:\s+(?:10|11))?\s+)?(?:pc|computer|laptop|desktop)$/i, "");
+  const bare = target.replace(/^the\s+/, "").replace(/\s+/g, " ");
+  const candidates = [bare, bare.replace(/\s+(?:app|application)$/, "")];
+  for (const candidate of candidates) {
+    const name = normalizeAppName(candidate);
+    if (name === "calc" || name === "windows calculator") return "calculator";
+    if (launchNames.has(name)) return name;
+  }
+  // A service followed by arbitrary words can contain a search query.
+  if (QUERY_SERVICES.some(service => original.startsWith(service + " "))) return original;
+  return target !== original && isSafeWindowsStartAppName(target) ? target : original;
+}
 
 function resolveApp(appName, { isDesktopCompanion = false, platform = PLATFORM } = {}) {
   const table = APP_MAP[platform] || {};
@@ -683,13 +708,12 @@ async function openApp({ app, query }, {
   isDesktopCompanion = false,
 } = {}) {
   const localDesktop = isDesktopCompanion || !isHostedRuntime();
-  let name = normalizeAppName(app);
+  let name = normalizeLaunchTarget(app);
   let explicitQuery = query ? String(query).trim() : "";
 
   // Auto-detect embedded queries like "youtube AC/DC", "spotify daft punk", "google weather"
   if (!explicitQuery) {
-    const prefixes = ["youtube", "spotify", "google", "bing", "reddit", "twitter", "amazon", "github", "maps", "wikipedia"];
-    for (const prefix of prefixes) {
+    for (const prefix of QUERY_SERVICES) {
       if (name.startsWith(`${prefix} `) || name.startsWith(`${prefix}:`)) {
         explicitQuery = name.slice(prefix.length + 1).replace(/^(search|play|find|for)\s+/i, "").trim();
         name = prefix;
@@ -1621,6 +1645,7 @@ module.exports = {
   listRunningApps,
   resolveApp,
   normalizeAppName,
+  normalizeLaunchTarget,
   normalizeUrl,
   WEB_SERVICES,
   KNOWN_APPS: [...Object.keys(APP_MAP[PLATFORM] || {}), ...Object.keys(WEB_SERVICES)],

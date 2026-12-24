@@ -394,6 +394,21 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     if (requests.length !== 1 || result.decisions.length !== 1 || result.decisions[0] !== false || result.reads < 1) {
       throw new Error("The approval decision or a desktop action was repeated after reconnection.");
     }
+
+    // Hold the PC response until the real chat displays an elapsed wait.
+    // The progress text must never be saved as the answer or run the request again.
+    await devtools.evaluate('document.getElementById("message-input").value = "Please open Calculator on my PC."; document.getElementById("send-btn").click(); true');
+    await waitForPageValue(devtools, 'Boolean(document.querySelector("#chat-window .msg:last-child .model-name")?.textContent.match(/Waiting for your PC · [1-9][0-9]*s/))', "live PC wait time");
+    if (requests.length !== 2 || requests[1].action !== "open_app" || requests[1].params.app !== "calculator") {
+      throw new Error("The PC did not receive exactly one Calculator request.");
+    }
+    pc.send(JSON.stringify({ id: requests[1].id, ok: true, result: { opened: "Calculator", verifiedWindow: true } }));
+    await waitForPageValue(devtools, '!document.getElementById("send-btn").disabled && document.getElementById("chat-window").innerText.includes("Opened Calculator")', "an actual reply after waiting");
+    const savedAnswer = await devtools.evaluate('(async () => { const {messages} = await fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r => r.json()); return messages.at(-1)?.content; })()');
+    if (!savedAnswer?.startsWith("Opened Calculator") || savedAnswer.includes("Waiting for") ||
+      requests.length !== 2 || await devtools.evaluate('document.getElementById("chat-window").innerText.includes("Waiting for your PC")')) {
+      throw new Error("A PC wait leaked into the reply or triggered a duplicate request.");
+    }
   } finally {
     pc.close();
   }
