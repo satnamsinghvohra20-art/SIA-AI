@@ -24,7 +24,7 @@ Results describe the tested revision and observations, not permanent service ava
 | Incomplete model output | Targeted provider tests rejected output-limit, filtered and failed replies, including incomplete tool calls; streamed failures emitted no done result | Controlled failures, not forced production outages |
 | Failed-reply history | Local authenticated HTTP test reloaded the interruption notice without saving partial answer tokens | No production failure was deliberately induced |
 | Five workflow forms | Customer follow-up, meeting brief, document review, spreadsheet review and shopping comparison passed in the latest isolated browser replay | Inference, contact lookup, messaging and store responses are simulated. See WORKFLOWS.md |
-| WhatsApp phone routing | Edge and Firefox tests cover +91, +1, +44 and +49 numbers, spaced international numbers, country-code numbers without a leading plus, ten-digit Indian mobiles starting 6–9, and explicit numbers paired with contact names. These route directly instead of searching saved contacts. A different direct number reuses the existing WhatsApp tab; no extra tab is created. Open drafts block navigation and ambiguous/malformed local numbers are rejected | Browser and WhatsApp responses were simulated. No real message was sent. The updated companion package is version 1.5.3 |
+| WhatsApp phone routing | Edge and Firefox tests cover +91, +1, +44 and +49 numbers, spaced international numbers, country-code numbers without a leading plus, ten-digit Indian mobiles starting 6–9, and explicit numbers paired with contact names. These route directly instead of searching saved contacts. A different direct number reuses the existing WhatsApp tab; no extra tab is created. Open drafts block navigation and ambiguous/malformed local numbers are rejected. After an Edge extension reload, the popup showed version 1.5.3 and Connected to SIA | Browser and WhatsApp responses were simulated for routing. No real message was sent, so live recipient routing is not yet verified |
 | Customer follow-up | A read-only check of WhatsApp Web verified that the self-chat title included a country code and “(You)”. Simulations covered exact phone matches, name and number separation, mismatched titles, changing drafts and repeated submission IDs | No live message sent. Duplicate submission IDs are checked per session in the same server process for ten minutes |
 | Locked files | A Windows archive test encountered EPERM on replacement of the generated Markdown summary. A regression test held that file locked, verified a single saved message, and checked regeneration on the next turn | The Markdown preview can be stale during a lock. Persistent failures saving authoritative data remain errors |
 | Shopping and cart | The companion page script read two test offers, showed the selected price and store for approval, clicked once and read the item and quantity together on the resulting cart page. HTTP tests verified the comparison survived a chat reload. Negative cases covered wrong stores, accessories, inconsistent quantities, unverified model claims, mixed currencies and changed prices | The store ran locally. The model, extension transport and navigation were simulated. No real account, purchase or payment was involved |
@@ -39,10 +39,10 @@ Results describe the tested revision and observations, not permanent service ava
   A connected companion in one session does not verify another session.
 - **WhatsApp** still needs a separate real-send check with an exact recipient and
   message, then verification of the outgoing message. Do not repeat a previously
-  sent test. The extracted Edge companion folder now contains version 1.5.3,
-  verified against the repository files. The extension running in Edge has not
-  been reloaded or checked for its displayed version, so the direct-number fix
-  is not yet verified in the active browser.
+  sent test. The extracted Edge companion folder contains version 1.5.3,
+  verified against the repository files. Edge now shows version 1.5.3 and
+  Connected to SIA in the companion popup. The direct-number fix still needs a
+  live send/receipt check before it can be marked verified.
 - **Shopping:** compare current matching listings, show price conditions, obtain
   cart approval, and inspect the exact cart item. Do not order or pay.
 - **Voice** still needs a physical microphone test with the user's voice,
