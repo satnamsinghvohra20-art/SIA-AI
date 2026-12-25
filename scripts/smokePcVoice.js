@@ -75,8 +75,11 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
       document.getElementById("live-voice-btn").click();
       return true;
     })()`);
+    // This first utterance starts a cold Windows recognizer. Observe the
+    // full 35 s bridge / 40 s client deadlines as well as capture and reply.
+    // A second upload must still fail instead of passing on a retry.
     const outcome = await waitForPageValue(devtools, `liveAssistantCaption.textContent.includes("Windows was unsure")
-      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening");
+      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening", 50_000);
     assert.equal(outcome, "complete", "Windows did not return a confident result");
     const replies = await devtools.evaluate(`document.getElementById("live-end-btn").click(); window.voiceTestReplies`);
     assert.equal(replies.length, 1);

@@ -35,7 +35,7 @@ The companion gets a short-lived pairing code from the authenticated SIA page. I
 
 The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its paired session every 10 seconds. If the extension loses the connection, the page and popup can reconnect inside the existing tab.
 
-Version 1.5.11 attaches the current helper to open tabs without requesting a page refresh. It accepts international numbers with a country code, including a `00` prefix, and ten-digit Indian mobiles with an optional trunk prefix. In chat, separate the number and message with a colon, especially if the message starts with digits.
+Version 1.5.12 attaches the current helper to open tabs without requesting a page refresh. It accepts international numbers with a country code, including a `00` prefix, and ten-digit Indian mobiles with an optional trunk prefix. In chat, separate the number and message with a colon, especially if the message starts with digits.
 
 Use a command such as `Send WhatsApp message to Sam Lee: I'll be there at 6.` or `Send WhatsApp message to +1 202 555 0123: 2 tickets confirmed.` These are examples. For contacts with the same displayed name, use the full number. SIA checks the open conversation and leaves an existing draft intact.
 

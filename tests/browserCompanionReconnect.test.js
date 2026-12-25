@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const root = path.join(__dirname, "..", "browser-companion");
 
-function createBackgroundHarness({ tabs }) {
+function createBackgroundHarness({ tabs, browser = "edge", timeoutMs = 10000, autoOpen = true }) {
   const messageListeners = [];
   const sockets = [];
   const socketMessages = [];
@@ -20,6 +20,7 @@ function createBackgroundHarness({ tabs }) {
       this.readyState = 0;
       this.listeners = new Map();
       sockets.push(this);
+      if (!autoOpen) return;
       setTimeout(() => {
         this.readyState = FakeWebSocket.OPEN;
         this.emit("open");
@@ -79,8 +80,9 @@ function createBackgroundHarness({ tabs }) {
     permissions: { async contains() { return true; } },
   };
 
-  const background = fs.readFileSync(path.join(root, "edge", "background.js"), "utf8");
-  vm.runInNewContext(background, { browser: api, WebSocket: FakeWebSocket, URL, setTimeout, clearTimeout, Promise, Map, Date, Math, console });
+  const background = fs.readFileSync(path.join(root, browser, "background.js"), "utf8");
+  const timer = (fn, ms) => setTimeout(fn, ms === 10000 ? timeoutMs : ms);
+  vm.runInNewContext(background, { browser: api, WebSocket: FakeWebSocket, URL, setTimeout: timer, clearTimeout, Promise, Map, Date, Math, console });
   return {
     messageListeners,
     sockets,
@@ -96,7 +98,7 @@ function createBackgroundHarness({ tabs }) {
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.11", whatsappDraft = false, checkResult } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.12", whatsappDraft = false, checkResult } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -143,7 +145,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     runtime: {
       onInstalled: { addListener(fn) { onInstalled = fn; } },
       onMessage: { addListener(listener) { backgroundListener = listener; } },
-      getManifest() { return { version: "1.5.11" }; },
+      getManifest() { return { version: "1.5.12" }; },
     },
     tabs: {
       async query(options = {}) {
@@ -197,7 +199,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
-      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.11"; },
+      reload: async id => { reloaded.push(id); loadedWhatsAppScriptVersion = "1.5.12"; },
       onUpdated: {
         addListener(listener) { updatedListeners.add(listener); },
         removeListener(listener) { updatedListeners.delete(listener); },
@@ -281,6 +283,54 @@ test("browser companion popup can reconnect through an existing SIA tab without 
   assert.equal(otherState.connected, false);
   assert.equal(otherState.sessionId, "another-session");
 });
+
+for (const browser of ["edge", "firefox"]) {
+  const origin = "https://sia-production-b745073e.up.railway.app";
+  const pairing = { type: "SIA_PAIR", origin, sessionId: "same-session", pairToken: "one-time" };
+  test(browser + " concurrent tabs share a single opening socket per session", async () => {
+    const h = createBackgroundHarness({ browser, tabs: [] });
+    const responses = await Promise.all([h.send(pairing), h.send({ ...pairing, pairToken: "another-token" })]);
+    assert.equal(responses.every(r => r.ok), true);
+    assert.equal(h.sockets.length, 1);
+    assert.equal((await h.send({ ...pairing, sessionId: "second-session" })).ok, true);
+    assert.equal(h.sockets.length, 2);
+  });
+
+  test(browser + " expired handshakes are closed and can never answer late instructions", async () => {
+    const h = createBackgroundHarness({ browser, tabs: [], autoOpen: false, timeoutMs: 15 });
+    const result = await h.send(pairing);
+    assert.match(result.error, /timed out/);
+    const expired = h.sockets[0];
+    assert.equal(expired.readyState, 3);
+    const replacement = h.send({ ...pairing, pairToken: "renewed" });
+    h.sockets[1].readyState = 1;
+    h.sockets[1].emit("open");
+    assert.equal((await replacement).ok, true);
+    expired.readyState = 1;
+    expired.emit("open");
+    expired.emit("message", { data: JSON.stringify({ type: "ping" }) });
+    expired.emit("close");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.socketMessages.length, 0);
+    assert.equal(h.tabMessages.length, 0);
+    assert.equal((await h.send({ type: "SIA_STATUS" })).sessionId, pairing.sessionId);
+  });
+
+  test(browser + " reconnect prefers a ready SIA tab and explains when every tab is asleep", async () => {
+    const hidden = { id: 8, url: origin, status: "complete", discarded: true, sessionId: "sleeping" };
+    const tabs = [hidden, { ...hidden, id: 9, discarded: false, frozen: true },
+      { id: 10, url: origin, status: "complete", sessionId: "awake" }];
+    const h = createBackgroundHarness({ browser, tabs });
+    assert.equal((await h.send({ type: "SIA_RECONNECT" })).sessionId, "awake");
+    assert.deepEqual(h.tabMessages.map(entry => entry.tabId), [10]);
+    const sleeping = createBackgroundHarness({ browser, tabs: tabs.slice(0, 2) });
+    const status = await sleeping.send({ type: "SIA_RECONNECT" });
+    assert.equal(status.connected, false);
+    assert.match(status.error, /switch to.*SIA tab/i);
+    assert.equal(sleeping.createdTabs, 0);
+    assert.equal(sleeping.tabMessages.length, 0);
+  });
+}
 
 test("browser companion answers server heartbeats on its WebSocket", async () => {
   const harness = createBackgroundHarness({
@@ -417,6 +467,45 @@ test("an invalidated companion stops its old timers instead of repeatedly pairin
       assert.equal(requests, 1);
       assert.equal(retries, 0);
     }
+  }
+});
+
+test("focus recovery after sleep reconnects once, with no navigation or command replay", async () => {
+  for (const browser of ["edge", "firefox"]) {
+    const handlers = new Map();
+    const calls = [];
+    const listen = (name, fn) => handlers.set(name, fn);
+    let paired = false;
+    const document = { hidden: true, addEventListener: listen };
+    const runtime = {
+      onMessage: { addListener() {} },
+      async sendMessage({ type }) {
+        calls.push(type);
+        if (type === "SIA_PAIR") { paired = true; return { ok: true }; }
+        if (type === "SIA_SESSION_CONNECTION_STATUS") return { connected: paired };
+        throw new Error("Unexpected action");
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8"), {
+      browser: { runtime }, document, window: { addEventListener: listen },
+      location: { origin: "https://sia-production-b745073e.up.railway.app" },
+      fetch: async url => {
+        assert.equal(url, "/api/browser-companion/pair");
+        return { ok: true, async json() { return { sessionId: "one", pairToken: "token" }; } };
+      },
+      setInterval() { return 1; }, clearTimeout, setTimeout, console,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ["SIA_PAIR"]);
+    paired = false;
+    await handlers.get("visibilitychange")();
+    assert.equal(calls.length, 1);
+    document.hidden = false;
+    await Promise.all(["visibilitychange", "focus", "online", "pageshow"].map(name => handlers.get(name)()));
+    assert.deepEqual(calls, ["SIA_PAIR", "SIA_SESSION_CONNECTION_STATUS", "SIA_PAIR"]);
+    await handlers.get("focus")();
+    assert.equal(calls.at(-1), "SIA_SESSION_CONNECTION_STATUS");
+    assert.equal(calls.length, 4);
   }
 });
 

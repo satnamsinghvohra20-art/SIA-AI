@@ -88,7 +88,10 @@ app.use(express.json({
   type: (req) => !LARGE_JSON_API_PATHS.has(req.path) && Boolean(req.is("application/json", "application/*+json")),
 }));
 app.use(express.urlencoded({ limit: "100kb", extended: true }));
-app.use(express.static(path.join(__dirname, "..", "client")));
+const clientDirectory = path.join(__dirname, "..", "client");
+const clientVersion = require("node:fs").readFileSync(path.join(clientDirectory, "index.html"), "utf8")
+  .match(/<script src="app\.js\?v=([\d.]+)"/)?.[1];
+app.use(express.static(clientDirectory));
 
 // ElevenLabs Premade Free Tier Voices
 const ELEVENLABS_VOICES = {
@@ -199,6 +202,7 @@ app.get("/api/auth-status", (req, res) => {
 // platform can check the process without receiving an SIA login cookie.
 app.get("/api/health", (_req, res) => {
   res.set("Cache-Control", "no-store");
+  if (clientVersion) res.set("X-SIA-Client-Version", clientVersion);
   const health = {
     status: "healthy",
     persistence: memoryPersistence.getStatus() === "connected" ? "configured" : getPersistenceStatus(),
@@ -207,6 +211,7 @@ app.get("/api/health", (_req, res) => {
     ...getServerCpuTelemetry(),
   };
   if (process.env.RAILWAY_GIT_COMMIT_SHA) health.revision = process.env.RAILWAY_GIT_COMMIT_SHA;
+  res.set("X-SIA-Sampled-At", String(Date.now()));
   res.json(health);
 });
 

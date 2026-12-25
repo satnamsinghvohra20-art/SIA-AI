@@ -84,7 +84,8 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.ok(healthData.serverCpuPercent === null || Number.isFinite(healthData.serverCpuPercent));
   assert.ok(healthData.serverCpuProcessorCount > 0);
   await new Promise((resolve) => setTimeout(resolve, 550));
-  const sampledHealth = await fetch(`${base}/api/health`).then((response) => response.json());
+  const sampleResponse = await fetch(`${base}/api/health`);
+  const sampledHealth = await sampleResponse.json();
   assert.ok(Number.isFinite(sampledHealth.serverCpuPercent));
   assert.ok(sampledHealth.serverCpuSampleMs >= 500);
   assert.equal(typeof sampledHealth.serverCpuMeasuredAt, "string");
@@ -94,6 +95,10 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.match(html, /id="media-studio-btn"/);
   const appAsset = html.match(/src="(app\.js\?v=[\d.]+)"/);
   assert.ok(appAsset);
+  assert.equal(health.headers.get("x-sia-client-version"), appAsset[1].split("?v=")[1]);
+  const serverNow = Number(sampleResponse.headers.get("x-sia-sampled-at"));
+  const age = serverNow - Date.parse(sampledHealth.serverCpuMeasuredAt);
+  assert.ok(age >= 0 && age < 30_000, "the server should date its own sample");
   const mediaScript = await fetch(`${base}/${appAsset[1]}`);
   assert.equal(mediaScript.status, 200);
   assert.match(await mediaScript.text(), /api\/media\/generate/);

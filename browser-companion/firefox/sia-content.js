@@ -102,6 +102,18 @@
       return false;
     }
   });
+  // The browser can suspend the page's timer. Check as soon as it returns.
+  // This requests only a session status or a fresh pairing, never a task.
+  function resume() {
+    if (retired() || globalThis.document?.hidden) return;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    return checkConnection();
+  }
+  window.addEventListener?.("pageshow", resume);
+  window.addEventListener?.("online", resume);
+  window.addEventListener?.("focus", resume);
+  globalThis.document?.addEventListener?.("visibilitychange", resume);
   pair();
   heartbeat = setInterval(checkConnection, 10_000);
 })();

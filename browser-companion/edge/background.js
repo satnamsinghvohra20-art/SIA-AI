@@ -1,5 +1,6 @@
 const api = globalThis.browser || globalThis.chrome;
 const connections = new Map();
+const connecting = new Map();
 let whatsappBusy = false;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const companionTabPatterns = [
@@ -54,10 +55,13 @@ async function reconnectCompanion() {
     api.tabs.query({ url: patterns }),
     api.tabs.query({ url: patterns, active: true, lastFocusedWindow: true }),
   ]);
-  const tab = activeTabs.find((item) => Number.isInteger(item.id))
-    || tabs.find((item) => item.status === "complete" && Number.isInteger(item.id))
-    || tabs.find((item) => Number.isInteger(item.id));
-  if (!tab) throw new Error("Open SIA in this browser and sign in before reconnecting.");
+  const awake = item => Number.isInteger(item.id) && !item.discarded && !item.frozen;
+  const tab = activeTabs.find(awake)
+    || tabs.find(item => awake(item) && item.status === "complete")
+    || tabs.find(awake);
+  if (!tab) throw new Error(tabs.length
+    ? "Switch to your existing SIA tab to wake it up. Reconnection is automatic."
+    : "Open SIA in this browser and sign in before reconnecting.");
 
   let pairing;
   try {
@@ -67,7 +71,7 @@ async function reconnectCompanion() {
       await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["sia-content.js"] });
       pairing = await api.tabs.sendMessage(tab.id, { type: "SIA_REPAIR" });
     } catch {
-      throw new Error("The SIA page script is unavailable. Check site access and reconnect in the existing SIA tab.");
+      throw new Error("Switch to the existing SIA tab and wait for it to load. If it stays disconnected, check the extension’s access to SIA.");
     }
   }
   if (!pairing?.ok || !pairing.sessionId) {
@@ -93,20 +97,47 @@ function sendSocketMessage(ws, message) {
   }
 }
 
-function connect(data) {
+async function connect(data) {
   if (!data.origin || !data.sessionId || !data.pairToken) throw new Error("Incomplete SIA pairing data.");
+  if (!companionTabPatterns.slice(0, 2).includes(data.origin + "/*")) throw new Error("Unrecognized SIA site.");
+  // Tabs sharing a session may all wake at once. One handshake owns the
+  // session until it opens or fails. Never replace an opening socket.
+  const pending = connecting.get(data.sessionId);
+  if (pending) return pending;
   const old = connections.get(data.sessionId);
-  if (old && old.readyState === WebSocket.OPEN) return Promise.resolve({ ok: true });
+  if (old && old.readyState === WebSocket.OPEN) return { ok: true };
+  const attempt = openConnection(data);
+  connecting.set(data.sessionId, attempt);
+  try { return await attempt; }
+  finally { connecting.delete(data.sessionId); }
+}
+
+function openConnection(data) {
   const url = new URL("/ws/browser", data.origin.replace(/^http/, "ws"));
   url.searchParams.set("sessionId", data.sessionId);
   url.searchParams.set("pairToken", data.pairToken);
   const ws = new WebSocket(url.toString());
   connections.set(data.sessionId, ws);
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("SIA browser connection timed out.")), 10000);
-    ws.addEventListener("open", () => { clearTimeout(timeout); resolve({ ok: true }); }, { once: true });
-    ws.addEventListener("error", () => { clearTimeout(timeout); reject(new Error("SIA connection failed. Reload SIA.")); }, { once: true });
+    let opened = false;
+    const current = () => connections.get(data.sessionId) === ws;
+    const fail = (message) => {
+      if (opened || !current()) return;
+      clearTimeout(timeout);
+      connections.delete(data.sessionId);
+      reject(new Error(message));
+      ws.close();
+    };
+    const timeout = setTimeout(() => fail("SIA browser connection timed out."), 10000);
+    ws.addEventListener("open", () => {
+      if (!current()) return ws.close();
+      clearTimeout(timeout);
+      opened = true;
+      resolve({ ok: true });
+    }, { once: true });
+    ws.addEventListener("error", () => fail("SIA connection failed. Retrying automatically."), { once: true });
     ws.addEventListener("message", async (event) => {
+      if (!opened || !current() || ws.readyState !== WebSocket.OPEN) return;
       let command;
       try { command = JSON.parse(event.data); } catch (_) { return; }
       if (command.type === "ping") { sendSocketMessage(ws, { type: "pong" }); return; }
@@ -136,8 +167,10 @@ function connect(data) {
       }
     });
     ws.addEventListener("close", () => {
-      if (connections.get(data.sessionId) === ws) connections.delete(data.sessionId);
-      repair(data.sessionId);
+      if (!current()) return;
+      if (!opened) return fail("SIA closed the connection before pairing. Retrying automatically.");
+      connections.delete(data.sessionId);
+      repair(data.sessionId).catch(() => {}); // Page heartbeat also checks for disconnections.
     });
   });
 }
@@ -167,7 +200,7 @@ async function runPageAction({ action, params = {} }) {
 
 async function repair(sessionId) {
   const tabs = await api.tabs.query({ url: companionTabPatterns.slice(0, 2) });
-  const candidates = await Promise.all(tabs.filter((item) => Number.isInteger(item.id)).map(async (tab) => {
+  const candidates = await Promise.all(tabs.filter(item => Number.isInteger(item.id) && !item.discarded && !item.frozen).map(async (tab) => {
     try {
       const state = await api.tabs.sendMessage(tab.id, { type: "SIA_SESSION_STATUS" });
       return { tab, sessionId: state?.sessionId || "" };
@@ -176,9 +209,8 @@ async function repair(sessionId) {
     }
   }));
   const match = candidates.find((candidate) => candidate.sessionId === sessionId);
-  const fallback = candidates.find((candidate) => candidate.tab.status === "complete") || candidates[0];
-  const target = match || fallback;
-  if (target?.tab?.id) api.tabs.sendMessage(target.tab.id, { type: "SIA_REPAIR" }).catch(() => {});
+  const target = match || candidates.find(candidate => !candidate.sessionId && candidate.tab.status === "complete");
+  if (target && !connections.has(sessionId)) await api.tabs.sendMessage(target.tab.id, { type: "SIA_REPAIR" });
 }
 
 async function waitForReady(tabId, timeoutMs = 20000) {

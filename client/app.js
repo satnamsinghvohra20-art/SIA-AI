@@ -19,6 +19,9 @@ const chatHistoryItems = document.getElementById("chat-history-items");
 const chatHistorySearch = document.getElementById("chat-history-search");
 const ACTIVE_CONVERSATION_KEY = "sia_active_conversation";
 let activeConversationId = localStorage.getItem(ACTIVE_CONVERSATION_KEY) || "default";
+// Keep ordinary drafts in this signed-in tab only. Never persist unsent
+// instructions or turn edits, attachments or workflow forms into plain sends.
+const conversationDrafts = new Map();
 let conversationItems = [];
 let historyGeneration = 0;
 let conversationSearchTimer = null;
@@ -135,6 +138,7 @@ if (neuralVoiceSelect) {
 }
 
 function showLogin() {
+  conversationDrafts.clear();
   // A modal approval must not block the password form. End voice capture
   // while signed out, then recover any pending decision from chat history.
   if (isLiveModeActive) closeLiveMode();
@@ -211,13 +215,13 @@ function stopWatchingChatWork() {
 
 // After a refresh, check the original operation without submitting it again.
 // Only fetch the transcript once the server has finished recording the result.
-function watchChatWork(conversationId, generation) {
+function watchChatWork(conversationId, generation, uncertain = false) {
   if (chatWorkWatch) return;
   const notice = document.createElement("div");
   notice.id = "chat-work-notice";
   notice.setAttribute("role", "status");
   const progress = "SIA is still working. The result will appear here.";
-  notice.textContent = progress;
+  notice.textContent = uncertain ? "Checking the original chat for a result…" : progress;
   chatWindow.appendChild(notice);
   scrollToBottom();
   sendBtn.disabled = true;
@@ -229,7 +233,9 @@ function watchChatWork(conversationId, generation) {
   const check = async () => {
     if (!current()) return;
     try {
-      const response = await fetch("/api/history?" + query, { credentials: "same-origin", cache: "no-store" });
+      const response = await fetch("/api/history?" + query, {
+        credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(12_000),
+      });
       if (!current()) return;
       if (response.status === 401) { stopWatchingChatWork(); showLogin(); return; }
       if (response.status === 404) {
@@ -468,11 +474,13 @@ async function deleteConversation(conversationId) {
   if (conversationSearchTimer) window.clearTimeout(conversationSearchTimer);
   if (chatHistorySearch) chatHistorySearch.value = "";
   conversationItems = conversationItems.filter(item => item.id !== conversationId);
+  conversationDrafts.delete(conversationId);
   if (activeConversationId === conversationId) {
     stopSpeaking(false);
     resetConversationView();
     activeConversationId = conversationItems[0]?.id || "default";
     localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+    restoreConversationDraft();
     loadHistory();
   }
   renderConversationList();
@@ -548,9 +556,22 @@ async function refreshConversationList() {
   const data = await response.json();
   if (request !== conversationListRequest) return;
   conversationItems = Array.isArray(data.conversations) ? data.conversations : [];
+  const available = new Set(conversationItems.map(item => item.id));
+  for (const id of conversationDrafts.keys()) {
+    if (!available.has(id)) conversationDrafts.delete(id);
+  }
   if (!conversationItems.some((item) => item.id === activeConversationId)) {
-    activeConversationId = conversationItems[0]?.id || "default";
-    localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+    const replacement = conversationItems[0]?.id || "default";
+    if (activeConversationId !== replacement) {
+      // Another tab may have deleted the open chat. Replace its view and
+      // invalidate late responses before showing a different conversation.
+      stopSpeaking(false);
+      resetConversationView();
+      activeConversationId = replacement;
+      localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+      restoreConversationDraft();
+      loadHistory();
+    }
   }
   renderConversationList();
 }
@@ -566,6 +587,19 @@ async function initializeConversations() {
     console.warn("SIA chat history could not be loaded:", error.message);
     if (generation === historyGeneration) loadHistory();
   }
+}
+
+function rememberConversationDraft() {
+  if (input.value.trim() && !editingMessageId && !pendingAttachedFiles.length && !pendingWorkflow) {
+    conversationDrafts.set(activeConversationId, input.value);
+  } else {
+    conversationDrafts.delete(activeConversationId);
+  }
+}
+
+function restoreConversationDraft() {
+  input.value = conversationDrafts.get(activeConversationId) || "";
+  conversationDrafts.delete(activeConversationId);
 }
 
 function resetConversationView() {
@@ -593,11 +627,13 @@ async function selectConversation(conversationId) {
     if (chatHistoryBtn) chatHistoryBtn.setAttribute("aria-expanded", "false");
     return;
   }
+  rememberConversationDraft();
   activeConversationId = conversationId;
   localStorage.setItem(ACTIVE_CONVERSATION_KEY, conversationId);
   if (chatHistoryList) chatHistoryList.hidden = true;
   if (chatHistoryBtn) chatHistoryBtn.setAttribute("aria-expanded", "false");
   resetConversationView();
+  restoreConversationDraft();
   renderConversationList();
   loadHistory();
 }
@@ -748,6 +784,7 @@ if (newChatBtn) {
         refreshConversationList().catch(() => {});
         return;
       }
+      rememberConversationDraft();
       resetConversationView();
       activeConversationId = data.conversation.id;
       localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
@@ -2956,10 +2993,17 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
 
   setLiveState("THINKING");
   liveUserCaption.textContent = `"${spokenText}"`;
-  liveAssistantCaption.textContent = "Executing instruction, sir...";
+  liveAssistantCaption.textContent = "Sending your request…";
 
   // Add to background chat window history
   const liveUserElement = addUserMessage(spokenText);
+  const conversationId = activeConversationId;
+  let replyReceived = false;
+  const progress = setTimeout(() => {
+    if (stillListening() && generation === historyGeneration && liveState === "THINKING") {
+      liveAssistantCaption.textContent = "Still waiting for a reply. You don’t need to repeat the request.";
+    }
+  }, 6000);
 
   try {
     let forceCategory = null;
@@ -2976,14 +3020,19 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     const res = await fetch("/api/chat", {
       method: "POST",
       credentials: "same-origin",
+      signal: AbortSignal.timeout(90_000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId: activeConversationId,
+      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId,
         whatsAppSendId: whatsAppSubmissionId(cleanedCommand) }),
     });
+    if (generation !== historyGeneration) return;
+    if (res.status === 401) { showLogin(); return; }
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json();
 
     if (generation !== historyGeneration) return;
+    if (res.status === 502 || res.status === 503 || res.status === 504) throw new Error("Reply unavailable");
+    replyReceived = true;
     if (!res.ok) {
       const err = data.error || "An error occurred.";
       addErrorMessage(err);
@@ -3022,11 +3071,23 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
 
     speakLiveReply(data.answer, data.routing?.modelLabel || "AI", stillListening);
   } catch (err) {
-    if (generation !== historyGeneration || !stillListening()) return;
-    const message = "Network error: " + err.message;
+    if (generation !== historyGeneration || conversationId !== activeConversationId) return;
+    if (!replyReceived) {
+      // A task may have run even if the response was lost. Only read history.
+      // Replace the temporary bubble so the saved request appears just once.
+      if (stillListening()) closeLiveMode();
+      liveUserElement?.remove();
+      addErrorMessage("SIA lost the reply to “" + spokenText + "”. Check this chat before retrying. SIA won’t repeat the task.");
+      watchChatWork(conversationId, generation, true);
+      return;
+    }
+    if (!stillListening()) return;
+    const message = "SIA could not display the reply. Check this chat before retrying.";
     liveAssistantCaption.textContent = message;
     addErrorMessage(message);
     if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, message);
+  } finally {
+    clearTimeout(progress);
   }
 }
 
@@ -4181,7 +4242,7 @@ async function refreshBrowserPairStatus() {
       return true;
     }
     browserPairStatus.className = "device-companion-status is-disconnected";
-    browserPairStatus.textContent = "Browser companion disconnected. Reload SIA Companion in Edge or Chrome, then refresh this SIA tab.";
+    browserPairStatus.textContent = "Browser companion disconnected. Keep this tab active while SIA reconnects. If it stays offline, open SIA Companion and choose Reconnect to SIA.";
     return false;
   } catch {
     browserPairStatus.className = "device-companion-status is-unavailable";
@@ -5010,7 +5071,27 @@ function showMemorySyncStatus(status) {
   if (status === "connected" || status === "disabled") notice.hidden = true;
 }
 
+function showClientUpdate(serverVersion) {
+  const notice = document.getElementById("client-update-notice");
+  if (!notice || !serverVersion) return;
+  const src = document.querySelector('script[src^="app.js?v="]')?.getAttribute("src");
+  // Leave drafts, recording and any task already running in this tab alone.
+  notice.hidden = !src || src === "app.js?v=" + serverVersion;
+}
+
+function getCpuSampleAgeMs(data, response, rttMs) {
+  const measured = Date.parse(data.serverCpuMeasuredAt);
+  const stamp = response.headers.get("X-SIA-Sampled-At");
+  // The laptop clock can lag the server by more than a whole network trip.
+  // Use two server timestamps and allow for the round trip as an upper bound.
+  const now = stamp ? Number(stamp) : Date.now();
+  if (!Number.isFinite(measured) || !Number.isFinite(now) || measured > now) return Infinity;
+  return now - measured + rttMs;
+}
+
+let latestTelemetryRequest = 0;
 async function updateHiltronTelemetry() {
+  const currentRequest = ++latestTelemetryRequest;
   const hudServerStatus = document.getElementById("hud-server-status");
   const hudMemory = document.getElementById("hud-memory");
   const hudCpu = document.getElementById("hud-cpu");
@@ -5023,25 +5104,26 @@ async function updateHiltronTelemetry() {
 
   try {
     const healthStartedAt = performance.now();
-    const [healthResult, sentinelData] = await Promise.all([
-      fetch("/api/health", { cache: "no-store" }).then(async (response) => ({
+    const sentinel = fetch("/api/sentinel/status", { signal: AbortSignal.timeout(9000) })
+      .then(response => response.ok ? response.json() : null).catch(() => null);
+    const healthResult = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(9000) })
+      .then(async (response) => ({
         response,
         data: response.ok ? await response.json() : null,
         rttMs: Math.round(performance.now() - healthStartedAt),
-      })).catch(() => null),
-      fetch("/api/sentinel/status").then((response) => response.ok ? response.json().catch(() => null) : null).catch(() => null),
-    ]);
+      })).catch(() => null);
+    if (currentRequest !== latestTelemetryRequest) return;
     const healthRes = healthResult?.response;
     if (hudLatency) hudLatency.textContent = healthRes?.ok ? `${healthResult.rttMs}ms` : "Offline";
 
     if (healthRes && healthRes.ok) {
       const data = healthResult.data;
+      showClientUpdate(healthRes.headers.get("X-SIA-Client-Version"));
       showMemorySyncStatus(data.memoryDatabase);
       if (hudServerStatus) hudServerStatus.textContent = data.status === "healthy" ? "ONLINE" : "DEGRADED";
       if (hudMemory) hudMemory.textContent = Number.isFinite(data.processMemoryMB) ? `${data.processMemoryMB.toFixed(1)} MB` : "Unavailable";
       if (hudCpu) {
-        const measuredAtMs = typeof data.serverCpuMeasuredAt === "string" ? Date.parse(data.serverCpuMeasuredAt) : NaN;
-        const sampleAgeMs = Number.isFinite(measuredAtMs) ? Date.now() - measuredAtMs : Infinity;
+        const sampleAgeMs = getCpuSampleAgeMs(data, healthRes, healthResult.rttMs);
         const freshSample = Number.isFinite(data.serverCpuPercent) && Number.isFinite(data.serverCpuSampleMs) && sampleAgeMs >= 0 && sampleAgeMs <= 30_000;
         hudCpu.textContent = freshSample ? `${data.serverCpuPercent.toFixed(1)}%` : "Measuring";
         hudCpu.title = freshSample
@@ -5054,6 +5136,8 @@ async function updateHiltronTelemetry() {
       if (hudCpu) hudCpu.textContent = "Unavailable";
     }
 
+    const sentinelData = await sentinel;
+    if (currentRequest !== latestTelemetryRequest) return;
     if (sentinelData) {
       const report = sentinelData.report;
       if (report) {
@@ -5076,6 +5160,7 @@ async function updateHiltronTelemetry() {
       }
     }
   } catch (_) {
+    if (currentRequest !== latestTelemetryRequest) return;
     if (hudServerStatus) hudServerStatus.textContent = "OFFLINE";
     hudMemory.textContent = "Unavailable";
     if (hudLatency) hudLatency.textContent = "Offline";

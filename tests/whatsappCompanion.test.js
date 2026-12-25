@@ -196,7 +196,7 @@ function makePage(scriptPath, contactNames = ["Anuj"], {
     },
   };
   const api = { runtime: {
-    getManifest() { return { version: "1.5.11" }; },
+    getManifest() { return { version: "1.5.12" }; },
     onMessage: { addListener(callback) { onMessage = callback; } },
   } };
   const context = {
@@ -259,7 +259,7 @@ for (const scriptPath of scripts) {
     assert.equal(await makePage(scriptPath).ready(), true);
     const info = await makePage(scriptPath).readyInfo();
     assert.equal(info.ready, true);
-    assert.equal(info.version, "1.5.11");
+    assert.equal(info.version, "1.5.12");
   });
   test(`${browser} signed-out WhatsApp blocks lookup and sending before touching a contact`, async () => {
     const page = makePage(scriptPath, ["Anuj"], { signedOut: true });

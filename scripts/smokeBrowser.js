@@ -110,8 +110,8 @@ class DevToolsClient {
   }
 }
 
-async function waitForPageValue(devtools, expression, description) {
-  const deadline = Date.now() + timeoutMs;
+async function waitForPageValue(devtools, expression, description, maxWaitMs = timeoutMs) {
+  const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
     const value = await devtools.evaluate(expression);
     if (value) return value;
@@ -674,6 +674,53 @@ async function main() {
       return row ? { id: row.dataset.conversationId, title: row.textContent } : null;
     })()`, "a newly created chat");
     if (!created.id) throw new Error("SIA did not create a chat from the new-chat button.");
+
+    const updateSafe = await devtools.evaluate(`(() => {
+      const field = document.getElementById("message-input");
+      const notice = document.getElementById("client-update-notice");
+      const script = document.querySelector('script[src^="app.js?v="]');
+      const original = field.value;
+      field.value = "Keep this unfinished draft.";
+      showClientUpdate("99.0.0");
+      const visible = !notice.hidden && notice.offsetHeight > 0;
+      showClientUpdate(new URL(script.src).searchParams.get("v"));
+      const kept = field.value === "Keep this unfinished draft.";
+      field.value = original;
+      return visible && notice.hidden && kept;
+    })()`);
+    if (!updateSafe) throw new Error("The app update notice must keep the open tab and its draft intact.");
+    console.log("App update notice passed with an unsent draft.");
+
+    await devtools.evaluate(`(() => {
+      input.value = "Unsent text for the first chat";
+      newChatBtn.click();
+      return true;
+    })()`);
+    const second = await waitForPageValue(devtools, `!newChatBtn.disabled && activeConversationId !== ${JSON.stringify(created.id)} && activeConversationId`, "the second chat");
+    const draftCheck = await devtools.evaluate(`(async () => {
+      const first = ${JSON.stringify(created.id)};
+      const second = ${JSON.stringify(second)};
+      if (input.value) return "first draft crossed into the new chat";
+      input.value = "Unsent text for the second chat";
+      await selectConversation(first);
+      if (input.value !== "Unsent text for the first chat") return "first draft lost on switch";
+      await selectConversation(second);
+      if (input.value !== "Unsent text for the second chat") return "second draft lost on switch";
+      // Simulate a deletion from another tab while the second chat is visible.
+      const marker = addUserMessage("Only visible in the second chat");
+      const removed = await fetch("/api/conversations/" + encodeURIComponent(second), {
+        method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true })
+      });
+      if (!removed.ok) return "second chat was not deleted";
+      await refreshConversationList();
+      if (activeConversationId !== first || marker.isConnected || input.value !== "Unsent text for the first chat") {
+        return "deleted chat left stale content or replaced another draft";
+      }
+      input.value = "";
+      return "ok";
+    })()`);
+    if (draftCheck !== "ok") throw new Error(draftCheck);
+    console.log("Chat drafts stayed separate through a switch and deletion in another tab.");
 
     await devtools.evaluate(`document.getElementById("knowledge-btn").click(); true`);
     const preferences = await waitForPageValue(devtools, `(() => {

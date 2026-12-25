@@ -12,6 +12,7 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   const spoken = [];
   const shown = [];
   const context = vm.createContext({
+    setTimeout, clearTimeout, AbortSignal,
     isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 0,
     activeConversationId: "test-chat", silenceTimer: null, recognition: null, liveAgentSelect: null,
     crypto: { randomUUID: () => "12345678-1111-4000-8000-123456789abc" },
@@ -53,6 +54,43 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   await third;
   assert.deepEqual(shown, ["system details", "reply"]);
   assert.deepEqual(spoken, ["reply"]);
+});
+
+test("a lost Live Voice response checks the original chat without replaying a task", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const handler = source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()"));
+  const requests = [], errors = [], watches = [];
+  let showProgress, failRequest, cleared = false, removed = false;
+  const context = vm.createContext({
+    isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 4,
+    activeConversationId: "original", silenceTimer: null, recognition: null, liveAgentSelect: null,
+    overrideSelect: null, liveUserCaption: {}, liveAssistantCaption: {},
+    playChime() {}, detectAndLaunchImmediate() {}, SiaVoiceActivity: voiceActivity,
+    lastSiaReplyEchoUntil: 0, lastSiaReplyForEcho: "",
+    setLiveState: state => { context.liveState = state; },
+    addUserMessage: () => ({ remove() { removed = true; } }),
+    addErrorMessage: message => errors.push(message),
+    watchChatWork: (...args) => watches.push(args),
+    closeLiveMode() { context.isLiveModeActive = false; },
+    setTimeout(cb, ms) { if (ms === 6000) showProgress = cb; return 17; },
+    clearTimeout(id) { cleared = id === 17; },
+    AbortSignal: { timeout: ms => ms },
+    fetch(url, options) {
+      requests.push([url, options.method, options.signal]);
+      return new Promise((_, reject) => { failRequest = reject; });
+    },
+  });
+  vm.runInContext(handler, context);
+  const pending = context.dispatchLiveConversation("open calendar");
+  showProgress();
+  assert.match(context.liveAssistantCaption.textContent, /waiting for a reply/i);
+  failRequest(new Error("timeout"));
+  await pending;
+  assert.deepEqual(requests, [["/api/chat", "POST", 90000]]);
+  assert.deepEqual(watches, [["original", 4, true]]);
+  assert.equal(context.isLiveModeActive, false);
+  assert.ok(cleared && removed);
+  assert.match(errors[0], /won’t repeat the task/);
 });
 
 test("a delayed recording ignores playback and name-only input even after the echo window has elapsed", async () => {
