@@ -755,6 +755,56 @@ async function main() {
     const voiceState = { transcriptionRequests: [], deviceInstructions: [] };
     await mockReadyMediaHandoff(devtools, voiceState);
     await devtools.evaluate(`document.getElementById("media-close-btn").click(); true`);
+    // Check the input meter using the same synthetic browser microphone.
+    // No recorder, upload or recognized command should result from this.
+    await devtools.evaluate(`(() => {
+      const media = navigator.mediaDevices;
+      const original = media.getUserMedia.bind(media);
+      window.testMicStreams = [];
+      media.getUserMedia = async options => {
+        const stream = await original(options);
+        window.testMicStreams.push(stream);
+        return stream;
+      };
+      window.restoreMic = () => { media.getUserMedia = original; };
+      document.getElementById("mic-check-btn").click();
+      document.getElementById("mic-check-start").click();
+      return true;
+    })()`);
+    const micResult = await waitForPageValue(devtools, `(() => {
+      const result = document.getElementById("mic-check-result");
+      return result.dataset.kind && { kind: result.dataset.kind, message: result.textContent };
+    })()`, "a local mic level result").catch(async error => {
+      const state = await devtools.evaluate(`[document.getElementById("mic-check-result").textContent,
+        document.getElementById("mic-check-dialog").open, window.testMicStreams?.length, document.visibilityState]`);
+      throw new Error(error.message + JSON.stringify({ state, errors: browserErrors.exceptions }));
+    });
+    if (micResult.kind !== "signal") throw new Error("The synthetic microphone check failed. " + micResult.message);
+    const checkedMic = await devtools.evaluate(`(() => {
+      const selector = document.getElementById("mic-check-source");
+      const result = document.getElementById("mic-check-result").textContent;
+      const released = window.testMicStreams[0]?.getTracks().every(t => t.readyState === "ended");
+      const specific = [...selector.options].find(option => option.value);
+      if (!released || !result.includes("dBFS") || !specific || activeVoiceCapture || isLiveModeActive) return false;
+      selector.value = specific.value;
+      selector.dispatchEvent(new Event("change"));
+      document.getElementById("mic-check-start").click();
+      return true;
+    })()`);
+    if (!checkedMic) throw new Error("Mic check did not release its input or list audio devices.");
+    await waitForPageValue(devtools, 'window.testMicStreams[1]?.active', "the selected input to start");
+    await devtools.evaluate('document.getElementById("mic-check-close").click(); true');
+    await waitForPageValue(devtools, 'window.testMicStreams[1].getTracks().every(t => t.readyState === "ended")', "mic release on close");
+    const checkedInput = await devtools.evaluate(`(() => {
+      const correct = window.testMicStreams[1].getAudioTracks()[0].getConstraints().deviceId?.exact === SiaVoiceActivity.selectedMicrophone();
+      SiaVoiceActivity.selectMicrophone("");
+      window.restoreMic();
+      return correct;
+    })()`);
+    if (!checkedInput || voiceState.transcriptionRequests.length || voiceState.deviceInstructions.length) {
+      throw new Error("The local mic check used the wrong input, uploaded audio or triggered a task.");
+    }
+    console.log("Local microphone check passed with synthetic input, selected device, stream release and zero transcription requests.");
     await devtools.evaluate(`document.getElementById("mic-btn").click(); true`);
     await waitForPageValue(devtools, `activeVoiceCapture?.recorder?.state === "recording"
       && document.getElementById("chat-voice-cancel").offsetHeight > 0`, "the chat mic and its Cancel control");

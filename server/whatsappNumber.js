@@ -2,6 +2,13 @@
 
 function normalizePhoneText(value) {
   return String(value || "").normalize("NFKC")
+    // Only transliterate the phone field. Never rewrite digits in a message.
+    .replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u0a66-\u0a6f]/g, digit => {
+      const code = digit.charCodeAt(0);
+      if (code >= 0x0a66) return String(code - 0x0a66);
+      if (code >= 0x0966) return String(code - 0x0966);
+      return String(code & 15);
+    })
     .replace(/[\u200b\u200e\u200f\u061c\u2060\u2066-\u2069\ufeff]/g, "")
     .replace(/[‐‑‒–—−﹘﹣－]/g, "-").trim();
 }

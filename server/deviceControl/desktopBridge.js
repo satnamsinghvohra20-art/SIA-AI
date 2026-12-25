@@ -1,6 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require("crypto");
-const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, disconnectPending } = require("./companionProtocol");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, disconnectPending } = require("./companionProtocol");
 const pairs = new Map();
 const clients = new Map();
 const ownerClients = new Map();
@@ -147,6 +147,7 @@ function resolveClient(sessionId, ownerId = null) {
 function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
 function commandTimeoutMs(action) {
   if (action === "local_model_infer") return 125_000;
+  if (action === PC_DICTATION_ACTION) return 35_000;
   if (action === "open_app" || action === "open_url" || action === "list_running_apps") return 60_000;
   if (action === "window_control" || action === "lock_workstation") return 45_000;
   if (action === "ui_read_screen") return 40_000;

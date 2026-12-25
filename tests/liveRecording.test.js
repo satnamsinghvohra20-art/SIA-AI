@@ -31,6 +31,78 @@ function setup() {
   return {ctx,recorders,timers,sent,resumed};
 }
 
+test("automatic listening recovery keeps the reason a task did not run", () => {
+  let resume;
+  const ctx = vm.createContext({
+    window: { setTimeout(fn) { resume = fn; return 1; } },
+    isLiveModeActive: true, isLiveMuted: false, liveListenResumeTimer: null,
+    liveStatusText: {}, liveAssistantCaption: {}, liveUserCaption: {}, setLiveMicStatus() {},
+    isSiaSpeaking: () => false, setLiveState(state) { ctx.liveState = state; },
+    startListening() { ctx.liveAssistantCaption.textContent = "Generic listening hint"; },
+  });
+  vm.runInContext(app.slice(app.indexOf("function scheduleLiveListening("), app.indexOf("function stopLiveSpeechSegment(")), ctx);
+  const warning = "Windows was unsure. Nothing ran.";
+  ctx.scheduleLiveListening(1500, warning);
+  resume();
+  assert.equal(ctx.liveState, "LISTENING");
+  assert.equal(ctx.liveAssistantCaption.textContent, warning);
+});
+
+test("Live Voice disables the input track through thinking and playback and only resumes when listening", () => {
+  const track = { enabled: true };
+  const ctx = vm.createContext({
+    isLiveMuted: false, liveState: "LISTENING", liveSegmentVoiceFrames: 3,
+    liveMicStream: { getAudioTracks: () => [track] },
+    liveVoiceOverlay: { classList: { add() {}, remove() {} } },
+    liveStatusText: {}, liveModelBadge: {}, setLiveMicStatus() {},
+    stopLiveSpeechSegment(discard) { assert.equal(discard, true); },
+  });
+  vm.runInContext(app.slice(app.indexOf("function setLiveState("), app.indexOf("function setLiveMicStatus(")), ctx);
+  for (const mode of ["THINKING", "SPEAKING", "LISTENING", "MUTED", "ERROR"]) {
+    ctx.setLiveState(mode);
+    assert.equal(track.enabled, mode === "LISTENING", mode);
+  }
+  ctx.isLiveMuted = true;
+  ctx.setLiveState("LISTENING");
+  assert.equal(track.enabled, false);
+});
+
+test("Live Voice ends one full task over a steady fan and never submits the fan alone", async () => {
+  for (const talk of [false, true]) {
+    let now = 0;
+    let nextFrame;
+    const stops = [];
+    const ctx = vm.createContext({
+      SiaVoiceActivity: require("../client/voiceActivity"),
+      Date: { now: () => now }, window: { setTimeout(fn, ms) { if (ms === 25) nextFrame = fn; return ms; } },
+      isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING",
+      liveMicPending: false, liveMicStream: null, liveMicRequestId: 0,
+      liveAudioBars: [], liveMicStatus: {dataset:{}}, liveSegmentRecorder: null,
+      liveSegmentTranscribing: null, liveSegmentVoiceFrames: 0, liveSegmentNativeFinal: false,
+      liveSegmentHadVoice: false, liveSegmentLastVoiceAt: 0, lastSpokenText: "",
+      liveSegmentSilenceTimer: 0, silenceTimer: 0, LIVE_FINAL_PAUSE_MS: 1200,
+      navigator: {mediaDevices:{getUserMedia: async () => ({
+        getAudioTracks: () => [{readyState: "live", addEventListener(){}}],
+      })}},
+      getAudioContext: () => ({
+        createMediaStreamSource: () => ({connect(){}}),
+        createAnalyser: () => ({getFloatTimeDomainData(samples){
+          const speaking = talk && (now >= 1250 && now < 2000 || now >= 3300 && now < 4150);
+          samples.fill(speaking ? 0.052 : 0.014);
+        }}),
+      }),
+      MediaRecorder: class {}, clearTimeout(){}, setLiveMicStatus(){}, loseLiveMicrophone: assert.fail,
+      startLiveSpeechSegment(){ ctx.liveSegmentRecorder = {}; },
+      stopLiveSpeechSegment(){ stops.push(now); ctx.liveSegmentRecorder = null; },
+    });
+    vm.runInContext(app.slice(app.indexOf("async function startMicVisualizer("), app.indexOf("function stopMicVisualizer(")), ctx);
+    await ctx.startMicVisualizer();
+    for (now = 25; now < 8500 && !stops.length; now += 25) nextFrame();
+    assert.deepEqual(stops, talk ? [6325] : []);
+    if (!talk) assert.equal(ctx.liveSegmentHadVoice, false);
+  }
+});
+
 test("PC mode ignores stale browser speech and never runs an uncertain transcript", async () => {
   const {ctx,recorders,sent,resumed} = setup();
   ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true, encodePcAudio: async audio => audio };

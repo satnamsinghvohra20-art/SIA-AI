@@ -7,11 +7,11 @@ const { normalizePhoneText, isPhoneLike, toWaMeNumber } = require("./whatsappNum
 
 const MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?whatsapp\s+(?:(?:message|text)\b\s*|(?=to\s+))([\s\S]*)$/i;
 const OPEN_WHATSAPP_MESSAGE_REQUEST = /^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:]+)?(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|text|message)\s+(?:a\s+)?(?:message\s+)?(?:to\s+)?([\s\S]+)$/i;
-const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s+(?:saying|that|with\s+(?:the\s+)?message|:\s*)\s*(?<message>[\s\S]+)$/iu;
-const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[\p{L}\p{N}][\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)\s*[.!?]*$/iu;
+const RECIPIENT_FIRST_MESSAGE_REQUEST = /^(?:send|text|message|dm)\s+(?<to>[+\p{L}\p{N}][\p{L}\p{M}\p{N}\s.'’()‐‑–-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)(?:\s+(?:saying|that|with\s+(?:the\s+)?message)\s+|\s*:\s*)(?<message>[\s\S]+)$/iu;
+const RECIPIENT_FIRST_MISSING_MESSAGE = /^(?:send|text|message|dm)\s+(?<to>[+\p{L}\p{N}][\p{L}\p{M}\p{N}\s.'’()‐‑–-]{0,80}?)\s+(?:a\s+)?whatsapp\s+(?:message|text)(?:\s+(?:saying|that))?\s*[.:!?]*$/iu;
 const MESSAGE_TO_CONTACT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+(?<to>[\s\S]+?)\s+on\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
-const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?:to\s+)?(?<to>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+\p{L}\p{N}][+\p{L}\p{N}\s.'’()-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
-const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[+\p{L}\p{N}][+\p{L}\p{N}\s.'’()-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
+const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?:to\s+)?(?<to>"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+\p{L}\p{N}][\p{L}\p{M}\p{N}\s.'’()‐‑–-]{0,80}?)\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?\s*[:,-]?\s*(?<message>[\s\S]+)$/iu;
+const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[+\p{L}\p{N}][\p{L}\p{M}\p{N}\s.'’()‐‑–-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
 const MAX_CONTACT_NAME_WORDS = 8;
 const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
 const pendingContactClarifications = new Map();
@@ -44,7 +44,7 @@ function numericRecipientAndMessage(remainder) {
   if (!end || end === text.length) return null;
   const to = text.slice(0, end);
   if (!isPhoneLike(to)) return null;
-  const message = text.slice(end).trim().replace(/^saying\s+/i, "");
+  const message = text.slice(end).trim().replace(/^(?:saying|that)(?:\s+|$)/i, "");
   return { to, message };
 }
 
@@ -72,8 +72,10 @@ function rememberContactClarification(sessionId, value) {
   });
 }
 
-function cleanMessage(value) {
-  return String(value || "").trim().replace(/^(?:[.,:;!?-]\s*)/, "").replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
+function cleanMessage(value, { separated = false } = {}) {
+  const text = String(value || "").trim();
+  const body = separated ? text : text.replace(/^(?:[.,:;!?-]\s*)/, "");
+  return body.replace(/^(["'])([\s\S]*)\1$/, "$2").trim();
 }
 
 function cleanRecipient(value) {
@@ -107,73 +109,83 @@ function contactSearchCandidates(remainder) {
 function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   const text = normalizeDeviceRequest(instruction, { preserveEnding: true });
   const missingMessage = { recognized: true, error: "Please include the message you want sent to this WhatsApp contact." };
+  const appFirst = text.match(MESSAGE_REQUEST) || text.match(OPEN_WHATSAPP_MESSAGE_REQUEST);
+  // Once the user has separated a recipient from a body, words inside
+  // that body ("on WhatsApp", "to ...", etc.) cannot change the recipient.
+  if (appFirst) {
+    const [head] = appFirst[1].split(/[:,;\n]|[.!?]\s+|\s+(?:saying|that)\s+/iu, 1);
+    if (!/\s+(?:on|via|through)\s+whatsapp\b/iu.test(head)) {
+      return parseWhatsAppBody(appFirst[1], contactName, missingMessage);
+    }
+  }
   if (/^(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+[^,:;!?]+\s+(?:on|via|through)\s+whatsapp[.!?]*$/iu.test(text)) {
     return missingMessage;
   }
+  const messageFirstOnWhatsApp = text.match(MESSAGE_FIRST_ON_WHATSAPP);
+  if (messageFirstOnWhatsApp && !/\bwhatsapp\b/i.test(messageFirstOnWhatsApp.groups.message)) {
+    const to = cleanRecipient(messageFirstOnWhatsApp.groups.to);
+    const message = cleanMessage(messageFirstOnWhatsApp.groups.message);
+    if (to && message) return { recognized: true, to, message };
+  }
+  if (/^(?:text|message|tell|dm|send)\s+[^:,\n]+\s+(?:on|via|through)\s+whatsapp(?:\s+(?:saying|that))?[\s:,.!?]*$/iu.test(text)) return missingMessage;
   const messageToContact = text.match(MESSAGE_TO_CONTACT_ON_WHATSAPP);
   if (messageToContact) {
     const to = cleanRecipient(messageToContact.groups.to);
-    const message = cleanMessage(messageToContact.groups.message);
+    const message = cleanMessage(messageToContact.groups.message, { separated: true });
     if (to && message) return { recognized: true, to, message };
   }
   const recipientOnWhatsApp = text.match(RECIPIENT_ON_WHATSAPP);
   if (recipientOnWhatsApp) {
     const to = cleanRecipient(recipientOnWhatsApp.groups.to);
-    const message = cleanMessage(recipientOnWhatsApp.groups.message);
+    const message = cleanMessage(recipientOnWhatsApp.groups.message, { separated: true });
     if (to && message) return { recognized: true, to, message };
   }
-  const messageFirstOnWhatsApp = text.match(MESSAGE_FIRST_ON_WHATSAPP);
-  if (messageFirstOnWhatsApp) {
-    const to = cleanRecipient(messageFirstOnWhatsApp.groups.to);
-    const message = cleanMessage(messageFirstOnWhatsApp.groups.message);
-    if (to && message) return { recognized: true, to, message };
-  }
-
   const recipientFirstMatch = text.match(RECIPIENT_FIRST_MESSAGE_REQUEST);
   if (recipientFirstMatch) {
     const recipient = cleanRecipient(recipientFirstMatch.groups.to);
-    const message = cleanMessage(recipientFirstMatch.groups.message);
+    const message = cleanMessage(recipientFirstMatch.groups.message, { separated: true });
     if (recipient && message) return { recognized: true, to: recipient, message };
   }
 
   const recipientFirstMissing = text.match(RECIPIENT_FIRST_MISSING_MESSAGE);
   if (recipientFirstMissing) return missingMessage;
 
-  const match = text.match(MESSAGE_REQUEST);
-  const openAndMessageMatch = text.match(OPEN_WHATSAPP_MESSAGE_REQUEST);
-  if (!match && !openAndMessageMatch) return { recognized: false };
+  return { recognized: false };
+}
 
-  let remainder = (match?.[1] || openAndMessageMatch?.[1] || "").trim();
+function parseWhatsAppBody(raw, contactName, missingMessage) {
+  const remainder = raw.trim();
   if (!remainder) {
     return { recognized: true, error: "Tell me the WhatsApp contact and the message to send." };
   }
   const numericRequest = numericRecipientAndMessage(remainder.replace(/^to\s+/i, ""));
   if (numericRequest) {
+    if (!numericRequest.message) return missingMessage;
     if (!toWaMeNumber(numericRequest.to)) {
       return { recognized: true, error: "Use a complete WhatsApp number with its country code (7 to 15 digits). Nothing was sent." };
     }
     return { recognized: true, to: numericRequest.to, message: numericRequest.message };
   }
   const target = remainder.replace(/^to\s+/i, "").trim();
-  if (/^(?:"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+()\d.\s-]+)[.!?:,]*$/u.test(target) ||
+  if (isPhoneLike(target) || /^(?:"[^"]+"|'[^']+'|“[^”]+”|‘[^’]+’|[+()\d.\s-]+)[.!?:,]*$/u.test(target) ||
       /^[^,:;!?]+[,:]$/u.test(target) || (/^to\s+/i.test(remainder) && !/\s/.test(target) && !/[:,]/.test(target))) {
     return missingMessage;
   }
 
   const taskConnector = /\s+(?:and\s+then|then|after\s+that|and\s+also|and)\s+(?=(?:open|launch|start|play|search|find|send|text|message|call|create|delete|run|take|lock|close)\b)/i;
-  const hasExplicitMessageBoundary = /:|\b(?:saying|that)\b|^(?:"[^"]+"|'[^']+')\s/.test(remainder)
+  const hasExplicitMessageBoundary = /[:;\n]|\b(?:saying|that)\b|^(?:"[^"]+"|'[^']+')\s/.test(remainder)
     || (/^to\s+/i.test(remainder) && /(?:,|[.!?])\s+\S/u.test(remainder));
   if (!hasExplicitMessageBoundary && taskConnector.test(remainder)) return { recognized: false };
 
   let recipient = "";
   let message = "";
-  const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)\s*(?::|,)?\s+(.+)$/iu);
+  const quotedName = remainder.match(/^(?:to\s+)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)(?:\s*[:,]\s*|\s+)([\s\S]+)$/iu);
   // In voice transcripts the first comma often follows "Hi [name]".
   // Check only the complete name before the greeting, never a shorter
   // contact or a name that includes part of the dictated message.
   const greeting = target.match(/^([\p{L}\p{M}\p{N}'’()-]+(?:\s+[\p{L}\p{M}\p{N}'’()-]+){0,7}?)\s+(?:hi|hey|hello|namaste)\b/iu);
-  const explicitSeparator = remainder.match(/^to\s+(.+?)\s*(?::|,|[.!?]\s+|\s+(?:saying|that)\s+)(.+)$/iu)
-    || remainder.match(/^(?:to\s+)?(.+?)\s*(?::|\s+(?:saying|that)\s+)(.+)$/iu);
+  const explicitSeparator = remainder.match(/^to\s+(.+?)(?:[:,;\n]|[.!?]\s+|\s+(?:saying|that)\s+)([\s\S]+)$/iu)
+    || remainder.match(/^(?:to\s+)?(.+?)(?:[:;\n]|\s+(?:saying|that)\s+)([\s\S]+)$/iu);
 
   if (quotedName) {
     recipient = (quotedName[1] || quotedName[2] || quotedName[3] || quotedName[4]).trim();
@@ -203,7 +215,9 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
   }
 
   recipient = cleanRecipient(recipient);
-  message = cleanMessage(message);
+  // A structured separator was already consumed. Preserve punctuation such
+  // as a negative value, a bullet, or a question mark in the actual body.
+  message = cleanMessage(message, { separated: Boolean(quotedName || explicitSeparator) });
   if (!recipient || !message) {
     return {
       recognized: true,

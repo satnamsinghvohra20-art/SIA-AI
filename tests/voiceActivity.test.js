@@ -177,6 +177,57 @@ test("short pauses do not stop capture and renewed speech resets the silence tim
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 4_300, 4_300), "silence");
 });
 
+test("chat and live audio finish after a pause over continuous background sound", () => {
+  for (const interval of [25, 100]) {
+    for (const baseline of [0.001, 0.006, 0.012, 0.02]) {
+      const capture = { noiseFloor: 0.003 };
+      let finish;
+      for (let now = 0; now < 22000; now += interval) {
+        const speaking = (now >= 900 && now < 1800) || (now >= 3100 && now < 4000);
+        const level = speaking ? (now % 300 === 0 ? 0.08 : 0.04) : baseline * (now % 200 ? 1.03 : 0.97);
+        capture.noiseFloor = voiceActivity.updateNoiseFloor(capture.noiseFloor, level, now);
+        const reason = voiceActivity.updateCaptureFrame(capture, level, now, now);
+        if (reason) {
+          finish = { reason, now };
+          break;
+        }
+      }
+      assert.deepEqual(finish, { reason: "silence", now: 4000 - interval + 2200 });
+    }
+  }
+});
+
+test("steady noise alone never triggers upload and the threshold recovers in a quieter room", () => {
+  const capture = { noiseFloor: 0.003 };
+  for (let t = 0; t <= 20000; t += 100) {
+    const reason = voiceActivity.updateCaptureFrame(capture, 0.015, t, t);
+    assert.equal(reason, t < 20000 ? null : "no-speech");
+  }
+  assert.equal(capture.speechStarted, false);
+  assert.ok(capture.activity.levels.length < 12);
+  for (let t = 20100; t <= 21200; t += 100) voiceActivity.updateCaptureFrame(capture, 0.001, t, t);
+  for (let t = 21300; t <= 21600; t += 100) voiceActivity.updateCaptureFrame(capture, 0.008, t, t);
+  assert.equal(capture.speechStarted, true);
+});
+
+test("a selected microphone is requested exactly across recorded dictation modes", () => {
+  const storage = new Map();
+  const open = () => {
+    const window = { localStorage: {
+      getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
+    } };
+    vm.runInNewContext(fs.readFileSync(require.resolve("../client/voiceActivity"), "utf8"), { window });
+    return window.SiaVoiceActivity;
+  };
+  const voice = open();
+  voice.selectMicrophone("fixture-usb-mic");
+  for (const pc of [false, true]) {
+    assert.equal(open().recordingConstraints(pc).deviceId.exact, "fixture-usb-mic");
+  }
+  voice.selectMicrophone("");
+  assert.equal(open().recordingConstraints(false).deviceId, undefined);
+});
+
 test("automatic capture reports no speech after its twenty-second listening timeout", () => {
   const capture = { noiseFloor: 0.003, voiceFrames: 0, speechStarted: false, lastVoiceAt: 0 };
   assert.equal(voiceActivity.updateCaptureFrame(capture, 0.001, 19_999, 19_999), null);
@@ -194,7 +245,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.18"[\s\S]*src="app\.js\?v=/);
+  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.19"[\s\S]*src="app\.js\?v=/);
 });
 
 test("chat microphone explains automatic submission after speech", () => {

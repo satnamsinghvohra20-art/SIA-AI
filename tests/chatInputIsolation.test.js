@@ -157,6 +157,21 @@ test("an expired transcription cannot execute even if the transport returns late
   assert.equal(vm.runInContext("activeVoiceCapture", ctx), null);
 });
 
+test("unplug before a recorder stop event prevents partial chat and device commands", async () => {
+  for (const device of [false, true]) {
+    const { ctx, events } = setup();
+    const track = { readyState: "live", stop() {} };
+    ctx.navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [track], getAudioTracks: () => [track] });
+    await ctx.toggleVoiceCapture(device ? ctx.deviceMicBtn : ctx.micBtn, assert.fail);
+    events.capture.speechStarted = true;
+    events.dataavailable({data:new Blob(["truncated"])});
+    track.readyState = "ended";
+    await events.stop();
+    assert.equal(events.request, undefined);
+    assert.match(events.failure, /disconnected/);
+  }
+});
+
 test("manual stop without speech and recorder failure never send partial audio", async () => {
   for (const mode of ["silent", "error", "limit"]) {
     const { ctx, events, response } = setup();

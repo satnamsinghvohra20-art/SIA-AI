@@ -273,6 +273,12 @@ need the browser extension. Chat alone needs only a browser and sign-in.
 - WhatsApp Web reuses the existing tab. Explicit WhatsApp commands in chat,
   Live Voice, Device Control and Customer follow-up send directly after the
   recipient check. A missing or ambiguous recipient stops the action.
+  Separate the recipient from the message with a colon, for example
+  `Send a WhatsApp message to Priya Sharma: Meet at 5:30?` or
+  `Send +1 202 555 0112 a WhatsApp message: I’ll call tomorrow.`
+  Use the full international number for unsaved contacts. The parser accepts
+  Devanagari, Gurmukhi, Arabic-Indic and Persian digits in phone numbers.
+  Digits in the message keep their original formatting.
   Model-generated actions and calls retain their review step. Android actions
   require the paired Android companion.
 - Device-control tasks are tied to your signed session cookie the same way
@@ -290,16 +296,25 @@ requests. Allow microphone access in your browser. The **Mic** selector above
 the chat applies to chat, Device Control and SIA Live. It remembers your choice
 in this browser.
 
+- **Check mic** lets you select a microphone and run a six-second level check
+  in this browser. The check measures input locally. It never saves audio,
+  requests a transcript or submits a task. A signal confirms only that the
+  browser received sound. If a saved device is disconnected, choose another
+  input or **Browser default**. The level is the highest measured RMS level in dBFS.
 - **Automatic** keeps browser recognition for Live Voice where available.
-  Chat, Device Control and the Live Voice fallback use the server's configured
-  speech providers, which may consume credits.
+  When you select a specific input, Live Voice uses a recording from that
+  device because native recognition can use the browser's default mic.
+  Chat, Device Control and recorded Live Voice requests in Automatic mode use
+  the server's configured speech providers, which may consume credits.
 - **Windows PC · English** transcribes with the paired Windows computer's
   installed English speech recognizer. Audio travels through the SIA server
   to the PC. This option uses no external speech-to-text service and does
   not fall back to one when the PC is unavailable. The desktop helper reads
   the submitted recording, without opening the PC's microphone. Your browser
-  still needs microphone access. Replies and optional voice output have their
-  own provider settings.
+  still needs microphone access. The companion starts the Windows speech
+  helper when it connects. Each recording gets a fresh recognizer inside
+  that process. The helper closes on disconnect. Replies and optional voice
+  output have their own provider settings.
 
 After updating the repository on a previously paired Windows PC, run
 `node scripts/startDesktopCompanion.js` once to load the updated helper.

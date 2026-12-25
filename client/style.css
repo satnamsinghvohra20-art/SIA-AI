@@ -2225,6 +2225,20 @@ form.chat-history-row button {
   background: var(--panel);
 }
 .workflow-dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+.mic-check { width: min(460px, calc(100vw - 32px)); font: 14px/1.5 var(--sans); }
+.mic-check .models-modal-header { padding: 0 0 12px; }
+.mic-check h2 { font-size: 18px; margin: 0; }
+.workflow-dialog.mic-check p { color: #bdc3d3; margin: 12px 0 16px; }
+.mic-check label { font-weight: 600; }
+.mic-check select { min-width: 0; text-overflow: ellipsis; }
+.mic-check-level { margin-top: 20px; height: 9px; background: var(--bg); border-radius: 6px; overflow: hidden; }
+.mic-check-level span { display: block; width: 100%; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+#mic-check-result { color: var(--text); min-height: 3em; }
+#mic-check-result[data-kind="signal"] { color: var(--accent); }
+#mic-check-result[data-kind="warning"] { color: #ffbe91; }
+#mic-check-start { width: 100%; min-height: 40px; background: var(--accent); border: 0; color: #10151a; font-weight: 600; }
+#mic-check-close { background: var(--panel-raised); color: var(--text); font-size: 18px; border: 1px solid var(--border); }
+.mic-check #mic-check-route { font-size: 13px; }
 .workflow-dialog form, #workflow-fields { display: grid; gap: 16px; }
 .workflow-dialog label { display: grid; gap: 7px; }
 .workflow-dialog input, .workflow-dialog select, .workflow-dialog textarea {

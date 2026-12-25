@@ -10,88 +10,170 @@ Add-Type -AssemblyName System.Speech
 $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
 $english = $installed | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1
 if (-not $english) { exit 3 }
-$engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($english)
-$stream = [IO.MemoryStream]::new()
-try {
-  [Console]::OpenStandardInput().CopyTo($stream)
-  $stream.Position = 0
-  $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(16000, 16, 1)
-  $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
-  $engine.SetInputToAudioStream($stream, $format)
-  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(1200)
-  $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(1500)
-  $parts = [Collections.Generic.List[string]]::new()
-  $confidence = 1.0
-  $review = $false
-  $null = Register-ObjectEvent $engine SpeechRecognized -SourceIdentifier 'phrase'
-  $null = Register-ObjectEvent $engine SpeechRecognitionRejected -SourceIdentifier 'unclear'
-  $null = Register-ObjectEvent $engine RecognizeCompleted -SourceIdentifier 'complete'
-  $engine.InitialSilenceTimeout = [TimeSpan]::FromSeconds(20)
-  $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-  while ($true) {
-    $item = Wait-Event -Timeout 15
-    if (-not $item) { exit 4 }
-    Remove-Event -EventIdentifier $item.EventIdentifier
-    if ($item.SourceIdentifier -eq 'complete') {
-      if ($item.SourceEventArgs.Error -or $item.SourceEventArgs.Cancelled) { exit 4 }
-      break
+
+# Each recording has a fresh engine and stream. Clear its events before the next one.
+function Read-SiaRecording([byte[]]$samples, [int]$sequence) {
+  $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($english)
+  $stream = [IO.MemoryStream]::new($samples, $false)
+  try {
+    $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(16000, 16, 1)
+    $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    $engine.SetInputToAudioStream($stream, $format)
+    $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(1200)
+    $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(1500)
+    $parts = [Collections.Generic.List[string]]::new()
+    $confidence = 1.0
+    $review = $false
+    $null = Register-ObjectEvent $engine SpeechRecognized -SourceIdentifier 'phrase'
+    $null = Register-ObjectEvent $engine SpeechRecognitionRejected -SourceIdentifier 'unclear'
+    $null = Register-ObjectEvent $engine RecognizeCompleted -SourceIdentifier 'complete'
+    $engine.InitialSilenceTimeout = [TimeSpan]::FromSeconds(20)
+    $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+    while ($true) {
+      $item = Wait-Event -Timeout 15
+      if (-not $item) { exit 4 }
+      Remove-Event -EventIdentifier $item.EventIdentifier
+      if ($item.SourceIdentifier -eq 'complete') {
+        if ($item.SourceEventArgs.Error -or $item.SourceEventArgs.Cancelled) { exit 4 }
+        break
+      }
+      if ($item.SourceIdentifier -eq 'unclear') { $review = $true; continue }
+      $phrase = $item.SourceEventArgs.Result
+      if (-not $phrase.Text -or $parts.Count -ge 64) { exit 4 }
+      $parts.Add($phrase.Text.Trim())
+      $confidence = [Math]::Min($confidence, [double]$phrase.Confidence)
     }
-    if ($item.SourceIdentifier -eq 'unclear') { $review = $true; continue }
-    $phrase = $item.SourceEventArgs.Result
-    if (-not $phrase.Text -or $parts.Count -ge 64) { exit 4 }
-    $parts.Add($phrase.Text.Trim())
-    $confidence = [Math]::Min($confidence, [double]$phrase.Confidence)
+    [PSCustomObject]@{ sequence = $sequence; text = $parts -join ' '; confidence = $confidence; review = $review } | ConvertTo-Json -Compress
+  } finally {
+    foreach ($name in 'phrase', 'unclear', 'complete') {
+      Unregister-Event -SourceIdentifier $name -ErrorAction SilentlyContinue
+      Remove-Event -SourceIdentifier $name -ErrorAction SilentlyContinue
+    }
+    $engine.Dispose()
+    $stream.Dispose()
   }
-  [PSCustomObject]@{ text = $parts -join ' '; confidence = $confidence; review = $review } | ConvertTo-Json -Compress
-} finally {
-  $engine.Dispose()
-  $stream.Dispose()
+}
+$reader = [IO.BinaryReader]::new([Console]::OpenStandardInput())
+$sequence = 0
+[Console]::Out.WriteLine('ready')
+[Console]::Out.Flush()
+while ($true) {
+  try { $length = $reader.ReadInt32() } catch [IO.EndOfStreamException] { break }
+  if ($length -lt 2 -or $length -gt ${MAX_DICTATION_BYTES} -or ($length % 2)) { exit 4 }
+  $samples = $reader.ReadBytes($length)
+  if ($samples.Length -ne $length) { exit 4 }
+  $sequence++
+  try {
+    [Console]::Out.WriteLine((Read-SiaRecording $samples $sequence))
+    [Console]::Out.Flush()
+  } finally {
+    [Array]::Clear($samples, 0, $length)
+    $samples = $null
+  }
 }
 `;
 
-let inProgress = false;
-async function transcribePcm(encoded) {
-  if (process.platform !== "win32") throw new Error("Windows dictation requires a Windows PC.");
-  if (typeof encoded !== "string" || !encoded || encoded.length > Math.ceil(MAX_DICTATION_BYTES / 3) * 4) {
-    throw new Error("Invalid PC audio recording.");
+function createDictationWorker({ platform = process.platform, spawnImpl = spawn, timeoutMs = 30_000 } = {}) {
+  let worker = null;
+
+  function retire(state, unavailable = false) {
+    if (!state || worker !== state) return;
+    worker = null;
+    clearTimeout(state.startup);
+    const request = state.request;
+    state.request = null;
+    if (request) {
+      clearTimeout(request.timer);
+      if (unavailable) request.resolve({ unavailable: true });
+      else request.reject(new Error("Windows could not transcribe that recording."));
+    }
+    if (state.child.exitCode == null) state.child.kill();
   }
-  const samples = Buffer.from(encoded, "base64");
-  if (!samples.length || samples.length > MAX_DICTATION_BYTES || samples.length % 2 || samples.toString("base64") !== encoded) {
-    throw new Error("Invalid PC audio recording.");
+
+  function writeRequest(state) {
+    const request = state.request;
+    if (!request || !state.ready) return;
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(request.samples.length);
+    try {
+      state.child.stdin.write(length);
+      state.child.stdin.write(request.samples);
+      request.samples = null;
+    } catch {
+      retire(state);
+    }
   }
-  if (inProgress) throw new Error("PC dictation is busy.");
-  inProgress = true;
-  try {
-    return await new Promise((resolve, reject) => {
-      const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
-        windowsHide: true, timeout: 17000, stdio: ["pipe", "pipe", "ignore"],
-      });
-      let output = "";
-      child.on("error", reject);
-      child.stdin.on("error", () => {}); // An absent speech pack can close the pipe early.
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", chunk => {
-        output += chunk;
-        if (output.length > 65536) child.kill();
-      });
-      child.once("close", code => {
-        try {
-          if (code === 3) return resolve({ unavailable: true });
-          if (code !== 0) throw new Error("Recognition failed.");
-          const result = JSON.parse(output);
-          if (typeof result.text !== "string" || !Number.isFinite(result.confidence) || typeof result.review !== "boolean") {
-            throw new Error("Incomplete PC recognition.");
-          }
-          resolve({ text: result.text.trim(), confidence: result.confidence, review: result.review });
-        } catch {
-          reject(new Error("Windows could not transcribe that recording."));
-        }
-      });
-      child.stdin.end(samples);
+
+  function readResponse(state, chunk) {
+    if (state !== worker) return;
+    state.buffer += chunk;
+    if (state.buffer.length > 65536) return retire(state);
+    const end = state.buffer.indexOf("\n");
+    if (end < 0) return;
+    // No pipelining. Extra output or a stale sequence number invalidates this process.
+    if (end !== state.buffer.length - 1) return retire(state);
+    const line = state.buffer.trim();
+    state.buffer = "";
+    if (!state.ready) {
+      if (line !== "ready") return retire(state);
+      state.ready = true;
+      clearTimeout(state.startup);
+      writeRequest(state);
+      return;
+    }
+    const request = state.request;
+    if (!request) return retire(state);
+    let result;
+    try { result = JSON.parse(line); } catch { return retire(state); }
+    if (result?.sequence !== state.sequence || typeof result.text !== "string" ||
+        !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1 ||
+        typeof result.review !== "boolean") return retire(state);
+    clearTimeout(request.timer);
+    state.request = null;
+    request.resolve({ text: result.text.trim(), confidence: result.confidence, review: result.review });
+  }
+
+  function start() {
+    if (worker) return worker;
+    const child = spawnImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
+      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     });
-  } finally {
-    inProgress = false;
+    const state = worker = { child, buffer: "", sequence: 0, ready: false, request: null };
+    state.startup = setTimeout(() => retire(state), timeoutMs);
+    child.once("error", () => retire(state));
+    child.once("close", code => retire(state, code === 3));
+    child.stdin.on("error", () => retire(state));
+    child.stdout.on("error", () => retire(state));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", chunk => readResponse(state, chunk));
+    return state;
   }
+
+  async function transcribePcm(encoded) {
+    if (platform !== "win32") throw new Error("Windows dictation requires a Windows PC.");
+    if (typeof encoded !== "string" || !encoded || encoded.length > Math.ceil(MAX_DICTATION_BYTES / 3) * 4) {
+      throw new Error("Invalid PC audio recording.");
+    }
+    if (worker?.request) throw new Error("PC dictation is busy.");
+    const samples = Buffer.from(encoded, "base64");
+    if (!samples.length || samples.length > MAX_DICTATION_BYTES || samples.length % 2 || samples.toString("base64") !== encoded) {
+      throw new Error("Invalid PC audio recording.");
+    }
+    const state = start();
+    return new Promise((resolve, reject) => {
+      state.sequence++;
+      state.request = { resolve, reject, samples, timer: setTimeout(() => retire(state), timeoutMs) };
+      writeRequest(state);
+    });
+  }
+
+  function warmDictation() {
+    if (platform !== "win32") return;
+    // Startup is optional. A later request can start a fresh process.
+    try { start(); } catch {}
+  }
+
+  return { transcribePcm, warmDictation, closeDictation: () => retire(worker) };
 }
 
-module.exports = { transcribePcm };
+module.exports = { createDictationWorker, ...createDictationWorker() };

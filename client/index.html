@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.23" />
+  <link rel="stylesheet" href="style.css?v=2.6.24" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -129,6 +129,7 @@
           <option value="pc">Windows PC · English</option>
         </select>
       </label>
+      <button id="mic-check-btn" type="button" aria-haspopup="dialog" aria-controls="mic-check-dialog">Check mic</button>
       <span id="dictation-note" role="status" hidden>English audio travels through SIA to your paired PC for transcription. No speech provider is used.</span>
       <div id="chat-history-list" class="chat-history-list" hidden>
         <input id="chat-history-search" class="chat-history-search" type="search" placeholder="Search previous chats…" aria-label="Search previous chats" autocomplete="off" />
@@ -137,6 +138,20 @@
     </nav>
 
     <div id="memory-sync-warning" role="status" hidden>Chat storage is temporarily unavailable. Recent changes may be unsaved. Check the result before repeating a task.</div>
+    <dialog id="mic-check-dialog" class="workflow-dialog mic-check" aria-labelledby="mic-check-title" aria-describedby="mic-check-help">
+      <div class="models-modal-header">
+        <h2 id="mic-check-title">Check microphone</h2>
+        <button type="button" class="models-close-btn" id="mic-check-close" aria-label="Close microphone check">×</button>
+      </div>
+      <p id="mic-check-help">Speak for a few seconds after you start. This check only measures sound levels in your browser. No audio is saved or uploaded, and no tasks run.</p>
+      <label>Microphone for chat, Device Control and SIA Live
+        <select id="mic-check-source"><option value="">Browser default</option></select>
+      </label>
+      <p id="mic-check-route" hidden>With this microphone, Live Voice sends requests to SIA for transcription. Automatic mode may use provider credits. Choose Windows PC · English for local recognition on your paired PC. The level check stays in this browser.</p>
+      <div class="mic-check-level" aria-hidden="true"><span id="mic-check-bar"></span></div>
+      <p id="mic-check-result" role="status" aria-live="polite">Ready for a six-second check.</p>
+      <button id="mic-check-start" class="send-btn" type="button">Start check</button>
+    </dialog>
     <dialog id="workflow-dialog" class="workflow-dialog" aria-labelledby="workflow-title">
       <div class="models-modal-header">
         <h2 id="workflow-title">Everyday workflows</h2>
@@ -551,8 +566,9 @@
 
   <script src="markdown.js?v=1.0.0"></script>
   <script src="fileDownload.js?v=1.0.0"></script>
-  <script src="voiceActivity.js?v=1.0.18"></script>
+  <script src="voiceActivity.js?v=1.0.19"></script>
   <script src="workflows.js?v=1.0.1"></script>
-  <script src="app.js?v=2.7.75"></script>
+  <script src="app.js?v=2.7.76"></script>
+  <script src="micCheck.js?v=1.0.0"></script>
 </body>
 </html>

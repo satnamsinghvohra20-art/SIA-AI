@@ -3,7 +3,7 @@ const { promisify } = require("node:util");
 const assert = require("node:assert/strict");
 const WebSocket = require("ws");
 const { PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm } = require("../desktop-companion/windowsDictation");
+const { transcribePcm, closeDictation } = require("../desktop-companion/windowsDictation");
 
 const phrase = "What programs are currently running";
 
@@ -24,7 +24,7 @@ async function writeSpeechFixture(destination) {
       $prompt.AppendBreak([TimeSpan]::FromSeconds(40))
       $speaker.Speak($prompt)
     } finally { $speaker.Dispose() }
-  `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: phrase }, windowsHide: true, timeout: 15000 });
+  `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: phrase }, windowsHide: true, timeout: 60000 });
 }
 
 async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
@@ -35,6 +35,7 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   endpoint.searchParams.set("ownerId", pairing.command.split(" ").at(-1));
   const pc = new WebSocket(endpoint);
   const actions = [], transcripts = [], uploads = [];
+  const processingMs = [], failures = [];
   pc.on("message", async raw => {
     const { id, action, params } = JSON.parse(raw.toString());
     if (!id) return;
@@ -42,7 +43,9 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     try {
       let result;
       if (action === PC_DICTATION_ACTION) {
-        result = await transcribePcm(params.pcm);
+        const start = Date.now();
+        try { result = await transcribePcm(params.pcm); }
+        finally { processingMs.push(Date.now() - start); }
         transcripts.push(result);
       } else if (action === "list_running_apps") {
         result = { success: true, scope: "desktop_windows", windows: [{ title: "Voice test editor", name: "editor" }] };
@@ -51,6 +54,7 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
       }
       pc.send(JSON.stringify({ id, ok: true, result }));
     } catch (error) {
+      failures.push(error.message);
       pc.send(JSON.stringify({ id, ok: false, error: error.message }));
     }
   });
@@ -98,13 +102,14 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     assert.deepEqual(uploads, Array(3).fill("/api/voice/transcribe/pc"));
     assert.deepEqual(actions, Array(3).fill([PC_DICTATION_ACTION, "list_running_apps"]).flat());
     assert.deepEqual(transcripts.map(result => result.text.toLowerCase()), Array(3).fill(phrase.toLowerCase()));
-    console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads });
+    console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads, processingMs });
   } catch (error) {
     const status = await devtools.evaluate(`[liveState,liveAssistantCaption.textContent,liveMicStatus.textContent,
       document.getElementById("device-log").innerText,deviceMicBtn.title,activeVoiceCapture?.recorder?.state,input.placeholder]`);
-    throw new Error(error.message + " " + JSON.stringify({ actions, uploads, transcripts, status }));
+    throw new Error(error.message + " " + JSON.stringify({ actions, uploads, transcripts, status, processingMs, failures }));
   } finally {
     pc.close();
+    closeDictation();
   }
 }
 

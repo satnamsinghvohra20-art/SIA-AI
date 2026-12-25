@@ -33,9 +33,44 @@
     return Math.min(maximumNoiseFloor, floor * (1 - adaptationRate) + Math.max(0, rms) * adaptationRate);
   }
 
+  // A fixed startup floor can mistake a fan for never-ending speech.
+  // Track a short band of *levels* only. Varying speech and single loud
+  // frames cannot raise the threshold. A quieter room lowers it again.
+  function measureVoice(state, rms, now, noiseFloor, options = {}) {
+    const levels = state.levels ||= [];
+    const base = getThreshold(noiseFloor, options);
+    if (!Number.isFinite(rms) || rms < 0) return { active: false };
+    if (levels.length && now - levels.at(-1).at > 300) levels.length = 0;
+    levels.push({ at: now, rms });
+    while (levels.length > 48 || now - levels[0].at > 850) levels.shift();
+    const previous = state.ambient || 0;
+    let noiseOnly = false;
+    if (levels.length >= 7 && now - levels[0].at >= 650) {
+      const low = Math.min(...levels.map(frame => frame.rms));
+      const high = Math.max(...levels.map(frame => frame.rms));
+      if (high < base) state.ambient = 0;
+      else if (low > 0 && high <= low * 1.35 && high <= 0.08) {
+        state.ambient = (high + low) / 2;
+        // Retract an initial trigger made entirely of steady background
+        // sound, but preserve speech that preceded a noisy pause.
+        noiseOnly = !state.varied && (state.peak || 0) <= state.ambient * 1.45;
+      }
+    }
+    const threshold = Math.max(base, (state.ambient || 0) * 1.45);
+    const active = rms >= threshold;
+    if (active) {
+      if (previous && rms > previous * 1.45) state.varied = true;
+      if (state.peak && (rms > state.peak * 1.6 || rms < state.peak * 0.65)) state.varied = true;
+      state.peak = Math.max(rms, state.peak || 0);
+    }
+    return { active, noiseOnly };
+  }
+
   function updateCaptureFrame(capture, rms, elapsedMs, now = Date.now()) {
     if (!capture || typeof capture !== "object") return null;
-    if (isVoiceActive(rms, capture.noiseFloor)) {
+    const frame = measureVoice(capture.activity ||= {}, rms, now, capture.noiseFloor);
+    if (frame.noiseOnly) capture.speechStarted = false;
+    if (frame.active) {
       capture.voiceFrames = (Number.isFinite(capture.voiceFrames) ? capture.voiceFrames : 0) + 1;
       if (capture.voiceFrames >= 2) {
         capture.speechStarted = true;
@@ -70,10 +105,23 @@
     return root.document?.getElementById("dictation-source")?.value === "pc";
   }
 
+  let microphoneId = "";
+  try { microphoneId = root.localStorage?.getItem("siaMicrophoneId") || ""; } catch (_) {}
+
+  function selectedMicrophone() { return microphoneId; }
+  function selectMicrophone(id) {
+    microphoneId = String(id || "");
+    try {
+      if (microphoneId) root.localStorage?.setItem("siaMicrophoneId", microphoneId);
+      else root.localStorage?.removeItem("siaMicrophoneId");
+    } catch (_) {}
+  }
+
   function recordingConstraints(pc) {
     // Keep echo cancellation. Windows scored the browser's gain- and
     // noise-processed recording much lower in the synthetic mic test.
-    return { echoCancellation: true, noiseSuppression: !pc, autoGainControl: !pc };
+    return { echoCancellation: true, noiseSuppression: !pc, autoGainControl: !pc,
+      ...(microphoneId ? { deviceId: { exact: microphoneId } } : {}) };
   }
 
   async function encodePcAudio(audio, signal) {
@@ -169,7 +217,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
+  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, selectedMicrophone, selectMicrophone, measureVoice, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

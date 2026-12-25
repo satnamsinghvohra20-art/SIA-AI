@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 const html = fs.readFileSync("client/index.html", "utf8");
-const client = fs.readFileSync("client/app.js", "utf8");
+// Audit all local scripts actually loaded by the page, including mic controls.
+const client = [...html.matchAll(/<script\b[^>]*\bsrc="\/?([\w.-]+\.js)(?:\?[^"]*)?"/g)]
+  .map(([, file]) => fs.readFileSync("client/" + file, "utf8")).join("\n");
 const server = fs.readFileSync("server/index.js", "utf8");
 
 test("every visible form control is wired into the client application", () => {

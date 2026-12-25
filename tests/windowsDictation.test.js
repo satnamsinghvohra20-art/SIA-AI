@@ -1,0 +1,112 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
+const { createDictationWorker } = require("../desktop-companion/windowsDictation");
+const { MAX_DICTATION_BYTES } = require("../server/deviceControl/companionProtocol");
+
+function setup(t, options = {}) {
+  const children = [];
+  const api = createDictationWorker({
+    platform: "win32",
+    spawnImpl(program, args, config) {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), kills: 0,
+        kill() { this.kills++; }, program, args, config,
+        reply(sequence, text, review = false) {
+          this.stdout.write(JSON.stringify({ sequence, text, confidence: 0.87, review }) + "\r\n");
+        },
+      });
+      children.push(child);
+      return child;
+    },
+    ...options,
+  });
+  t.after(api.closeDictation);
+  return { children, ...api };
+}
+
+test("Windows dictation starts silently, sends only length-prefixed samples and isolates successive turns", async t => {
+  const { children, transcribePcm, warmDictation, closeDictation } = setup(t);
+  warmDictation();
+  warmDictation();
+  const [child] = children;
+  assert.equal(child.program, "powershell.exe");
+  assert.equal(child.config.windowsHide, true);
+  assert.doesNotMatch(child.args.join(" "), /SetInputToDefaultAudioDevice|Invoke-Expression/i);
+  const first = transcribePcm("AAECAw==");
+  await assert.rejects(transcribePcm("BAU="), /busy/);
+  child.stdout.write("rea");
+  assert.equal(child.stdin.read(), null);
+  child.stdout.write("dy\r\n");
+  assert.deepEqual(child.stdin.read(), Buffer.from([4,0,0,0,0,1,2,3]));
+  child.stdout.write('{"sequence":1,"text":" first ","confidence":0.');
+  child.stdout.write('9,"review":false}\r\n');
+  assert.deepEqual(await first, { text: "first", confidence: 0.9, review: false });
+  const second = transcribePcm("BAU=");
+  assert.deepEqual(child.stdin.read(), Buffer.from([2,0,0,0,4,5]));
+  child.reply(2, "second", true);
+  assert.deepEqual(await second, { text: "second", confidence: 0.87, review: true });
+  assert.equal(children.length, 1);
+  closeDictation();
+  closeDictation();
+  assert.equal(child.kills, 1);
+});
+
+test("dictation rejects malformed recordings and unsupported PCs before launch", async t => {
+  const pc = setup(t);
+  for (const audio of ["", null, "AQ==", "AAE==", "A".repeat(Math.ceil(MAX_DICTATION_BYTES / 3) * 4 + 4)]) {
+    await assert.rejects(pc.transcribePcm(audio), /Invalid PC audio/);
+  }
+  assert.equal(pc.children.length, 0);
+  const other = setup(t, { platform: "linux" });
+  other.warmDictation();
+  await assert.rejects(other.transcribePcm("AAE="), /Windows PC/);
+  assert.equal(other.children.length, 0);
+});
+
+test("a missing Windows language pack is reported without writing samples", async t => {
+  const { children, transcribePcm } = setup(t);
+  const pending = transcribePcm("AAE=");
+  children[0].emit("close", 3);
+  assert.deepEqual(await pending, { unavailable: true });
+  assert.equal(children[0].stdin.read(), null);
+});
+
+test("a stale or invalid response cannot start a task or get replayed", async t => {
+  const { children, transcribePcm } = setup(t);
+  const initial = transcribePcm("AAE=");
+  const [child] = children;
+  child.stdout.write("ready\n");
+  child.reply(1, "turn one");
+  await initial;
+  const pending = transcribePcm("BAU=");
+  child.reply(1, "turn one");
+  await assert.rejects(pending, /could not transcribe/);
+  assert.equal(child.kills, 1);
+  for (const bad of ["{}\n", "x".repeat(65537), "no\n", "1\n2\n"]) {
+    const next = transcribePcm("Bgc=");
+    const active = children.at(-1);
+    active.stdout.write("ready\n");
+    active.stdout.write(bad);
+    await assert.rejects(next, /could not transcribe/);
+    assert.equal(active.kills, 1);
+  }
+});
+
+test("dictation recovers after a timeout and ignores the previous worker's late answer", async t => {
+  const { children, transcribePcm, closeDictation } = setup(t, { timeoutMs: 30 });
+  const expired = transcribePcm("AAE=");
+  children[0].stdout.write("ready\n");
+  await assert.rejects(expired, /could not transcribe/);
+  assert.equal(children[0].kills, 1);
+  const next = transcribePcm("BAU=");
+  children[0].reply(1, "expired");
+  children[0].emit("close", 1);
+  children[1].stdout.write("ready\n");
+  children[1].reply(1, "current");
+  assert.equal((await next).text, "current");
+  const interrupted = transcribePcm("AAE=");
+  closeDictation();
+  await assert.rejects(interrupted, /could not transcribe/);
+});

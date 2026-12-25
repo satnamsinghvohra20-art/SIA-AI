@@ -7,7 +7,7 @@ const { ACTIONS } = require("../server/deviceControl/actionRegistry");
 const system = require("../server/deviceControl/handlers/system");
 const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm } = require("./windowsDictation");
+const { transcribePcm, warmDictation, closeDictation } = require("./windowsDictation");
 const { captureScreenForAnalysis } = require("./screenCapture");
 const { installStartupAfterPairing } = require("./installStartupAfterPairing");
 const { warm: warmWindowsControls, close: closeWindowsControls } = require("../server/deviceControl/powershellRunner");
@@ -57,6 +57,7 @@ function stopAgent() {
     activeSocket.terminate();
   }
   closeWindowsControls();
+  closeDictation();
 }
 
 process.once("SIGINT", stopAgent);
@@ -105,6 +106,7 @@ function connect() {
   ws.on("pong", () => { waitingForPong = false; });
   ws.on("open", () => {
     reconnectDelay = 1000;
+    warmDictation();
     // A laptop waking from sleep may still have a socket that appears open.
     // Test the transport, never repeat a device command to test connectivity.
     heartbeat = setInterval(() => {
@@ -165,7 +167,10 @@ function connect() {
   ws.on("error", (error) => console.error("SIA desktop connection error:", error.message));
   ws.on("close", (code, reason) => {
     clearInterval(heartbeat);
-    if (activeSocket === ws) activeSocket = null;
+    if (activeSocket === ws) {
+      activeSocket = null;
+      closeDictation();
+    }
     if (stopped) return;
     if (code === 4001) {
       stopAgent();

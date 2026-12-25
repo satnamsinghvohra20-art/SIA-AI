@@ -33,6 +33,7 @@ test("hosted routing recognizes supported apps from a different desktop OS witho
 test("desktop audio commands get enough time for the Windows audio helper to start", () => {
   assert.equal(desktopBridge.commandTimeoutMs("set_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("adjust_volume"), 60_000);
+  assert.equal(desktopBridge.commandTimeoutMs("transcribe_pcm"), 35_000);
   assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 20_000);
   assert.equal(desktopBridge.commandTimeoutMs("capture_screen_for_analysis"), 45_000);
 });

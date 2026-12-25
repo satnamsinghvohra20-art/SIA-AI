@@ -97,6 +97,9 @@ test("incomplete WhatsApp requests never turn wording or a phone number into a m
     "Send WhatsApp message to +91 98765 43210",
     "Send WhatsApp message to +123",
     "Send a message to Anuj on WhatsApp",
+    "Text Priya Sharma on WhatsApp.",
+    "Message +1 202 555 0112 on WhatsApp:",
+    "Message Meera on WhatsApp saying",
     "Send a WhatsApp message to Anuj on WhatsApp.",
   ]) {
     const result = await resolveWhatsAppMessageRequest(request, "incomplete-message");
@@ -173,6 +176,68 @@ test("WhatsApp preserves the full greeting and polite message endings without se
     assert.deepEqual(result, { recognized: true, to: name, message: body });
     assert.deepEqual(lookup.mock.calls.at(-1).arguments[2].candidates, [name]);
   }
+});
+
+test("WhatsApp sends only the recipient to contact search, even for multiline or international messages", async t => {
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const calls = [];
+  t.mock.method(browserBridge, "sendCommand", async (id, action, params) => {
+    assert.equal(action, "resolve_whatsapp_contact");
+    calls.push(params.candidates);
+    return { contact: params.candidates[0] };
+  });
+  const cases = [
+    ["Send a WhatsApp message to Priya Sharma: Hi!\nCan we meet at 5:30?", "Priya Sharma", "Hi!\nCan we meet at 5:30?"],
+    ["Send WhatsApp message to Mary Jones: Please reach Lee on WhatsApp tomorrow.", "Mary Jones", "Please reach Lee on WhatsApp tomorrow."],
+    ["Message Lee on WhatsApp: Please forward to Mary on WhatsApp.", "Lee", "Please forward to Mary on WhatsApp."],
+    ["Send I am running late to Priya Sharma on WhatsApp.", "Priya Sharma", "I am running late"],
+    ["Send WhatsApp message to Lee: -2 today\n+3 tomorrow", "Lee", "-2 today\n+3 tomorrow"],
+    ["Send WhatsApp message to ‘Marta López’:\nCheck this\nand open the link", "Marta López", "Check this\nand open the link"],
+    ["Message ज्योति on WhatsApp: नमस्ते!", "ज्योति", "नमस्ते!"],
+    ["Send ਗੁਰਪ੍ਰੀਤ a WhatsApp message: See you!", "ਗੁਰਪ੍ਰੀਤ", "See you!"],
+  ];
+  for (const [request, to, message] of cases) {
+    const parsed = await resolveWhatsAppMessageRequest(request, "multi-body");
+    assert.deepEqual(parsed, { recognized: true, to, message }, request);
+    assert.deepEqual(calls.at(-1), [to], request);
+    assert.equal(prepareWhatsAppSubmission("multi-body", {}, request, parsed).explicitWhatsAppSend, true);
+  }
+  assert.equal(calls.length, cases.length);
+});
+
+test("direct numbers work before or after WhatsApp, independent of the contact list and message digits", async t => {
+  t.mock.method(browserBridge, "isConnected", () => true);
+  t.mock.method(mobileBridge, "isDeviceConnected", () => false);
+  const commands = [];
+  t.mock.method(browserBridge, "sendCommand", async (_session, action, params) => {
+    commands.push({ action, params });
+    return { sent: true, verified: true, reusedTab: true };
+  });
+  const cases = [
+    ["Send +1 (202) 555-0112 a WhatsApp message saying See you soon!", "+1 (202) 555-0112", "12025550112", "See you soon!"],
+    ["Send +44 20 7946 0123 a WhatsApp message: -2 today\nLine 2", "+44 20 7946 0123", "442079460123", "-2 today\nLine 2"],
+    ["Send WhatsApp message to +१ २०२ ५५५ ०११३: ३ बजे", "+१ २०२ ५५५ ०११३", "12025550113", "३ बजे"],
+    ["Send WhatsApp message to +੧ ੨੦੨ ੫੫੫ ੦੧੧੪ that I will be late", "+੧ ੨੦੨ ੫੫੫ ੦੧੧੪", "12025550114", "I will be late"],
+    ["Send WhatsApp message to +١ ٢٠٢ ٥٥٥ ٠١١٥: ١٢:٤٥", "+١ ٢٠٢ ٥٥٥ ٠١١٥", "12025550115", "١٢:٤٥"],
+    ["Send WhatsApp message to +۱ ۲۰۲ ۵۵۵ ۰۱۱۶: ۲ items", "+۱ ۲۰۲ ۵۵۵ ۰۱۱۶", "12025550116", "۲ items"],
+  ];
+  const sessionId = "phone-first";
+  for (const [instruction, to, number, message] of cases) {
+    const parsed = await resolveWhatsAppMessageRequest(instruction, sessionId);
+    assert.deepEqual(parsed, { recognized: true, to, number, message }, instruction);
+    const submission = prepareWhatsAppSubmission(sessionId, {}, instruction, parsed);
+    assert.equal(submission.explicitWhatsAppSend, true);
+    const task = await startTask({ sessionId, instruction, ...submission });
+    assert.equal(task.status, "done");
+    assert.deepEqual(commands.at(-1), { action: "send_whatsapp", params: { to, number, message } });
+    assert.equal(prepareWhatsAppSubmission(sessionId, {}, instruction, parsed).duplicate.code, "DUPLICATE_SEND");
+  }
+  for (const instruction of ["Send +1 202 555 0112 a WhatsApp message:", "Send WhatsApp message to +१ २०२ ५५५ ०११३", "Send WhatsApp message to +1 202 555 0112 saying", "Send +123 a WhatsApp message: hello"]) {
+    const parsed = await resolveWhatsAppMessageRequest(instruction, sessionId);
+    assert.ok(parsed.error, instruction);
+    assert.equal(prepareWhatsAppSubmission(sessionId, {}, instruction, parsed).explicitWhatsAppSend, false);
+  }
+  assert.equal(commands.length, cases.length);
 });
 
 test("multi-word WhatsApp recipients are resolved against the connected WhatsApp contact search", async (t) => {
