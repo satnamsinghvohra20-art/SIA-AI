@@ -17,7 +17,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup
 
 The installer downloads the current public GitHub source into `%LOCALAPPDATA%\SIA\SIA-AI`, installs production dependencies, opens hosted SIA, and opens PowerShell in the install folder. It does not copy `.env` files or provider keys to the PC. The one-time pairing command is still generated inside your signed-in SIA session.
 
-In SIA, open **Device Control → Pair this PC** and paste the displayed one-time command into the PowerShell window the installer opened. Pairing commands expire after five minutes. Wait until SIA shows **PC connected** before trying a device action.
+In SIA, open **Device Control** and choose **Pair this PC** or **Pair another PC**. Select **Copy command**, then run it in the PowerShell window the installer opened. The command expires after five minutes. Check the connected PC name before running a task. Older companions may appear without a name.
+
+SIA uses one active PC across the owner's sessions. Creating a new command keeps the current PC connected. Completing a new pairing replaces it and revokes its saved reconnect credential. To switch back, pair the original PC again. Use a separate SIA deployment for a different owner and keep your password private.
+
+To install without opening a new browser or PowerShell window, add `-NoLaunch` after `$setup` on the last line. Use the existing SIA tab and open PowerShell in the installed folder. If dependency setup fails before installation finishes, run the installer again.
 
 ## Set up manually
 
@@ -39,7 +43,7 @@ In SIA, open **Device Control → Pair this PC** and paste the displayed one-tim
 4. Copy the one-time command shown by SIA. On the target PC, open PowerShell in
    the SIA project folder and run that command. It contains a private pairing
    token that expires after five minutes; do not post or share it.
-5. Wait for SIA to show **PC connected**. Keep the target PC online and leave
+5. Verify the connected computer in Device Control. Keep the target PC online and leave
    the companion process running while you want device actions available.
 
 After the first successful pairing, SIA automatically adds the companion to
@@ -56,7 +60,7 @@ action instead of claiming it succeeded.
 The startup shortcut is installed when pairing succeeds. The reconnect
 credential stays in that user's local SIA data folder. To stop automatic
 reconnect, remove `SIA Desktop Companion.lnk` from the Windows Startup folder.
-To revoke the pairing, also delete `%LOCALAPPDATA%\SIA\desktop-companion.json`.
+To remove the local credential, stop the companion and delete `%LOCALAPPDATA%\SIA\desktop-companion.json`. Pairing a replacement PC also invalidates the previous credential on the server.
 
 ## Browser tasks in Chrome or Edge
 

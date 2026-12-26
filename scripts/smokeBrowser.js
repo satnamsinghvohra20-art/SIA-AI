@@ -200,7 +200,7 @@ async function checkDeviceRecovery(devtools, baseUrl) {
   endpoint.searchParams.set("sessionId", pairing.sessionId);
   endpoint.searchParams.set("pairToken", pairing.pairToken);
   endpoint.searchParams.set("ownerId", pairing.command.split(" ").at(-1));
-  const pc = new WebSocket(endpoint);
+  const pc = new WebSocket(endpoint, { headers: { "X-SIA-Device-Name": "Browser-Smoke-PC" } });
   const requests = [];
   pc.on("message", raw => {
     const frame = JSON.parse(raw.toString());
@@ -409,6 +409,17 @@ async function checkDeviceRecovery(devtools, baseUrl) {
       requests.length !== 2 || await devtools.evaluate('document.getElementById("chat-window").innerText.includes("Waiting for your PC")')) {
       throw new Error("A PC wait leaked into the reply or triggered a duplicate request.");
     }
+    await devtools.evaluate('document.getElementById("device-control-btn").click(); true');
+    await waitForPageValue(devtools, 'desktopPairTarget.textContent.includes("Browser-Smoke-PC") && !desktopPairBtn.disabled', "the connected PC name");
+    await devtools.evaluate("desktopPairBtn.click(); true");
+    await waitForPageValue(devtools, 'desktopPairStatus.querySelector("code") && !desktopPairCopy.hidden ? true : null', "the second PC command");
+    const kept = await devtools.evaluate(`(async () => {
+      await refreshDesktopPairStatus();
+      return Boolean(desktopPairStatus.querySelector("code")) && desktopPairTarget.textContent.includes("Browser-Smoke-PC")
+        && !desktopPairStatus.hidden && !desktopPairCopy.hidden;
+    })()`);
+    if (!kept) throw new Error("The existing computer hid the second PC pairing command");
+    await devtools.evaluate("closeDevicePanel(); true");
   } finally {
     pc.close();
   }

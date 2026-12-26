@@ -4268,6 +4268,8 @@ composer.addEventListener("submit", async (e) => {
 const deviceControlBtn = document.getElementById("device-control-btn");
 const desktopPairBtn = document.getElementById("desktop-pair-btn");
 const desktopPairStatus = document.getElementById("desktop-pair-status");
+const desktopPairTarget = document.getElementById("desktop-pair-target");
+const desktopPairCopy = document.getElementById("desktop-pair-copy");
 const browserPairStatus = document.getElementById("browser-pair-status");
 const deviceOverlay = document.getElementById("device-overlay");
 const deviceCloseBtn = document.getElementById("device-close-btn");
@@ -4283,7 +4285,9 @@ const deviceDenyBtn = document.getElementById("device-deny-btn");
 let deviceCurrentTask = null; // { taskId, pendingConfirmation }
 let deviceWorkingLine = null;
 let desktopPairPollTimer = null;
-let desktopPairStartedAt = 0;
+let desktopPairExpiry = null;
+let desktopStatusVersion = 0;
+let desktopPairRequest = false;
 
 async function refreshBrowserPairStatus() {
   if (!browserPairStatus) return false;
@@ -4310,7 +4314,8 @@ async function refreshBrowserPairStatus() {
 }
 
 async function refreshDesktopPairStatus() {
-  if (!desktopPairStatus || !desktopPairBtn) return false;
+  if (!desktopPairStatus || !desktopPairBtn || desktopPairRequest) return false;
+  const version = ++desktopStatusVersion;
   const pairingCommandActive = () => desktopPairStatus.dataset.pairCommandActive === "true";
   const showDisconnectedStatus = () => {
     if (pairingCommandActive()) return;
@@ -4322,38 +4327,55 @@ async function refreshDesktopPairStatus() {
       credentials: "same-origin",
       cache: "no-store",
     });
+    if (version !== desktopStatusVersion) return false;
     if (!response.ok) {
-      desktopPairBtn.textContent = "Pair this PC";
-      desktopPairBtn.disabled = false;
       if (response.status === 401) {
-        if (!pairingCommandActive()) {
-          desktopPairStatus.hidden = false;
-          desktopPairStatus.textContent = "SIA sign-in is required to check or pair this PC.";
-        }
-      } else {
-        showDisconnectedStatus();
+        clearDesktopPairCommand();
+        desktopPairTarget.textContent = "";
+        desktopPairBtn.textContent = "Pair this PC";
+        desktopPairBtn.disabled = false;
+        desktopPairStatus.hidden = false;
+        desktopPairStatus.textContent = "SIA sign-in is required to check or pair this PC.";
+        return false;
       }
-      return false;
+      throw new Error("Desktop status unavailable");
     }
     const payload = await response.json();
+    if (version !== desktopStatusVersion) return false;
+    desktopPairBtn.disabled = false;
+    desktopPairTarget.textContent = payload.connected
+      ? (payload.deviceName ? "Connected PC · " + payload.deviceName : "A PC is connected. This companion did not report its name.")
+      : "";
+    if (pairingCommandActive() && (!payload.connected || !payload.pairingId || payload.pairingId !== desktopPairStatus.dataset.pairingId)) {
+      desktopPairBtn.textContent = "New pairing command";
+      return Boolean(payload.connected);
+    }
     if (payload.connected) {
-      desktopPairStatus.hidden = false;
-      desktopPairStatus.textContent = "This PC is connected to this SIA session. The companion reconnects automatically after temporary network interruptions.";
-      desktopPairStatus.dataset.pairCommandActive = "false";
-      desktopPairBtn.textContent = "PC connected";
-      desktopPairBtn.disabled = true;
+      if (pairingCommandActive()) clearDesktopPairCommand();
+      desktopPairStatus.hidden = true;
+      desktopPairBtn.textContent = "Pair another PC";
       return true;
     }
     desktopPairBtn.textContent = "Pair this PC";
-    desktopPairBtn.disabled = false;
     showDisconnectedStatus();
     return false;
   } catch {
-    desktopPairBtn.textContent = "Pair this PC";
+    if (version !== desktopStatusVersion) return false;
+    desktopPairTarget.textContent = "Could not check which PC is connected.";
+    desktopPairBtn.textContent = pairingCommandActive() ? "New pairing command" : "Pair this PC";
     desktopPairBtn.disabled = false;
-    showDisconnectedStatus();
+    if (!pairingCommandActive()) desktopPairStatus.hidden = true;
     return false;
   }
+}
+
+function clearDesktopPairCommand() {
+  clearTimeout(desktopPairExpiry);
+  desktopPairStatus.dataset.pairCommandActive = "false";
+  delete desktopPairStatus.dataset.pairingId;
+  desktopPairStatus.textContent = "";
+  desktopPairCopy.hidden = true;
+  desktopPairCopy.textContent = "Copy command";
 }
 
 function startDesktopPairStatusPolling() {
@@ -4362,10 +4384,6 @@ function startDesktopPairStatusPolling() {
   refreshBrowserPairStatus();
   desktopPairPollTimer = setInterval(async () => {
     await Promise.all([refreshDesktopPairStatus(), refreshBrowserPairStatus()]);
-    if (desktopPairStatus?.dataset.pairCommandActive === "true" && Date.now() - desktopPairStartedAt >= 5 * 60_000) {
-      desktopPairStatus.textContent = "Pairing code expired. Click Pair this PC to generate a fresh code.";
-      desktopPairStatus.dataset.pairCommandActive = "false";
-    }
   }, 1500);
 }
 
@@ -4659,21 +4677,47 @@ if (deviceControlBtn) {
   deviceControlBtn.addEventListener("click", openDevicePanel);
 }
 if (desktopPairBtn) desktopPairBtn.addEventListener("click", async () => {
+  if (desktopPairRequest) return;
+  desktopPairRequest = true;
+  ++desktopStatusVersion;
   desktopPairBtn.disabled = true;
+  clearDesktopPairCommand();
   try {
     const response = await fetch("/api/desktop-companion/pair", { method: "POST", credentials: "same-origin" });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Pairing could not start.");
     desktopPairStatus.hidden = false;
-    desktopPairStatus.textContent = `On the computer you want SIA to control, open PowerShell in the SIA project folder and run:\n${payload.command}\n\nThat computer needs Node.js 22.15+ and this repository installed first. Setup guide: docs/SECOND_PC_SETUP.md\n\nThe one-time pairing code expires in five minutes and can be used once. The companion then saves a private reconnect credential on that computer. Keep the command private.`;
+    if (!payload.pairingId || !payload.command) throw new Error("SIA could not issue a pairing command. Reload and try again.");
+    desktopPairStatus.textContent = "On the computer you want SIA to control, open PowerShell in the installed SIA folder. Run this private command within five minutes.";
+    const code = document.createElement("code");
+    code.textContent = payload.command;
+    desktopPairStatus.append(code, "Pairing switches every signed-in session to this computer. The previous PC will need a new pairing command to reconnect.");
     desktopPairStatus.dataset.pairCommandActive = "true";
-    desktopPairStartedAt = Date.now();
-    startDesktopPairStatusPolling();
+    desktopPairStatus.dataset.pairingId = payload.pairingId;
+    desktopPairCopy.hidden = false;
+    desktopPairBtn.textContent = "New pairing command";
+    desktopPairExpiry = setTimeout(() => {
+      clearDesktopPairCommand();
+      desktopPairStatus.textContent = "Pairing command expired. Request a new one to continue.";
+      desktopPairBtn.textContent = "Pair this PC";
+    }, 5 * 60_000);
   } catch (error) {
     desktopPairStatus.hidden = false;
     desktopPairStatus.textContent = error.message;
+    desktopPairBtn.textContent = "Retry pairing";
   } finally {
-    if (desktopPairBtn.textContent !== "PC connected") desktopPairBtn.disabled = false;
+    desktopPairRequest = false;
+    desktopPairBtn.disabled = false;
+  }
+});
+if (desktopPairCopy) desktopPairCopy.addEventListener("click", async () => {
+  const code = desktopPairStatus.querySelector("code");
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    if (code.isConnected) desktopPairCopy.textContent = "Copied";
+  } catch {
+    if (code.isConnected) desktopPairCopy.textContent = "Select and copy manually";
   }
 });
 if (deviceCloseBtn) {

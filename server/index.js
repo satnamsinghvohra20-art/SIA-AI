@@ -27,6 +27,7 @@ const { ACTIONS } = require("./deviceControl/actionRegistry");
 const mobileBridge = require("./deviceControl/mobileBridge");
 const browserBridge = require("./deviceControl/browserBridge");
 const desktopBridge = require("./deviceControl/desktopBridge");
+const { createDesktopPairingStore } = require("./deviceControl/desktopPairingStore");
 const {
   streamOpenRouterCompletion,
   isFreeTierAccount,
@@ -948,10 +949,11 @@ app.post("/api/desktop-companion/pair", (req, res) => {
   try {
     const sessionId = req.sessionId;
     const ownerId = req.ownerId || null;
-    const pairToken = desktopBridge.createPairing(sessionId, ownerId);
+    const pairingId = require("node:crypto").randomUUID();
+    const pairToken = desktopBridge.createPairing(sessionId, ownerId, pairingId);
     res.setHeader("Cache-Control", "no-store, private");
     const ownerArg = ownerId ? ` ${ownerId}` : "";
-    return res.json({ ok: true, sessionId, pairToken, command: `node scripts/runDesktopCompanion.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}${ownerArg}` });
+    return res.json({ ok: true, sessionId, pairToken, pairingId, command: `node scripts/runDesktopCompanion.js ${req.protocol}://${req.get("host")} ${sessionId} ${pairToken}${ownerArg}` });
   } catch (err) {
     return res.status(500).json({ error: "Unable to create a local desktop pairing token." });
   }
@@ -959,7 +961,7 @@ app.post("/api/desktop-companion/pair", (req, res) => {
 
 app.get("/api/desktop-companion/status", (req, res) => {
   res.setHeader("Cache-Control", "no-store, private");
-  return res.json({ ok: true, connected: desktopBridge.isConnected(req.sessionId, req.ownerId) });
+  return res.json({ ok: true, ...desktopBridge.connectionStatus(req.sessionId, req.ownerId) });
 });
 
 // --- Real-Time SSE Token & Reasoning Streaming Endpoint ---
@@ -2322,7 +2324,7 @@ const httpServer = app.listen(PORT, HOST, () => {
 // Android companion app connects here: ws://<host>:<port>/ws/mobile?token=...&sessionId=...
 // Browser and Android companions share this server but use separate WebSocket paths.
 browserBridge.attach(httpServer);
-desktopBridge.attach(httpServer);
+desktopBridge.attach(httpServer, { expectedOwner: auth.getOwnerId(), pairingStore: createDesktopPairingStore() });
 mobileBridge.attach(httpServer);
 
 // Graceful shutdown handling

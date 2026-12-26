@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.25" />
+  <link rel="stylesheet" href="style.css?v=2.6.26" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -415,8 +415,13 @@
         </div>
         <p class="device-sub">Tell Sia what to do. Voice commands start automatically after you finish speaking; risky actions pause for your approval. Website tasks use your connected browser companion. Computer controls require SIA running locally or a desktop companion.</p>
         <div id="browser-pair-status" class="device-companion-status is-disconnected" role="status" aria-live="polite">Checking browser companion…</div>
-        <button id="desktop-pair-btn" type="button" class="secondary-btn">Pair this PC</button>
-        <pre id="desktop-pair-status" class="device-log" hidden></pre>
+        <div class="desktop-pair-controls">
+          <button id="desktop-pair-btn" type="button">Pair this PC</button>
+          <button id="desktop-pair-copy" type="button" hidden>Copy command</button>
+          <a href="https://github.com/satnamsinghvohra20-art/SIA-AI/blob/main/docs/SECOND_PC_SETUP.md" target="sia-pc-setup" rel="noopener noreferrer">Windows setup guide</a>
+        </div>
+        <p id="desktop-pair-target" class="device-sub" role="status"></p>
+        <div id="desktop-pair-status" class="device-companion-status" hidden></div>
 
         <form id="device-form" class="device-form">
           <input id="device-instruction" type="text" placeholder="e.g. open youtube, locate the checkout button, or open whatsapp" autocomplete="off" />
@@ -569,7 +574,7 @@
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.19"></script>
   <script src="workflows.js?v=1.0.1"></script>
-  <script src="app.js?v=2.7.78"></script>
+  <script src="app.js?v=2.7.79"></script>
   <script src="micCheck.js?v=1.0.0"></script>
 </body>
 </html>

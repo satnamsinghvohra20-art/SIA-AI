@@ -46,21 +46,22 @@ function newCredential(sessionId) {
   return credential;
 }
 
-function ownerCredential(ownerId) {
+function ownerCredential(ownerId, pairingId) {
   const secret = process.env.SESSION_SECRET || `sia-fallback-${process.env.SIA_PASSWORD || ""}`;
-  return createHmac("sha256", secret).update(`sia-desktop-credential-v1:${ownerId}`).digest("hex");
+  const context = pairingId ? `sia-desktop-credential-v2:${ownerId}:${pairingId}` : `sia-desktop-credential-v1:${ownerId}`;
+  return createHmac("sha256", secret).update(context).digest("hex");
 }
 
-function createPairing(sessionId, ownerId = null) {
+function createPairing(sessionId, ownerId = null, pairingId = randomUUID()) {
   if (!sessionId) throw new Error("No SIA session is available.");
   for (const [token, pair] of pairs) {
-    if (pair.expires <= Date.now()) pairs.delete(token);
+    if (pair.expires <= Date.now() || (pair.sessionId === sessionId && pair.ownerId === ownerId)) pairs.delete(token);
   }
   for (const [pairedSessionId, credential] of credentials) {
     if (credential.expires <= Date.now() && !clients.has(pairedSessionId)) credentials.delete(pairedSessionId);
   }
   const token = randomBytes(32).toString("hex");
-  pairs.set(token, { sessionId, ownerId, expires: Date.now() + PAIR_TTL_MS });
+  pairs.set(token, { sessionId, ownerId, pairingId, expires: Date.now() + PAIR_TTL_MS });
   return token;
 }
 
@@ -68,39 +69,78 @@ function registerSessionOwner(sessionId, ownerId) {
   if (sessionId && ownerId) sessionOwners.set(sessionId, ownerId);
 }
 
-function attach(server) {
+function attach(server, { pairingStore, expectedOwner } = {}) {
   const wss = new WebSocketServer({ noServer: true });
-  server.on("upgrade", (req, socket, head) => {
+  const switching = new Set();
+  const activePairings = new Map();
+  server.on("upgrade", async (req, socket, head) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname !== "/ws/desktop") return;
+    // A client can close immediately on a rejected or delayed handshake.
+    socket.once("error", () => socket.destroy());
     const token = url.searchParams.get("pairToken");
     const sessionId = url.searchParams.get("sessionId");
     const ownerId = url.searchParams.get("ownerId") || null;
     const pair = pairs.get(token);
     const authorization = req.headers.authorization || "";
     const presentedCredential = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const storedCredential = ownerId ? { credential: ownerCredential(ownerId), expires: Date.now() + RECONNECT_TTL_MS } : credentials.get(sessionId);
+    const reject = (status = "401 Unauthorized") => {
+      if (!socket.destroyed) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
+    };
+    if (!sessionId || (expectedOwner !== undefined && ownerId !== expectedOwner)) return reject();
+    const key = ownerId ? "owner:" + ownerId : "session:" + sessionId;
     const isInitialPair = Boolean(pair && pair.expires >= Date.now() && pair.sessionId === sessionId && pair.ownerId === ownerId);
+    if (!isInitialPair && !presentedCredential) return reject();
+    if (switching.has(key)) return reject("503 Service Unavailable");
+    if (ownerId && !isInitialPair && pairingStore && !activePairings.has(ownerId)) {
+      try {
+        const current = await pairingStore.read();
+        if (socket.destroyed) return;
+        if (switching.has(key)) return reject("503 Service Unavailable");
+        if (!activePairings.has(ownerId)) activePairings.set(ownerId, current);
+      } catch { return reject("503 Service Unavailable"); }
+    }
+    const pairingId = isInitialPair ? pair.pairingId : activePairings.get(ownerId);
+    const storedCredential = ownerId ? { credential: ownerCredential(ownerId, pairingId), expires: Date.now() + RECONNECT_TTL_MS } : credentials.get(sessionId);
     const isReconnect = Boolean(
       storedCredential && storedCredential.expires >= Date.now() &&
       safeEqual(presentedCredential, storedCredential.credential)
     );
-    if (!isInitialPair && !isReconnect) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return;
-    }
+    if (!isInitialPair && !isReconnect) return reject();
     if (isInitialPair) pairs.delete(token);
-    const credential = isInitialPair
-      ? (ownerId ? ownerCredential(ownerId) : newCredential(sessionId))
-      : storedCredential.credential;
-    wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.handleUpgrade(req, socket, head, async (ws) => {
+      ws.on("error", () => ws.terminate());
+      if (isInitialPair && ownerId) {
+        switching.add(key);
+        try {
+          if (pairingStore) await pairingStore.save(pairingId);
+          activePairings.set(ownerId, pairingId);
+          // Older, unconsumed commands must never switch the target back.
+          for (const [otherToken, other] of pairs) {
+            if (other.ownerId === ownerId) pairs.delete(otherToken);
+          }
+        } catch {
+          ws.close(1013, "Could not save pairing. Request a new command.");
+          return;
+        } finally {
+          switching.delete(key);
+        }
+      }
+      const credential = isInitialPair && !ownerId ? newCredential(sessionId) : storedCredential.credential;
       const registry = ownerId ? ownerClients : clients;
       const registryKey = ownerId || sessionId;
-      const key = ownerId ? "owner:" + ownerId : "session:" + sessionId;
       const previous = registry.get(registryKey);
       if (previous) {
         disconnectPending(pending, previous, "Desktop companion");
         previous.close(4001, "New desktop companion connected");
       }
+      if (ws.readyState !== 1) {
+        registry.delete(registryKey);
+        return;
+      }
+      const name = req.headers["x-sia-device-name"];
+      ws.deviceName = typeof name === "string" && /^[a-z0-9_. -]{1,63}$/i.test(name) ? name.trim() : "";
+      ws.pairingId = pairingId || null;
       registry.set(registryKey, ws);
       reconnects.get(key)?.settle(isReconnect && !isInitialPair);
       if (ownerId) sessionOwners.set(sessionId, ownerId);
@@ -112,7 +152,6 @@ function attach(server) {
         clearTimeout(waiter.timer); pending.delete(msg.id);
         msg.ok ? waiter.resolve(msg.result) : waiter.reject(new Error(msg.error || "Desktop action failed."));
       });
-      ws.on("error", () => ws.terminate());
       ws.on("close", (code) => {
         disconnectPending(pending, ws, "Desktop companion");
         if (registry.get(registryKey) === ws) {
@@ -145,6 +184,12 @@ function resolveClient(sessionId, ownerId = null) {
 }
 
 function isConnected(sessionId, ownerId = null) { return resolveClient(sessionId, ownerId)?.readyState === 1; }
+
+function connectionStatus(sessionId, ownerId = null) {
+  const ws = resolveClient(sessionId, ownerId);
+  if (ws?.readyState !== 1) return { connected: false };
+  return { connected: true, pairingId: ws.pairingId, deviceName: ws.deviceName || null };
+}
 function commandTimeoutMs(action) {
   if (action === "local_model_infer") return 125_000;
   if (action === PC_DICTATION_ACTION) return 35_000;
@@ -167,4 +212,4 @@ function sendCommand(sessionId, action, params = {}, ownerId = null) {
     ws.send(JSON.stringify({ id, action, params }));
   });
 }
-module.exports = { attach, createPairing, isConnected, registerSessionOwner, sendCommand, commandTimeoutMs, waitForReconnect };
+module.exports = { attach, createPairing, isConnected, connectionStatus, registerSessionOwner, sendCommand, commandTimeoutMs, waitForReconnect };

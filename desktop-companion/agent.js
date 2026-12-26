@@ -92,9 +92,11 @@ function scheduleReconnect() {
 function connect() {
   if (stopped) return;
   const url = new URL(wsUrl);
-  const options = { handshakeTimeout: 15_000 };
+  const options = { handshakeTimeout: 15_000, headers: {} };
+  const deviceName = os.hostname();
+  if (/^[a-z0-9_. -]{1,63}$/i.test(deviceName)) options.headers["X-SIA-Device-Name"] = deviceName;
   if (credential) {
-    options.headers = { Authorization: `Bearer ${credential}` };
+    options.headers.Authorization = `Bearer ${credential}`;
   } else {
     url.searchParams.set("pairToken", pairToken);
   }
@@ -116,13 +118,16 @@ function connect() {
       ws.ping();
     }, 15_000);
     heartbeat.unref();
-    console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
   });
   ws.on("message", async (raw) => {
     let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === "desktop_companion_credential" && typeof msg.credential === "string") {
-      try { await saveCredential(msg.credential); }
-      catch (error) { console.error("Could not save the desktop reconnection credential:", error.message); }
+      try {
+        await saveCredential(msg.credential);
+        if (activeSocket === ws && ws.readyState === WebSocket.OPEN) console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
+      } catch (error) {
+        console.error("The PC is connected, but SIA could not save the desktop reconnection credential:", error.message);
+      }
       return;
     }
     if (!msg.id) return;

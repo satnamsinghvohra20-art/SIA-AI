@@ -1,3 +1,5 @@
+param([switch]$NoLaunch)
+
 $ErrorActionPreference = "Stop"
 
 if (-not $env:LOCALAPPDATA -or -not $env:TEMP) {
@@ -53,28 +55,31 @@ try {
     throw "The downloaded archive did not contain the expected SIA files. No SIA installation was created."
   }
 
-  Move-Item -LiteralPath $sourceDirectory -Destination $installDirectory
+  Push-Location -LiteralPath $sourceDirectory
+  try {
+    Write-Output "Installing SIA Desktop Companion dependencies..."
+    & $npmCommand.Source ci --omit=dev --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) {
+      throw "Dependency installation failed with exit code $LASTEXITCODE. Check your connection and run the installer again."
+    }
+    & $nodeCommand.Source -e "require('ws');require('./desktop-companion/actionPolicy');require('./scripts/desktopCompanionNodeArgs')"
+    if ($LASTEXITCODE -ne 0) { throw "The Desktop Companion dependency check failed." }
+  } finally {
+    Pop-Location
+  }
+  if (Test-Path -LiteralPath $installDirectory) { throw "Another SIA installation already exists at $installDirectory." }
+  Move-Item -LiteralPath $sourceDirectory -Destination $installDirectory -ErrorAction Stop
 } finally {
   if (Test-Path -LiteralPath $temporaryDirectory) {
     Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
   }
 }
 
-Push-Location $installDirectory
-try {
-  Write-Output "Installing SIA Desktop Companion dependencies..."
-  & $npmCommand.Source ci --omit=dev
-  if ($LASTEXITCODE -ne 0) {
-    throw "Dependency installation failed with exit code $LASTEXITCODE. Retry from $installDirectory with: npm ci --omit=dev"
-  }
-} finally {
-  Pop-Location
-}
-
 Write-Output "SIA is installed at: $installDirectory"
+Write-Output "In Device Control, choose Pair this PC or Pair another PC. Run the one-time command in PowerShell from the install folder."
+Write-Output "After pairing, the companion automatically adds itself to Windows Startup. For an auto-start error, run scripts\installDesktopCompanionStartup.ps1 in that folder."
+if ($NoLaunch) { return }
 Write-Output "Opening the hosted SIA sign-in page and a PowerShell window in the install folder."
-Write-Output "In SIA, open Device Control, choose Pair this PC, then paste its one-time command into the new PowerShell window."
-Write-Output "After SIA shows PC connected, the companion automatically adds itself to Windows Startup. If SIA reports an auto-start error, run scripts\installDesktopCompanionStartup.ps1 in this window."
 
 $escapedInstallDirectory = $installDirectory.Replace("'", "''")
 Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoExit", "-Command", "Set-Location -LiteralPath '$escapedInstallDirectory'")

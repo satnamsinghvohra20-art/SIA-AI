@@ -260,6 +260,7 @@ The shortcut starts the companion hidden and reuses its locally saved pairing
 credential; it does not put the credential in the startup command.
 
 To use hosted SIA on another Windows PC, follow the [second-PC setup guide](docs/SECOND_PC_SETUP.md).
+If a computer is already connected, select **Pair another PC**. Completing the new pairing switches the owner's sessions to the new PC and revokes the previous PC's automatic reconnect. An updated companion reports its computer name to Device Control.
 The second PC needs its own local companion for PC control; website tasks also
 need the browser extension. Chat alone needs only a browser and sign-in.
 

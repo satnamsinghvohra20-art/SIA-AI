@@ -524,7 +524,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   socketUrl.searchParams.set("sessionId", pairing.sessionId);
   socketUrl.searchParams.set("pairToken", pairing.pairToken);
   socketUrl.searchParams.set("ownerId", ownerId);
-  const ws = new WebSocket(socketUrl);
+  const ws = new WebSocket(socketUrl, { headers: { "X-SIA-Device-Name": "Test-Laptop" } });
   t.after(() => { if (ws.readyState === WebSocket.OPEN) ws.close(); });
   // The server sends the reconnect credential immediately after upgrade. Set
   // up the message listener before awaiting `open`, or that first frame can
@@ -955,7 +955,8 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
 
   const status = await fetch(`${base}/api/desktop-companion/status`, { headers: { Cookie: cookie } });
-  assert.deepEqual(await status.json(), { ok: true, connected: true });
+  assert.ok(pairing.pairingId && pairing.pairingId !== pairing.pairToken);
+  assert.deepEqual(await status.json(), { ok: true, connected: true, deviceName: "Test-Laptop", pairingId: pairing.pairingId });
 
   const commands = [];
   const handleInfo = (raw) => {

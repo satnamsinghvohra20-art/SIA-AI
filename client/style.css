@@ -1920,6 +1920,29 @@ form.chat-history-row button {
   color: #f0b3b3;
 }
 
+.desktop-pair-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.desktop-pair-controls button {
+  background: var(--panel-raised);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.desktop-pair-controls button:disabled { opacity: 0.6; cursor: wait; }
+.desktop-pair-controls a { color: var(--accent); font-size: 13px; }
+#desktop-pair-target:empty { display: none; }
+#desktop-pair-target { color: var(--accent); overflow-wrap: anywhere; }
+#desktop-pair-status { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#desktop-pair-status code { display: block; padding: 8px; color: var(--accent); user-select: all; }
+
 .device-form {
   display: flex;
   gap: 8px;
