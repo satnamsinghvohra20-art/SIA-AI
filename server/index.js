@@ -94,16 +94,10 @@ app.use(express.urlencoded({ limit: "100kb", extended: true }));
 const clientDirectory = path.join(__dirname, "..", "client");
 const clientVersion = require("node:fs").readFileSync(path.join(clientDirectory, "index.html"), "utf8")
   .match(/<script src="app\.js\?v=([\d.]+)"/)?.[1];
-app.use((req, res, next) => {
-  if (["/accounts.html", "/google.html", "/member.html"].includes(req.path)) {
-    res.set("Cache-Control", "private, no-store");
-    res.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
-    res.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-    res.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  }
-  next();
-});
-app.use(express.static(clientDirectory));
+// Only scripts and styles are public static assets. Route documents through
+// the session check even on a direct link, before any workspace HTML is sent.
+const assets = express.static(clientDirectory, { index: false, redirect: false });
+app.use((req, res, next) => /^\/[\w.-]+\.(?:css|js)$/.test(req.path) ? assets(req, res, next) : next());
 
 // ElevenLabs Premade Free Tier Voices
 const ELEVENLABS_VOICES = {
@@ -193,8 +187,41 @@ app.use(sessionMiddleware);
 
 // Google sessions are restricted to this router. They never receive the
 // password owner's signed cookie, session privileges or companion access.
-const accountsRouter = createAccountsRouter({ loginLimiter, chatLimiter, answer: callOpenRouter });
+const signupStore = sharedRateLimitStore("member-signup");
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
+  ...(signupStore ? { store: signupStore } : {}),
+  message: { error: "Too many sign-up attempts. Try again in an hour." },
+});
+const accountsRouter = createAccountsRouter({ loginLimiter, signupLimiter, chatLimiter, answer: callOpenRouter });
 app.use("/api/accounts", accountsRouter);
+
+app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/accounts.html"], async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Cookie");
+  res.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  res.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+  res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  const send = file => res.sendFile(file, { root: clientDirectory, cacheControl: false });
+  if (!auth.authEnabled()) return send("index.html"); // local development only
+  if (auth.isOwner(req)) {
+    if (req.path === "/accounts.html") return send("accounts.html");
+    if (req.path === "/" || req.path === "/index.html") return send("index.html");
+    return res.redirect("/");
+  }
+  try {
+    if (await accountsRouter.hasMember(req)) {
+      return req.path === "/member.html" ? send("member.html") : res.redirect("/member.html");
+    }
+  } catch {
+    // Keep the independent owner sign-in available if member storage is down.
+    return send("login.html");
+  }
+  if (req.path === "/google.html") return send("google.html");
+  if (req.path === "/accounts.html") return res.redirect("/login.html?next=accounts");
+  if (req.path === "/member.html") return res.redirect("/login.html");
+  return send("login.html");
+});
 
 // Public Endpoints (Accessible without auth)
 app.post("/api/login", loginLimiter, (req, res) => {
@@ -277,8 +304,8 @@ if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured
   logStructuredEvent("storage.configuration", { action: "railway_volume", status: "missing", code: "PERSISTENT_VOLUME_MISSING" });
 }
 
-// Expose the current public model catalog and voice configuration.
-app.get("/api/models", async (req, res) => {
+// Model and voice configuration are for the signed-in workspace.
+app.get("/api/models", auth.requireAuth, async (req, res) => {
   try {
     const all = await getAllModels();
     res.json({
@@ -311,7 +338,7 @@ app.get("/api/models/health", auth.requireAuth, async (req, res) => {
   res.json({ ok: true, ...getModelHealthReport(), dailySpendBudget, modelAvailability });
 });
 
-app.get("/api/tts/config", (req, res) => {
+app.get("/api/tts/config", auth.requireAuth, (req, res) => {
   res.json({
     hasElevenLabs: Boolean(process.env.ELEVENLABS_API_KEY),
     voices: ELEVENLABS_VOICES,

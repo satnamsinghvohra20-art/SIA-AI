@@ -1228,78 +1228,8 @@ form.chat-history-row button {
   border-radius: 8px;
 }
 
-.login-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(10, 11, 15, 0.85);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 50;
-}
-
-.login-box {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 28px;
-  width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.login-box #google-login-link {
-  color: var(--text);
-  text-decoration: none;
-  font-size: 14px;
-  text-align: center;
-  border: 1px solid var(--border);
-  padding: 10px;
-  border-radius: 10px;
-}
-
-.login-box h2 {
-  margin: 0;
-  font-size: 17px;
-}
-
-.login-box p {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 13px;
-}
-
-.login-box input {
-  background: var(--panel-raised);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 12px;
-  color: var(--text);
-  font-size: 14px;
-}
-
-.login-box input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.login-box button {
-  background: var(--accent);
-  color: #0d1512;
-  border: none;
-  border-radius: 10px;
-  padding: 10px;
-  font-weight: 700;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.login-error {
-  color: #f0b3b3;
-  font-size: 12.5px;
-}
+#auth-retry { margin: 15vh auto; padding: 20px; text-align: center; }
+#auth-retry a { color: var(--accent); }
 
 /* ============================================================
    Live Voice Fullscreen Mode

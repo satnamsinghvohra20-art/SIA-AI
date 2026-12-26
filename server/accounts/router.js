@@ -3,6 +3,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { OAuth2Client } = require("google-auth-library");
 const auth = require("../auth");
 const { createAccountStore } = require("./store");
+const { createPassword, matchesPassword } = require("./password");
 
 const google = new OAuth2Client();
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -19,10 +20,10 @@ async function verifyGoogle(credential, clientId) {
 }
 
 function sessionFor(directory, cookie) {
-  if (!directory.clientId || !/^member-[a-f0-9]{64}$/.test(cookie || "")) return null;
+  if (!/^member-[a-f0-9]{64}$/.test(cookie || "")) return null;
   const key = digest(cookie);
   for (const account of directory.accounts) {
-    if (account.access === "blocked") continue;
+    if (account.access === "blocked" || (!account.username && !directory.clientId)) continue;
     const session = account.sessions.find(item => item.key === key && !item.endedAt && item.expiresAt > Date.now());
     if (session) return { account, session };
   }
@@ -36,8 +37,8 @@ function endSession(session, reason) {
   delete session.key;
 }
 
-function profile({ id, name, email, access, lastLogin, loginCount }) {
-  return { id, name, email, access, lastLogin, loginCount };
+function profile({ id, name, email, username, access, lastLogin, loginCount }) {
+  return { id, name, email, username, provider: username ? "sia" : "google", access, lastLogin, loginCount };
 }
 
 function applyApprovalPolicy(directory) {
@@ -57,7 +58,7 @@ function publicAccount(account) {
   };
 }
 
-function createAccountsRouter({ store = createAccountStore(), verify = verifyGoogle, loginLimiter, chatLimiter, answer }) {
+function createAccountsRouter({ store = createAccountStore(), verify = verifyGoogle, loginLimiter, signupLimiter = loginLimiter, chatLimiter, answer }) {
   const router = Router();
   const challenges = new Map();
   const running = new Map();
@@ -89,12 +90,93 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     next();
   });
 
+  router.hasMember = async req => {
+    const cookie = req.cookies?.[auth.AUTH_COOKIE];
+    return /^member-[a-f0-9]{64}$/.test(cookie || "") && Boolean(sessionFor(await read(), cookie));
+  };
   router.get("/current", route(async (req, res) => {
     if (auth.isOwner(req)) return res.json({ role: "owner" });
     const directory = await read();
     const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
     if (member) return res.json({ role: "member", profile: profile(member.account), sessionId: member.session.id });
-    res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId) });
+    res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId), autoApprove: directory.autoApprove !== false });
+  }));
+
+  function newAccount(directory, identity) {
+    if (directory.accounts.length >= 500) throw issue(409, "New sign-ins are full. Contact the SIA owner.");
+    const access = directory.autoApprove === false ? "pending" : "approved";
+    const account = { id: randomUUID(), ...identity, access, sessions: [], loginCount: 0 };
+    directory.accounts.push(account);
+    return account;
+  }
+
+  async function signIn(req, res, findUser) {
+    const cookie = "member-" + randomBytes(32).toString("hex");
+    const now = Date.now();
+    const result = await update(directory => {
+      const user = findUser(directory);
+      if (user.access === "blocked") throw issue(403, "Your SIA access is blocked. Contact the SIA owner.");
+      const previous = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
+      if (previous) endSession(previous.session, "signed out");
+      user.lastLogin = now;
+      user.loginCount++;
+      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS });
+      user.sessions.length = Math.min(user.sessions.length, 20);
+      return profile(user);
+    });
+    res.cookie(auth.AUTH_COOKIE, cookie, { ...cookieOptions, maxAge: SESSION_MS });
+    res.json({ ok: true, profile: result });
+  }
+
+  function credentials(req) {
+    if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
+    const { username, password } = req.body || {};
+    if (typeof username !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{2,31}$/.test(username.trim()) ||
+        /^(?:admin|administrator|owner|sia|root|support)$/i.test(username.trim())) {
+      throw issue(400, "Choose a username of 3–32 characters. Start with a letter and use letters, digits, _ or -.");
+    }
+    if (typeof password !== "string" || password.trim().length < 12 || password.length > 128) {
+      throw issue(400, "Use a SIA password of 12–128 characters.");
+    }
+    return { username: username.trim().toLowerCase(), password };
+  }
+
+  router.post("/register", signupLimiter, route(async (req, res) => {
+    const { username, password } = credentials(req);
+    const secret = await createPassword(password);
+    await signIn(req, res, directory => {
+      if (directory.accounts.some(row => row.username === username)) throw issue(409, "Choose another username or sign in.");
+      return newAccount(directory, { username, secret });
+    });
+  }));
+  router.post("/sign-in", loginLimiter, route(async (req, res) => {
+    const { username, password } = credentials(req);
+    const account = (await read()).accounts.find(row => row.username === username);
+    if (!await matchesPassword(password, account?.secret)) throw issue(401, "Incorrect SIA username or password.");
+    await signIn(req, res, directory => {
+      const user = directory.accounts.find(row => row.id === account.id);
+      if (!user || user.secret?.key !== account.secret.key) throw issue(401, "Please sign in again.");
+      return user;
+    });
+  }));
+
+  // Only the signed-in member can close an empty SIA account. Require a
+  // fresh password check and explicit deletion of any chats first.
+  router.post("/close", loginLimiter, route(async (req, res) => {
+    const key = await approved(req);
+    const cookie = req.cookies?.[auth.AUTH_COOKIE];
+    const member = sessionFor(await read(), cookie);
+    const password = req.body?.password;
+    if (!member?.account.username || typeof password !== "string" || password.length > 128 ||
+        !await matchesPassword(password, member.account.secret)) throw issue(403, "Check your SIA password.");
+    if (running.has(key) || (await store.read(key)).chats.length) throw issue(409, "Delete your saved chats before closing this account.");
+    await update(directory => {
+      const current = sessionFor(directory, cookie);
+      if (!current || current.account.id !== member.account.id || running.has(key)) throw issue(409, "Account changed. Please try again.");
+      directory.accounts = directory.accounts.filter(row => row.id !== current.account.id);
+    });
+    auth.clearAuthCookie(res);
+    res.json({ ok: true });
   }));
 
   router.post("/challenge", loginLimiter, route(async (req, res) => {
@@ -130,30 +212,13 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
         !claims.email.includes("@") || claims.email.length > 320) {
       throw issue(401, "A verified Google account is required. Reload and try again.");
     }
-    const cookie = "member-" + randomBytes(32).toString("hex");
-    const now = Date.now();
-    const result = await update(directory => {
+    await signIn(req, res, directory => {
       if (directory.clientId !== challenge.clientId) throw issue(409, "Google login settings changed. Reload the page.");
-      let user = directory.accounts.find(item => item.subject === claims.sub);
-      if (!user) {
-        if (directory.accounts.length >= 500) throw issue(409, "New sign-ins are full. Contact the SIA owner.");
-        const access = directory.autoApprove === false ? "pending" : "approved";
-        user = { id: randomUUID(), subject: claims.sub, access, sessions: [], loginCount: 0 };
-        directory.accounts.push(user);
-      }
-      if (user.access === "blocked") throw issue(403, "Your SIA access is blocked. Contact the SIA owner.");
-      const previous = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
-      if (previous) endSession(previous.session, "signed out");
+      const user = directory.accounts.find(item => item.subject === claims.sub) || newAccount(directory, { subject: claims.sub });
       user.email = claims.email;
       user.name = typeof claims.name === "string" ? claims.name.trim().slice(0, 100) : "";
-      user.lastLogin = now;
-      user.loginCount++;
-      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS });
-      user.sessions.length = Math.min(user.sessions.length, 20);
-      return profile(user);
+      return user;
     });
-    res.cookie(auth.AUTH_COOKIE, cookie, { ...cookieOptions, maxAge: SESSION_MS });
-    res.json({ ok: true, profile: result });
   }));
 
   const logout = route(async (req, res) => {
@@ -191,7 +256,9 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     }
     await update(directory => {
       if (directory.clientId !== id) {
-        for (const account of directory.accounts) for (const session of account.sessions) endSession(session, "revoked");
+        for (const account of directory.accounts) {
+          if (!account.username) for (const session of account.sessions) endSession(session, "revoked");
+        }
         directory.clientId = id;
       }
     });

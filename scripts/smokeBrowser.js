@@ -113,8 +113,12 @@ class DevToolsClient {
 async function waitForPageValue(devtools, expression, description, maxWaitMs = timeoutMs) {
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
-    const value = await devtools.evaluate(expression);
-    if (value) return value;
+    try {
+      const value = await devtools.evaluate(expression);
+      if (value) return value;
+    } catch (error) {
+      if (!/context was destroyed|cannot find context|navigation/i.test(error.message)) throw error;
+    }
     await delay(100);
   }
   throw new Error(`Timed out waiting for ${description}.`);
@@ -642,28 +646,22 @@ async function main() {
     await devtools.send("Page.navigate", { url: baseUrl });
     await loaded;
 
-    const initialState = await waitForPageValue(devtools, `(() => {
-      const overlay = document.getElementById("login-overlay");
-      const title = document.title;
-      const auth = document.querySelector("#login-box h2, .login-box h2")?.textContent || "";
-      return document.readyState === "complete" && overlay && !overlay.hidden && title.includes("SIA")
-        ? { title, auth, composer: Boolean(document.getElementById("message-input")) }
-        : null;
-    })()`, "SIA's password screen");
-    if (initialState.auth !== "Sia is locked" || !initialState.composer) {
-      throw new Error(`Unexpected unauthenticated SIA page state: ${JSON.stringify(initialState)}`);
+    await waitForPageValue(devtools, `document.readyState === "complete" &&
+      document.body.dataset.view === "login" && Boolean(document.getElementById("member-form")?.onsubmit)`, "sign-in page");
+    if (await devtools.evaluate(`Boolean(document.querySelector("#message-input, #device-control-btn, #app-root") ||
+        performance.getEntriesByType("resource").some(entry =>
+          /\\/(app\\.js|api\\/(models|conversations|history|desktop-companion|device|voice))/.test(entry.name)))`)) {
+      throw new Error("The signed-out browser loaded owner controls or made a workspace request.");
     }
-
     await devtools.evaluate(`(() => {
+      document.getElementById("owner-mode").click();
       const field = document.getElementById("login-password");
       field.value = "browser-smoke-only-password";
       document.getElementById("login-form").requestSubmit();
       return true;
     })()`);
-    await waitForPageValue(devtools, `(() => {
-      const overlay = document.getElementById("login-overlay");
-      return overlay && overlay.hidden ? true : null;
-    })()`, "the authenticated chat screen");
+    await waitForPageValue(devtools, `document.getElementById("accounts-btn")?.hidden === false &&
+        Boolean(document.getElementById("message-input")) && typeof setVoiceEngine === "function"`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
 
     if (accountSmoke) {
@@ -1102,7 +1100,10 @@ async function main() {
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
 
-    console.log(`Browser smoke passed: ${initialState.title}; password screen, sign-in, new chat, task preferences, device task recovery across reload, lost decision receipt, draft recovery, interrupted stream warning, single speech playback, previous chats, chat deletion, Device Control media routing, delayed permission while muted, microphone loss and retry, Live Voice pause/resume, chat-history persistence, and ready-image preview verified.`);
+    await devtools.evaluate('document.getElementById("owner-signout").click(); true');
+    await waitForPageValue(devtools, 'document.body?.dataset.view === "login" && !document.getElementById("message-input")',
+      "the signed-out page");
+    console.log("Browser checks passed for sign-in, chat history, device recovery, media, synthetic voice and owner sign-out.");
   } finally {
     await closeBrowser(devtools);
     await stopProcess(chrome);

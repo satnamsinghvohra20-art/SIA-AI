@@ -7,10 +7,12 @@ const appSource = fs.readFileSync(path.join(__dirname, "..", "client", "app.js")
 const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
 
 test("login refreshes valid conversations before restoring the saved chat", () => {
-  const loginStart = appSource.indexOf('loginForm.addEventListener("submit"');
-  const loginEnd = appSource.indexOf('fetch("/api/auth-status")', loginStart);
+  const loginStart = appSource.indexOf("async function startWorkspace()");
+  const loginEnd = appSource.indexOf("startWorkspace();", loginStart);
   assert.ok(loginStart >= 0 && loginEnd > loginStart, "login handler should be present");
   const loginHandler = appSource.slice(loginStart, loginEnd);
+  assert.match(loginHandler, /if \(!await verifyWorkspace\(\)\) return;[\s\S]+await initializeConversations\(\);/);
+  assert.doesNotMatch(htmlSource, /id="login-form"/);
   assert.ok(loginHandler.includes("await initializeConversations();"));
   assert.ok(!loginHandler.includes("loadHistory();"), "login should not restore a possibly stale local conversation id directly");
 
@@ -29,8 +31,8 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.80'), "the chat timestamps must bypass the prior cached app script");
-  assert.ok(htmlSource.includes('style.css?v=2.6.27'), "the updated chat controls must bypass the prior cached stylesheet");
+  assert.ok(htmlSource.includes('app.js?v=2.7.81'), "the chat timestamps must bypass the prior cached app script");
+  assert.ok(htmlSource.includes('style.css?v=2.6.28'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");
   assert.ok(appSource.includes('eventName === "media_intent"'), "media requests from chat should open the Media Studio rather than reach a text-only model");
   assert.ok(appSource.includes('if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent)'), "voice and REST chat responses should open the media studio for generated media");
@@ -87,5 +89,5 @@ test("AI usage view discloses whether paid model routing is blocked or enabled",
   assert.ok(appSource.includes("account.freeDailyRemaining"), "the usage view should report the remaining free-model quota");
   assert.ok(appSource.includes('fetch("/api/desktop-companion/status"'), "the usage view should report whether the local model fallback can be reached");
   assert.ok(appSource.includes("Local PC companion: disconnected"));
-  assert.ok(htmlSource.includes('app.js?v=2.7.80'), "the latest model health view must bypass the previous cached script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.81'), "the latest model health view must bypass the previous cached script");
 });

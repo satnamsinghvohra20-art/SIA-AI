@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · SIA</title>
+  <link rel="stylesheet" href="/accounts.css?v=3">
+  <script defer src="/accounts.js?v=3"></script>
+</head>
+<body data-view="login">
+  <main class="entry">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand"><span aria-hidden="true">∞</span> SIA</div>
+      <h1 id="login-title">Sign in to SIA</h1>
+      <p id="login-description">Continue to your private chats.</p>
+      <div class="login-tabs" role="group" aria-label="Member access">
+        <button type="button" id="member-mode" aria-pressed="true">Sign in</button>
+        <button type="button" id="signup-mode" aria-pressed="false">Create account</button>
+      </div>
+      <form id="member-form" method="post">
+        <label>SIA username<input id="username" name="username" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Your username"></label>
+        <small id="username-help" hidden>Start with a letter. Use 3–32 letters, numbers, underscores or hyphens.</small>
+        <label>Password<input id="member-password" name="password" required type="password" minlength="12" maxlength="128" autocomplete="current-password"></label>
+        <small id="password-help" hidden>Use 12–128 characters and a unique password. Save it in your password manager. There is no email reset.</small>
+        <label id="repeat-field" hidden>Confirm password<input id="repeat-password" type="password" maxlength="128" autocomplete="new-password"></label>
+        <small id="signup-info" hidden>The owner can see your username and SIA sign-ins. Members share the free chat allowance.</small>
+        <button class="primary" type="submit" id="member-submit">Sign in</button>
+      </form>
+      <form id="login-form" method="post" hidden>
+        <label>Owner password<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit" id="owner-submit">Open workspace</button>
+      </form>
+      <p role="status" id="notice" hidden></p>
+      <a id="google-login-link" href="/google.html" hidden>Continue with Google</a>
+      <div class="login-footer">
+        <button type="button" id="owner-mode">Owner sign-in</button>
+        <span id="policy"></span>
+      </div>
+      <noscript>Enable JavaScript to sign in to SIA.</noscript>
+    </section>
+  </main>
+</body>
+</html>

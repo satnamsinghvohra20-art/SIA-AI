@@ -18,53 +18,56 @@ restart durability depends on a configured database or persistent disk; see
 **Memory & the task loop** below. Set `SIA_PASSWORD` before exposing a new
 deployment to other people.
 
-## Google sign-in and member access
+## Sign in to SIA
 
-Sign in with the private SIA owner password and open **Accounts**. The setup
-panel shows the site's exact origin and links to Google Auth Platform.
-Create a Web application client using [Google's setup instructions](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
-register the displayed origin, then save the public client ID in Accounts.
-The field asks for the SIA owner password to confirm changes. Never enter a
-Google password, OAuth client secret or API key there.
+On a hosted installation the server checks the session before returning a
+workspace. A signed-out visitor sees the sign-in page, including when visiting
+a private page directly. A valid session restores the corresponding workspace.
 
-Test with a different browser profile. Select **Continue with Google** and
-complete Google's sign-in. **Accounts → Automatic approval** is on by default.
-Verified Google users can start chatting immediately, including members
-waiting for approval before the update. Blocked accounts stay blocked.
-Turn it off to review future sign-ups manually. Turning it back on approves
-all waiting members. Approved members share the site's free request allowance.
-If the Google app is in testing, the test account must be eligible to use it.
-The Google button appears only after a client ID is saved. A saved ID alone
-does not verify a live sign-in.
+- **Owner sign-in** uses the private `SIA_PASSWORD`. Open **Accounts** to
+  copy a shareable sign-in link, search for members, review sign-ins, block or
+  approve a member, or sign out individual sessions. Keep this password private.
+- **Create account** takes a SIA username and a unique 12–128 character
+  password. Usernames are case-insensitive and do not require an email.
+  Save your password. There is no email recovery. A member can close their
+  SIA account after deleting saved chats and confirming the password.
+- **Automatic approval** is on by default for both SIA and Google members.
+  Switch it off in Accounts to review new sign-ups manually. Switching it on
+  grants access to waiting members. Blocked accounts stay blocked.
+- **Member chat** uses the shared free OpenRouter allowance. Current prompts
+  and recent context go to the model provider. Each member can save up to
+  25 private text chats of 100 messages each. Members cannot use the owner's
+  PC, device tools, private history or account controls. Drafts stay in memory
+  while switching chats. Refreshing clears unsent drafts, restores the selected
+  chat and checks interrupted replies without resubmitting the prompt.
+- **Session history** shows up to 20 recent SIA sessions per member. A valid
+  session can last 30 days and does not prove the member is currently online.
+  Revoking a session blocks new requests. The owner dashboard excludes
+  passwords and member messages. The operator of the database can access
+  stored data. SIA stores salted scrypt password hashes for username accounts
+  and keeps each member's conversations separate from the directory.
+- **Limits** apply to all members. A directory supports up to 500 accounts.
+  Each IP can make five registration attempts per hour. A block applies to
+  one account. Public registration cannot verify the identity of a person
+  behind a new username.
 
-- **Owner** can search Google accounts, inspect names, verified emails,
-  sign-in times and session status, approve or block members, and sign out
-  individual sessions or all sessions for one member. Anyone with the owner
-  password has owner privileges. Keep that password private.
-- **Member** can use free text chat after approval. Each Google account gets
-  separate saved chats, with a limit of 25 chats and 100 messages per chat.
-  Switching chats keeps unsent drafts in the open tab. Refreshing restores
-  the selected saved chat and checks for any interrupted reply without
-  resubmitting the prompt. Unsent drafts are cleared on refresh.
-  A member has no access to the owner's chat, tools or connected computers.
-  The site sends the current message and recent context to OpenRouter's free
-  model route. Provider limits may apply.
-- **Session history** shows up to 20 recent SIA sessions per Google account,
-  including sign-out and revocation times. Sessions last up to 30 days. An
-  active session does not prove the user is online. Revocation blocks new
-  requests. It cannot recall data already displayed to the member.
-- **Storage** uses the configured Neon database or the local SIA data
-  directory. The owner dashboard excludes member messages. The server stores
-  member chats separately from its sign-in directory. The hosting operator
-  can still access stored data. SIA requests no Google service permissions.
-  It checks Google identity using the [Google Auth Library](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
-  and retains the account identifier, name, email, access state and session
-  records. Google ID tokens are never saved. Changing or disabling the client
-  signs out all Google members and keeps their saved chats.
+### Optional Google sign-in
 
-Run `npm run smoke:accounts` to exercise the local browser flow with synthetic
-identities and model replies. A real Google test needs a configured Google
-client and the member's consent.
+Open **Accounts → Google sign-in**. Create a Web application client using
+[Google's setup instructions](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
+register the displayed origin and save the public client ID. Confirm with
+the SIA owner password. Never enter a Google password or client secret here.
+Use a separate browser profile to test a real sign-in with an eligible user.
+The Google option appears when a client ID is configured.
+
+Google identity is verified with the [Google Auth Library](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+SIA retains the account identifier, name, verified email, access status and
+session records. It does not store Google ID tokens or request Google service
+access. Changing the client signs out Google sessions. SIA username sessions
+continue working. Google and SIA username accounts are always separate.
+
+Run `npm run smoke:accounts` for browser checks against an isolated server
+with real SIA password handling, simulated Google identities and model replies.
 
 ## How it works
 
@@ -156,15 +159,19 @@ sia-ai/
 │   ├── openrouterClient.js  # thin wrapper around the OpenRouter API
 │   ├── session.js           # per-browser session cookie -> isolated brain state
 │   ├── auth.js               # password gate + signed auth cookie
+│   ├── accounts/            # member sign-in, access controls and text chats
 │   └── memory/
 │       ├── brainStore.js    # persistence: chat history, task/plan state, atomic writes
 │       └── loop.js          # standalone autonomous task loop (multi-step, resumable)
 ├── data/
 │   └── sessions/<id>/       # one brain-state.json + brain.md per session (git-ignored)
 ├── client/
-│   ├── index.html            # includes the login overlay
+│   ├── index.html            # owner workspace, served after login
+│   ├── login.html            # member sign-in, account creation and owner sign-in
+│   ├── accounts.html         # member directory and session controls
+│   ├── member.html           # member chat and history
 │   ├── style.css
-│   └── app.js                 # chat UI; loads history, handles login/401
+│   └── app.js                 # owner chat UI and history
 ├── .env.example
 ├── .gitignore
 └── package.json
@@ -202,22 +209,19 @@ plan checklist, decision log, and any blockers needing your attention.
 
 ## Auth & sessions
 
-Set `SIA_PASSWORD` in `.env` and private `/api/*` routes require a signed
-`sia_auth` cookie — a login overlay appears in the UI automatically. Public
-routes are `/api/login`, `/api/logout`, `/api/auth-status`, `/api/health`,
-`/api/models`, and `/api/tts/config`. Model health and account-quota telemetry
-at `/api/models/health` is private. The standalone
-`/api/voice-command` route uses the same password in an `X-Sia-Password`
-header. By default Sia binds only to `127.0.0.1` for local use. If you configure `HOST` to a
-non-loopback address or run in production, `SIA_PASSWORD` is required before
-the server starts. Never commit `.env`; use `.env.example` as a blank template.
+Production requires `SIA_PASSWORD`. Development without it serves an open
+workspace and disables member login. Bind that mode only to a private local
+interface. Never commit `.env`. Use `.env.example` as the blank template.
 
-Every browser gets its own signed `sia_session` cookie on first visit, and
-that id is what isolates one person's chat/task history from another's —
-there's no separate "accounts" system, just per-browser state. Chat, file
-processing, voice transcription, and paid voice output are rate-limited
-(60 requests / 15 min by default); `/api/login` is
-limited tighter (10 attempts / 15 min) against brute-forcing the password.
+The server checks the `sia_auth` cookie for workspace and account access.
+The owner session uses a signed token. Member sessions use opaque tokens
+checked against active session records. The owner's browser uses a separate
+`sia_session` cookie to identify chat and task history. Member history follows
+the member ID across browsers. The model catalog and voice configuration
+require owner access. The health probe and sign-in endpoints remain public.
+The standalone `/api/voice-command` route checks the `X-Sia-Password` header.
+Login failures are limited to 10 per 15 minutes per IP. The chat allowance
+is also rate-limited to 60 requests per 15 minutes per IP.
 
 ## Customizing the routing
 
@@ -288,7 +292,7 @@ servers or connect to the deprecated HTTP+SSE transport.
 - **Cost tracking** — OpenRouter returns token usage per call; log it per category
 - **Model evaluation** — compare candidate models on representative tasks;
   OpenRouter usage rankings measure adoption, not per-task accuracy
-- **Real user accounts** — current auth is one shared password, not per-person logins; fine for a small team, not for public signup
+- **Account recovery** — add a verified recovery method for SIA username accounts
 - See `FEATURES.md` for a fuller prioritized backlog
 
 ## Device Control

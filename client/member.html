@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Member chat · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=2">
-  <script defer src="/accounts.js?v=2"></script>
+  <link rel="stylesheet" href="/accounts.css?v=3">
+  <script defer src="/accounts.js?v=3"></script>
 </head>
 <body data-view="member">
   <div class="shell">
@@ -38,6 +38,14 @@
             </div>
           </form>
           <small>SIA saves these chats to your account. Recent messages go to a free OpenRouter model. Member chat has no PC or messaging controls.</small>
+          <details id="close-account" hidden>
+            <summary>Close my SIA account</summary>
+            <p>Delete any saved chats first. Closing your account permanently removes your username and signs out all your sessions.</p>
+            <form id="close-form" method="post">
+              <label>SIA password<input id="close-password" type="password" required autocomplete="current-password"></label>
+              <button type="submit" class="danger" id="close-confirm">Close account</button>
+            </form>
+          </details>
         </section>
       </div>
     </main>

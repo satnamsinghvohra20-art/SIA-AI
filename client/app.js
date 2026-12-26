@@ -8,12 +8,22 @@ const voiceToggleBtn = document.getElementById("voice-toggle-btn");
 const liveVoiceBtn = document.getElementById("live-voice-btn");
 const liveRecognitionLanguageSelect = document.getElementById("live-recognition-language");
 const overrideSelect = document.getElementById("override-select");
-const loginOverlay = document.getElementById("login-overlay");
-const loginForm = document.getElementById("login-form");
-const loginPassword = document.getElementById("login-password");
-const loginError = document.getElementById("login-error");
 const accountsButton = document.getElementById("accounts-btn");
-const googleLoginLink = document.getElementById("google-login-link");
+const ownerSignout = document.getElementById("owner-signout");
+ownerSignout.addEventListener("click", async () => {
+  ownerSignout.disabled = true;
+  try {
+    const result = await fetch("/api/accounts/logout", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1" }, body: "{}",
+    });
+    if (!result.ok) throw new Error("Sign-out failed.");
+    try { localStorage.setItem("sia-account-changed", String(Date.now())); } catch { /* Storage is optional. */ }
+    showLogin();
+  } catch {
+    ownerSignout.disabled = false;
+    ownerSignout.textContent = "Retry sign out";
+  }
+});
 accountsButton.addEventListener("click", () => { location.assign("/accounts.html"); });
 window.addEventListener("storage", event => {
   if (event.key === "sia-account-changed") location.replace("/");
@@ -147,78 +157,50 @@ if (neuralVoiceSelect) {
 }
 
 function showLogin() {
-  accountsButton.hidden = true;
+  document.body.hidden = true;
   conversationDrafts.clear();
-  // A modal approval must not block the password form. End voice capture
-  // while signed out, then recover any pending decision from chat history.
-  if (isLiveModeActive) closeLiveMode();
-  cancelVoiceCapture();
-  document.getElementById("mic-check-dialog")?.close();
-  loginOverlay.hidden = false;
-  loginError.hidden = true;
-  loginError.textContent = "";
-  loginPassword.value = "";
-  setTimeout(() => loginPassword.focus(), 50);
-}
-
-function hideLogin() {
-  loginOverlay.hidden = true;
-  loginError.hidden = true;
-  loginError.textContent = "";
-}
-
-loginForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  loginError.hidden = true;
   try {
-    const res = await fetch("/api/login", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: loginPassword.value }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      loginError.textContent = data.error || "Login failed.";
-      loginError.hidden = false;
-      return;
-    }
-    loginPassword.value = "";
-    hideLogin();
-    accountsButton.hidden = false;
-    resetConversationView();
-    await initializeConversations();
-    loadModels();
-  } catch (err) {
-    loginError.textContent = "Network error: " + err.message;
-    loginError.hidden = false;
+    if (isLiveModeActive) closeLiveMode();
+    cancelVoiceCapture();
+    document.getElementById("mic-check-dialog")?.close();
+  } finally {
+    location.replace("/");
   }
-});
+}
 
-// Let password login and local development keep working if the account
-// directory is offline. Only verified members enter the separate chat UI.
-fetch("/api/auth-status")
-  .then(response => response.json())
-  .then(async status => {
-    if (status.authRequired) {
-      const response = await fetch("/api/accounts/current", { cache: "no-store" });
-      if (!response.ok) throw new Error("Account status unavailable");
-      const current = await response.json();
-      if (current.role === "member") return location.replace("/member.html");
-      if (current.role !== "owner") {
-        googleLoginLink.hidden = !current.googleEnabled;
-        showLogin();
-        return;
-      }
-      accountsButton.hidden = false;
-    }
-    initializeConversations();
-    loadModels();
-  })
-  .catch(() => {
-    initializeConversations();
-    loadModels();
+// The server has already checked the page cookie. Recheck the role before
+// restoring saved conversations and when returning from another tab.
+async function verifyWorkspace() {
+  const status = await fetch("/api/auth-status", { cache: "no-store" });
+  if (!status.ok) throw new Error("Could not check sign-in.");
+  const { authRequired } = await status.json();
+  if (authRequired === false) return true; // password-free local development
+  const response = await fetch("/api/accounts/current", { cache: "no-store" });
+  if (!response.ok) throw new Error("Account status unavailable");
+  const current = await response.json();
+  if (current.role !== "owner") {
+    showLogin();
+    return false;
+  }
+  accountsButton.hidden = ownerSignout.hidden = false;
+  return true;
+}
+
+async function startWorkspace() {
+  try {
+    if (!await verifyWorkspace()) return;
+  } catch {
+    document.getElementById("app-root").hidden = true;
+    document.getElementById("auth-retry").hidden = false;
+    return;
+  }
+  await initializeConversations();
+  loadModels();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) verifyWorkspace().catch(() => { /* Keep the current view during a temporary outage. */ });
   });
+}
+startWorkspace();
 
 let historyBefore = null;
 let historyHasMore = false;

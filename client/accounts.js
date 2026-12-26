@@ -30,7 +30,7 @@ async function api(path, body) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
-    if (res.status === 401 && view !== "google") location.replace("/");
+    if (res.status === 401 && (view === "owner" || view === "member")) location.replace("/");
     throw Object.assign(new Error(data?.error || "SIA could not complete the request."), { status: data ? res.status : 0 });
   }
   return data;
@@ -50,6 +50,81 @@ byId("signout")?.addEventListener("click", event => busy(event.currentTarget, as
 }));
 window.addEventListener("storage", event => { if (event.key === "sia-account-changed") location.replace("/"); });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+
+async function startLogin() {
+  let mode = "member", configured = false, sending = false;
+  const nextAccounts = new URLSearchParams(location.search).get("next") === "accounts";
+  const username = byId("username");
+  const password = byId("member-password");
+  const repeat = byId("repeat-password");
+  const ownerPassword = byId("login-password");
+  function show(target, focus = true) {
+    if (sending) return;
+    mode = target;
+    note();
+    const owner = target === "owner";
+    const signup = target === "signup";
+    password.value = repeat.value = ownerPassword.value = "";
+    byId("login-title").textContent = owner ? "Owner sign-in" : signup ? "Create your account" : "Sign in to SIA";
+    byId("login-description").textContent = owner ? "Open your workspace and manage members."
+      : signup ? "Start a private SIA chat with your own username." : "Continue to your private chats.";
+    byId("login-form").hidden = !owner;
+    byId("member-form").hidden = document.querySelector(".login-tabs").hidden = owner;
+    byId("member-mode").setAttribute("aria-pressed", String(target === "member"));
+    byId("signup-mode").setAttribute("aria-pressed", String(signup));
+    byId("member-submit").textContent = signup ? "Create account" : "Sign in";
+    byId("owner-mode").textContent = owner ? "Back to member sign-in" : "Owner sign-in";
+    for (const id of ["repeat-field", "username-help", "password-help", "signup-info"]) byId(id).hidden = !signup;
+    repeat.required = signup;
+    password.autocomplete = signup ? "new-password" : "current-password";
+    byId("google-login-link").hidden = owner || !configured;
+    byId("policy").hidden = owner;
+    if (focus) (owner ? ownerPassword : username).focus();
+  }
+  byId("member-mode").onclick = () => show("member");
+  byId("signup-mode").onclick = () => show("signup");
+  byId("owner-mode").onclick = () => show(mode === "owner" ? "member" : "owner");
+  function submit(event) {
+    event.preventDefault();
+    if (sending) return;
+    const owner = mode === "owner";
+    const signup = mode === "signup";
+    if (signup && password.value !== repeat.value) return note("Your passwords do not match.", true);
+    sending = true;
+    note("Signing in…");
+    busy(owner ? byId("owner-submit") : byId("member-submit"), async () => {
+      try {
+        if (owner) {
+          const res = await fetch("/api/login", { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: ownerPassword.value }) });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) throw new Error(data?.error || "Owner sign-in is unavailable. Please retry.");
+        } else {
+          const body = { username: username.value, password: password.value };
+          if (signup) await api("register", body);
+          else await api("sign-in", body);
+        }
+        identityChanged();
+        location.replace(owner ? (nextAccounts ? "/accounts.html" : "/") : "/member.html");
+      } finally {
+        sending = false;
+        password.value = repeat.value = ownerPassword.value = "";
+      }
+    });
+  }
+  byId("member-form").onsubmit = byId("login-form").onsubmit = submit;
+  show(nextAccounts ? "owner" : "member", false);
+  try {
+    const info = await api("current");
+    if (sending) return;
+    if (info.role !== "visitor") return location.replace(info.role === "member" ? "/member.html" : "/");
+    configured = info.googleEnabled;
+    byId("google-login-link").hidden = mode === "owner" || !configured;
+    byId("policy").textContent = info.autoApprove ? "Instant member access" : "New accounts need approval";
+  } catch {
+    byId("policy").textContent = "Member status unavailable";
+  }
+}
 
 async function startGoogle() {
   byId("retry").onclick = () => location.reload();
@@ -96,10 +171,11 @@ async function startOwner() {
   function actionButton(account, label, action, sessionId) {
     const button = el("button", label, action === "approve" ? "primary" : "danger");
     button.onclick = () => busy(button, async () => {
-      if (!window.confirm(label + " for " + account.email + " in SIA?")) return;
+      const who = account.username ? "@" + account.username : account.email;
+      if (!window.confirm(label + " for " + who + " in SIA?")) return;
       await api("admin/manage", { accountId: account.id, action, sessionId });
       await refresh();
-      note("Updated SIA access for " + account.email + ".");
+      note("Updated SIA access for " + who + ".");
     });
     return button;
   }
@@ -113,16 +189,17 @@ async function startOwner() {
     const expanded = new Set([...list.querySelectorAll("details[open]")].map(node => node.dataset.account));
     list.replaceChildren();
     for (const account of accounts) {
-      if (search && !(account.name + " " + account.email).toLowerCase().includes(search)) continue;
+      const handle = account.username ? "@" + account.username : "";
+      if (search && ![handle, account.name, account.email].join(" ").toLowerCase().includes(search)) continue;
       const count = active(account).length;
       if (filter === "active" ? !count : filter !== "all" && filter !== account.access) continue;
       const card = el("article", undefined, "card");
       const row = el("div", undefined, "row");
       const identity = el("div", undefined, "identity");
-      const title = el("h2", account.name || account.email);
+      const title = el("h2", handle || account.name || account.email);
       title.append(el("span", account.access, "badge " + account.access));
       identity.append(title);
-      if (account.name) identity.append(el("div", account.email));
+      identity.append(el("div", handle ? "SIA username" : "Google · " + account.email));
       identity.append(el("small", "Last sign-in · " + stamp(account.lastLogin)));
       row.append(identity);
       if (account.access !== "approved") row.append(actionButton(account, "Approve", "approve"));
@@ -145,7 +222,7 @@ async function startOwner() {
       card.append(row, history);
       list.append(card);
     }
-    if (!list.children.length) list.append(el("p", accounts.length ? "No matching accounts." : "No Google accounts have signed in yet.", "card"));
+    if (!list.children.length) list.append(el("p", accounts.length ? "No matching accounts." : "No members yet. Share the sign-in link to invite someone. They can choose Create account without Google.", "card"));
     byId("snapshot").textContent = "Last checked " + stamp(refreshed);
   }
   async function refresh(reset = false) {
@@ -156,14 +233,14 @@ async function startOwner() {
     byId("auto-approve").setAttribute("aria-checked", String(data.autoApprove));
     byId("auto-approve").textContent = data.autoApprove ? "On" : "Off";
     byId("approval-help").textContent = data.autoApprove
-      ? "Verified Google users can start chatting immediately. Blocked users stay blocked."
+      ? "New SIA members and verified Google users can start chatting immediately. Blocked users stay blocked."
       : "You review new sign-ins. Turning this on also approves everyone waiting. Blocked users stay blocked.";
     refreshed = Date.now();
     if (reset || byId("client-id").value === configured) byId("client-id").value = data.clientId;
     configured = data.clientId;
     byId("setup-state").textContent = configured ? "Configured" : "Set up";
     byId("disable").hidden = !configured;
-    if (reset) byId("setup").open = !configured;
+    if (reset) byId("setup").open = false;
     byId("owner").hidden = false;
     render();
   }
@@ -183,10 +260,15 @@ async function startOwner() {
     busy(button, async () => {
       await api("admin/auto-approval", { enabled });
       await refresh();
-      note(enabled ? "Automatic approval is on for verified members." : "New members will wait for your approval.");
+      note(enabled ? "Automatic approval is on for new members." : "New members will wait for your approval.");
     });
   };
   byId("origin").textContent = location.origin;
+  byId("copy-login").onclick = event => busy(event.currentTarget, async () => {
+    const link = location.origin + "/login.html";
+    try { await navigator.clipboard.writeText(link); note("Sign-in link copied."); }
+    catch { note("Share this sign-in link · " + link); }
+  });
   byId("copy-origin").onclick = event => busy(event.currentTarget, async () => {
     await navigator.clipboard.writeText(location.origin);
     note("Website origin copied.");
@@ -301,8 +383,9 @@ async function startMember() {
     if (data.role !== "member" || (memberSession && memberSession !== data.sessionId)) return location.replace("/");
     memberSession = data.sessionId;
     const profile = data.profile;
-    byId("member-name").textContent = profile.name ? "Hi, " + profile.name : "SIA chat";
-    byId("email").textContent = profile.email;
+    byId("member-name").textContent = profile.username || profile.name ? "Hi, " + (profile.username || profile.name) : "SIA chat";
+    byId("email").textContent = profile.username ? "SIA · @" + profile.username : profile.email;
+    byId("close-account").hidden = !profile.username;
     byId("member").hidden = false;
     byId("waiting").hidden = profile.access === "approved";
     if (profile.access !== "approved") return;
@@ -320,6 +403,19 @@ async function startMember() {
     } finally { lock(false); }
   }
   byId("recheck").onclick = event => busy(event.currentTarget, load);
+  byId("close-form").onsubmit = event => {
+    event.preventDefault();
+    if (locked || !confirm("Permanently close your SIA account and sign out all sessions?")) return;
+    busy(byId("close-confirm"), async () => {
+      const field = byId("close-password");
+      lock(true);
+      try {
+        await api("close", { password: field.value });
+        identityChanged();
+        location.replace("/");
+      } finally { field.value = ""; lock(false); }
+    });
+  };
   selector.onchange = () => switchChat(selector.value);
   byId("new-chat").onclick = () => switchChat("");
   byId("delete").onclick = async () => {
@@ -383,5 +479,5 @@ async function startMember() {
   setInterval(() => { checkAccess().catch(failure); }, 60000);
 }
 
-const start = { google: startGoogle, member: startMember, owner: startOwner };
+const start = { login: startLogin, google: startGoogle, member: startMember, owner: startOwner };
 start[view]().catch(failure);

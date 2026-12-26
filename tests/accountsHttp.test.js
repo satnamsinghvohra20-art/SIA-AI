@@ -7,7 +7,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createAccountStore } = require("../server/accounts/store");
 
-test("Google members get isolated chats and the owner manages access without receiving credentials", { timeout: 65000 }, async t => {
+test("SIA and Google members get isolated chats and the owner manages access without receiving credentials", { timeout: 65000 }, async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-members-"));
   const password = "isolated-owner-only";
   const clientId = "123456789-fixture.apps.googleusercontent.com";
@@ -59,13 +59,24 @@ test("Google members get isolated chats and the owner manages access without rec
         if (record.startsWith("sia_auth=member-")) assert.match(header, /HttpOnly.*Secure/);
       }
       assert.equal(res.status, expected, route + " returned HTTP " + res.status);
+      if (res.headers.get("content-type")?.includes("text/html")) {
+        assert.match(res.headers.get("cache-control"), /no-store/);
+        return res.text();
+      }
       return res.json();
     };
   }
   const owner = browser(), a = browser(), b = browser(), other = browser();
+  for (const path of ["/", "/index.html", "/login.html", "/member.html", "/accounts.html"]) {
+    const page = await a(path);
+    assert.match(page, /data-view="login"/, path);
+    assert.doesNotMatch(page, /app\.js\?|id="app-root"|id="workspace"|id="accounts"/);
+  }
   await a("admin", null, 401);
   await a("challenge", {}, 409);
   await owner("/api/login", { password });
+  assert.match(await owner("/"), /id="app-root"/);
+  assert.match(await owner("/accounts.html"), /data-view="owner"/);
   assert.equal((await owner("current")).role, "owner");
   await owner("admin/setup", { password, clientId }, 403, { "X-SIA-Accounts": "" });
   await owner("admin/setup", { password: "wrong", clientId }, 403);
@@ -166,6 +177,37 @@ test("Google members get isolated chats and the owner manages access without rec
   await a("delete-chat", { chatId: chat.id });
   assert.deepEqual((await a("chats")).chats, []);
   assert.equal((await a("history", { requestId })).requestStatus, "unknown");
+  const local = browser(), fresh = browser();
+  const signup = { username: "Member_41", password: "only-used-for-fixtures" };
+  await local("register", { ...signup, username: "Owner" }, 400);
+  await local("register", { ...signup, password: "short" }, 400);
+  await local("register", signup, 403, { "Sec-Fetch-Site": "cross-site" });
+  const newUser = (await local("register", signup)).profile;
+  assert.equal(newUser.provider, "sia");
+  assert.equal(newUser.username, "member_41");
+  assert.equal(newUser.access, "approved");
+  await fresh("register", { ...signup, username: "member_41" }, 409);
+  assert.match(await local("/accounts.html"), /data-view="member"/);
+  assert.match(await local("/"), /data-view="member"/);
+  await local("admin", null, 401);
+  await local("/api/conversations", null, 401);
+  const localChat = (await local("chat", { message: "local message" })).chat;
+  await local("close", { password: signup.password }, 409);
+  await local("logout", {});
+  await local("sign-in", { ...signup, password: "totally-wrong-password" }, 401);
+  await local("sign-in", { ...signup, username: "MEMBER_41" });
+  assert.deepEqual((await local("history", {})).chat, localChat);
+  const currentLocal = await local("current");
+  const localAdmin = await owner("admin");
+  assert.doesNotMatch(JSON.stringify([newUser, currentLocal, localAdmin]), /only-used-for-fixtures|scrypt|salt|secret|local message/);
+  const localEntry = localAdmin.accounts.find(row => row.id === newUser.id);
+  assert.equal(localEntry.loginCount, 2);
+  assert.equal(localEntry.sessions[1].status, "signed out");
+  await manage(newUser, "block");
+  await local("chats", null, 401);
+  await local("sign-in", signup, 403);
+  await manage(newUser, "approve");
+  await local("sign-in", signup);
   await manage(first, "block");
   await a("chats", null, 401);
   await owner("admin/auto-approval", { enabled: false });
@@ -181,10 +223,24 @@ test("Google members get isolated chats and the owner manages access without rec
   assert.equal((await owner("admin")).accounts.find(row => row.id === second.id).sessions[0].status, "signed out");
   await enter(b, "beta");
   await owner("admin/setup", { password, clientId: "" });
+  assert.equal((await local("current")).profile.access, "approved");
+  assert.deepEqual((await local("history", {})).chat, localChat);
+  await local("delete-chat", { chatId: localChat.id });
+  await local("close", { password: "wrong" }, 403);
+  await local("close", { password: signup.password });
+  await local("chats", null, 401);
+  await local("sign-in", signup, 401);
+  assert.equal((await owner("admin")).accounts.some(row => row.id === newUser.id), false);
+  await owner("admin/auto-approval", { enabled: false });
+  assert.equal((await fresh("register", signup)).profile.access, "pending");
+  await fresh("history", {}, 403);
+  await owner("admin/auto-approval", { enabled: true });
+  assert.deepEqual((await fresh("history", {})).chats, []);
   await b("chats", null, 401);
   assert.equal((await b("current")).googleEnabled, false);
   const disk = await fs.readFile(path.join(dir, "accounts", "directory.json"), "utf8");
-  assert.doesNotMatch(disk, /test-identity|member-|private question|isolated-owner-only/);
+  assert.doesNotMatch(disk, /test-identity|member-|private question|isolated-owner-only|only-used-for-fixtures/);
+  assert.match(disk, /scrypt-v1/);
 });
 
 test("account storage retries concurrent Neon updates without dropping either sign-in", async () => {

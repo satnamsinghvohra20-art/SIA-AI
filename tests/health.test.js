@@ -92,16 +92,15 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const page = await fetch(base);
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /id="media-studio-btn"/);
-  const appAsset = html.match(/src="(app\.js\?v=[\d.]+)"/);
-  assert.ok(appAsset);
-  assert.equal(health.headers.get("x-sia-client-version"), appAsset[1].split("?v=")[1]);
+  assert.match(html, /id="member-form"/);
+  assert.doesNotMatch(html, /id="media-studio-btn"|id="message-input"|app\.js\?/);
+  assert.match(page.headers.get("cache-control"), /no-store/);
+  for (const path of ["/api/models", "/api/tts/config"]) {
+    assert.equal((await fetch(base + path)).status, 401);
+  }
   const serverNow = Number(sampleResponse.headers.get("x-sia-sampled-at"));
   const age = serverNow - Date.parse(sampledHealth.serverCpuMeasuredAt);
   assert.ok(age >= 0 && age < 30_000, "the server should date its own sample");
-  const mediaScript = await fetch(`${base}/${appAsset[1]}`);
-  assert.equal(mediaScript.status, 200);
-  assert.match(await mediaScript.text(), /api\/media\/generate/);
   assert.equal((await fetch(`${base}/api/history`)).status, 401);
   assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
   assert.equal((await fetch(`${base}/api/device/actions`)).status, 401);
@@ -140,6 +139,14 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
+  const workspace = await (await fetch(base, { headers: { Cookie: cookie } })).text();
+  assert.match(workspace, /id="media-studio-btn"/);
+  const appAsset = workspace.match(/src="(app\.js\?v=[\d.]+)"/);
+  assert.ok(appAsset);
+  assert.equal(health.headers.get("x-sia-client-version"), appAsset[1].split("?v=")[1]);
+  const mediaScript = await fetch(base + "/" + appAsset[1]);
+  assert.equal(mediaScript.status, 200);
+  assert.match(await mediaScript.text(), /api\/media\/generate/);
   const modelHealthResponse = await fetch(`${base}/api/models/health`, { headers: { Cookie: cookie } });
   assert.equal(modelHealthResponse.status, 200);
   const modelHealth = await modelHealthResponse.json();

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Accounts · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=2">
-  <script defer src="/accounts.js?v=2"></script>
+  <link rel="stylesheet" href="/accounts.css?v=3">
+  <script defer src="/accounts.js?v=3"></script>
 </head>
 <body data-view="owner">
   <div class="shell">
@@ -19,14 +19,20 @@
         <div><div class="kicker">Owner controls</div><h1>Accounts</h1></div>
         <button id="refresh" type="button">Refresh</button>
       </div>
-      <p>Review Google sign-ins and manage access to SIA. Each member gets their own text chats. Your PC, messages and owner workspace stay private.</p>
+      <p>Manage SIA and Google members. Each member has separate text chats and shares your free chat allowance.</p>
       <div id="owner" hidden>
+        <section class="card owner-info">
+          <div><h2>Owner <span class="badge active">This session</span></h2>
+            <small>Full workspace access. Share the sign-in page so others can create their own SIA accounts.</small>
+          </div>
+          <button id="copy-login" type="button">Copy sign-in link</button>
+        </section>
         <section class="card approval-setting">
           <div>
             <h2>Automatic approval</h2>
-            <small id="approval-help">Verified Google users get member chat access. Blocked users stay blocked.</small>
+            <small id="approval-help">New members get chat access. Blocked users stay blocked.</small>
           </div>
-          <button id="auto-approve" type="button" role="switch" aria-checked="false" aria-label="Automatically approve verified Google users" aria-describedby="approval-help">Off</button>
+          <button id="auto-approve" type="button" role="switch" aria-checked="false" aria-label="Automatically approve new members" aria-describedby="approval-help">Off</button>
         </section>
         <details id="setup" class="card">
           <summary>Google sign-in <span class="badge" id="setup-state"></span></summary>
@@ -47,12 +53,12 @@
           <p>Changing or disabling the client signs all Google members out of SIA. After saving, test Google sign-in in a separate browser profile.</p>
         </details>
         <div class="metrics">
-          <div><span>Accounts</span><b id="total">0</b></div>
+          <div><span>Members</span><b id="total">0</b></div>
           <div><span>Awaiting approval</span><b id="pending">0</b></div>
-          <div><span>Active sessions</span><b id="active">0</b></div>
+          <div><span>Member sessions</span><b id="active">0</b></div>
         </div>
         <div class="row filters">
-          <input type="search" id="search" placeholder="Search name or email" aria-label="Search Google accounts">
+          <input type="search" id="search" placeholder="Search username, name or email" aria-label="Search members">
           <select id="filter" aria-label="Filter by access">
             <option value="all">All accounts</option><option value="pending">Pending</option>
             <option value="approved">Approved</option><option value="blocked">Blocked</option><option value="active">Signed in</option>
