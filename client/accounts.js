@@ -17,6 +17,17 @@ function note(message = "", error = false) {
   panel.classList.toggle("error", error);
 }
 function failure(error) { note(error.message || "Request failed. Please try again.", true); }
+function showSession(id, session) {
+  const info = byId(id);
+  info.classList.toggle("remembered", session?.remembered === true);
+  if (session?.remembered === true) {
+    info.textContent = "Remembered in this browser until " + stamp(session.expiresAt) + ". Sign out to forget this device.";
+  } else if (session?.remembered === false) {
+    info.textContent = "This browser session only. Sign out when you finish.";
+  } else {
+    info.textContent = "Signed in before device preferences were available. Sign out and back in to choose.";
+  }
+}
 function identityChanged() {
   try { sessionStorage.removeItem("sia-member-view"); } catch { /* Storage is optional. */ }
   try { localStorage.setItem("sia-account-changed", String(Date.now())); } catch { /* Storage is optional. */ }
@@ -57,6 +68,8 @@ window.addEventListener("pageshow", event => { if (event.persisted) location.rel
 
 async function startLogin() {
   let mode = "member", configured = false, sending = false, googleStarted = false;
+  const remember = byId("remember-device");
+  remember.checked = false;
   function showGoogle() {
     const panel = byId("google-panel");
     panel.hidden = !configured || mode === "owner";
@@ -67,7 +80,7 @@ async function startLogin() {
       sending = true;
       byId("member-submit").disabled = true;
       try {
-        await api("google", { credential, nonce });
+        await api("google", { credential, nonce, rememberDevice: remember.checked });
         identityChanged();
         location.replace("/member.html");
       } catch (error) {
@@ -84,6 +97,7 @@ async function startLogin() {
   const ownerPassword = byId("login-password");
   function show(target, focus = true) {
     if (sending) return;
+    if ((target === "owner") !== (mode === "owner")) remember.checked = false;
     mode = target;
     note();
     const owner = target === "owner";
@@ -121,11 +135,12 @@ async function startLogin() {
       try {
         if (owner) {
           const res = await fetch("/api/login", { method: "POST", credentials: "same-origin",
-            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: ownerPassword.value }) });
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: ownerPassword.value, rememberDevice: remember.checked }) });
           const data = await res.json().catch(() => null);
           if (!res.ok || !data?.ok) throw new Error(data?.error || "Owner sign-in is unavailable. Please retry.");
         } else {
-          const body = { username: username.value, password: password.value };
+          const body = { username: username.value, password: password.value, rememberDevice: remember.checked };
           if (signup) await api("register", body);
           else await api("sign-in", body);
         }
@@ -330,6 +345,7 @@ async function startOwner() {
     const unchanged = presenceKnown && JSON.stringify(accounts) === JSON.stringify(data.accounts);
     presenceKnown = true;
     accounts = data.accounts;
+    showSession("owner-session", data.ownerSession);
     byId("auto-approve").setAttribute("aria-checked", String(data.autoApprove));
     byId("auto-approve").textContent = data.autoApprove ? "On" : "Off";
     byId("approval-help").textContent = data.autoApprove
@@ -504,6 +520,7 @@ async function startMember() {
     memberSession = data.sessionId;
     if (firstVisit) checkIn();
     const profile = data.profile;
+    showSession("member-session", data.session);
     byId("member-name").textContent = profile.username || profile.name ? "Hi, " + (profile.username || profile.name) : "SIA chat";
     byId("email").textContent = profile.username ? "SIA · @" + profile.username : profile.email;
     byId("close-account").hidden = !profile.username;

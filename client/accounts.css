@@ -77,6 +77,12 @@ input, select, textarea { flex:1; max-width:100%; }
 .badge.online::before { content:""; display:inline-block; background:currentColor; width:7px; height:7px; margin-right:6px; border-radius:50%; }
 .device-label { font-weight:600; overflow-wrap:anywhere; }
 #presence-info { margin:0 0 16px; }
+.remember-choice { display:flex; align-items:flex-start; gap:11px; margin:0 0 18px; background:#121a22; padding:12px; border:1px solid var(--border); border-radius:12px; cursor:pointer; font-weight:600; }
+.remember-choice:has(:checked) { background:#15312e; border-color:#2c6058; }
+.remember-choice input { flex:none; width:18px; height:18px; margin:2px 0; accent-color:var(--accent); }
+.remember-choice small { font-weight:400; margin-top:3px; line-height:1.4; }
+.session-info { margin:8px 0; font-size:13px; }
+.session-info.remembered { color:var(--accent); }
 #snapshot.stale { color:#ffdf91; }
 .metrics b { display:block; color:var(--accent); font-size:26px; }
 .filters input { flex:2 1 230px; }

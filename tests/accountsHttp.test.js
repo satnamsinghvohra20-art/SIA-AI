@@ -56,7 +56,15 @@ test("SIA and Google members get isolated chats and the owner manages access wit
       for (const header of res.headers.getSetCookie()) {
         const record = header.split(";")[0];
         cookies.set(record.split("=")[0], record);
-        if (record.startsWith("sia_auth=member-")) assert.match(header, /HttpOnly.*Secure/);
+        if (record.startsWith("sia_auth=") && record !== "sia_auth=") {
+          assert.ok(/HttpOnly.*Secure.*SameSite=Lax/.test(header));
+          if (body?.rememberDevice === true) {
+            assert.ok(header.includes("Max-Age=2592000;"));
+            assert.ok(header.includes("Expires="));
+          } else {
+            assert.ok(!/Max-Age=|Expires=/i.test(header), "Sign-in must be session only without explicit opt-in");
+          }
+        }
       }
       assert.equal(res.status, expected, route + " returned HTTP " + res.status);
       if (res.headers.get("content-type")?.includes("text/html")) {
@@ -78,6 +86,12 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.match(await owner("/"), /id="app-root"/);
   assert.match(await owner("/accounts.html"), /data-view="owner"/);
   assert.equal((await owner("current")).role, "owner");
+  assert.equal((await owner("admin")).ownerSession.remembered, false);
+  const rememberedOwner = browser();
+  await rememberedOwner("/api/login", { password, rememberDevice: true });
+  assert.equal((await rememberedOwner("admin")).ownerSession.remembered, true);
+  await rememberedOwner("logout", {});
+  await rememberedOwner("admin", null, 401);
   await owner("admin/setup", { password, clientId }, 403, { "X-SIA-Accounts": "" });
   await owner("admin/setup", { password: "wrong", clientId }, 403);
   await owner("admin/setup", { password, clientId: "not-a-client" }, 400);
@@ -103,9 +117,10 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   const firstTab = await a("challenge", {});
   const secondTab = await a("challenge", {});
   assert.notEqual(firstTab.nonce, secondTab.nonce);
-  const first = (await a("google", { nonce: firstTab.nonce, credential: "test-identity|" + firstTab.nonce + "|alpha" },
+  const first = (await a("google", { nonce: firstTab.nonce, credential: "test-identity|" + firstTab.nonce + "|alpha", rememberDevice: true },
     200, { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; PrivateBrowserInfo) Chrome/123.0 Safari/537 Edg/123.0" })).profile;
   assert.equal((await a("current")).profile.id, first.id);
+  assert.equal((await a("current")).session.remembered, true);
   assert.equal((await owner("admin")).accounts.length, 1);
   assert.equal(first.access, "approved");
   assert.equal((await owner("admin")).autoApprove, true);
@@ -115,6 +130,7 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await owner("admin/auto-approval", { enabled: false });
   const second = (await enter(b, "beta")).profile;
   assert.equal(second.access, "pending");
+  assert.equal((await b("current")).session.remembered, false);
   await b("chats", null, 403);
   await b("chat", { message: "hello" }, 403);
   const manage = (account, action, sessionId) => owner("admin/manage", { accountId: account.id, action, sessionId });
@@ -199,6 +215,7 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.doesNotMatch(JSON.stringify(legacy), /PrivateBrowserInfo|Mozilla|Edg\/123|currentDevice|"online"/);
   assert.ok(!JSON.stringify(legacy).includes(pulse.tab));
   delete legacy.accounts.find(row => row.id === first.id).sessions[1].device;
+  delete legacy.accounts.find(row => row.id === first.id).sessions[1].remembered;
   delete legacy.autoApprove;
   for (const row of legacy.accounts) delete row.firstLogin;
   const waitingMember = legacy.accounts.find(row => row.id === second.id);
@@ -208,6 +225,7 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await boot();
   assert.equal((await b("current")).profile.access, "approved");
   assert.equal((await session()).device, null);
+  assert.equal((await a("current")).session.remembered, null);
   assert.equal((await session()).online, false);
   assert.equal((await owner("admin")).autoApprove, true);
   const migrated = JSON.parse(await fs.readFile(directoryFile, "utf8"));
@@ -234,7 +252,8 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await local("register", { ...signup, username: "Owner" }, 400);
   await local("register", { ...signup, password: "short" }, 400);
   await local("register", signup, 403, { "Sec-Fetch-Site": "cross-site" });
-  const newUser = (await local("register", signup)).profile;
+  const newUser = (await local("register", { ...signup, rememberDevice: "true" })).profile;
+  assert.equal((await local("current")).session.remembered, false);
   assert.equal(newUser.provider, "sia");
   assert.equal(newUser.username, "member_41");
   assert.equal(newUser.access, "approved");
@@ -247,9 +266,12 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await local("close", { password: signup.password }, 409);
   await local("logout", {});
   await local("sign-in", { ...signup, password: "totally-wrong-password" }, 401);
-  await local("sign-in", { ...signup, username: "MEMBER_41" }, 200, { "User-Agent": "Mozilla/5.0 (Linux; Android 13) Chrome/121.0 Mobile" });
+  await local("sign-in", { ...signup, username: "MEMBER_41", rememberDevice: true }, 200, { "User-Agent": "Mozilla/5.0 (Linux; Android 13) Chrome/121.0 Mobile" });
   assert.deepEqual((await local("history", {})).chat, localChat);
   const currentLocal = await local("current");
+  assert.equal(currentLocal.session.remembered, true);
+  assert.equal((await local("current")).sessionId, currentLocal.sessionId);
+  assert.ok(currentLocal.session.expiresAt > Date.now() + 29 * 86400000);
   const localAdmin = await owner("admin");
   assert.doesNotMatch(JSON.stringify([newUser, currentLocal, localAdmin]), /only-used-for-fixtures|scrypt|salt|secret|local message/);
   const localEntry = localAdmin.accounts.find(row => row.id === newUser.id);

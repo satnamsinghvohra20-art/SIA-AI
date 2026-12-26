@@ -7,7 +7,6 @@ const { createPassword, matchesPassword } = require("./password");
 const { createPresence, deviceLabel, ONLINE_MS } = require("./presence");
 
 const google = new OAuth2Client();
-const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const CHALLENGE_MS = 10 * 60 * 1000;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const COOKIE = "sia_google_challenge";
@@ -115,7 +114,8 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     if (auth.isOwner(req)) return res.json({ role: "owner" });
     const directory = await read();
     const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
-    if (member) return res.json({ role: "member", profile: profile(member.account), sessionId: member.session.id });
+    if (member) return res.json({ role: "member", profile: profile(member.account), sessionId: member.session.id,
+      session: { remembered: member.session.remembered ?? null, expiresAt: member.session.expiresAt } });
     res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId), autoApprove: directory.autoApprove !== false });
   }));
 
@@ -141,6 +141,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
 
   async function signIn(req, res, findUser) {
     const cookie = "member-" + randomBytes(32).toString("hex");
+    const remembered = req.body?.rememberDevice === true;
     const now = Date.now();
     const result = await update(directory => {
       const user = findUser(directory);
@@ -150,13 +151,13 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       user.firstLogin = user.loginCount === 0 ? now : firstSignIn(user);
       user.lastLogin = now;
       user.loginCount++;
-      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS,
+      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + auth.AUTH_MAX_AGE_MS, remembered,
         device: deviceLabel(req.get("User-Agent")) });
       user.sessions.length = Math.min(user.sessions.length, 20);
       return profile(user);
     });
     res.clearCookie(COOKIE, cookieOptions);
-    res.cookie(auth.AUTH_COOKIE, cookie, { ...cookieOptions, maxAge: SESSION_MS });
+    auth.setSignInCookie(res, cookie, remembered);
     res.json({ ok: true, profile: result });
   }
 
@@ -269,9 +270,9 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   router.logout = logout;
 
   router.use("/admin", auth.requireAuth);
-  router.get("/admin", route(async (_req, res) => {
+  router.get("/admin", route(async (req, res) => {
     const directory = await read();
-    res.json({ clientId: directory.clientId, autoApprove: directory.autoApprove !== false,
+    res.json({ ownerSession: auth.ownerSession(req), clientId: directory.clientId, autoApprove: directory.autoApprove !== false,
       accounts: directory.accounts.map(account => publicAccount(account, presence)).sort((a, b) => b.lastLogin - a.lastLogin) });
   }));
   router.post("/admin/auto-approval", route(async (req, res) => {

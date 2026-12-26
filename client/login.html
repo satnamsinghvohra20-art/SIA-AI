@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=6">
-  <script defer src="/accounts.js?v=6"></script>
+  <link rel="stylesheet" href="/accounts.css?v=7">
+  <script defer src="/accounts.js?v=7"></script>
 </head>
 <body data-view="login">
   <main class="entry">
@@ -14,6 +14,12 @@
       <h1 id="login-title">Sign in to SIA</h1>
       <p id="login-description">Continue to your private chats.</p>
       <small id="presence-info">The SIA owner can see your browser, device type and whether you have a visible SIA tab.</small>
+      <label class="remember-choice">
+        <input type="checkbox" id="remember-device" autocomplete="off" aria-describedby="remember-help">
+        <span>Remember this device
+          <small id="remember-help">Stay signed in to SIA in this browser for up to 30 days. Use only on a private device.</small>
+        </span>
+      </label>
       <section id="google-panel" aria-label="Google sign-in" hidden>
         <div id="google-button"></div>
         <small id="google-progress" role="status">Loading Google sign-in…</small>

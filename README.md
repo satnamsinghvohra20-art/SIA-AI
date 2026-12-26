@@ -24,6 +24,13 @@ On a hosted installation the server checks the session before returning a
 workspace. A signed-out visitor sees the sign-in page, including when visiting
 a private page directly. A valid session restores the corresponding workspace.
 
+- **Remember this device** is optional for SIA, Google and owner sign-ins.
+  Choose it on a private device to keep SIA signed in for up to 30 days in
+  the same browser. Otherwise SIA uses a browser session cookie. Some browsers
+  restore sessions after restarting. Use **Sign out** to clear the sign-in
+  before sharing a device. The choice applies to new sign-ins and never grants
+  device permissions or changes account approval. Existing sessions keep their
+  previous expiration dates.
 - **Owner sign-in** uses the private `SIA_PASSWORD`. Open **Accounts** to
   copy a shareable sign-in link, search for members, review sign-ins, block or
   approve a member, or sign out individual sessions. Filter by **Google** and

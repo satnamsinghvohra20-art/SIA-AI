@@ -42,16 +42,22 @@ module.exports = async function checkAccounts(browser, base) {
   assert.equal(await evaluate("document.getElementById('google-panel').hidden"), true);
   assert.equal(await evaluate("Boolean(window.google)"), false);
   await browser.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+  assert.equal(await evaluate("document.querySelector('#remember-device').checked"), false);
+  await click(".remember-choice");
+  assert.equal(await evaluate("document.querySelector('#remember-device').checked"), true);
   for (const selector of ["#signup-mode", "#member-mode", "#owner-mode"]) {
     await click(selector);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, selector + " fits a phone screen");
+    assert.equal(await evaluate("document.querySelector('#remember-device').checked"), selector !== "#owner-mode");
   }
   await browser.send("Emulation.clearDeviceMetricsOverride");
   await browser.send("Page.navigate", { url: base + "/accounts.html" });
   await wait("protected Accounts link", "location.search === '?next=accounts' && document.querySelector('#login-form')?.hidden === false");
+  await click("#remember-device");
   assert.equal(await evaluate("Boolean(document.querySelector('#accounts, #message-input, #app-root'))"), false);
   await evaluate("document.querySelector('#login-password').value='browser-smoke-only-password'; document.querySelector('#login-form').requestSubmit(); true");
   await wait("owner returned to Accounts", "location.pathname === '/accounts.html' && document.querySelector('#owner')?.hidden === false");
+  assert.match(await evaluate("document.getElementById('owner-session').textContent"), /Remembered in this browser/);
   await click("nav a");
   await wait("owner home", "document.querySelector('#accounts-btn')?.hidden === false");
   console.log("Signed-out mobile screens, private Accounts link and owner return path passed.");
@@ -91,11 +97,22 @@ module.exports = async function checkAccounts(browser, base) {
   await wait("mismatch warning", "document.querySelector('#notice')?.textContent.includes('do not match')");
   await evaluate("document.querySelector('#repeat-password').value='synthetic-member-only';document.querySelector('#member-form').requestSubmit();true");
   await wait("SIA sign-up", "document.querySelector('#workspace')?.hidden === false && document.querySelector('#email').textContent.includes('@chromeuser')");
+  assert.match(await evaluate("document.getElementById('member-session').textContent"), /browser session only/);
   assert.equal((await admin()).accounts[0].username, "chromeuser");
   await click("#signout");
   await wait("new sign-in", "document.querySelector('#member-form')?.onsubmit");
+  await browser.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await click("#remember-device");
   await evaluate("document.querySelector('#username').value='chromeuser'; document.querySelector('#member-password').value='synthetic-member-only';document.querySelector('#member-form').requestSubmit();true");
   await wait("SIA sign-in", "document.querySelector('#workspace')?.hidden === false && document.querySelector('#close-account')?.hidden === false");
+  const initialSession = await evaluate("(async()=> (await api('current')).sessionId)()");
+  await evaluate("window.beforeRememberReload = true; true");
+  await browser.send("Page.reload", { ignoreCache: true });
+  await wait("remembered member after reload", "!window.beforeRememberReload && document.querySelector('#workspace')?.hidden === false && document.querySelector('#member-session.remembered')");
+  assert.equal(await evaluate("(async()=> (await api('current')).sessionId)()"), initialSession);
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "remembered member fits phone");
+  await browser.send("Emulation.clearDeviceMetricsOverride");
+  console.log("Owner and SIA sign-in choice, opt-in reset and phone-width refresh without a second sign-in passed.");
   assert.equal((await admin()).accounts[0].loginCount, 2);
   await click("#close-account summary");
   await evaluate("window.confirm=()=>true;document.querySelector('#close-password').value='synthetic-member-only';document.querySelector('#close-form').requestSubmit();true");
@@ -103,6 +120,8 @@ module.exports = async function checkAccounts(browser, base) {
   assert.equal((await admin()).accounts.length, 0);
   console.log("SIA sign-up, password confirmation, repeat sign-in, directory session counts and closing an empty account passed.");
   await wait("Google prompt", "document.getElementById('google-fixture')");
+  assert.equal(await evaluate("document.querySelector('#remember-device').checked"), false);
+  await click("#remember-device");
   assert.deepEqual(await evaluate("window.buttonSettings"), { ux: "popup", automatic: false, buttonAutomatic: false, text: "continue_with", hint: false });
   assert.equal(await evaluate("location.pathname"), "/");
   await click("#google-fixture");
@@ -120,6 +139,7 @@ module.exports = async function checkAccounts(browser, base) {
     throw new Error("Member presence did not change to " + expected);
   };
   const account = await waitForOnline(true);
+  assert.match(await evaluate("document.getElementById('member-session').textContent"), /Remembered in this browser/);
   assert.match(account.sessions[0].device, /Chrome|Edge/);
   const { targetId } = await browser.send("Target.createTarget", { url: "about:blank", background: false });
   try {

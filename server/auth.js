@@ -44,22 +44,20 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function makeToken() {
-  const issuedAt = Date.now().toString();
-  const signature = sign(issuedAt);
-  return `${issuedAt}.${signature}`;
-}
-
-function verifyToken(token) {
-  if (!token || typeof token !== "string" || !token.includes(".")) return false;
-  const [issuedAt, signature] = token.split(".");
-  if (!issuedAt || !signature) return false;
-
-  const expected = sign(issuedAt);
-  if (!safeEqual(signature, expected)) return false;
-
-  const age = Date.now() - Number(issuedAt);
-  return age >= 0 && age <= AUTH_MAX_AGE_MS;
+function ownerSession(req) {
+  const token = req.cookies?.[AUTH_COOKIE];
+  if (!authEnabled() || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, signature] = parts;
+  // Older cookies signed the timestamp alone. Do not infer a user choice.
+  const match = /^(?:(remember|session):)?(\d{1,16})$/.exec(payload);
+  if (!match || !safeEqual(signature, sign(payload))) return null;
+  const issuedAt = Number(match[2]);
+  const expiresAt = issuedAt + AUTH_MAX_AGE_MS;
+  const now = Date.now();
+  if (now < issuedAt || now >= expiresAt) return null;
+  return { remembered: match[1] ? match[1] === "remember" : null, expiresAt };
 }
 
 function checkPassword(candidate) {
@@ -68,13 +66,19 @@ function checkPassword(candidate) {
   return safeEqual(candidate, process.env.SIA_PASSWORD);
 }
 
-function issueAuthCookie(res) {
-  res.cookie(AUTH_COOKIE, makeToken(), {
+function setSignInCookie(res, value, rememberDevice) {
+  res.cookie(AUTH_COOKIE, value, {
     httpOnly: true,
     sameSite: "lax",
-    maxAge: AUTH_MAX_AGE_MS,
+    path: "/",
+    ...(rememberDevice === true ? { maxAge: AUTH_MAX_AGE_MS } : {}),
     secure: process.env.NODE_ENV === "production",
   });
+}
+
+function issueAuthCookie(res, rememberDevice) {
+  const payload = (rememberDevice === true ? "remember:" : "session:") + Date.now();
+  setSignInCookie(res, payload + "." + sign(payload), rememberDevice);
 }
 
 function clearAuthCookie(res) {
@@ -82,7 +86,7 @@ function clearAuthCookie(res) {
 }
 
 function isOwner(req) {
-  return authEnabled() && verifyToken(req.cookies?.[AUTH_COOKIE]);
+  return Boolean(ownerSession(req));
 }
 
 /**
@@ -99,6 +103,9 @@ function requireAuth(req, res, next) {
 
 module.exports = {
   AUTH_COOKIE,
+  AUTH_MAX_AGE_MS,
+  ownerSession,
+  setSignInCookie,
   authEnabled,
   isOwner,
   getOwnerId,

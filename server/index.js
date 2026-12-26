@@ -229,7 +229,7 @@ app.post("/api/login", loginLimiter, (req, res) => {
   if (!auth.checkPassword(password)) {
     return res.status(401).json({ error: "Incorrect password" });
   }
-  auth.issueAuthCookie(res);
+  auth.issueAuthCookie(res, req.body?.rememberDevice);
   res.json({ ok: true });
 });
 
