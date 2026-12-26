@@ -72,10 +72,14 @@ function moneyAmounts(text) {
 
 function visibleDeliveryCost(text, itemCurrency) {
   const value = String(text || "");
-  if (/\bfree\s+(?:standard\s+)?(?:shipping|delivery)\b/i.test(value)) return { amount: 0, currency: itemCurrency };
-  const labels = [...value.matchAll(/(?:shipping|delivery)(?:\s+(?:fee|charge|cost))?/gi)];
+  const free = /\b(?:free\s+(?:standard\s+)?(?:shipping|delivery)|(?:shipping|delivery)\s*[:–-]?\s*free)\b/i.test(value);
+  const labels = [...value.matchAll(/\b(?:shipping|delivery)(?:\s+(?:fee|charges?|cost))?\b/gi)];
   const prices = moneyAmounts(value);
+  let found = free ? { amount: 0, currency: itemCurrency } : null;
   for (const label of labels) {
+    // A delivery date next to the selling price is not a shipping charge.
+    if (/^\s*[:–-]?\s*(?:by|on|in|tomorrow|today|free)\b/i.test(value.slice(label.index + label[0].length)) ||
+        /\bfree\s+(?:standard\s+)?$/i.test(value.slice(0, label.index))) continue;
     const after = prices.find((price) => price.index >= label.index + label[0].length
       && /^[\s:+-]*$/.test(value.slice(label.index + label[0].length, price.index)));
     const before = [...prices].reverse().find((price) => price.endIndex <= label.index
@@ -83,30 +87,23 @@ function visibleDeliveryCost(text, itemCurrency) {
       && /^[\s:+-]*$/.test(value.slice(price.endIndex, label.index)));
     const delivery = after || before;
     if (!delivery) continue;
-    if (delivery.currency !== itemCurrency) return { mismatch: true };
-    return { amount: delivery.amount, currency: delivery.currency, index: delivery.index, endIndex: delivery.endIndex };
+    if (delivery.currency !== itemCurrency || (found && found.amount !== delivery.amount)) return { mismatch: true };
+    found = { amount: delivery.amount, currency: delivery.currency, index: delivery.index, endIndex: delivery.endIndex };
   }
-  return null;
+  return found;
 }
 
 function visibleItemPrice(text, candidates) {
-  const currentPriceLabel = /(?:now|sale|offer|deal|current|price)\s*[:\-]?\s*$/i;
   const priorPriceLabel = /\b(?:m\.?r\.?p\.?|was|list(?:\s+price)?|regular(?:\s+price)?|original(?:\s+price)?)\s*[:\-]?\s*$/i;
-  if (candidates.length === 1) {
-    return priorPriceLabel.test(text.slice(0, candidates[0].index)) ? null : candidates[0];
-  }
-  const current = [];
-  for (const candidate of candidates) {
-    const prefix = String(text || "").slice(Math.max(0, candidate.index - 40), candidate.index);
-    if (!priorPriceLabel.test(prefix) && currentPriceLabel.test(prefix)) current.push(candidate);
-  }
-  const regular = candidates.filter((candidate) => {
-    const prefix = String(text || "").slice(Math.max(0, candidate.index - 40), candidate.index);
-    return priorPriceLabel.test(prefix);
-  });
-  return current.length === 1 && regular.length === candidates.length - 1 &&
-    regular.every(old => old.currency === current[0].currency && old.amount >= current[0].amount)
-    ? current[0] : null;
+  // Accept an unlabelled selling price beside an explicit MRP, never the
+  // smallest of several unexplained numbers or a discount in isolation.
+  const active = candidates.filter(p => !priorPriceLabel.test(text.slice(0, p.index)));
+  if (active.length !== 1) return null;
+  const [price] = active;
+  if (candidates.some(p => p.currency !== price.currency || p.amount < price.amount)) return null;
+  if (/\b(?:save|savings?|discount|off|up to|from|deposit|down payment|fee|starting at)\s*[:–-]?\s*$/i.test(text.slice(0, price.index))) return null;
+  if (/^\s*(?:off\b|discount\b|(?:protect promise\s+)?fee\b|[x×]\s*\d+\s*(?:m|months?)\b)/i.test(text.slice(price.endIndex))) return null;
+  return price;
 }
 
 function shoppingScreenText(result) {
@@ -115,7 +112,7 @@ function shoppingScreenText(result) {
 }
 
 function isUnavailableListing(text) {
-  return /\b(?:out[ -]+of[ -]+stock|sold[ -]+out|unavailable|discontinued|not\s+(?:currently\s+)?(?:available|in stock)|coming soon|pre[ -]?order)\b/i.test(String(text || ""));
+  return /\b(?:out[ -]+of[ -]+stock|sold[ -]+out|unavailable|discontinued|not\s+(?:currently\s+)?(?:available|in stock|deliverable)|coming soon|notify me when available|pre[ -]?order)\b/i.test(String(text || ""));
 }
 
 function hasConditionalPrice(text) {
@@ -172,7 +169,13 @@ function shoppingProductText(instruction) {
 function productIdentityTerms(instruction = "") {
   const tokens = shoppingProductText(instruction).match(/[A-Za-z0-9]+/g) || [];
   const identityTerms = [...new Set(tokens
-    .filter((term) => (term.length > 1 || /^[A-Z]$/.test(term)) && !SHOPPING_INTENT_WORDS.has(term.toLowerCase()))
+    .filter((term, index) => {
+      // A digit following a model family (e.g. Pixel 9) is part of the name.
+      // Don't absorb a leading quantity such as "add 1 phone".
+      const modelDigit = /^\d$/.test(term) && index > 0 && /[a-z]/i.test(tokens[index - 1])
+        && !SHOPPING_INTENT_WORDS.has(tokens[index - 1].toLowerCase());
+      return (term.length > 1 || /^[A-Z]$/.test(term) || modelDigit) && !SHOPPING_INTENT_WORDS.has(term.toLowerCase());
+    })
     .map((term) => term.toLowerCase()))];
   // For broad requests such as "cheapest headphones", the product category
   // itself is the only identity clue. Keep it as a fallback, but don't require
@@ -183,7 +186,16 @@ function productIdentityTerms(instruction = "") {
 }
 
 function matchesProduct(text, terms, instruction) {
-  if (!containsProductTerms(text, terms)) return false;
+  // A 15% discount, ₹15,999 price or delivery on the 15th must not make
+  // another generation of a phone look like the model the user requested.
+  let identity = String(text || "");
+  for (const price of moneyAmounts(identity).reverse()) {
+    identity = identity.slice(0, price.index) + " " + identity.slice(price.endIndex);
+  }
+  identity = identity.replace(/\b\d+(?:[.,]\d+)?\s*%/g, " ")
+    .replace(/\b(?:qty|quantity|count)\s*[:#-]?\s*\d+(?:[.,]\d+)?\b/gi, " ")
+    .replace(/\b(?:delivery|shipping|arrives?)\s*(?:by|on|in)?\s*[\d./-]+/gi, " ");
+  if (!containsProductTerms(identity, terms)) return false;
   const requested = shoppingProductText(instruction);
   if (productCondition(text) !== productCondition(requested)) return false;
   const accessories = /\b(?:cases?|covers?|screen protectors?|tempered glass|charging cables?|camera protectors?|replacement screens?)\b/i;
@@ -195,6 +207,22 @@ function matchesProduct(text, terms, instruction) {
   return true;
 }
 
+function independentSellingPrice(text) {
+  if (!hasConditionalPrice(text)) return text;
+  // The browser separates visible fields with |. Only drop self-contained
+  // promotional amounts next to an independently labelled selling price.
+  const fields = text.split(/\s*\|\s*/);
+  const ordinary = fields.filter(field => !hasConditionalPrice(field));
+  if (!ordinary.some(field => moneyAmounts(field).some(p =>
+    /\b(?:selling price|price|now)\s*[:–-]?\s*$/i.test(field.slice(0, p.index))))) return "";
+  for (const field of fields) {
+    if (!hasConditionalPrice(field)) continue;
+    if (!/^(?:bank offer|exchange(?: up to)?|cashback|emi|card discount)\b/i.test(field) ||
+        moneyAmounts(field).length !== 1 || /\b(?:delivery|shipping|fee)\b/i.test(field)) return "";
+  }
+  return ordinary.join(" | ");
+}
+
 function productLinkedPriceRows(result, identityTerms, instruction = "") {
   // Generic product requests often have only one useful identity term
   // ("headphones", "shoes", etc.). Requiring two terms silently made those
@@ -203,10 +231,11 @@ function productLinkedPriceRows(result, identityTerms, instruction = "") {
   const rows = result?.result?.visibleElements;
   if (!Array.isArray(rows)) return [];
   return rows.flatMap((row) => {
-    const name = String(row?.name || "");
+    const original = String(row?.name || "");
+    if (isUnavailableListing(original)) return [];
+    const name = independentSellingPrice(original);
+    if (!name || productCondition(original) !== productCondition(name)) return [];
     if (!matchesProduct(name, identityTerms, instruction)) return [];
-    if (isUnavailableListing(name)) return [];
-    if (hasConditionalPrice(name)) return [];
     // Search snippets can show product price and delivery as separate amounts.
     // Use the first product price, then add only an explicitly labeled delivery
     // charge (or treat an explicit free-delivery label as zero).
@@ -252,9 +281,14 @@ function compareVisibleOffers(state, rows) {
     if (state.requiredCurrency && row.currency !== state.requiredCurrency) continue;
     let key = row.name;
     for (const price of moneyAmounts(row.name).reverse()) {
-      key = key.slice(0, price.index) + " " + key.slice(price.endIndex);
+      // The same listing may repeat below a sale badge with a list price.
+      // Strip price labels together with their amounts, retaining the store.
+      const prefix = key.slice(0, price.index).replace(
+        /\b(?:m\.?r\.?p\.?|was|now|(?:selling|sale|regular|original|list|current|offer|deal)\s+price|price)\s*[:–-]?\s*$/i, "");
+      key = prefix + " " + key.slice(price.endIndex);
     }
-    key = normalizeProductText(key.replace(/\b(?:free\s+)?(?:shipping|delivery)\b/gi, ""));
+    key = normalizeProductText(key.replace(/\b(?:free\s+)?(?:shipping|delivery)(?:\s*[:–-]?\s*free|\s+(?:fee|charges?|cost))?\b/gi, "")
+      .replace(/\b\d+(?:[.,]\d+)?\s*%\s*(?:off\b)?/gi, ""));
     state.offers.set(row.currency + " " + key, row);
   }
   const offers = [...state.offers.values()];
@@ -285,11 +319,21 @@ function storeIdentityTerms(value) {
 
 function urlMatchesStore(url, store) {
   let hostname;
-  try { hostname = new URL(String(url || "")).hostname; }
+  try {
+    const parsed = new URL(String(url || ""));
+    if (!/^https?:$/.test(parsed.protocol)) return false;
+    hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  }
   catch { return false; }
-  const hostTerms = new Set(hostname.toLowerCase().split(".").flatMap((part) => part.split("-")).filter(Boolean));
-  const storeTerms = storeIdentityTerms(store);
-  return storeTerms.length > 0 && storeTerms.every((term) => hostTerms.has(term));
+  const labels = hostname.split(".");
+  if (labels.length < 2) return false;
+  const suffixLength = labels.at(-1).length === 2 && /^(?:co|com|org|net)$/.test(labels.at(-2)) ? 2 : 1;
+  const domain = labels.slice(-(suffixLength + 1));
+  const brand = storeIdentityTerms(store).join("");
+  // Ignore subdomains and compare the full store label, including brands
+  // that join words in the domain name. Never accept a partial word match.
+  return Boolean(brand) && domain.length > suffixLength &&
+    (domain[0].replace(/-/g, "") === brand || storeIdentityTerms(domain.join(".")).join("") === brand);
 }
 
 function formatPrice(amount, currency) {

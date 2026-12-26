@@ -18,14 +18,16 @@ async function loadTestShop(page) {
     let listener;
     const globalThis = { browser: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } } };
     ${companion}
-    document.body.innerHTML = '<article>Shop Example: Nova headphones INR 2,499 free delivery</article>' +
+    document.body.innerHTML = '<article>Shop Example: Nova headphones INR 2,499 MRP INR 3,999 free delivery</article>' +
+      '<article>Shop Example: Nova headphones Save INR 1,500 free delivery</article>' +
       '<article>Retail Example: Nova headphones INR 2,999 free delivery</article>';
     window.testShop = {
       clicks: 0,
       open() {
         location.href = "https://shop.example/nova";
         document.body.innerHTML = '<h1 style="margin-top:100px">Nova headphones</h1>' +
-          '<strong class="price">INR 2,499</strong><p id="delivery">Free delivery</p>' +
+          '<strong class="price">Selling price INR 2,499</strong><span class="price">MRP INR 3,999</span>' +
+          '<span class="price">Bank offer INR 2,099</span><p id="delivery">Delivery: Free</p>' +
           '<button style="position:absolute;left:10px;top:30px;width:105px;height:42px">Add to Cart</button>';
         document.querySelector("button").onclick = () => {
           this.clicks++;
@@ -226,6 +228,7 @@ module.exports = async function smokeWorkflows(page, wait, base) {
         if (id === "shopping_compare") {
           const prompt = await page.evaluate('document.querySelector(".chat-approval-card p").innerText');
           assert.match(prompt, /INR 2,499 at Shop Example including free delivery/);
+          assert.doesNotMatch(prompt, /1,500|2,099|3,999/);
           assert.match(prompt, /Nova headphones/);
           assert.doesNotMatch(prompt, /"x":|_cartReview/);
         }
