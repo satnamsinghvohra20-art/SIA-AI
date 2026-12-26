@@ -68,6 +68,22 @@ a private page directly. A valid session restores the corresponding workspace.
   passwords and member messages. The operator of the database can access
   stored data. SIA stores salted scrypt password hashes for username accounts
   and keeps each member's conversations separate from the directory.
+- **Live support** starts in an approved member's chat. Open **Live support**,
+  choose a topic and review the measured response time. **Approve & start**
+  shares that single timing measurement and topic with the SIA owner. The
+  browser measures the time to load the support status, including server work.
+  This does not test model availability. Support cannot access chats, screens,
+  files, passwords or device controls.
+  - In **Accounts → Live support**, the owner can acknowledge or close the
+    request. The owner cannot start a request for someone else. The owner
+    queue refreshes every 15 seconds and active members check every 5 seconds
+    while the page is visible.
+  - **End support** closes the request on the server. Sign-out of the
+    originating session, revocation and a 10-minute timeout also end support.
+    Refreshing the page restores the same request. Remembered sign-ins never
+    approve new requests. The member can see the last ten requests and the
+    owner sees up to twenty recent closed requests. Closed entries retain
+    the topic, status, reference and times without the timing measurement.
 - **Limits** apply to all members. A directory supports up to 500 accounts.
   Each IP can make five registration attempts per hour. A block applies to
   one account. Public registration cannot verify the identity of a person

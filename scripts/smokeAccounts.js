@@ -111,6 +111,28 @@ module.exports = async function checkAccounts(browser, base) {
   await wait("remembered member after reload", "!window.beforeRememberReload && document.querySelector('#workspace')?.hidden === false && document.querySelector('#member-session.remembered')");
   assert.equal(await evaluate("(async()=> (await api('current')).sessionId)()"), initialSession);
   assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "remembered member fits phone");
+  await click("#member-support > summary");
+  await wait("support preview", "!document.querySelector('#support-review').hidden");
+  assert.equal((await admin()).support.open.length, 0, "preview must not open a request");
+  await click("#approve-support");
+  await wait("member support", "!document.querySelector('#support-live').hidden");
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "support fits phone");
+  const [ticket] = (await admin()).support.open;
+  assert.equal(ticket.topic, "connection");
+  await evaluate("window.beforeSupportReload=true; true");
+  await browser.send("Page.reload", { ignoreCache: true });
+  await wait("support restored without new approval", "!window.beforeSupportReload && document.querySelector('#support-live')?.hidden===false");
+  assert.equal((await admin()).support.open[0].id, ticket.id);
+  const ack = await fetch(base + "/api/accounts/admin/support", {
+    method: "POST", headers: { Cookie: cookie, "X-SIA-Accounts": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ accountId: ticket.accountId, id: ticket.id, action: "acknowledge" }),
+  });
+  assert.ok(ack.ok);
+  await wait("support update", "document.querySelector('#support-note').textContent.includes('acknowledged')");
+  await click("#end-support");
+  await wait("support cancelled", "document.querySelector('#support-history').textContent.includes('Ended by member')");
+  assert.equal((await admin()).support.open.length, 0);
+  console.log("Mobile support preview, approval, refresh, acknowledgement and cancellation passed.");
   await browser.send("Emulation.clearDeviceMetricsOverride");
   console.log("Owner and SIA sign-in choice, opt-in reset and phone-width refresh without a second sign-in passed.");
   assert.equal((await admin()).accounts[0].loginCount, 2);
@@ -275,6 +297,14 @@ module.exports = async function checkAccounts(browser, base) {
   await visit("google", { nonce, credential: "test-identity|" + nonce + "|demo" });
   const { sessionId } = await visit("current");
   await visit("presence", { tab: require("node:crypto").randomUUID(), sequence: 1, visible: true }, sessionId);
+  await visit("support/start", { topic: "history", latencyMs: 125, approved: true, previousId: null }, sessionId);
+  await wait("automatic support queue update", "document.querySelector('#support-queue').textContent.includes('125 ms')", 35000);
+  await click("#support-queue .primary");
+  await wait("owner acknowledged", "document.querySelector('#support-queue').textContent.includes('Owner acknowledged')");
+  await click("#support-queue .danger");
+  await wait("owner closed", "document.querySelector('#support-recent').textContent.includes('Closed by owner')");
+  assert.equal((await visit("support", null, sessionId)).history[0].status, "closed");
+  console.log("Owner support queue, acknowledgement, closure and member history passed.");
   await wait("automatic online refresh", "document.querySelector('#online').textContent==='1' && document.querySelector('#accounts .badge.online')", 30000);
   assert.match(await evaluate("document.querySelector('#accounts .identity .device-label').textContent"), /Safari on iPhone/);
   assert.equal(await evaluate("document.querySelector('#accounts details').open"), true);

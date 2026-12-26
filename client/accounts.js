@@ -36,7 +36,7 @@ async function api(path, body) {
   const res = await fetch("/api/accounts/" + path, {
     method: body ? "POST" : "GET", cache: "no-store", credentials: "same-origin",
     keepalive: path === "presence" && body?.visible === false,
-    signal: (path === "admin" || path === "presence") && globalThis.AbortSignal?.timeout
+    signal: (path === "admin" || path === "presence" || path.includes("support")) && globalThis.AbortSignal?.timeout
       ? AbortSignal.timeout(12000) : undefined,
     headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1",
       ...(memberSession ? { "X-SIA-Member-Session": memberSession } : {}) },
@@ -335,6 +335,7 @@ async function startOwner() {
     let data;
     try { data = await api("admin"); }
     catch (error) {
+      if (requestNumber === refreshVersion) supportUI.unavailable();
       if (requestNumber === refreshVersion && presenceKnown) {
         presenceKnown = false;
         render();
@@ -345,6 +346,7 @@ async function startOwner() {
     const unchanged = presenceKnown && JSON.stringify(accounts) === JSON.stringify(data.accounts);
     presenceKnown = true;
     accounts = data.accounts;
+    supportUI.queue(data.support, accounts, refresh);
     showSession("owner-session", data.ownerSession);
     byId("auto-approve").setAttribute("aria-checked", String(data.autoApprove));
     byId("auto-approve").textContent = data.autoApprove ? "On" : "Off";
@@ -396,6 +398,7 @@ async function startOwner() {
   };
   byId("disable").onclick = event => busy(event.currentTarget, () => save(""));
   byId("refresh").onclick = event => busy(event.currentTarget, async () => { note(); await refresh(); });
+  byId("refresh-support").onclick = byId("refresh").onclick;
   byId("search").oninput = render;
   byId("filter").onchange = render;
   byId("provider-filter").onchange = render;
@@ -527,6 +530,7 @@ async function startMember() {
     byId("member").hidden = false;
     byId("waiting").hidden = profile.access === "approved";
     if (profile.access !== "approved") return;
+    supportUI.member(data.supportActive);
     const state = pointer();
     lock(true);
     try {

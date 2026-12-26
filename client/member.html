@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Member chat · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=7">
-  <script defer src="/accounts.js?v=7"></script>
+  <link rel="stylesheet" href="/accounts.css?v=8">
+  <script defer src="/support.js?v=1"></script>
+  <script defer src="/accounts.js?v=8"></script>
 </head>
 <body data-view="member">
   <div class="shell">
@@ -21,6 +22,39 @@
         <p id="email"></p>
         <p class="session-info" id="member-session"></p>
         <small>The SIA owner can see your sign-in device type, browser and whether a SIA tab is visible.</small>
+        <details class="card support" id="member-support" hidden>
+          <summary>Live support <span class="badge" id="support-badge">Request help</span></summary>
+          <p id="support-note" role="status"></p>
+          <div id="support-review" hidden>
+            <label>What do you need help with?
+              <select id="support-topic">
+                <option value="connection">Connection</option>
+                <option value="sign-in">Sign-in</option>
+                <option value="replies">Chat replies</option>
+                <option value="history">Saved chats</option>
+              </select>
+            </label>
+            <div class="support-sample">
+              <b id="support-measurement"></b>
+              <small>Measured once from this browser to SIA. Includes server processing.</small>
+            </div>
+            <p>Approving shares your selected topic and this measurement with the SIA owner under your member account for up to 10 minutes. No chats, screen, files or phone controls are shared.</p>
+            <small>SIA keeps up to 10 requests with their topic, times and status. You can end support anytime. Each new request needs your approval.</small>
+            <div class="row">
+              <button id="approve-support" class="primary" type="button">Approve &amp; start</button>
+              <button id="recheck-support" type="button">Test again</button>
+            </div>
+          </div>
+          <div id="support-live" hidden>
+            <div id="support-summary"></div>
+            <button class="danger" type="button" id="end-support">End support</button>
+          </div>
+          <button type="button" id="retry-support" hidden>Check support status</button>
+          <details>
+            <summary>My support history</summary>
+            <div id="support-history"></div>
+          </details>
+        </details>
         <section class="card" id="waiting" hidden>
           <h2>Waiting for approval</h2>
           <p>You signed in successfully. The SIA owner needs to approve your account before you can start chatting.</p>

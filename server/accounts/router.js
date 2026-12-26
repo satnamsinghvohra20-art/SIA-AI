@@ -5,6 +5,7 @@ const auth = require("../auth");
 const { createAccountStore } = require("./store");
 const { createPassword, matchesPassword } = require("./password");
 const { createPresence, deviceLabel, ONLINE_MS } = require("./presence");
+const support = require("./support");
 
 const google = new OAuth2Client();
 const CHALLENGE_MS = 10 * 60 * 1000;
@@ -80,12 +81,17 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   setInterval(presence.sweep, ONLINE_MS).unref();
   const update = mutate => store.update("directory", directory => {
     applyApprovalPolicy(directory);
-    return mutate(directory);
+    const result = mutate(directory);
+    // Clear the measurement on session changes, including sign-out,
+    // revocation, removal of old sessions and Google client changes.
+    for (const account of directory.accounts) if (account.support) support.expire(account);
+    return result;
   });
   const read = async () => {
     const directory = await store.read("directory");
     // Older installations had no setting and may have a waiting list.
-    if (directory.autoApprove !== false && directory.accounts.some(item => item.access === "pending")) {
+    if ((directory.autoApprove !== false && directory.accounts.some(item => item.access === "pending")) ||
+        directory.accounts.some(item => item.support?.some(row => !row.endedAt && row.expiresAt <= Date.now()))) {
       return update(current => current);
     }
     return directory;
@@ -115,6 +121,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     const directory = await read();
     const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
     if (member) return res.json({ role: "member", profile: profile(member.account), sessionId: member.session.id,
+      supportActive: support.history(member.account).some(item => !item.endedAt),
       session: { remembered: member.session.remembered ?? null, expiresAt: member.session.expiresAt } });
     res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId), autoApprove: directory.autoApprove !== false });
   }));
@@ -269,11 +276,50 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   router.post("/logout", logout);
   router.logout = logout;
 
+  function supportMember(req, directory) {
+    const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
+    if (!member || member.session.id !== req.get("X-SIA-Member-Session")) throw issue(401, "Sign in to the same member account again.");
+    if (member.account.access !== "approved") throw issue(403, "Member approval is required.");
+    return member;
+  }
+  const supportState = account => ({ history: support.history(account), now: Date.now() });
+  router.get("/support", route(async (req, res) => {
+    const member = supportMember(req, await read());
+    res.json(supportState(member.account));
+  }));
+  router.post("/support/start", route(async (req, res) => {
+    const state = await update(directory => {
+      const member = supportMember(req, directory);
+      support.request(member, req.body);
+      return supportState(member.account);
+    });
+    res.json(state);
+  }));
+  router.post("/support/end", route(async (req, res) => {
+    const state = await update(directory => {
+      const member = supportMember(req, directory);
+      support.change(member.account, req.body?.id, "cancel");
+      return supportState(member.account);
+    });
+    res.json(state);
+  }));
+
   router.use("/admin", auth.requireAuth);
   router.get("/admin", route(async (req, res) => {
     const directory = await read();
     res.json({ ownerSession: auth.ownerSession(req), clientId: directory.clientId, autoApprove: directory.autoApprove !== false,
+      support: support.queue(directory),
       accounts: directory.accounts.map(account => publicAccount(account, presence)).sort((a, b) => b.lastLogin - a.lastLogin) });
+  }));
+  router.post("/admin/support", route(async (req, res) => {
+    const { accountId, id, action } = req.body || {};
+    if (!["acknowledge", "close"].includes(action)) throw issue(400, "Choose a support action.");
+    await update(directory => {
+      const account = directory.accounts.find(row => row.id === accountId);
+      if (!account) throw issue(404, "Account not found.");
+      support.change(account, id, action);
+    });
+    res.json({ ok: true });
   }));
   router.post("/admin/auto-approval", route(async (req, res) => {
     const enabled = req.body?.enabled;

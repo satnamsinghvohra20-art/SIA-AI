@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Accounts · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=7">
-  <script defer src="/accounts.js?v=7"></script>
+  <link rel="stylesheet" href="/accounts.css?v=8">
+  <script defer src="/support.js?v=1"></script>
+  <script defer src="/accounts.js?v=8"></script>
 </head>
 <body data-view="owner">
   <div class="shell">
@@ -27,6 +28,18 @@
             <p class="session-info" id="owner-session"></p>
           </div>
           <button id="copy-login" type="button">Copy sign-in link</button>
+        </section>
+        <section class="card support" aria-labelledby="support-title">
+          <div class="row">
+            <h2 id="support-title">Live support <span class="badge" id="support-count">—</span></h2>
+            <button id="refresh-support" type="button">Check requests</button>
+          </div>
+          <small>Members start requests in SIA chat. Acknowledge a request to let the member know you’re reviewing it. This queue updates every 15 seconds.</small>
+          <div id="support-queue" aria-live="polite"></div>
+          <details>
+            <summary>Recent support sessions</summary>
+            <div id="support-recent"></div>
+          </details>
         </section>
         <section class="card approval-setting">
           <div>

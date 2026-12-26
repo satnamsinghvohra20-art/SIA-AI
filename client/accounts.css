@@ -84,6 +84,25 @@ input, select, textarea { flex:1; max-width:100%; }
 .session-info { margin:8px 0; font-size:13px; }
 .session-info.remembered { color:var(--accent); }
 #snapshot.stale { color:#ffdf91; }
+.support { border-color:#365357; }
+.support > .row { justify-content:space-between; margin-bottom:8px; }
+.support .badge.active { background:#16423e; }
+.support .row button { padding:10px 14px; }
+.support .row, .support details, #support-live button { margin-top:12px; }
+.support > .row:first-child { margin-top:0; }
+.support > details { padding-top:12px; }
+.support p { font-size:14px; margin:12px 0; }
+.support .error { color:#ffb2b2; }
+.support-sample { padding:14px; background:#101721; border-radius:12px; margin:14px 0; }
+.support-sample b { color:var(--accent); }
+.support-entry { padding:12px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
+.support-entry:last-child { border:0; padding-bottom:0; }
+.support-entry small { margin-top:4px; }
+.support-entry .support-reference { color:var(--accent); font-family:ui-monospace,monospace; letter-spacing:.03em; }
+.support summary { min-height:26px; }
+#support-badge { float:right; }
+#member-support[open] #support-badge { float:none; }
+#support-topic { width:100%; }
 .metrics b { display:block; color:var(--accent); font-size:26px; }
 .filters input { flex:2 1 230px; }
 .filters select { flex:1 1 170px; }
