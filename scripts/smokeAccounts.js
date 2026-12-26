@@ -6,8 +6,8 @@ const assert = require("node:assert/strict");
 module.exports = async function checkAccounts(browser, base) {
   if (new URL(base).hostname !== "127.0.0.1") throw new Error("Expected isolated account test server");
   const evaluate = expression => browser.evaluate(expression);
-  const wait = async (description, expression) => {
-    const deadline = Date.now() + 15000;
+  const wait = async (description, expression, timeout = 15000) => {
+    const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       try { if (await evaluate("Boolean(" + expression + ")")) return; }
       catch (error) {
@@ -111,7 +111,26 @@ module.exports = async function checkAccounts(browser, base) {
   assert.equal((await admin()).accounts.length, 0);
   await click("#choose-demo");
   await wait("automatic member access", "document.querySelector('#workspace') && !document.querySelector('#workspace').hidden && !document.querySelector('#member').hidden");
-  const [account] = (await admin()).accounts;
+  const waitForOnline = async expected => {
+    for (let i = 0; i < 60; i++) {
+      const [entry] = (await admin()).accounts;
+      if (entry?.sessions[0]?.online === expected) return entry;
+      await delay(120);
+    }
+    throw new Error("Member presence did not change to " + expected);
+  };
+  const account = await waitForOnline(true);
+  assert.match(account.sessions[0].device, /Chrome|Edge/);
+  const { targetId } = await browser.send("Target.createTarget", { url: "about:blank", background: false });
+  try {
+    await wait("member tab hidden", "document.hidden");
+    await waitForOnline(false);
+  } finally {
+    await browser.send("Target.closeTarget", { targetId });
+  }
+  await wait("member tab visible", "!document.hidden");
+  await waitForOnline(true);
+  console.log("Switching away from the member tab cleared online status. Returning restored it.");
   assert.equal(account.access, "approved");
   assert.equal(account.provider, "google");
   assert.equal(account.loginCount, 1);
@@ -184,12 +203,14 @@ module.exports = async function checkAccounts(browser, base) {
   console.log("Verified automatic approval, separate drafts, selected chat restore, reply recovery and deletion.");
   await click("#signout");
   await wait("owner login", "document.querySelector('#login-form')?.onsubmit");
+  await waitForOnline(false);
   await click("#owner-mode");
   await evaluate("document.querySelector('#login-password').value='browser-smoke-only-password'; document.querySelector('#login-form').requestSubmit(); true");
   await wait("owner controls again", "document.querySelector('#accounts-btn')?.hidden === false");
   await click("#accounts-btn");
   await wait("account list", "document.querySelector('#accounts')?.textContent.includes('demo@example.test')");
   assert.equal(await evaluate("document.getElementById('active').textContent"), "0");
+  assert.equal(await evaluate("document.getElementById('online').textContent"), "0");
   const filterProvider = provider => evaluate("document.getElementById('provider-filter').value=" + JSON.stringify(provider)
     + ";document.getElementById('provider-filter').dispatchEvent(new Event('change'));true");
   await filterProvider("sia");
@@ -211,6 +232,41 @@ module.exports = async function checkAccounts(browser, base) {
   await browser.send("Emulation.clearDeviceMetricsOverride");
   console.log("Owner provider filtering, Google profile and sign-in dates passed on desktop and at phone width.");
   assert.match(await evaluate("document.querySelector('#accounts .session').innerText"), /signed out/);
+  assert.match(await evaluate("document.querySelector('#accounts .session .device-label').innerText"), /Chrome|Edge/);
+  // A second simulated device signs into the same fixture while the owner
+  // watches. No real Google session or remote browser is involved.
+  const jar = new Map();
+  const visit = async (path, body, sessionId) => {
+    const response = await fetch(base + "/api/accounts/" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        "Content-Type": "application/json", "X-SIA-Accounts": "1",
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1) Version/17.0 Mobile/15E148 Safari/604.1",
+        Cookie: [...jar.values()].join("; "),
+        ...(sessionId ? { "X-SIA-Member-Session": sessionId } : {}),
+      },
+      body: body && JSON.stringify(body),
+    });
+    assert.ok(response.ok, path + " returned " + response.status);
+    for (const value of response.headers.getSetCookie()) jar.set(value.split("=")[0], value.split(";")[0]);
+    return response.json();
+  };
+  const { nonce } = await visit("challenge", {});
+  await visit("google", { nonce, credential: "test-identity|" + nonce + "|demo" });
+  const { sessionId } = await visit("current");
+  await visit("presence", { tab: require("node:crypto").randomUUID(), sequence: 1, visible: true }, sessionId);
+  await wait("automatic online refresh", "document.querySelector('#online').textContent==='1' && document.querySelector('#accounts .badge.online')", 30000);
+  assert.match(await evaluate("document.querySelector('#accounts .identity .device-label').textContent"), /Safari on iPhone/);
+  assert.equal(await evaluate("document.querySelector('#accounts details').open"), true);
+  const filterAccess = value => evaluate("document.getElementById('filter').value=" + JSON.stringify(value)
+    + ";document.getElementById('filter').dispatchEvent(new Event('change'));true");
+  await filterAccess("online");
+  assert.equal(await evaluate("document.querySelectorAll('#accounts article').length"), 1);
+  await visit("logout", {}, sessionId);
+  await click("#refresh");
+  await wait("online filter after sign-out", "document.querySelector('#online').textContent==='0' && !document.querySelector('#accounts article')");
+  await filterAccess("all");
+  console.log("Owner auto-refresh, open profile, device label, online filter and sign-out passed.");
   await evaluate("window.confirm=()=>true; true");
   await click("#accounts .danger");
   await wait("blocked account", "document.querySelector('#accounts .badge')?.textContent==='blocked'");

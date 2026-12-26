@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Accounts · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=5">
-  <script defer src="/accounts.js?v=5"></script>
+  <link rel="stylesheet" href="/accounts.css?v=6">
+  <script defer src="/accounts.js?v=6"></script>
 </head>
 <body data-view="owner">
   <div class="shell">
@@ -54,8 +54,9 @@
         </details>
         <div class="metrics">
           <div><span>Members</span><b id="total">0</b></div>
+          <div class="live-total"><span>Online now</span><b id="online">—</b></div>
           <div><span>Awaiting approval</span><b id="pending">0</b></div>
-          <div><span>Member sessions</span><b id="active">0</b></div>
+          <div><span>Signed-in sessions</span><b id="active">0</b></div>
         </div>
         <div class="row filters">
           <input type="search" id="search" placeholder="Search username, name or email" aria-label="Search members">
@@ -65,13 +66,14 @@
             <option value="sia">SIA username</option>
           </select>
           <select id="filter" aria-label="Filter by access">
-            <option value="all">All accounts</option><option value="pending">Pending</option>
+            <option value="all">All accounts</option><option value="online">Online now</option><option value="pending">Pending</option>
             <option value="approved">Approved</option><option value="blocked">Blocked</option><option value="active">Signed in</option>
           </select>
         </div>
-        <p id="snapshot" role="status"></p>
+        <small>Online means a visible SIA tab checked in within the past minute. This page refreshes every 15 seconds.</small>
+        <p id="snapshot"></p>
         <div id="accounts"></div>
-        <small>Each account shows its last 20 SIA sign-ins. Active means a session is still valid. It does not indicate that someone is online or using Google right now.</small>
+        <small>Each member’s last 20 SIA sign-ins are shown. Browsers report approximate device information. Older sign-ins may have no device label. A signed-in session can remain valid after a tab closes.</small>
       </div>
     </main>
   </div>

@@ -44,6 +44,17 @@ a private page directly. A valid session restores the corresponding workspace.
   PC, device tools, private history or account controls. Drafts stay in memory
   while switching chats. Refreshing clears unsent drafts, restores the selected
   chat and checks interrupted replies without resubmitting the prompt.
+- **Online now** counts each member once when a visible SIA tab has checked in
+  within the last minute. Tabs check in every 20 seconds and report when hidden.
+  The owner directory refreshes every 15 seconds while visible. An online badge
+  cannot tell you whether someone is looking at the screen. Open the member's
+  details to see each session. Older tabs must reload to start reporting.
+  Presence lives in memory on one server and is rebuilt after restarts.
+  Deployments with multiple server processes need a shared presence store.
+- **Device labels** show an approximate browser and platform such as Edge on
+  Windows. SIA saves this label at sign-in and shows a current label while
+  online. Older sign-ins may have no label. The directory does not store
+  raw browser headers, hardware identifiers or IP addresses.
 - **Session history** shows up to 20 recent SIA sessions per member. A valid
   session can last 30 days and does not prove the member is currently online.
   Revoking a session blocks new requests. The owner dashboard excludes

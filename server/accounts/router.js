@@ -4,6 +4,7 @@ const { OAuth2Client } = require("google-auth-library");
 const auth = require("../auth");
 const { createAccountStore } = require("./store");
 const { createPassword, matchesPassword } = require("./password");
+const { createPresence, deviceLabel, ONLINE_MS } = require("./presence");
 
 const google = new OAuth2Client();
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -56,17 +57,19 @@ function firstSignIn(account) {
   return account.sessions.at(-1)?.startedAt ?? null;
 }
 
-function publicAccount(account) {
+function publicAccount(account, presence) {
   return {
     ...profile(account),
     firstLogin: firstSignIn(account),
     // Every Google sign-in, including legacy records, requires email_verified.
     // This reports Google's claim at sign-in, not present mailbox ownership.
     googleEmailVerifiedAt: !account.username && account.subject && account.email ? account.lastLogin : null,
-    sessions: account.sessions.map(({ id, startedAt, expiresAt, endedAt, reason }) => ({
-      id, startedAt, expiresAt, endedAt,
-      status: reason || (expiresAt > Date.now() ? "active" : "expired"),
-    })),
+    sessions: account.sessions.map(({ id, startedAt, expiresAt, endedAt, reason, device }) => {
+      const status = reason || (expiresAt > Date.now() ? "active" : "expired");
+      const live = status === "active" && !endedAt && account.access !== "blocked" ? presence.current(id) : null;
+      return { id, startedAt, expiresAt, endedAt, status, device: device || null,
+        online: Boolean(live), currentDevice: live?.device || null };
+    }),
   };
 }
 
@@ -74,6 +77,8 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   const router = Router();
   const challenges = new Map();
   const running = new Map();
+  const presence = createPresence();
+  setInterval(presence.sweep, ONLINE_MS).unref();
   const update = mutate => store.update("directory", directory => {
     applyApprovalPolicy(directory);
     return mutate(directory);
@@ -114,6 +119,18 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId), autoApprove: directory.autoApprove !== false });
   }));
 
+  router.post("/presence", route(async (req, res) => {
+    const { tab, sequence, visible } = req.body || {};
+    if (typeof tab !== "string" || !REQUEST_ID.test(tab) || !Number.isSafeInteger(sequence) ||
+        sequence < 1 || typeof visible !== "boolean") throw issue(400, "Invalid tab update.");
+    const cookie = req.cookies?.[auth.AUTH_COOKIE];
+    if (!/^member-[a-f0-9]{64}$/.test(cookie || "")) throw issue(401, "Please sign in again.");
+    const member = sessionFor(await read(), cookie);
+    if (!member || member.session.id !== req.get("X-SIA-Member-Session")) throw issue(401, "Your sign-in changed.");
+    presence.record(member.session.id, { tab, sequence, visible }, deviceLabel(req.get("User-Agent")));
+    res.json({ access: member.account.access });
+  }));
+
   function newAccount(directory, identity) {
     if (directory.accounts.length >= 500) throw issue(409, "New sign-ins are full. Contact the SIA owner.");
     const access = directory.autoApprove === false ? "pending" : "approved";
@@ -133,7 +150,8 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       user.firstLogin = user.loginCount === 0 ? now : firstSignIn(user);
       user.lastLogin = now;
       user.loginCount++;
-      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS });
+      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS,
+        device: deviceLabel(req.get("User-Agent")) });
       user.sessions.length = Math.min(user.sessions.length, 20);
       return profile(user);
     });
@@ -254,7 +272,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   router.get("/admin", route(async (_req, res) => {
     const directory = await read();
     res.json({ clientId: directory.clientId, autoApprove: directory.autoApprove !== false,
-      accounts: directory.accounts.map(publicAccount).sort((a, b) => b.lastLogin - a.lastLogin) });
+      accounts: directory.accounts.map(account => publicAccount(account, presence)).sort((a, b) => b.lastLogin - a.lastLogin) });
   }));
   router.post("/admin/auto-approval", route(async (req, res) => {
     const enabled = req.body?.enabled;

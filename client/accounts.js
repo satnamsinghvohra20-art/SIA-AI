@@ -24,13 +24,17 @@ function identityChanged() {
 async function api(path, body) {
   const res = await fetch("/api/accounts/" + path, {
     method: body ? "POST" : "GET", cache: "no-store", credentials: "same-origin",
+    keepalive: path === "presence" && body?.visible === false,
+    signal: (path === "admin" || path === "presence") && globalThis.AbortSignal?.timeout
+      ? AbortSignal.timeout(12000) : undefined,
     headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1",
       ...(memberSession ? { "X-SIA-Member-Session": memberSession } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
-    if (res.status === 401 && (view === "owner" || view === "member")) location.replace("/");
+    if (res.status === 401 && (view === "owner" || view === "member") &&
+        !(path === "presence" && !body.visible)) location.replace("/");
     throw Object.assign(new Error(data?.error || "SIA could not complete the request."), { status: data ? res.status : 0 });
   }
   return data;
@@ -99,6 +103,7 @@ async function startLogin() {
     password.autocomplete = signup ? "new-password" : "current-password";
     showGoogle();
     byId("policy").hidden = owner;
+    byId("presence-info").hidden = owner;
     if (focus) (owner ? ownerPassword : username).focus();
   }
   byId("member-mode").onclick = () => show("member");
@@ -193,7 +198,15 @@ async function startOwner() {
   let accounts = [];
   let configured = "";
   let refreshed;
-  const active = account => account.sessions.filter(item => item.status === "active" && item.expiresAt > Date.now());
+  let presenceKnown = false;
+  const active = account => account.sessions.filter(item => item.status === "active");
+  const online = account => presenceKnown ? active(account).filter(item => item.online) : [];
+  function snapshot(shown) {
+    const label = byId("snapshot");
+    label.classList.toggle("stale", !presenceKnown);
+    label.textContent = (presenceKnown ? "" : "Live status unavailable · ") +
+      "Showing " + shown + " of " + accounts.length + " members · Last checked " + stamp(refreshed);
+  }
   function memberDetails(account) {
     const google = account.provider === "google";
     const fields = el("dl", undefined, "member-profile");
@@ -233,6 +246,7 @@ async function startOwner() {
     byId("total").textContent = accounts.length;
     byId("pending").textContent = accounts.filter(item => item.access === "pending").length;
     byId("active").textContent = accounts.reduce((n, item) => n + active(item).length, 0);
+    byId("online").textContent = presenceKnown ? accounts.filter(account => online(account).length).length : "—";
     const list = byId("accounts");
     const expanded = new Set([...list.querySelectorAll("details[open]")].map(node => node.dataset.account));
     list.replaceChildren();
@@ -241,15 +255,23 @@ async function startOwner() {
       const handle = account.username ? "@" + account.username : "";
       if (search && ![handle, account.name, account.email].join(" ").toLowerCase().includes(search)) continue;
       const count = active(account).length;
-      if (filter === "active" ? !count : filter !== "all" && filter !== account.access) continue;
+      const live = online(account);
+      if (filter === "online" && !live.length) continue;
+      if (filter === "active" && !count) continue;
+      if (!["all", "active", "online"].includes(filter) && filter !== account.access) continue;
       const card = el("article", undefined, "card");
       const row = el("div", undefined, "row");
       const identity = el("div", undefined, "identity");
       const title = el("h2", handle || account.name || account.email);
       title.append(el("span", account.access, "badge " + account.access));
+      if (live.length) title.append(el("span", "Online", "badge online"));
       identity.append(title);
       identity.append(el("div", handle ? "SIA username" : "Google · " + account.email));
       identity.append(el("small", "Last sign-in · " + stamp(account.lastLogin)));
+      if (live.length) {
+        const labels = [...new Set(live.map(item => item.currentDevice || item.device || "Unknown device"))];
+        identity.append(el("small", "Online now · " + labels.join(" · "), "device-label"));
+      }
       row.append(identity);
       if (account.access !== "approved") row.append(actionButton(account, "Approve", "approve"));
       if (count) row.append(actionButton(account, "Sign out all", "revokeAll"));
@@ -267,9 +289,16 @@ async function startOwner() {
       history.append(el("h3", "Recent SIA sign-ins"));
       for (const item of account.sessions) {
         const line = el("div", undefined, "session");
-        const text = el("div", "Signed in " + stamp(item.startedAt));
-        const status = item.endedAt ? item.status : item.expiresAt <= Date.now() ? "expired" : item.status;
-        text.append(el("span", status, "badge " + status));
+        const text = el("div");
+        const status = item.status;
+        const here = presenceKnown && item.online && status === "active";
+        text.append(el("span", item.device || "Sign-in device unavailable", "device-label"));
+        const label = here ? "Online" : status === "active" ? "Signed in" : status;
+        text.append(el("span", label, "badge " + (here ? "online" : status)));
+        if (here && item.currentDevice && item.currentDevice !== item.device) {
+          text.append(el("small", "Currently using " + item.currentDevice));
+        }
+        text.append(el("small", "Signed in " + stamp(item.startedAt)));
         text.append(el("small", (item.endedAt || status === "expired" ? "Ended " : "Expires ") + stamp(item.endedAt || item.expiresAt)));
         line.append(text);
         if (status === "active") line.append(actionButton(account, "Sign out", "revoke", item.id));
@@ -279,13 +308,27 @@ async function startOwner() {
       list.append(card);
     }
     const shown = list.children.length;
-    if (!shown) list.append(el("p", accounts.length ? "No matching accounts." : "No members yet. Share the sign-in link to invite someone. They can choose Create account without Google.", "card"));
-    byId("snapshot").textContent = "Showing " + shown + " of " + accounts.length + " members · Last checked " + stamp(refreshed);
+    if (!shown) {
+      const empty = filter === "online" && !presenceKnown ? "Waiting for a fresh status update."
+        : accounts.length ? "No matching accounts." : "No members yet. Share the sign-in link to invite someone. They can choose Create account without Google.";
+      list.append(el("p", empty, "card"));
+    }
+    snapshot(shown);
   }
   async function refresh(reset = false) {
     const requestNumber = ++refreshVersion;
-    const data = await api("admin");
+    let data;
+    try { data = await api("admin"); }
+    catch (error) {
+      if (requestNumber === refreshVersion && presenceKnown) {
+        presenceKnown = false;
+        render();
+      }
+      throw error;
+    }
     if (requestNumber !== refreshVersion) return;
+    const unchanged = presenceKnown && JSON.stringify(accounts) === JSON.stringify(data.accounts);
+    presenceKnown = true;
     accounts = data.accounts;
     byId("auto-approve").setAttribute("aria-checked", String(data.autoApprove));
     byId("auto-approve").textContent = data.autoApprove ? "On" : "Off";
@@ -299,7 +342,8 @@ async function startOwner() {
     byId("disable").hidden = !configured;
     if (reset) byId("setup").open = false;
     byId("owner").hidden = false;
-    render();
+    if (unchanged) snapshot(byId("accounts").querySelectorAll("article").length);
+    else render();
   }
   async function save(clientId) {
     if (!byId("password").reportValidity()) return;
@@ -339,13 +383,30 @@ async function startOwner() {
   byId("search").oninput = render;
   byId("filter").onchange = render;
   byId("provider-filter").onchange = render;
+  const poll = () => {
+    if (!document.hidden) refresh(!refreshed).catch(error => { if (!refreshed) failure(error); });
+  };
+  document.addEventListener("visibilitychange", poll);
+  window.addEventListener("online", poll);
+  setInterval(poll, 15000);
   await refresh(true);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) refresh().catch(failure);
-  });
 }
 
 async function startMember() {
+  const tab = crypto.randomUUID();
+  let sequence = 0;
+  async function reportPresence(visible) {
+    if (!memberSession) return;
+    const report = ++sequence;
+    try {
+      const state = await api("presence", { tab, sequence: report, visible });
+      if (report !== sequence || !visible || document.hidden) return;
+      if (state.access === "approved" && !byId("waiting").hidden && !locked) await load();
+    } catch {
+      // The API redirects on session expiry. A transient connection failure
+      // should neither discard a draft nor report a successful check-in.
+    }
+  }
   const drafts = new Map();
   const loaded = new Map();
   let chats = [], selected = "", locked = false, needsRefresh = false;
@@ -439,7 +500,9 @@ async function startMember() {
   async function load() {
     const data = await api("current");
     if (data.role !== "member" || (memberSession && memberSession !== data.sessionId)) return location.replace("/");
+    const firstVisit = !memberSession;
     memberSession = data.sessionId;
+    if (firstVisit) checkIn();
     const profile = data.profile;
     byId("member-name").textContent = profile.username || profile.name ? "Hi, " + (profile.username || profile.name) : "SIA chat";
     byId("email").textContent = profile.username ? "SIA · @" + profile.username : profile.email;
@@ -525,16 +588,13 @@ async function startMember() {
       input.focus();
     }
   };
-  await load();
-  async function checkAccess() {
-    if (document.hidden) return;
-    const current = await api("current");
-    if (current.role !== "member" || current.sessionId !== memberSession) return location.replace("/");
-    if (current.profile.access === "approved" && !byId("waiting").hidden) await load();
-  }
   window.addEventListener("storage", event => { if (event.key === "sia-member-update") syncTabs(); });
-  document.addEventListener("visibilitychange", () => { checkAccess().catch(failure); });
-  setInterval(() => { checkAccess().catch(failure); }, 60000);
+  const checkIn = () => { if (!document.hidden) reportPresence(true); };
+  document.addEventListener("visibilitychange", () => reportPresence(!document.hidden));
+  window.addEventListener("pagehide", () => reportPresence(false));
+  window.addEventListener("online", checkIn);
+  setInterval(checkIn, 20000);
+  await load();
 }
 
 const start = { login: startLogin, member: startMember, owner: startOwner };

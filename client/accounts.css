@@ -71,7 +71,13 @@ summary { cursor:pointer; font-weight:600; }
 label { display:grid; gap:6px; margin:14px 0 4px; }
 form .row { margin:16px 0; }
 input, select, textarea { flex:1; max-width:100%; }
-.metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:24px 0; }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:24px 0; }
+.metrics .live-total { background:#15312e; border-color:#2c6058; }
+.badge.online { color:var(--accent); background:#153b34; }
+.badge.online::before { content:""; display:inline-block; background:currentColor; width:7px; height:7px; margin-right:6px; border-radius:50%; }
+.device-label { font-weight:600; overflow-wrap:anywhere; }
+#presence-info { margin:0 0 16px; }
+#snapshot.stale { color:#ffdf91; }
 .metrics b { display:block; color:var(--accent); font-size:26px; }
 .filters input { flex:2 1 230px; }
 .filters select { flex:1 1 170px; }
@@ -94,7 +100,7 @@ textarea { resize:vertical; }
   header { margin-bottom:22px; }
   nav { gap:12px; }
   .card { padding:15px; }
-  .metrics { gap:6px; }
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
   .metrics > div { padding:10px; display:flex; flex-direction:column; justify-content:space-between; }
   .metrics span { font-size:12px; }
   .filters > *, #chats { flex-basis:100%; }

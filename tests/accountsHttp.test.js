@@ -103,7 +103,8 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   const firstTab = await a("challenge", {});
   const secondTab = await a("challenge", {});
   assert.notEqual(firstTab.nonce, secondTab.nonce);
-  const first = (await a("google", { nonce: firstTab.nonce, credential: "test-identity|" + firstTab.nonce + "|alpha" })).profile;
+  const first = (await a("google", { nonce: firstTab.nonce, credential: "test-identity|" + firstTab.nonce + "|alpha" },
+    200, { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; PrivateBrowserInfo) Chrome/123.0 Safari/537 Edg/123.0" })).profile;
   assert.equal((await a("current")).profile.id, first.id);
   assert.equal((await owner("admin")).accounts.length, 1);
   assert.equal(first.access, "approved");
@@ -145,6 +146,22 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   const wrongMember = await b("history", { requestId, chatId: chat.id });
   assert.deepEqual(wrongMember, { requestStatus: "unknown", chat: null, chats: [] });
   const stale = { "X-SIA-Member-Session": (await a("current")).sessionId };
+  const pulse = { tab: require("node:crypto").randomUUID(), sequence: 1, visible: true };
+  await other("presence", pulse, 401, stale);
+  await a("presence", pulse, 401);
+  await b("presence", pulse, 401, stale);
+  await a("presence", { ...pulse, visible: "true" }, 400, stale);
+  await a("presence", pulse, 403, { ...stale, "Sec-Fetch-Site": "cross-site" });
+  const session = async () => (await owner("admin")).accounts.find(row => row.id === first.id).sessions.find(row => row.id === stale["X-SIA-Member-Session"]);
+  assert.equal((await session()).online, false);
+  assert.equal((await session()).device, "Edge on Windows");
+  const report = await a("presence", pulse, 200, { ...stale, "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Edg/123.0" });
+  assert.deepEqual(report, { access: "approved" });
+  assert.equal((await session()).online, true);
+  assert.equal((await session()).currentDevice, "Edge on Windows");
+  await a("presence", { ...pulse, sequence: 2, visible: false }, 200, stale);
+  assert.equal((await session()).online, false);
+  await a("presence", { ...pulse, sequence: 3 }, 200, stale);
   await b("history", {}, 401, stale);
   await b("chat", { message: "From a stale tab" }, 401, stale);
   await b("delete-chat", { chatId: chat.id }, 401, stale);
@@ -164,9 +181,14 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.deepEqual(Object.keys(user).sort(), [
     "access", "email", "firstLogin", "googleEmailVerifiedAt", "id", "lastLogin", "loginCount", "name", "provider", "sessions",
   ]);
-  assert.ok(user.sessions.every(s => Object.keys(s).every(k => ["id", "startedAt", "expiresAt", "endedAt", "status"].includes(k))));
+  assert.ok(user.sessions.every(s => Object.keys(s).every(k => ["id", "startedAt", "expiresAt", "endedAt", "status", "device", "online", "currentDevice"].includes(k))));
+  assert.equal(user.sessions.filter(s => s.online).length, 1);
+  const otherSession = { "X-SIA-Member-Session": (await other("current")).sessionId };
+  await other("presence", pulse, 200, otherSession);
   assert.equal(user.sessions.filter(s => s.status === "active").length, 2);
   await manage(first, "revoke", user.sessions[0].id);
+  assert.equal((await owner("admin")).accounts.find(row => row.id === first.id).sessions[0].online, false);
+  await other("presence", pulse, 401, otherSession);
   await other("chats", null, 401);
   assert.equal((await a("chats")).chats.length, 1);
   await stop();
@@ -174,6 +196,9 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   // Upgrade a directory from the version that required manual approval.
   const directoryFile = path.join(dir, "accounts", "directory.json");
   const legacy = JSON.parse(await fs.readFile(directoryFile, "utf8"));
+  assert.doesNotMatch(JSON.stringify(legacy), /PrivateBrowserInfo|Mozilla|Edg\/123|currentDevice|"online"/);
+  assert.ok(!JSON.stringify(legacy).includes(pulse.tab));
+  delete legacy.accounts.find(row => row.id === first.id).sessions[1].device;
   delete legacy.autoApprove;
   for (const row of legacy.accounts) delete row.firstLogin;
   const waitingMember = legacy.accounts.find(row => row.id === second.id);
@@ -182,6 +207,8 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await fs.writeFile(directoryFile, JSON.stringify(legacy));
   await boot();
   assert.equal((await b("current")).profile.access, "approved");
+  assert.equal((await session()).device, null);
+  assert.equal((await session()).online, false);
   assert.equal((await owner("admin")).autoApprove, true);
   const migrated = JSON.parse(await fs.readFile(directoryFile, "utf8"));
   const recoveredDirectory = (await owner("admin")).accounts;
@@ -220,12 +247,15 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await local("close", { password: signup.password }, 409);
   await local("logout", {});
   await local("sign-in", { ...signup, password: "totally-wrong-password" }, 401);
-  await local("sign-in", { ...signup, username: "MEMBER_41" });
+  await local("sign-in", { ...signup, username: "MEMBER_41" }, 200, { "User-Agent": "Mozilla/5.0 (Linux; Android 13) Chrome/121.0 Mobile" });
   assert.deepEqual((await local("history", {})).chat, localChat);
   const currentLocal = await local("current");
   const localAdmin = await owner("admin");
   assert.doesNotMatch(JSON.stringify([newUser, currentLocal, localAdmin]), /only-used-for-fixtures|scrypt|salt|secret|local message/);
   const localEntry = localAdmin.accounts.find(row => row.id === newUser.id);
+  assert.equal(localEntry.sessions[0].device, "Chrome on Android phone");
+  const localHeaders = { "X-SIA-Member-Session": currentLocal.sessionId };
+  await local("presence", pulse, 200, localHeaders);
   assert.equal(localEntry.firstLogin, newUser.lastLogin);
   assert.equal(localEntry.googleEmailVerifiedAt, null);
   assert.deepEqual(Object.keys(localEntry).sort(), [
@@ -234,6 +264,8 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.equal(localEntry.loginCount, 2);
   assert.equal(localEntry.sessions[1].status, "signed out");
   await manage(newUser, "block");
+  await local("presence", pulse, 401, localHeaders);
+  assert.equal((await owner("admin")).accounts.find(row => row.id === newUser.id).sessions[0].online, false);
   await local("chats", null, 401);
   await local("sign-in", signup, 403);
   await manage(newUser, "approve");
