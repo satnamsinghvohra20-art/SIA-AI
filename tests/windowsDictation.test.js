@@ -94,6 +94,22 @@ test("a stale or invalid response cannot start a task or get replayed", async t 
   }
 });
 
+test("a slow Windows startup can finish after a request expires without replaying old audio", async t => {
+  const { children, transcribePcm, warmDictation } = setup(t, { timeoutMs: 30, startupTimeoutMs: 5000 });
+  warmDictation();
+  const [child] = children;
+  const expired = transcribePcm("AAE=");
+  await assert.rejects(expired, /still starting/);
+  assert.equal(child.kills, 0);
+  child.stdout.write("ready\n");
+  assert.equal(child.stdin.read(), null, "never write the expired samples");
+  const fresh = transcribePcm("BAU=");
+  assert.equal(children.length, 1);
+  assert.deepEqual(child.stdin.read(), Buffer.from([2,0,0,0,4,5]));
+  child.reply(1, "new recording only");
+  assert.equal((await fresh).text, "new recording only");
+});
+
 test("dictation recovers after a timeout and ignores the previous worker's late answer", async t => {
   const { children, transcribePcm, closeDictation } = setup(t, { timeoutMs: 30 });
   const expired = transcribePcm("AAE=");

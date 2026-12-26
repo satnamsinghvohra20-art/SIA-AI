@@ -836,9 +836,13 @@ app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
   if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length % 2) {
     return res.status(400).json({ error: "The PC needs a complete 16 kHz mono recording." });
   }
-  if (!desktopBridge.isConnected(req.sessionId, req.ownerId)) {
+  // Wait only for a recently lost, already trusted connection. Once the
+  // recording is dispatched, a dropped response must never trigger a replay.
+  if (!desktopBridge.isConnected(req.sessionId, req.ownerId)
+      && !await desktopBridge.waitForReconnect(req.sessionId, req.ownerId)) {
     return res.status(503).json({ error: "PC dictation needs a connection. Pair your Windows PC in Device Control." });
   }
+  if (res.destroyed || req.aborted) return;
   try {
     const result = await desktopBridge.sendCommand(req.sessionId, PC_DICTATION_ACTION,
       { pcm: req.body.toString("base64") }, req.ownerId);
@@ -853,8 +857,25 @@ app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
     if (!text) return res.status(422).json({ error: "Windows didn’t catch any English speech. Please repeat the full request." });
     // Confidence is a recognizer score, not a calibrated probability.
     return res.json({ text, needsReview: result.review || result.confidence < 0.55, provider: "windows" });
-  } catch {
-    return res.status(502).json({ error: "PC dictation failed. Check the Windows companion and retry. No cloud transcription was attempted." });
+  } catch (error) {
+    // Send only known, fixed diagnostics. A PC error can contain private data.
+    const fail = (status, code, message) => res.status(status).json({
+      code, error: message + " No cloud transcription was attempted.",
+    });
+    switch (error?.message) {
+      case "PC dictation is busy.":
+        return fail(409, "PC_DICTATION_BUSY", "Windows is transcribing another recording. Wait for it to finish, then speak again.");
+      case "Windows dictation is still starting.":
+        return fail(503, "PC_DICTATION_STARTING", "Windows speech is still starting. This recording expired. Wait a moment, then speak again.");
+      case "Windows could not transcribe that recording in time.":
+      case "Local desktop companion timed out.":
+        return fail(504, "PC_DICTATION_TIMEOUT", "The PC did not return a transcript in time. No task started. Check the PC connection and speak again.");
+      case "Your local SIA Desktop Companion is not connected.":
+      case "Desktop companion disconnected before confirming the action. Check the result before retrying.":
+        return fail(503, "PC_DICTATION_DISCONNECTED", "The PC disconnected. Wait for Device Control to show PC connected, then speak again.");
+      default:
+        return fail(502, "PC_DICTATION_FAILED", "PC dictation failed. Check the Windows companion and retry.");
+    }
   }
 });
 

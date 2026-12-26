@@ -575,6 +575,37 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     } finally { ws.off("message", reply); }
   });
 
+  await t.test("dictation distinguishes a busy PC, a timeout and a failed recognition without leaking errors or replaying", async () => {
+    const frames = [];
+    let failure;
+    const reply = raw => {
+      const command = JSON.parse(raw);
+      if (!command.id) return;
+      frames.push(command.action);
+      ws.send(JSON.stringify({ id: command.id, ok: false, error: failure }));
+    };
+    ws.on("message", reply);
+    try {
+      for (const [message, status, code] of [
+        ["PC dictation is busy.", 409, "PC_DICTATION_BUSY"],
+        ["Windows dictation is still starting.", 503, "PC_DICTATION_STARTING"],
+        ["Windows could not transcribe that recording in time.", 504, "PC_DICTATION_TIMEOUT"],
+        ["Local desktop companion timed out.", 504, "PC_DICTATION_TIMEOUT"],
+        ["Windows could not transcribe that recording.", 502, "PC_DICTATION_FAILED"],
+        ["private companion diagnostic", 502, "PC_DICTATION_FAILED"],
+      ]) {
+        failure = message;
+        const response = await dictate([1, 0]);
+        assert.equal(response.status, status);
+        const data = await response.json();
+        assert.equal(data.code, code);
+        assert.doesNotMatch(JSON.stringify(data), /private companion diagnostic/);
+        assert.match(data.error, /no cloud transcription/i);
+      }
+      assert.deepEqual(frames, Array(6).fill("transcribe_pcm"));
+    } finally { ws.off("message", reply); }
+  });
+
   // Delay a simulated PC result until the original HTTP connection is gone.
   // The next tab must be able to observe and recover it without a second launch.
   for (const mode of ["stream", "background"]) {
@@ -1173,6 +1204,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   await closed;
   const gapStatus = await fetch(base + "/api/desktop-companion/status", { headers: { Cookie: cookie } });
   assert.equal((await gapStatus.json()).connected, false);
+  const speechDuringGap = dictate([2, 0, 4, 0]);
   const duringGap = fetch(base + "/api/chat", {
     method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
     body: JSON.stringify({ message: "open notepad" }),
@@ -1182,13 +1214,24 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   const returning = new WebSocket(socketUrl, { headers: { Authorization: "Bearer " + credential } });
   t.after(() => returning.terminate());
   const actions = [];
+  const utterances = [];
   returning.on("message", raw => {
     const msg = JSON.parse(raw.toString());
     if (!msg.action) return;
+    if (msg.action === "transcribe_pcm") {
+      utterances.push(msg.params.pcm);
+      const result = { text: "Check my schedule", confidence: 0.98, review: false };
+      returning.send(JSON.stringify({ id: msg.id, ok: true, result }));
+      return;
+    }
     actions.push([msg.action, msg.params.app.toLowerCase()]);
     returning.send(JSON.stringify({ id: msg.id, ok: true, result: { opened: "Notepad" } }));
   });
   const recovered = await (await duringGap).json();
+  const speech = await speechDuringGap;
+  assert.equal(speech.status, 200);
+  assert.deepEqual(await speech.json(), { text: "Check my schedule", needsReview: false, provider: "windows" });
+  assert.deepEqual(utterances, [Buffer.from([2, 0, 4, 0]).toString("base64")]);
   assert.deepEqual(actions, [["open_app", "notepad"]]);
   assert.match(recovered.answer, /Opened Notepad/i);
 });

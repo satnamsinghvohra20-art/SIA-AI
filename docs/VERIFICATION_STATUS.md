@@ -5,9 +5,15 @@ Results describe the tested revision and observations, not permanent service ava
 
 ## Verified in this audit
 
+On Railway, a temporary conversation created before revision `67860b3` survived the rollout. The saved message IDs, timestamps, text, title, pin and search result matched. The temporary conversation was then deleted and its removal verified.
+
+Edge's local microphone meter detected a peak of −10 dBFS and stopped. The check measures sound only. Two later generated phrases failed on the hosted Windows transcription route after roughly 35 seconds. After loading the updated desktop companion, the same two phrases transcribed exactly in 3.25 s and 2.24 s. A third generated recording, “Show system information”, reached the paired Windows PC through the live transcription and chat APIs. Its response matched the PC's processor count and memory, and history contained one request and one reply. The test chat was removed. This API check did not use a human speaker or test speaker playback.
+
+Isolated tests reproduced rejection during a short reconnect and a slow-start case where SIA stopped the recognizer before it could finish initializing. The tests now check that expired samples are discarded and that the next recording receives its own transcript. The original live failure did not include enough diagnostics to identify its exact cause.
+
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | All 775 tests passed with no skips or failures. The isolated browser check and all five workflow UI checks passed, including a delayed chat-list response with a WhatsApp follow-up form open | Provider and companion responses were simulated in the browser checks. The microphone audio fixture was synthetic. The live WhatsApp evidence is recorded separately |
+| Automated regression suite | All 777 tests passed with no skips or failures. The isolated browser check and all five workflow UI checks passed, including a delayed chat-list response with a WhatsApp follow-up form open | Provider and companion responses were simulated in the browser checks. The microphone audio fixture was synthetic. The live WhatsApp evidence is recorded separately |
 | Live Voice recovery | An isolated browser run timed out waiting for a reply. A repeat run passed with one reply. A separate forced network loss test verified a progress message, one chat submission and recovery by reading the original conversation | The first timeout’s cause is unconfirmed. A missing response alone cannot confirm that the task ran |
 | Server indicators | Tests compared the sample and response timestamps from the server despite a clock difference on the laptop. Stale, out-of-order and future readings could not replace a fresh reading | The values describe the SIA server process. The catalog count does not establish availability of each model |
 | Save recovery | With transcript uploads temporarily failing, two test chats retained their replies. One streamed response and one JSON response warned of pending saves. Both uploaded once after recovery with matching message IDs and text. Tests also covered damaged chat lists and interrupted transcript lines | These failures were introduced in an isolated Windows server with simulated Neon writes. Recovery requires the local copy to survive until storage is reachable |

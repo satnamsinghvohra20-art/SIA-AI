@@ -73,10 +73,12 @@ while ($true) {
 }
 `;
 
-function createDictationWorker({ platform = process.platform, spawnImpl = spawn, timeoutMs = 30_000 } = {}) {
+function createDictationWorker({
+  platform = process.platform, spawnImpl = spawn, timeoutMs = 30_000, startupTimeoutMs = 90_000,
+} = {}) {
   let worker = null;
 
-  function retire(state, unavailable = false) {
+  function retire(state, unavailable = false, reason = "Windows could not transcribe that recording.") {
     if (!state || worker !== state) return;
     worker = null;
     clearTimeout(state.startup);
@@ -85,7 +87,7 @@ function createDictationWorker({ platform = process.platform, spawnImpl = spawn,
     if (request) {
       clearTimeout(request.timer);
       if (unavailable) request.resolve({ unavailable: true });
-      else request.reject(new Error("Windows could not transcribe that recording."));
+      else request.reject(new Error(reason));
     }
     if (state.child.exitCode == null) state.child.kill();
   }
@@ -93,6 +95,8 @@ function createDictationWorker({ platform = process.platform, spawnImpl = spawn,
   function writeRequest(state) {
     const request = state.request;
     if (!request || !state.ready) return;
+    // The recognizer counts only recordings actually written to its input.
+    state.sequence++;
     const length = Buffer.alloc(4);
     length.writeUInt32LE(request.samples.length);
     try {
@@ -139,7 +143,7 @@ function createDictationWorker({ platform = process.platform, spawnImpl = spawn,
       windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     });
     const state = worker = { child, buffer: "", sequence: 0, ready: false, request: null };
-    state.startup = setTimeout(() => retire(state), timeoutMs);
+    state.startup = setTimeout(() => retire(state), startupTimeoutMs);
     child.once("error", () => retire(state));
     child.once("close", code => retire(state, code === 3));
     child.stdin.on("error", () => retire(state));
@@ -161,8 +165,20 @@ function createDictationWorker({ platform = process.platform, spawnImpl = spawn,
     }
     const state = start();
     return new Promise((resolve, reject) => {
-      state.sequence++;
-      state.request = { resolve, reject, samples, timer: setTimeout(() => retire(state), timeoutMs) };
+      const request = state.request = { resolve, reject, samples, timer: null };
+      request.timer = setTimeout(() => {
+        if (state !== worker || state.request !== request) return;
+        if (state.ready) {
+          // A late transcript must never be confused with the next turn.
+          return retire(state, false, "Windows could not transcribe that recording in time.");
+        }
+        // A cold speech process can take longer to start than one voice turn.
+        // Discard the expired recording, but let Windows finish warming up.
+        state.request = null;
+        request.samples.fill(0);
+        request.samples = null;
+        reject(new Error("Windows dictation is still starting."));
+      }, timeoutMs);
       writeRequest(state);
     });
   }
