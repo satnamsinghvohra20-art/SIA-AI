@@ -42,13 +42,16 @@ test("media requests validate prompts, file MIME types, and size bounds", () => 
   assert.throws(() => buildRequest({ kind: "video", action: "edit", prompt: "edit", videoDataUrl: `data:video/mp4;base64,${"a".repeat(5 * 1024 * 1024)}` }), /under 3.3 MB/);
 });
 
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+const prompt = { kind: "image", action: "generate", prompt: "a calm landscape", ratio: "1920:1088" };
+
 test("free mode supports no-key image generation and returns a ready downloadable image", async () => {
   let requestedUrl;
   let requestedHeaders;
   const provider = createMediaProvider({ fetchImpl: async (url, options) => {
     requestedUrl = new URL(url);
     requestedHeaders = options.headers;
-    return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/jpeg" } });
+    return new Response(png, { headers: { "Content-Type": "Image/PNG; charset=binary" } });
   } });
   assert.equal(provider.configured, true);
   assert.equal(provider.providerName, "Pollinations free");
@@ -62,9 +65,59 @@ test("free mode supports no-key image generation and returns a ready downloadabl
   assert.equal(submitted.ready, true);
   assert.equal((await provider.status(submitted.id, "owner-a")).ready, true);
   const output = await provider.download(submitted.id, "owner-a");
-  assert.equal(output.headers.get("content-type"), "image/jpeg");
-  assert.deepEqual([...new Uint8Array(await output.arrayBuffer())], [1, 2, 3]);
+  assert.equal(output.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await output.arrayBuffer()), png);
   await assert.rejects(provider.download(submitted.id, "owner-b"), (error) => error.code === "MEDIA_OUTPUT_NOT_READY");
+  await assert.rejects(createMediaProvider().download(submitted.id, "owner-a"), { code: "MEDIA_OUTPUT_NOT_READY" });
+});
+
+test("free image results reject disguised error pages, incomplete files and active content", async () => {
+  for (const [type, body] of [
+    ["image/jpeg", "<html>Access denied</html>"], ["image/jpeg", png],
+    ["image/png", png.subarray(0, -1)], ["image/webp", "RIFF"],
+    ["image/svg+xml", "<svg/>"], ["image/png", null],
+  ]) {
+    const provider = createMediaProvider({ fetchImpl: async () => new Response(body, { headers: { "Content-Type": type } }) });
+    await assert.rejects(provider.submit(prompt, "owner"), { code: "FREE_IMAGE_INVALID_RESPONSE" });
+  }
+});
+
+test("free images enforce the size limit before and during streaming", async () => {
+  for (const declared of [true, false]) {
+    let canceled = false;
+    const source = new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); },
+      cancel() { canceled = true; },
+    });
+    const provider = createMediaProvider({ fetchImpl: async () => new Response(source, {
+      headers: { "Content-Type": "image/png", ...(declared ? { "Content-Length": 9000000 } : {}) },
+    }) });
+    await assert.rejects(provider.submit(prompt, "owner"), { code: "FREE_IMAGE_SIZE_INVALID" });
+    assert.equal(canceled, true);
+  }
+});
+
+test("the 32 MiB image cache evicts the oldest result to admit a fifth 8 MiB result", async () => {
+  // Only exercising the byte budget and container markers here, without decoding an image.
+  const frame = Buffer.alloc(8 * 1024 * 1024);
+  frame.set([0xff, 0xd8, 0xff]);
+  frame.set([0xff, 0xd9], frame.length - 2);
+  const provider = createMediaProvider({ fetchImpl: async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(frame); controller.close(); },
+  }), { headers: { "Content-Type": "image/jpeg" } }) });
+  const ids = [];
+  for (let i = 0; i < 5; i++) ids.push((await provider.submit(prompt, "owner")).id);
+  await assert.rejects(provider.download(ids[0], "owner"), { code: "MEDIA_OUTPUT_NOT_READY" });
+  for (const id of ids.slice(1)) assert.equal((await provider.status(id, "owner")).ready, true);
+});
+
+test("temporary free media expires and is inaccessible to both status and download", async t => {
+  const start = Date.now();
+  const provider = createMediaProvider({ fetchImpl: async () => new Response(png, { headers: { "Content-Type": "image/png" } }) });
+  const { id } = await provider.submit(prompt, "owner");
+  t.mock.method(Date, "now", () => start + 49 * 60 * 60 * 1000);
+  await assert.rejects(provider.download(id, "owner"), { code: "MEDIA_OUTPUT_NOT_READY" });
+  await assert.rejects(provider.status(id, "owner"), { code: "MEDIA_TASK_NOT_FOUND" });
 });
 
 test("free mode rejects video and edit features without calling a paid provider", async () => {

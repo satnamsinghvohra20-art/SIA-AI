@@ -41,7 +41,7 @@ test("server dashboard starts without invented telemetry and names its scope", (
   assert.match(appSource, /data\.serverCpuPercent/);
   assert.match(appSource, /data\.catalogAvailable === true/);
   assert.match(appSource, /data\.liveTotal/);
-  assert.match(html, /app\.js\?v=2\.7\.77/);
+  assert.match(html, /app\.js\?v=2\.7\.78/);
   assert.match(html, /src="fileDownload\.js\?v=1\.0\.0"[\s\S]*src="app\.js\?v=/);
 });
 

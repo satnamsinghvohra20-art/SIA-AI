@@ -56,6 +56,8 @@ const mediaGenerateBtn = document.getElementById("media-generate-btn");
 const mediaJobStatus = document.getElementById("media-job-status");
 const mediaResult = document.getElementById("media-result");
 let mediaConfig = null;
+let mediaJobPending = false;
+let mediaConfigRequest = 0;
 
 // Council of AI & Knowledge Graph Elements
 const consensusToggleBtn = document.getElementById("consensus-toggle-btn");
@@ -336,7 +338,7 @@ function loadHistory(before = null) {
           addUserMessage(m.content, { id: m.id, editable: m.editable, at: m.at ?? null });
         } else {
           addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null,
-            { id: m.id, at: m.at ?? null });
+            { id: m.id, at: m.at ?? null, mediaTaskId: m.mediaTaskId });
         }
       }
       if (before || (existingCount && !recovering)) {
@@ -1156,8 +1158,17 @@ function closeModelsModal() {
   modelsOverlay.hidden = true;
 }
 
+function syncMediaControls() {
+  for (const control of [mediaKindSelect, mediaActionSelect, mediaRatioSelect, mediaPrompt, mediaUpload, document.getElementById("media-duration")]) {
+    if (control) control.disabled = mediaJobPending;
+  }
+  const unsupported = mediaConfig?.freeMode && (mediaKindSelect.value !== "image" || mediaActionSelect.value !== "generate");
+  mediaGenerateBtn.disabled = mediaJobPending || !mediaConfig?.configured || unsupported;
+}
+
 function updateMediaForm() {
   if (!mediaKindSelect || !mediaActionSelect) return;
+  syncMediaControls();
   const kind = mediaKindSelect.value;
   const action = mediaActionSelect.value;
   const isVideo = kind === "video";
@@ -1190,7 +1201,6 @@ function updateMediaForm() {
   }
   if (mediaConfig?.freeMode) {
     const unsupported = kind !== "image" || action !== "generate";
-    mediaGenerateBtn.disabled = unsupported;
     if (mediaUploadLabel) mediaUploadLabel.hidden = true;
     if (unsupported) {
       mediaJobStatus.textContent = kind === "video"
@@ -1216,25 +1226,30 @@ async function mediaFileDataUrl(file) {
 }
 
 async function refreshMediaProviderStatus() {
+  const requestId = ++mediaConfigRequest;
+  mediaConfig = null;
+  syncMediaControls();
   mediaProviderStatus.textContent = "Checking provider…";
   try {
     const response = await fetch("/api/media/config", { credentials: "same-origin", cache: "no-store" });
     const config = await response.json();
+    if (requestId !== mediaConfigRequest) return;
     if (!response.ok) throw new Error(config.error || "Could not check media setup.");
     mediaConfig = config;
     mediaProviderStatus.textContent = config.configured
       ? (config.freeMode ? "Free image mode" : `${config.provider} ready`)
       : "Provider key needed";
     mediaProviderStatus.classList.toggle("media-ready", config.configured);
-    mediaGenerateBtn.disabled = !config.configured;
-    if (config.freeMode) updateMediaForm();
-    else mediaJobStatus.textContent = config.configured
+    updateMediaForm();
+    if (!config.freeMode || !config.configured) mediaJobStatus.textContent = config.configured
       ? "Generation may use provider credits after you press Generate."
       : "Configure a media provider on the server to enable generation.";
     return config;
   } catch (error) {
+    if (requestId !== mediaConfigRequest) return;
     mediaProviderStatus.textContent = "Provider unavailable";
-    mediaGenerateBtn.disabled = true;
+    mediaProviderStatus.classList.remove("media-ready");
+    syncMediaControls();
     mediaJobStatus.textContent = error.message;
     return null;
   }
@@ -1245,16 +1260,19 @@ async function openMediaStudioFromIntent(intent) {
   // Media tasks launched from Device Control should leave the device panel
   // and show their result in the same tab instead of hiding it behind a modal.
   closeDevicePanel();
+  mediaOverlay.hidden = false;
+  if (mediaJobPending) return;
   mediaKindSelect.value = intent.kind;
   mediaActionSelect.value = intent.action;
   mediaUpload.value = "";
   updateMediaForm();
   mediaPrompt.value = String(intent.prompt || "").slice(0, 1000);
   mediaResult.hidden = true;
-  mediaOverlay.hidden = false;
   const statusRequest = refreshMediaProviderStatus();
+  const requestId = mediaConfigRequest;
   setTimeout(() => mediaPrompt.focus(), 30);
   await statusRequest;
+  if (requestId !== mediaConfigRequest || mediaJobPending) return;
   if (intent.error) {
     mediaJobStatus.textContent = String(intent.error);
     return;
@@ -1280,6 +1298,7 @@ function showMediaOutput(taskId, kind) {
     preview.alt = "SIA generated image";
   }
   preview.addEventListener("error", () => {
+    if (!mediaResult.contains(preview) || mediaResult.hidden) return;
     mediaJobStatus.textContent = "SIA received the media result, but could not load its preview. Try downloading it or generate it again.";
   }, { once: true });
   preview.src = url;
@@ -1316,6 +1335,7 @@ async function pollMediaTask(taskId) {
 if (mediaStudioBtn && mediaOverlay) {
   mediaStudioBtn.addEventListener("click", () => {
     mediaOverlay.hidden = false;
+    if (mediaJobPending) return;
     updateMediaForm();
     refreshMediaProviderStatus();
     mediaPrompt.focus();
@@ -1330,7 +1350,7 @@ if (mediaStudioBtn && mediaOverlay) {
     if (mediaGenerateBtn.disabled) return;
     const kind = mediaKindSelect.value;
     const action = mediaActionSelect.value;
-    const file = mediaUpload.files?.[0] || null;
+    const file = mediaConfig?.freeMode ? null : mediaUpload.files?.[0] || null;
     if (!mediaPrompt.value.trim()) {
       mediaJobStatus.textContent = "Describe what you want SIA to create or change.";
       mediaPrompt.focus();
@@ -1340,7 +1360,8 @@ if (mediaStudioBtn && mediaOverlay) {
       mediaJobStatus.textContent = "Choose the source media first.";
       return;
     }
-    mediaGenerateBtn.disabled = true;
+    mediaJobPending = true;
+    syncMediaControls();
     mediaResult.hidden = true;
     mediaJobStatus.textContent = "Preparing your request…";
     try {
@@ -1364,7 +1385,7 @@ if (mediaStudioBtn && mediaOverlay) {
       if (!response.ok) throw new Error(result.error || "Could not start media generation.");
       if (result.ready) {
         showMediaOutput(result.id, kind);
-        mediaJobStatus.textContent = "Image generated with the free, rate-limited service.";
+        mediaJobStatus.textContent = "Your image is ready. Download a copy to keep it.";
         return;
       }
       mediaJobStatus.textContent = "Request accepted. Waiting for your result…";
@@ -1372,8 +1393,8 @@ if (mediaStudioBtn && mediaOverlay) {
     } catch (error) {
       mediaJobStatus.textContent = error.message;
     } finally {
-      mediaGenerateBtn.disabled = false;
-      if (mediaConfig?.freeMode) updateMediaForm();
+      mediaJobPending = false;
+      syncMediaControls();
     }
   });
 }
@@ -3045,7 +3066,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
 
     if (data.userMessageAt) setMessageTime(liveUserElement, data.userMessageAt);
     if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
-    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { at: data.assistantMessageAt });
+    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
     if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
     if (data.pendingConfirmation?.confirmationId && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
@@ -3632,7 +3653,42 @@ if (addFactBtn) {
   });
 }
 
-function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at } = {}) {
+function generatedImageId(intent) {
+  return intent?.kind === "image" && intent.generated === true && intent.ready === true ? intent.taskId : undefined;
+}
+
+function addGeneratedImageLink(bubble, taskId) {
+  if (!bubble || typeof taskId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) return;
+  const details = document.createElement("details");
+  details.className = "generated-image";
+  const summary = document.createElement("summary");
+  summary.textContent = "View generated image";
+  summary.style.cursor = "pointer";
+  details.append(summary);
+  // Restoring history must never submit another job or fetch every image.
+  details.addEventListener("toggle", () => {
+    if (!details.open || details.querySelector("img")) return;
+    details.replaceChildren(summary);
+    const image = document.createElement("img");
+    image.alt = "SIA generated image";
+    image.style.maxWidth = "100%";
+    image.style.display = "block";
+    const download = document.createElement("a");
+    download.textContent = "Download image";
+    download.download = "";
+    download.href = "/api/media/tasks/" + encodeURIComponent(taskId) + "/download";
+    image.addEventListener("error", () => {
+      const notice = document.createElement("p");
+      notice.textContent = "This temporary image could not be loaded. Check your connection or try again. It may have expired.";
+      details.replaceChildren(summary, notice);
+    }, { once: true });
+    image.src = download.href;
+    details.append(image, download);
+  });
+  bubble.append(details);
+}
+
+function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at, mediaTaskId, mediaIntent } = {}) {
   const el = document.createElement("div");
   el.className = "msg assistant";
   if (id) el.dataset.messageId = id;
@@ -3690,6 +3746,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   const bubble = el.querySelector(".bubble");
   setMessageTime(el, at);
   el.dataset.downloadText = String(answer || "");
+  addGeneratedImageLink(bubble, mediaTaskId ?? generatedImageId(mediaIntent));
 
   // Render Auto-DAG Checklist in REST mode if present
   if (dag && Array.isArray(dag.steps)) {
@@ -3868,7 +3925,7 @@ composer.addEventListener("submit", async (e) => {
       // Render Consensus Master Answer + Perspective Cards
       const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
       const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
-      addAssistantMessage(data.answer, data.routing, true, [], false, null, { at: data.assistantMessageAt });
+      addAssistantMessage(data.answer, data.routing, true, [], false, null, { at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
       if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
       refreshConversationList().catch(() => {});
 
@@ -4039,6 +4096,7 @@ composer.addEventListener("submit", async (e) => {
           currentRouting = { ...(currentRouting || {}), model: eventData.model, modelLabel };
           modelNameSpan.textContent = `${modelLabel} · ${category}`;
         } else if (eventName === "media_intent") {
+          addGeneratedImageLink(streamMsgEl.querySelector(".bubble"), generatedImageId(eventData));
           openMediaStudioFromIntent(eventData).catch(() => {});
         } else if (eventName === "dag_init") {
           let dagContainer = streamMsgEl.querySelector(".dag-container");

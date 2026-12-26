@@ -4,7 +4,8 @@ const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}
 const MAX_DATA_URI_LENGTH = 5 * 1024 * 1024;
 const MAX_FREE_IMAGE_BYTES = 8 * 1024 * 1024;
 const POLLINATIONS_ORIGIN = "https://image.pollinations.ai/prompt/";
-const tasks = new Map();
+const FREE_CACHE_BYTES = 32 * 1024 * 1024;
+const TASK_TTL_MS = 48 * 60 * 60 * 1000;
 
 class MediaProviderError extends Error {
   constructor(message, status = 502, code = "MEDIA_PROVIDER_ERROR") {
@@ -72,12 +73,85 @@ function buildRequest({ kind, action, prompt, ratio, duration, imageDataUrl, vid
   };
 }
 
+// Reject error documents, active content and common truncated responses before
+// claiming success. The browser still has to decode the actual image.
+async function readFreeImage(response) {
+  const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const invalid = new MediaProviderError("The free image service returned an unexpected response. Try again later.", 502, "FREE_IMAGE_INVALID_RESPONSE");
+  const tooLarge = new MediaProviderError("The free image service returned an image with an unsupported size.", 502, "FREE_IMAGE_SIZE_INVALID");
+  const oversized = Number(response.headers.get("content-length")) > MAX_FREE_IMAGE_BYTES;
+  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType) || !response.body || oversized) {
+    await response.body?.cancel().catch(() => {});
+    throw oversized ? tooLarge : invalid;
+  }
+  const chunks = [];
+  let length = 0;
+  try {
+    for await (const chunk of response.body) {
+      length += chunk.byteLength;
+      if (length > MAX_FREE_IMAGE_BYTES) throw tooLarge;
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    throw error === tooLarge ? tooLarge : invalid;
+  }
+  const buffer = Buffer.concat(chunks, length);
+  let matches;
+  if (contentType === "image/jpeg") {
+    matches = length > 16 && buffer.toString("hex", 0, 3) === "ffd8ff" && buffer.toString("hex", length - 2) === "ffd9";
+  } else if (contentType === "image/png") {
+    matches = length >= 45 && buffer.toString("hex", 0, 8) === "89504e470d0a1a0a"
+      && buffer.toString("latin1", 12, 16) === "IHDR" && buffer.toString("hex", length - 12) === "0000000049454e44ae426082";
+  } else {
+    matches = length >= 20 && buffer.toString("latin1", 0, 4) === "RIFF" && buffer.readUInt32LE(4) === length - 8
+      && /^WEBPVP8[ LX]$/.test(buffer.toString("latin1", 8, 16));
+  }
+  if (!matches) throw invalid;
+  return { buffer, contentType };
+}
+
 function createMediaProvider({
   apiKey = process.env.RUNWAYML_API_SECRET,
   providerMode = process.env.SIA_MEDIA_PROVIDER || "free",
   fetchImpl = fetch,
 } = {}) {
   const freeMode = providerMode !== "runway";
+  const tasks = new Map();
+  let cachedBytes = 0;
+  function discard(id) {
+    const task = tasks.get(id);
+    if (!task) return;
+    clearTimeout(task.expiryTimer);
+    cachedBytes -= task.outputBuffer?.length || 0;
+    tasks.delete(id);
+  }
+
+  function remember(id, task) {
+    discard(id);
+    const size = task.outputBuffer?.length || 0;
+    // Free images are temporary. Evict the oldest results before exceeding the memory budget.
+    if (cachedBytes + size > FREE_CACHE_BYTES) {
+      for (const [key, previous] of tasks) {
+        if (previous.outputBuffer) discard(key);
+        if (cachedBytes + size <= FREE_CACHE_BYTES) break;
+      }
+    }
+    cachedBytes += size;
+    task.expiresAt = Date.now() + TASK_TTL_MS;
+    task.expiryTimer = setTimeout(() => discard(id), TASK_TTL_MS);
+    task.expiryTimer.unref();
+    tasks.set(id, task);
+  }
+
+  function lookup(id) {
+    const task = tasks.get(id);
+    if (task?.expiresAt <= Date.now()) {
+      discard(id);
+      return undefined;
+    }
+    return task;
+  }
+
   let freeImageNextAllowedAt = 0;
 
   async function submitFreeImage(input, ownerId) {
@@ -132,20 +206,12 @@ function createMediaProvider({
       }
       throw new MediaProviderError("The free image service rejected this prompt. Try a different prompt or try again later.", 502, "FREE_IMAGE_REJECTED");
     }
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().startsWith("image/")) {
-      throw new MediaProviderError("The free image service returned an unexpected response. Try again later.", 502, "FREE_IMAGE_INVALID_RESPONSE");
-    }
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length || buffer.length > MAX_FREE_IMAGE_BYTES) {
-      throw new MediaProviderError("The free image service returned an image with an unsupported size.", 502, "FREE_IMAGE_SIZE_INVALID");
-    }
+    const { contentType, buffer } = await readFreeImage(response);
     const id = require("crypto").randomUUID();
-    tasks.set(id, {
+    remember(id, {
       ownerId,
       kind: "image",
       createdAt: Date.now(),
-      expiresAt: Date.now() + 48 * 60 * 60 * 1000,
       outputUrl: null,
       outputBuffer: buffer,
       outputContentType: contentType,
@@ -192,29 +258,34 @@ function createMediaProvider({
     providerName: freeMode ? "Pollinations free" : "Runway",
     freeMode,
     buildRequest,
+    attachImageToChat(id, ownerId, scope) {
+      const task = lookup(id);
+      if (scope && task?.free && task.ownerId === ownerId && !task.chatScope) task.chatScope = scope;
+    },
+    forgetChat(ownerId, scope) {
+      if (!scope) return;
+      for (const [id, task] of tasks) {
+        if (task.ownerId === ownerId && task.chatScope === scope) discard(id);
+      }
+    },
     async submit(input, ownerId) {
       if (freeMode) return submitFreeImage(input, ownerId);
       const { endpoint, body } = buildRequest(input);
       const response = await request(endpoint, { method: "POST", body: JSON.stringify(body) });
       const result = await response.json();
       if (!result?.id || !TASK_ID_PATTERN.test(result.id)) throw new MediaProviderError("The media provider returned an invalid task ID.");
-      tasks.set(result.id, {
+      remember(result.id, {
         ownerId,
         kind: input.kind,
         createdAt: Date.now(),
-        expiresAt: Date.now() + 48 * 60 * 60 * 1000,
         outputUrl: null,
       });
       return { id: result.id, estimatedCost: result.estimatedCost || null };
     },
     async status(id, ownerId) {
       if (!TASK_ID_PATTERN.test(id)) throw new MediaProviderError("Media task not found.", 404, "MEDIA_TASK_NOT_FOUND");
-      const task = tasks.get(id);
+      const task = lookup(id);
       if (!task || task.ownerId !== ownerId) {
-        throw new MediaProviderError("Media task not found for this SIA session.", 404, "MEDIA_TASK_NOT_FOUND");
-      }
-      if (task.expiresAt <= Date.now()) {
-        tasks.delete(id);
         throw new MediaProviderError("Media task not found for this SIA session.", 404, "MEDIA_TASK_NOT_FOUND");
       }
       if (task.free) {
@@ -241,11 +312,9 @@ function createMediaProvider({
       };
     },
     async download(id, ownerId) {
-      const task = tasks.get(id);
-      if (!task || task.ownerId !== ownerId || task.expiresAt <= Date.now() || !task.outputUrl) {
-        if (!task || task.ownerId !== ownerId || task.expiresAt <= Date.now() || !task.free || !task.outputBuffer) {
-          throw new MediaProviderError("The media file is not ready to download.", 404, "MEDIA_OUTPUT_NOT_READY");
-        }
+      const task = lookup(id);
+      if (!task || task.ownerId !== ownerId || !(task.free ? task.outputBuffer : task.outputUrl)) {
+        throw new MediaProviderError("The media file is not ready to download.", 404, "MEDIA_OUTPUT_NOT_READY");
       }
       if (task.free) return new Response(task.outputBuffer, { headers: { "Content-Type": task.outputContentType } });
       return requestOutput(task.outputUrl, fetchImpl);

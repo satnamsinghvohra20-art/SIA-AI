@@ -53,7 +53,7 @@ async function prepareMediaIntent(input, provider, ownerId) {
       }
       return {
         intent: { ...intent, generated: true, ready: true, taskId: task.id, free: task.free === true },
-        answer: "I generated your image with SIA's free image service. It is ready in SIA Media Studio to view or download.",
+        answer: "I generated your image with SIA's free image service. It's available temporarily in SIA Media Studio. Download a copy to keep it.",
         generated: true,
       };
     } catch (error) {

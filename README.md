@@ -82,14 +82,18 @@ supported.
 The default no-key Pollinations mode supports new images only, up to 768px,
 and can be rate-limited. In chat or from the Device Control panel, a detected
 image-generation request starts automatically in free mode and opens the ready
-result in Media Studio. In
-Runway mode, chat fills the Media Studio prompt but waits for the user to press
+result in Media Studio. In Runway mode, chat fills the Media Studio prompt but waits for the user to press
 Generate, which may spend provider credits. Media Studio also supports manual
 generation in the selected mode. Video generation and uploaded-media editing
-are disabled in free mode; this project does not bundle a local image or video
-generator. Generated free images are held temporarily by the running server
-and may be lost after a server restart or deployment; chat history does not
-store the image bytes.
+are disabled in free mode.
+
+Choose **View generated image** on a saved reply to reopen a free image while
+it is available. Reopening an image never requests another generation. Chat
+history saves only the result ID. The running server keeps up to 32 MiB of free
+image data for up to 48 hours. Older images can disappear sooner when the cache
+fills or the server restarts. Deleting a chat also removes its temporary images.
+Download a copy to keep it. Images generated directly in Media Studio without
+a chat request are available through the studio only.
 
 ## Project structure
 

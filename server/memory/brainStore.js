@@ -440,9 +440,16 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString() } = {}) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent } = {}) {
   const state = readState(sessionId);
-  const record = appendHistory(sessionId, { role, content, at });
+  // Only a completed server task can attach a result. Never archive image bytes or provider URLs.
+  const message = { role, content, at };
+  if (role === "assistant" && mediaIntent?.kind === "image" && mediaIntent.generated === true
+      && mediaIntent.ready === true && typeof mediaIntent.taskId === "string"
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(mediaIntent.taskId)) {
+    message.mediaTaskId = mediaIntent.taskId;
+  }
+  const record = appendHistory(sessionId, message);
   state.recent_messages.push(record);
 
   let overflow = null;

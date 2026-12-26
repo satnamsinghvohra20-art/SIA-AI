@@ -323,7 +323,7 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
     const mediaReply = await prepareMediaIntent(text, mediaProvider, ownerId);
     if (mediaReply) {
       await brain.appendMessage(sid, "user", text);
-      await brain.appendMessage(sid, "assistant", mediaReply.answer);
+      await brain.appendMessage(sid, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         reply: mediaReply.answer,
@@ -556,7 +556,7 @@ app.get("/api/media/tasks/:taskId/download", async (req, res) => {
   try {
     const output = await mediaProvider.download(req.params.taskId, req.ownerId);
     const contentType = output.headers.get("content-type") || "application/octet-stream";
-    const extension = contentType.includes("video") ? "mp4" : contentType.includes("png") ? "png" : "jpg";
+    const extension = contentType.includes("video") ? "mp4" : contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
     res.set({
       "Content-Type": contentType,
       "Content-Disposition": `attachment; filename="sia-media-${req.params.taskId}.${extension}"`,
@@ -654,15 +654,17 @@ function chatMessageInfo(req) {
   return { userMessageId: req.userMessageId, userMessageAt: req.userMessageAt, assistantMessageAt: req.assistantMessageAt };
 }
 
-async function appendConversationMessage(req, conversationId, memorySessionId, role, content) {
+async function appendConversationMessage(req, conversationId, memorySessionId, role, content, mediaIntent) {
   if (deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
   // Some routes save both sides only after inference. Keep the receipt time
   // of the prompt separate from the time the answer actually finished.
   const state = await brain.appendMessage(memorySessionId, role, content, {
+    mediaIntent,
     knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
   });
   const saved = state.recent_messages.at(-1);
+  if (saved.mediaTaskId) mediaProvider.attachImageToChat(saved.mediaTaskId, req.ownerId, memorySessionId);
   if (role === "user") {
     req.userMessageId = saved.id;
     req.userMessageAt = saved.at;
@@ -758,6 +760,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
       return res.status(404).json({ error: "Conversation not found." });
     }
     brain.eraseConversation(scope);
+    mediaProvider.forgetChat(req.ownerId, scope);
     clearWhatsAppClarification(req.sessionId, scope);
     for (const id of deviceTasks.forgetChat(req.sessionId, scope)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(scope);
@@ -1021,7 +1024,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     if (mediaReply) {
       const answer = mediaReply.answer;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer, mediaReply.intent);
       sendEvent("routing", {
         category: "media_generation",
         classifiedBy: "sia_media_intent",
@@ -1439,7 +1442,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1615,7 +1618,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
     if (mediaReply) {
       await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1891,7 +1894,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         if (task) task.conversationId = conversationId;
         await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
         if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
-          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer);
+          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer, snapshot.mediaIntent);
         }
         return res.json({ ...snapshot, conversationId, ...chatMessageInfo(req) });
       }

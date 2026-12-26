@@ -455,7 +455,7 @@ async function mockReadyMediaHandoff(devtools, voiceState = null) {
             finalAnswer: "The test image is ready in SIA Media Studio.",
             mediaIntent: {
               kind: "image", action: "generate", prompt: "SMOKE TEST RED PANDA",
-              ready: true, generated: true, free: true, taskId: "smoke-ready-image",
+              ready: true, generated: true, free: true, taskId: "590c5bd6-5c20-4b22-b5ef-67bc426abbca",
             },
           }),
         };
@@ -466,7 +466,7 @@ async function mockReadyMediaHandoff(devtools, voiceState = null) {
         responseHeaders: [{ name: "Content-Type", value: "application/json" }],
         body: json({ configured: true, provider: "Pollinations free", freeMode: true }),
       };
-    } else if (url.pathname === "/api/media/tasks/smoke-ready-image/download") {
+    } else if (url.pathname === "/api/media/tasks/590c5bd6-5c20-4b22-b5ef-67bc426abbca/download") {
       response = {
         responseCode: 200,
         responseHeaders: [{ name: "Content-Type", value: "image/gif" }],
@@ -483,7 +483,7 @@ async function mockReadyMediaHandoff(devtools, voiceState = null) {
       { urlPattern: "*://*/api/device/command*", requestStage: "Request" },
       ...(voiceState ? [{ urlPattern: "*://*/api/voice/transcribe*", requestStage: "Request" }] : []),
       { urlPattern: "*://*/api/media/config*", requestStage: "Request" },
-      { urlPattern: "*://*/api/media/tasks/smoke-ready-image/download*", requestStage: "Request" },
+      { urlPattern: "*://*/api/media/tasks/590c5bd6-5c20-4b22-b5ef-67bc426abbca/download*", requestStage: "Request" },
     ],
   });
 }
@@ -594,10 +594,16 @@ async function main() {
     devtools.on("Runtime.consoleAPICalled", ({ type, args }) => {
       if (type === "error") browserErrors.consoleErrors.push(args.map((arg) => arg.value || arg.description || "").join(" "));
     });
-    const requestTypes = new Map();
-    devtools.on("Network.requestWillBeSent", ({ requestId, type }) => requestTypes.set(requestId, type));
+    const requests = new Map();
+    devtools.on("Network.requestWillBeSent", ({ requestId, type, request }) => {
+      const route = request.url.startsWith(baseUrl + "/") ? new URL(request.url).pathname : "external";
+      requests.set(requestId, { type, route });
+    });
+    devtools.on("Network.loadingFinished", ({ requestId }) => requests.delete(requestId));
     devtools.on("Network.loadingFailed", ({ requestId, errorText }) => {
-      if (requestTypes.get(requestId) !== "WebSocket") browserErrors.failedRequests.push(errorText);
+      const request = requests.get(requestId);
+      if (request?.type !== "WebSocket") browserErrors.failedRequests.push({ ...request, errorText });
+      requests.delete(requestId);
     });
     devtools.on("Network.responseReceived", ({ response, type }) => {
       const sameOrigin = response.url.startsWith(baseUrl);
@@ -906,6 +912,63 @@ async function main() {
       const image = document.querySelector("#media-result img");
       return image?.complete && image.naturalWidth === 1 ? true : null;
     })()`, "the generated media preview to load");
+
+    const studioCheck = await devtools.evaluate(`(async () => {
+      const original = window.fetch;
+      const pending = Promise.withResolvers();
+      let submissions = 0;
+      window.fetch = (url, options) => {
+        if (url === "/api/media/generate") {
+          submissions++;
+          return pending.promise;
+        }
+        return original(url, options);
+      };
+      try {
+        mediaGenerateBtn.click();
+        await Promise.resolve();
+        mediaCloseBtn.click();
+        mediaStudioBtn.click();
+        const locked = mediaGenerateBtn.disabled && mediaPrompt.disabled && mediaActionSelect.disabled;
+        mediaGenerateBtn.click();
+        pending.resolve(new Response(JSON.stringify({ error: "Simulated image rate limit" }), { status: 503 }));
+        for (let i = 0; i < 50 && mediaGenerateBtn.disabled; ++i) await new Promise(resolve => setTimeout(resolve, 20));
+        return { locked, submissions, notice: mediaJobStatus.textContent, enabled: !mediaGenerateBtn.disabled && !mediaPrompt.disabled };
+      } finally { window.fetch = original; }
+    })()`);
+    if (!studioCheck.locked || !studioCheck.enabled || studioCheck.submissions !== 1 || studioCheck.notice !== "Simulated image rate limit") {
+      throw new Error("Media Studio must keep one pending request and preserve the provider error. " + JSON.stringify(studioCheck));
+    }
+    const imageHistory = await devtools.evaluate(`(() => {
+      const fixture = document.createElement("div");
+      fixture.id = "media-history-fixture";
+      document.body.append(fixture);
+      for (const options of [
+        { mediaTaskId: "../../unexpected" },
+        { mediaIntent: { kind: "image", ready: false, generated: false, taskId: "590c5bd6-5c20-4b22-b5ef-67bc426abbca" } },
+        { mediaIntent: { kind: "image", ready: true, generated: true, taskId: "590c5bd6-5c20-4b22-b5ef-67bc426abbca" } },
+        { mediaTaskId: "590c5bd6-5c20-4b22-b5ef-67bc426abbcb" },
+      ]) {
+        addAssistantMessage("Image test", { category: "history" }, false, [], false, null, options);
+        fixture.append(chatWindow.lastElementChild);
+      }
+      const details = fixture.querySelectorAll("details.generated-image");
+      if (details.length !== 2 || fixture.querySelector("details img")) return false;
+      for (const element of details) element.open = true;
+      return true;
+    })()`);
+    if (!imageHistory) throw new Error("History loaded an image prematurely or accepted a malformed task id");
+    await waitForPageValue(devtools, `(() => {
+      const [ready, expired] = document.querySelectorAll("#media-history-fixture details");
+      return ready.querySelector("img")?.naturalWidth === 1 && ready.querySelector("a[download]")
+        && /expired/.test(expired.textContent) && !expired.querySelector("a") ? true : null;
+    })()`, "history to display an image and explain an expired result");
+    const expectedMissing = "404 " + baseUrl + "/api/media/tasks/590c5bd6-5c20-4b22-b5ef-67bc426abbcb/download";
+    const missingIndex = browserErrors.badResponses.indexOf(expectedMissing);
+    if (missingIndex < 0) throw new Error("The expired image did not return the expected 404");
+    browserErrors.badResponses.splice(missingIndex, 1);
+    console.log("Media Studio kept the failure reason and prevented double submission. History loaded a valid preview and handled an expired image.");
+    await devtools.evaluate('document.getElementById("media-history-fixture").remove(); true');
 
     // Simulate an input unplug during a phrase, before the recorder's
     // asynchronous stop event. A partial command must never reach dispatch.

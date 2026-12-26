@@ -13,7 +13,9 @@ Isolated tests reproduced rejection during a short reconnect and a slow-start ca
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | All 783 tests passed with no skips or failures. The isolated browser check and all five workflow UI checks passed, including a delayed chat-list response with a WhatsApp follow-up form open | Provider and companion responses were simulated in the browser checks. The microphone audio fixture was synthetic. The live WhatsApp evidence is recorded separately |
+| Automated regression suite | All 788 tests passed with no skips or failures. The isolated browser check and all five workflow UI checks passed, including a delayed chat-list response with a WhatsApp follow-up form open | Provider and companion responses were simulated in the browser checks. The microphone audio fixture was synthetic. The live WhatsApp evidence is recorded separately |
+| Free Media Studio | Railway on `ed0ddd4` returned a ready task and a 53,987-byte JPEG download for a synthetic teapot prompt. The free service rejected video generation and image editing with `FREE_MEDIA_UNSUPPORTED` | The download had a JPEG signature. This check did not rate visual quality or exercise paid generation |
+| Image history and cleanup | Isolated signed-in tests reopened image results through chat, streaming, Council and Device Control. Anonymous downloads failed. Deleting one chat removed its image and preserved another chat's result. A browser test kept a provider error visible after one submission, reopened a valid preview and explained an expired image | Local fixtures supplied these images. Only the result ID persists in history. Free image data expires within 48 hours and can disappear earlier on eviction or restart |
 | Live Voice recovery | An isolated browser run timed out waiting for a reply. A repeat run passed with one reply. A separate forced network loss test verified a progress message, one chat submission and recovery by reading the original conversation | The first timeout’s cause is unconfirmed. A missing response alone cannot confirm that the task ran |
 | Server indicators | Tests compared the sample and response timestamps from the server despite a clock difference on the laptop. Stale, out-of-order and future readings could not replace a fresh reading | The values describe the SIA server process. The catalog count does not establish availability of each model |
 | Save recovery | With transcript uploads temporarily failing, two test chats retained their replies. One streamed response and one JSON response warned of pending saves. Both uploaded once after recovery with matching message IDs and text. Tests also covered damaged chat lists and interrupted transcript lines | These failures were introduced in an isolated Windows server with simulated Neon writes. Recovery requires the local copy to survive until storage is reachable |
@@ -64,8 +66,8 @@ Isolated tests reproduced rejection during a short reconnect and a slow-start ca
   does not verify physical microphone transcription or task completion. Windows
   dictation is opt-in, English only and requires a connected PC with a speech
   recognizer.
-- **Second-PC setup, Android, media generation/editing and other integrations:**
-  this audit does not establish end-to-end live operation for these capabilities.
+- **Second-PC setup, Android, video generation, media editing and other integrations**
+  still need separate end-to-end live verification.
 
 ## Efficient continuation
 
