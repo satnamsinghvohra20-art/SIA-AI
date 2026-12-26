@@ -190,10 +190,26 @@ module.exports = async function checkAccounts(browser, base) {
   await click("#accounts-btn");
   await wait("account list", "document.querySelector('#accounts')?.textContent.includes('demo@example.test')");
   assert.equal(await evaluate("document.getElementById('active').textContent"), "0");
+  const filterProvider = provider => evaluate("document.getElementById('provider-filter').value=" + JSON.stringify(provider)
+    + ";document.getElementById('provider-filter').dispatchEvent(new Event('change'));true");
+  await filterProvider("sia");
+  assert.equal(await evaluate("document.querySelectorAll('#accounts article').length"), 0);
+  await filterProvider("google");
+  assert.equal(await evaluate("document.querySelectorAll('#accounts article').length"), 1);
   await evaluate("document.getElementById('search').value='unknown'; document.getElementById('search').dispatchEvent(new Event('input')); true");
   assert.equal(await evaluate("document.querySelectorAll('#accounts article').length"), 0);
   await evaluate("document.getElementById('search').value='demo'; document.getElementById('search').dispatchEvent(new Event('input')); true");
   await click("#accounts summary");
+  const profile = await evaluate("document.querySelector('#accounts .member-profile').innerText");
+  assert.match(profile, /Member demo/);
+  assert.match(profile, /demo@example.test/);
+  assert.match(profile, /verified at sign-in/);
+  assert.match(profile, /First SIA sign-in/);
+  assert.doesNotMatch(profile, /Unavailable|undefined|Invalid Date|test-identity|synthetic-member-only/);
+  await browser.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, "expanded Google details fit a phone");
+  await browser.send("Emulation.clearDeviceMetricsOverride");
+  console.log("Owner provider filtering, Google profile and sign-in dates passed on desktop and at phone width.");
   assert.match(await evaluate("document.querySelector('#accounts .session').innerText"), /signed out/);
   await evaluate("window.confirm=()=>true; true");
   await click("#accounts .danger");

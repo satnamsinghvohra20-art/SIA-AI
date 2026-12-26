@@ -194,6 +194,27 @@ async function startOwner() {
   let configured = "";
   let refreshed;
   const active = account => account.sessions.filter(item => item.status === "active" && item.expiresAt > Date.now());
+  function memberDetails(account) {
+    const google = account.provider === "google";
+    const fields = el("dl", undefined, "member-profile");
+    function field(label, value) {
+      const entry = el("div");
+      entry.append(el("dt", label), el("dd", value));
+      fields.append(entry);
+    }
+    if (google) {
+      field("Google display name", account.name || "Not provided");
+      field("Google email", account.email || "Not provided");
+      field("Email status", account.googleEmailVerifiedAt ? "Google reported verified at sign-in" : "Unavailable");
+    } else {
+      field("Username", "@" + account.username);
+      field("Sign-in method", "SIA password");
+    }
+    field("First SIA sign-in", account.firstLogin ? stamp(account.firstLogin) : "Unavailable");
+    field("Latest SIA sign-in", stamp(account.lastLogin));
+    field("Total SIA sign-ins", String(account.loginCount));
+    return fields;
+  }
   function actionButton(account, label, action, sessionId) {
     const button = el("button", label, action === "approve" ? "primary" : "danger");
     button.onclick = () => busy(button, async () => {
@@ -208,6 +229,7 @@ async function startOwner() {
   function render() {
     const search = byId("search").value.trim().toLowerCase();
     const filter = byId("filter").value;
+    const provider = byId("provider-filter").value;
     byId("total").textContent = accounts.length;
     byId("pending").textContent = accounts.filter(item => item.access === "pending").length;
     byId("active").textContent = accounts.reduce((n, item) => n + active(item).length, 0);
@@ -215,6 +237,7 @@ async function startOwner() {
     const expanded = new Set([...list.querySelectorAll("details[open]")].map(node => node.dataset.account));
     list.replaceChildren();
     for (const account of accounts) {
+      if (provider !== "all" && account.provider !== provider) continue;
       const handle = account.username ? "@" + account.username : "";
       if (search && ![handle, account.name, account.email].join(" ").toLowerCase().includes(search)) continue;
       const count = active(account).length;
@@ -234,7 +257,14 @@ async function startOwner() {
       const history = el("details");
       history.dataset.account = account.id;
       history.open = expanded.has(account.id);
-      history.append(el("summary", "Sign-in history · " + account.loginCount + " total · " + count + " active"));
+      const google = account.provider === "google";
+      const heading = google ? "Google account details" : "SIA account details";
+      history.append(el("summary", heading + " · " + count + (count === 1 ? " active session" : " active sessions")));
+      history.append(memberDetails(account));
+      history.append(el("small", google
+        ? "Google handles authentication. SIA cannot view the Google password, inbox or files."
+        : "SIA uses a one-way password hash. The original password cannot be displayed."));
+      history.append(el("h3", "Recent SIA sign-ins"));
       for (const item of account.sessions) {
         const line = el("div", undefined, "session");
         const text = el("div", "Signed in " + stamp(item.startedAt));
@@ -248,8 +278,9 @@ async function startOwner() {
       card.append(row, history);
       list.append(card);
     }
-    if (!list.children.length) list.append(el("p", accounts.length ? "No matching accounts." : "No members yet. Share the sign-in link to invite someone. They can choose Create account without Google.", "card"));
-    byId("snapshot").textContent = "Last checked " + stamp(refreshed);
+    const shown = list.children.length;
+    if (!shown) list.append(el("p", accounts.length ? "No matching accounts." : "No members yet. Share the sign-in link to invite someone. They can choose Create account without Google.", "card"));
+    byId("snapshot").textContent = "Showing " + shown + " of " + accounts.length + " members · Last checked " + stamp(refreshed);
   }
   async function refresh(reset = false) {
     const requestNumber = ++refreshVersion;
@@ -307,6 +338,7 @@ async function startOwner() {
   byId("refresh").onclick = event => busy(event.currentTarget, async () => { note(); await refresh(); });
   byId("search").oninput = render;
   byId("filter").onchange = render;
+  byId("provider-filter").onchange = render;
   await refresh(true);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refresh().catch(failure);

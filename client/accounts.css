@@ -73,8 +73,13 @@ form .row { margin:16px 0; }
 input, select, textarea { flex:1; max-width:100%; }
 .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:24px 0; }
 .metrics b { display:block; color:var(--accent); font-size:26px; }
-.filters input { flex:3; }
+.filters input { flex:2 1 230px; }
+.filters select { flex:1 1 170px; }
 .identity { flex:1; min-width:min(100%,250px); }
+.member-profile { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:16px; margin:16px 0; padding:16px; border-radius:12px; background:#111720; }
+.member-profile dt { color:var(--dim); font-size:13px; }
+.member-profile dd { overflow-wrap:anywhere; margin:3px 0 0; font-weight:550; }
+#accounts h3 { font-size:15px; margin:20px 0 0; }
 .card details, .session { border-top:1px solid var(--border); padding-top:12px; margin-top:12px; }
 .session { font-size:14px; }
 #snapshot { font-size:13px; }

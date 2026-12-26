@@ -26,7 +26,11 @@ a private page directly. A valid session restores the corresponding workspace.
 
 - **Owner sign-in** uses the private `SIA_PASSWORD`. Open **Accounts** to
   copy a shareable sign-in link, search for members, review sign-ins, block or
-  approve a member, or sign out individual sessions. Keep this password private.
+  approve a member, or sign out individual sessions. Filter by **Google** and
+  expand **Google account details** for the shared display name, email,
+  verification at sign-in and SIA session history. Older accounts with
+  incomplete history show an unavailable first sign-in date. Keep the owner
+  password private.
 - **Create account** takes a SIA username and a unique 12–128 character
   password. Usernames are case-insensitive and do not require an email.
   Save your password. There is no email recovery. A member can close their

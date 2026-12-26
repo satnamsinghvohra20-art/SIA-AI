@@ -48,9 +48,21 @@ function applyApprovalPolicy(directory) {
   }
 }
 
+function firstSignIn(account) {
+  if (Number.isFinite(account.firstLogin)) return account.firstLogin;
+  // Older records retain only the latest 20 sessions. Never label an
+  // incomplete history's oldest remaining session as the first sign-in.
+  if (account.loginCount !== account.sessions.length) return null;
+  return account.sessions.at(-1)?.startedAt ?? null;
+}
+
 function publicAccount(account) {
   return {
     ...profile(account),
+    firstLogin: firstSignIn(account),
+    // Every Google sign-in, including legacy records, requires email_verified.
+    // This reports Google's claim at sign-in, not present mailbox ownership.
+    googleEmailVerifiedAt: !account.username && account.subject && account.email ? account.lastLogin : null,
     sessions: account.sessions.map(({ id, startedAt, expiresAt, endedAt, reason }) => ({
       id, startedAt, expiresAt, endedAt,
       status: reason || (expiresAt > Date.now() ? "active" : "expired"),
@@ -118,6 +130,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       if (user.access === "blocked") throw issue(403, "Your SIA access is blocked. Contact the SIA owner.");
       const previous = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
       if (previous) endSession(previous.session, "signed out");
+      user.firstLogin = user.loginCount === 0 ? now : firstSignIn(user);
       user.lastLogin = now;
       user.loginCount++;
       user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS });

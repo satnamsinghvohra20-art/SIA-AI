@@ -158,6 +158,13 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.doesNotMatch(JSON.stringify(admin), /test-identity|private question|member-|subject|credential|sessionKey|"key":/);
   const user = admin.accounts.find(item => item.id === first.id);
   assert.equal(user.loginCount, 2);
+  assert.equal(user.firstLogin, first.lastLogin);
+  assert.equal(user.googleEmailVerifiedAt, user.lastLogin);
+  assert.equal(user.email, "alpha@example.test");
+  assert.deepEqual(Object.keys(user).sort(), [
+    "access", "email", "firstLogin", "googleEmailVerifiedAt", "id", "lastLogin", "loginCount", "name", "provider", "sessions",
+  ]);
+  assert.ok(user.sessions.every(s => Object.keys(s).every(k => ["id", "startedAt", "expiresAt", "endedAt", "status"].includes(k))));
   assert.equal(user.sessions.filter(s => s.status === "active").length, 2);
   await manage(first, "revoke", user.sessions[0].id);
   await other("chats", null, 401);
@@ -168,12 +175,18 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   const directoryFile = path.join(dir, "accounts", "directory.json");
   const legacy = JSON.parse(await fs.readFile(directoryFile, "utf8"));
   delete legacy.autoApprove;
-  legacy.accounts.find(row => row.id === second.id).access = "pending";
+  for (const row of legacy.accounts) delete row.firstLogin;
+  const waitingMember = legacy.accounts.find(row => row.id === second.id);
+  waitingMember.access = "pending";
+  waitingMember.loginCount = 27; // Earliest session is missing from this older record.
   await fs.writeFile(directoryFile, JSON.stringify(legacy));
   await boot();
   assert.equal((await b("current")).profile.access, "approved");
   assert.equal((await owner("admin")).autoApprove, true);
   const migrated = JSON.parse(await fs.readFile(directoryFile, "utf8"));
+  const recoveredDirectory = (await owner("admin")).accounts;
+  assert.equal(recoveredDirectory.find(row => row.id === first.id).firstLogin, first.lastLogin);
+  assert.equal(recoveredDirectory.find(row => row.id === second.id).firstLogin, null);
   assert.equal(migrated.accounts.find(row => row.id === second.id).access, "approved");
   await other("chats", null, 401);
   // Exercise stale-tab rejection after the restart, with a fresh login
@@ -213,6 +226,11 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   const localAdmin = await owner("admin");
   assert.doesNotMatch(JSON.stringify([newUser, currentLocal, localAdmin]), /only-used-for-fixtures|scrypt|salt|secret|local message/);
   const localEntry = localAdmin.accounts.find(row => row.id === newUser.id);
+  assert.equal(localEntry.firstLogin, newUser.lastLogin);
+  assert.equal(localEntry.googleEmailVerifiedAt, null);
+  assert.deepEqual(Object.keys(localEntry).sort(), [
+    "access", "firstLogin", "googleEmailVerifiedAt", "id", "lastLogin", "loginCount", "provider", "sessions", "username",
+  ]);
   assert.equal(localEntry.loginCount, 2);
   assert.equal(localEntry.sessions[1].status, "signed out");
   await manage(newUser, "block");
