@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=2.6.26" />
+  <link rel="stylesheet" href="style.css?v=2.6.27" />
 </head>
 <body>
   <div class="app" id="app-root">
@@ -122,6 +122,7 @@
       <button id="new-chat-btn" type="button">＋ New chat</button>
       <button id="chat-history-btn" type="button" aria-expanded="false" aria-controls="chat-history-list">Previous chats</button>
       <button id="workflows-btn" type="button">Workflows</button>
+      <button id="accounts-btn" type="button" hidden>Accounts</button>
       <label class="mic-source" title="Applies to Chat, Device Control and SIA Live. PC dictation routes your recording through SIA to the paired Windows computer, without a speech provider.">
         Mic
         <select id="dictation-source" aria-label="Microphone transcription for chat, Device Control and Live Voice">
@@ -501,9 +502,10 @@
     <div class="login-overlay" id="login-overlay" hidden>
       <form class="login-box" id="login-form">
         <h2>Sia is locked</h2>
-        <p>Enter the access password to continue.</p>
+        <p>Use the owner password to open the full workspace.</p>
         <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" />
         <button type="submit">Unlock</button>
+        <a id="google-login-link" href="/google.html" hidden>Continue with Google</a>
         <p class="login-error" id="login-error" hidden></p>
       </form>
     </div>
@@ -574,7 +576,7 @@
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.19"></script>
   <script src="workflows.js?v=1.0.1"></script>
-  <script src="app.js?v=2.7.79"></script>
+  <script src="app.js?v=2.7.80"></script>
   <script src="micCheck.js?v=1.0.0"></script>
 </body>
 </html>

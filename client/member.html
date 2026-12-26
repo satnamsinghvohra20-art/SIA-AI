@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Member chat · SIA</title>
+  <link rel="stylesheet" href="/accounts.css?v=1">
+  <script defer src="/accounts.js?v=1"></script>
+</head>
+<body data-view="member">
+  <div class="shell">
+    <header>
+      <a class="brand" href="/" aria-label="SIA home"><span>∞</span> SIA</a>
+      <nav><button id="signout" type="button">Sign out</button></nav>
+    </header>
+    <p role="status" id="notice" hidden></p>
+    <main>
+      <div id="member" hidden>
+        <div class="kicker">Member space</div>
+        <h1 id="member-name">SIA chat</h1>
+        <p id="email"></p>
+        <section class="card" id="waiting" hidden>
+          <h2>Waiting for approval</h2>
+          <p>You signed in successfully. The SIA owner needs to approve your account before you can start chatting.</p>
+          <button id="recheck">Check access</button>
+        </section>
+        <section id="workspace" hidden>
+          <div class="row">
+            <button id="new-chat" type="button">+ New chat</button>
+            <select id="chats" aria-label="Previous chats"></select>
+            <button id="delete" class="danger" type="button" disabled>Delete chat</button>
+          </div>
+          <div class="thread" role="log" aria-label="Current chat" id="messages"></div>
+          <form id="send-form">
+            <div class="row">
+              <textarea id="message" maxlength="4000" rows="3" required placeholder="Ask SIA a question…" aria-label="Message"></textarea>
+              <button class="primary" id="send" type="submit">Send</button>
+            </div>
+          </form>
+          <small>SIA saves these chats to your account. Recent messages go to a free OpenRouter model. Member chat has no PC or messaging controls.</small>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accounts · SIA</title>
+  <link rel="stylesheet" href="/accounts.css?v=1">
+  <script defer src="/accounts.js?v=1"></script>
+</head>
+<body data-view="owner">
+  <div class="shell">
+    <header>
+      <a class="brand" href="/" aria-label="SIA home"><span>∞</span> SIA</a>
+      <nav><a href="/">Back to chat</a><button id="signout" type="button">Sign out</button></nav>
+    </header>
+    <p role="status" id="notice" hidden></p>
+    <main>
+      <div class="heading">
+        <div><div class="kicker">Owner controls</div><h1>Accounts</h1></div>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
+      <p>Review who has signed in with Google. Approving a member gives them their own SIA text chats. Your PC, messages and owner workspace stay private.</p>
+      <div id="owner" hidden>
+        <details id="setup" class="card">
+          <summary>Google sign-in <span class="badge" id="setup-state"></span></summary>
+          <ol>
+            <li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Google Auth Platform</a>. Choose your project and complete the branding and audience settings. Add test users if your app is in testing.</li>
+            <li>Create a <strong>Web application</strong> client. Add this website under <strong>Authorized JavaScript origins</strong>.</li>
+          </ol>
+          <div class="row origin"><code id="origin"></code><button id="copy-origin" type="button">Copy origin</button></div>
+          <form id="configuration">
+            <label>Web client ID<input id="client-id" required placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false" maxlength="255"></label>
+            <small>Use the public ID only. Never paste a Google password or client secret.</small>
+            <label>Confirm SIA owner password<input id="password" required type="password" autocomplete="current-password"></label>
+            <div class="row">
+              <button class="primary" type="submit">Save Google sign-in</button>
+              <button class="danger" type="button" id="disable" hidden>Disable Google sign-in</button>
+            </div>
+          </form>
+          <p>Changing or disabling the client signs all Google members out of SIA. After saving, test Google sign-in in a separate browser profile.</p>
+        </details>
+        <div class="metrics">
+          <div><span>Accounts</span><b id="total">0</b></div>
+          <div><span>Awaiting approval</span><b id="pending">0</b></div>
+          <div><span>Active sessions</span><b id="active">0</b></div>
+        </div>
+        <div class="row filters">
+          <input type="search" id="search" placeholder="Search name or email" aria-label="Search Google accounts">
+          <select id="filter" aria-label="Filter by access">
+            <option value="all">All accounts</option><option value="pending">Pending</option>
+            <option value="approved">Approved</option><option value="blocked">Blocked</option><option value="active">Signed in</option>
+          </select>
+        </div>
+        <p id="snapshot"></p>
+        <div id="accounts"></div>
+        <small>Each account shows its last 20 SIA sign-ins. Active means a session is still valid. It does not indicate that someone is online or using Google right now.</small>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

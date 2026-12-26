@@ -1,0 +1,246 @@
+const { Router } = require("express");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
+const { OAuth2Client } = require("google-auth-library");
+const auth = require("../auth");
+const { createAccountStore } = require("./store");
+
+const google = new OAuth2Client();
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const CHALLENGE_MS = 10 * 60 * 1000;
+const COOKIE = "sia_google_challenge";
+const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" };
+const digest = value => createHash("sha256").update(value).digest("hex");
+const issue = (status, message) => Object.assign(new Error(message), { accountStatus: status });
+
+async function verifyGoogle(credential, clientId) {
+  const ticket = await google.verifyIdToken({ idToken: credential, audience: clientId });
+  return ticket.getPayload();
+}
+
+function sessionFor(directory, cookie) {
+  if (!directory.clientId || !/^member-[a-f0-9]{64}$/.test(cookie || "")) return null;
+  const key = digest(cookie);
+  for (const account of directory.accounts) {
+    if (account.access === "blocked") continue;
+    const session = account.sessions.find(item => item.key === key && !item.endedAt && item.expiresAt > Date.now());
+    if (session) return { account, session };
+  }
+  return null;
+}
+
+function endSession(session, reason) {
+  if (session.endedAt || session.expiresAt <= Date.now()) return;
+  session.endedAt = Date.now();
+  session.reason = reason;
+  delete session.key;
+}
+
+function profile({ id, name, email, access, lastLogin, loginCount }) {
+  return { id, name, email, access, lastLogin, loginCount };
+}
+
+function publicAccount(account) {
+  return {
+    ...profile(account),
+    sessions: account.sessions.map(({ id, startedAt, expiresAt, endedAt, reason }) => ({
+      id, startedAt, expiresAt, endedAt,
+      status: reason || (expiresAt > Date.now() ? "active" : "expired"),
+    })),
+  };
+}
+
+function createAccountsRouter({ store = createAccountStore(), verify = verifyGoogle, loginLimiter, chatLimiter, answer }) {
+  const router = Router();
+  const challenges = new Map();
+  const running = new Set();
+  const read = () => store.read("directory");
+  const update = mutate => store.update("directory", mutate);
+  const route = handler => async (req, res) => {
+    try { await handler(req, res); }
+    catch (error) {
+      res.status(error.accountStatus || 503).json({ error: error.accountStatus ? error.message : "SIA account storage is temporarily unavailable." });
+    }
+  };
+  router.use((req, res, next) => {
+    res.set("Cache-Control", "no-store, private");
+    if (!auth.authEnabled()) return res.status(403).json({ error: "Set an owner password before enabling Google login." });
+    if (req.method !== "GET" && (!req.is("application/json") || req.get("X-SIA-Accounts") !== "1" ||
+        (req.get("Sec-Fetch-Site") && req.get("Sec-Fetch-Site") !== "same-origin"))) {
+      return res.status(403).json({ error: "Use the SIA accounts page to continue." });
+    }
+    next();
+  });
+
+  router.get("/current", route(async (req, res) => {
+    if (auth.isOwner(req)) return res.json({ role: "owner" });
+    const directory = await read();
+    const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
+    if (member) return res.json({ role: "member", profile: profile(member.account) });
+    res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId) });
+  }));
+
+  router.post("/challenge", loginLimiter, route(async (req, res) => {
+    if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
+    const { clientId } = await read();
+    if (!clientId) throw issue(409, "The owner has not enabled Google sign-in.");
+    for (const [key, item] of challenges) if (item.until <= Date.now()) challenges.delete(key);
+    if (challenges.size >= 1000) throw issue(429, "Too many sign-in attempts. Try again later.");
+    const nonce = randomBytes(32).toString("hex");
+    challenges.set(nonce, { clientId, until: Date.now() + CHALLENGE_MS });
+    res.cookie(COOKIE, nonce, { ...cookieOptions, sameSite: "strict", maxAge: CHALLENGE_MS });
+    res.json({ clientId, nonce });
+  }));
+
+  router.post("/google", loginLimiter, route(async (req, res) => {
+    if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
+    const { nonce, credential } = req.body || {};
+    const challenge = challenges.get(nonce);
+    if (!challenge || req.cookies?.[COOKIE] !== nonce || challenge.until <= Date.now()) {
+      throw issue(403, "The sign-in request expired. Reload this page and try again.");
+    }
+    challenges.delete(nonce);
+    res.clearCookie(COOKIE, cookieOptions);
+    if (typeof credential !== "string" || !credential || credential.length > 16384) throw issue(400, "Missing Google sign-in response.");
+    let claims;
+    try { claims = await verify(credential, challenge.clientId); }
+    catch { throw issue(401, "Google sign-in could not be verified. Reload and try again."); }
+    if (!claims || claims.nonce !== nonce || claims.aud !== challenge.clientId ||
+        !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) ||
+        !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() ||
+        typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255 ||
+        claims.email_verified !== true || typeof claims.email !== "string" ||
+        !claims.email.includes("@") || claims.email.length > 320) {
+      throw issue(401, "A verified Google account is required. Reload and try again.");
+    }
+    const cookie = "member-" + randomBytes(32).toString("hex");
+    const now = Date.now();
+    const result = await update(directory => {
+      if (directory.clientId !== challenge.clientId) throw issue(409, "Google login settings changed. Reload the page.");
+      let user = directory.accounts.find(item => item.subject === claims.sub);
+      if (!user) {
+        if (directory.accounts.length >= 500) throw issue(409, "New sign-ins are full. Contact the SIA owner.");
+        user = { id: randomUUID(), subject: claims.sub, access: "pending", sessions: [], loginCount: 0 };
+        directory.accounts.push(user);
+      }
+      if (user.access === "blocked") throw issue(403, "Your SIA access is blocked. Contact the SIA owner.");
+      const previous = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
+      if (previous) endSession(previous.session, "signed out");
+      user.email = claims.email;
+      user.name = typeof claims.name === "string" ? claims.name.trim().slice(0, 100) : "";
+      user.lastLogin = now;
+      user.loginCount++;
+      user.sessions.unshift({ id: randomUUID(), key: digest(cookie), startedAt: now, expiresAt: now + SESSION_MS });
+      user.sessions.length = Math.min(user.sessions.length, 20);
+      return profile(user);
+    });
+    res.cookie(auth.AUTH_COOKIE, cookie, { ...cookieOptions, maxAge: SESSION_MS });
+    res.json({ ok: true, profile: result });
+  }));
+
+  const logout = route(async (req, res) => {
+    const cookie = req.cookies?.[auth.AUTH_COOKIE];
+    if (typeof cookie === "string" && /^member-[a-f0-9]{64}$/.test(cookie)) await update(directory => {
+      const existing = sessionFor(directory, cookie);
+      if (existing) endSession(existing.session, "signed out");
+    });
+    auth.clearAuthCookie(res);
+    res.json({ ok: true });
+  });
+  router.post("/logout", logout);
+  router.logout = logout;
+
+  router.use("/admin", auth.requireAuth);
+  router.get("/admin", route(async (_req, res) => {
+    const directory = await read();
+    res.json({ clientId: directory.clientId, accounts: directory.accounts.map(publicAccount).sort((a, b) => b.lastLogin - a.lastLogin) });
+  }));
+  router.post("/admin/setup", loginLimiter, route(async (req, res) => {
+    if (!auth.checkPassword(req.body?.password)) throw issue(403, "The SIA owner password is incorrect.");
+    const id = req.body?.clientId;
+    if (typeof id !== "string" || (id !== "" && !/^\d+-[a-zA-Z0-9_-]{3,200}\.apps\.googleusercontent\.com$/.test(id))) {
+      throw issue(400, "Enter a Google Web application client ID ending in .apps.googleusercontent.com.");
+    }
+    await update(directory => {
+      if (directory.clientId !== id) {
+        for (const account of directory.accounts) for (const session of account.sessions) endSession(session, "revoked");
+        directory.clientId = id;
+      }
+    });
+    res.json({ ok: true, googleEnabled: Boolean(id) });
+  }));
+  router.post("/admin/manage", route(async (req, res) => {
+    const { accountId, action, sessionId } = req.body || {};
+    await update(directory => {
+      const account = directory.accounts.find(item => item.id === accountId);
+      if (!account) throw issue(404, "Account not found.");
+      if (action === "approve") account.access = "approved";
+      else if (action === "block" || action === "revokeAll") {
+        if (action === "block") account.access = "blocked";
+        for (const session of account.sessions) endSession(session, "revoked");
+      } else if (action === "revoke") {
+        const session = account.sessions.find(item => item.id === sessionId);
+        if (!session) throw issue(404, "Session not found.");
+        endSession(session, "revoked");
+      } else throw issue(400, "Unknown account action.");
+    });
+    res.json({ ok: true });
+  }));
+
+  async function approved(req) {
+    const member = sessionFor(await read(), req.cookies?.[auth.AUTH_COOKIE]);
+    if (!member) throw issue(401, "Please sign in again.");
+    if (member.account.access !== "approved") throw issue(403, "Waiting for the SIA owner to approve access.");
+    return "member-" + member.account.id;
+  }
+  router.get("/chats", route(async (req, res) => {
+    res.json(await store.read(await approved(req)));
+  }));
+  router.post("/delete-chat", route(async (req, res) => {
+    await store.update(await approved(req), data => {
+      const index = data.chats.findIndex(chat => chat.id === req.body?.chatId);
+      if (index < 0) throw issue(404, "Chat not found.");
+      data.chats.splice(index, 1);
+    });
+    res.json({ ok: true });
+  }));
+  router.post("/chat", chatLimiter, route(async (req, res) => {
+    const key = await approved(req);
+    const { message, chatId } = req.body || {};
+    if (typeof message !== "string" || !message.trim() || message.length > 4000) throw issue(400, "Enter a message up to 4,000 characters.");
+    if (running.has(key)) throw issue(409, "Wait for your current reply to finish.");
+    running.add(key);
+    try {
+      const { chats } = await store.read(key);
+      const current = chatId ? chats.find(chat => chat.id === chatId) : null;
+      if (chatId && !current) throw issue(404, "Chat not found.");
+      if (!chatId && chats.length >= 25) throw issue(409, "Delete a previous chat to start another one.");
+      const previous = current?.messages || [];
+      if (previous.length >= 100) throw issue(409, "Start a new chat to continue.");
+      const user = { role: "user", content: message.trim(), at: Date.now() };
+      let text;
+      try {
+        text = await answer({
+          model: "openrouter/free", strictModel: true, max_tokens: 750,
+          messages: [{ role: "system", content: "You are SIA, a helpful text assistant. You cannot control devices, access accounts, or perform external actions in this chat." },
+            ...previous.slice(-12).concat(user).map(({ role, content }) => ({ role, content }))],
+        });
+      } catch { throw issue(503, "Free chat is unavailable right now. Try again later."); }
+      if (typeof text !== "string" || !text.trim()) throw issue(503, "No reply was available. Try again.");
+      if (await approved(req) !== key) throw issue(403, "Access changed. Sign in again.");
+      const reply = { role: "assistant", content: text.trim().slice(0, 12000), at: Date.now() };
+      const chat = await store.update(key, data => {
+        const existing = chatId ? data.chats.find(item => item.id === chatId) : null;
+        if (chatId && (!existing || existing.messages.length !== previous.length)) throw issue(409, "This chat changed. Refresh to continue.");
+        if (!chatId && data.chats.length >= 25) throw issue(409, "Delete a previous chat to start another one.");
+        const record = existing || { id: randomUUID(), title: user.content.slice(0, 72), messages: [] };
+        if (!existing) data.chats.unshift(record);
+        record.messages.push(user, reply);
+        return record;
+      });
+      res.json({ chat });
+    } finally { running.delete(key); }
+  }));
+  return router;
+}
+
+module.exports = { createAccountsRouter, verifyGoogle };

@@ -22,6 +22,11 @@ test*.js
 scratch
 tmp
 data/device/screenshots/*
+data/device/paired/
+data/device/files/
+data/accounts/
+data/sessions/
+data/knowledge.json
 *.png
 *.jpg
 *.log

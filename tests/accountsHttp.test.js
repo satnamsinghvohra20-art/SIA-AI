@@ -1,0 +1,165 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { createAccountStore } = require("../server/accounts/store");
+
+test("Google members get isolated chats and the owner manages access without receiving credentials", { timeout: 65000 }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-members-"));
+  const password = "isolated-owner-only";
+  const clientId = "123456789-fixture.apps.googleusercontent.com";
+  let child, base, output = "";
+  async function stop() {
+    if (child && child.exitCode === null && !child.signalCode) {
+      const done = new Promise(resolve => child.once("exit", resolve));
+      child.kill();
+      await done;
+    }
+  }
+  t.after(async () => { await stop(); await fs.rm(dir, { recursive: true, force: true }); });
+  async function boot() {
+    base = null;
+    output = "";
+    child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/googleAccounts.cjs"), "server/index.js"], {
+      cwd: path.join(__dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: {
+        ...process.env, NODE_ENV: "production", PORT: "0", HOST: "127.0.0.1",
+        SIA_PASSWORD: password, SESSION_SECRET: "account-test-secret-only",
+        OPENROUTER_API_KEY: "", ELEVENLABS_API_KEY: "", RUNWAYML_API_SECRET: "",
+        NEON_DATABASE_URL: "", DATABASE_URL: "", SIA_DATA_DIR: dir,
+        RAILWAY_VOLUME_MOUNT_PATH: dir, RAILWAY_SERVICE_ID: "account-test",
+        SIA_FREE_ONLY: "true",
+      },
+    });
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-20000); });
+    for (let i = 0; i < 250 && !base; i++) {
+      assert.equal(child.exitCode, null, output);
+      const entry = output.split(/\r?\n/).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } })
+        .find(item => item.event === "server.lifecycle" && item.action === "startup");
+      if (entry?.port) base = "http://127.0.0.1:" + entry.port;
+      else await delay(100);
+    }
+    assert.ok(base, output);
+  }
+  await boot();
+
+  function browser() {
+    const cookies = new Map();
+    return async (route, body, expected = 200, overrides = {}) => {
+      const res = await fetch(base + (route.startsWith("/") ? route : "/api/accounts/" + route), {
+        method: body ? "POST" : "GET",
+        headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1", cookie: [...cookies.values()].join("; "), ...overrides },
+        body: body && JSON.stringify(body),
+      });
+      for (const header of res.headers.getSetCookie()) {
+        const record = header.split(";")[0];
+        cookies.set(record.split("=")[0], record);
+        if (record.startsWith("sia_auth=member-")) assert.match(header, /HttpOnly.*Secure/);
+      }
+      assert.equal(res.status, expected, route + " returned HTTP " + res.status);
+      return res.json();
+    };
+  }
+  const owner = browser(), a = browser(), b = browser(), other = browser();
+  await a("admin", null, 401);
+  await a("challenge", {}, 409);
+  await owner("/api/login", { password });
+  assert.equal((await owner("current")).role, "owner");
+  await owner("admin/setup", { password, clientId }, 403, { "X-SIA-Accounts": "" });
+  await owner("admin/setup", { password: "wrong", clientId }, 403);
+  await owner("admin/setup", { password, clientId: "not-a-client" }, 400);
+  await owner("admin/setup", { password, clientId });
+  await owner("challenge", {}, 409);
+  assert.equal((await a("current")).googleEnabled, true);
+  async function enter(user, name, status = 200, variant = "") {
+    const challenge = await user("challenge", {});
+    assert.equal(challenge.clientId, clientId);
+    const nonce = challenge.nonce;
+    return user("google", { nonce, credential: ["test-identity", nonce, name, variant].join("|") }, status);
+  }
+  const { nonce } = await a("challenge", {});
+  const attempt = { nonce, credential: "test-identity|" + nonce + "|ignored" };
+  await b("google", attempt, 403);
+  await a("google", { ...attempt, credential: "test-identity|wrong|ignored" }, 401);
+  await a("google", attempt, 403);
+  await a("admin/manage", { accountId: "a", action: "approve" }, 401);
+  await enter(a, "ignored", 401, "wrong-client");
+  await enter(a, "ignored", 401, "unverified");
+  assert.equal((await owner("admin")).accounts.length, 0);
+
+  const first = (await enter(a, "alpha")).profile;
+  assert.equal(first.access, "pending");
+  await a("chats", null, 403);
+  await a("chat", { message: "hello" }, 403);
+  const second = (await enter(b, "beta")).profile;
+  const manage = (account, action, sessionId) => owner("admin/manage", { accountId: account.id, action, sessionId });
+  await manage(first, "approve");
+  await manage(second, "approve");
+  for (const route of ["admin", "/api/conversations", "/api/history", "/api/desktop-companion/status", "/api/media/config"]) {
+    await a(route, null, 401);
+  }
+  for (const route of ["/api/device/command", "/api/chat", "/api/desktop-companion/pair", "/api/browser-companion/pair", "admin/manage"]) {
+    await a(route, { instruction: "show system info", action: "approve" }, 401);
+  }
+  await a("chat", { message: "Unreachable" }, 503);
+  assert.deepEqual((await a("chats")).chats, []);
+  const { chat } = await a("chat", { message: "private question" });
+  assert.equal(chat.messages[1].content, "Fixture reply to private question");
+  assert.equal((await b("chats")).chats.length, 0);
+  await b("chat", { message: "different", chatId: chat.id }, 404);
+  await b("delete-chat", { chatId: chat.id }, 404);
+  await enter(other, "alpha");
+  assert.deepEqual((await other("chats")).chats[0], chat);
+  const admin = await owner("admin");
+  assert.doesNotMatch(JSON.stringify(admin), /test-identity|private question|member-|subject|credential|sessionKey|"key":/);
+  const user = admin.accounts.find(item => item.id === first.id);
+  assert.equal(user.loginCount, 2);
+  assert.equal(user.sessions.filter(s => s.status === "active").length, 2);
+  await manage(first, "revoke", user.sessions[0].id);
+  await other("chats", null, 401);
+  assert.equal((await a("chats")).chats.length, 1);
+  await stop();
+  assert.doesNotMatch(output, /test-identity|private question|alpha@example\.test/);
+  await boot();
+  assert.equal((await a("chats")).chats[0].id, chat.id);
+  await other("chats", null, 401);
+  await a("delete-chat", { chatId: chat.id });
+  assert.deepEqual((await a("chats")).chats, []);
+  await manage(first, "block");
+  await a("chats", null, 401);
+  await enter(a, "alpha", 403);
+  await manage(first, "approve");
+  await enter(a, "alpha");
+  await manage(first, "revokeAll");
+  assert.equal((await a("current")).role, "visitor");
+  await b("/api/logout", {});
+  assert.equal((await b("current")).role, "visitor");
+  assert.equal((await owner("admin")).accounts.find(row => row.id === second.id).sessions[0].status, "signed out");
+  await enter(b, "beta");
+  await owner("admin/setup", { password, clientId: "" });
+  await b("chats", null, 401);
+  assert.equal((await b("current")).googleEnabled, false);
+  const disk = await fs.readFile(path.join(dir, "accounts", "directory.json"), "utf8");
+  assert.doesNotMatch(disk, /test-identity|member-|private question|isolated-owner-only/);
+});
+
+test("account storage retries concurrent Neon updates without dropping either sign-in", async () => {
+  let row;
+  const sql = { async query(query, values) {
+    if (query.startsWith("CREATE")) return [];
+    if (query.startsWith("SELECT")) return row ? [{ ...row }] : [];
+    if (query.startsWith("INSERT")) {
+      row = { version: 1, state: JSON.stringify({ clientId: "", accounts: [{ id: "other" }] }) };
+      return [];
+    }
+    assert.equal(values[2], row.version);
+    row = { version: row.version + 1, state: values[1] };
+    return [{ version: row.version }];
+  } };
+  const store = createAccountStore({ connectionString: "fixture", createClient: () => sql });
+  await store.update("directory", data => data.accounts.push({ id: "new" }));
+  assert.deepEqual((await store.read("directory")).accounts.map(a => a.id), ["other", "new"]);
+  await assert.rejects(store.read("unknown"), /Invalid account/);
+});

@@ -11,6 +11,7 @@
     "dev": "node --use-system-ca --watch server/index.js",
     "test": "node --test --test-concurrency=2",
     "smoke:browser": "node scripts/smokeBrowser.js",
+    "smoke:accounts": "node scripts/smokeBrowser.js --accounts",
     "smoke:pc-voice": "node scripts/smokeBrowser.js --pc-voice",
     "smoke:workflows": "node scripts/smokeBrowser.js --workflows",
     "daemon": "node scripts/sia247Daemon.js",
@@ -23,6 +24,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^8.6.2",
+    "google-auth-library": "^11.4.1",
     "pdfjs-dist": "^6.3.289",
     "uuid": "^14.0.1",
     "ws": "^8.18.0"

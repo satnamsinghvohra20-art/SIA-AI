@@ -81,6 +81,10 @@ function clearAuthCookie(res) {
   res.clearCookie(AUTH_COOKIE);
 }
 
+function isOwner(req) {
+  return authEnabled() && verifyToken(req.cookies?.[AUTH_COOKIE]);
+}
+
 /**
  * Middleware for API routes. Skips enforcement entirely if SIA_PASSWORD
  * isn't set (local dev). Otherwise requires a valid signed cookie.
@@ -88,8 +92,7 @@ function clearAuthCookie(res) {
 function requireAuth(req, res, next) {
   if (!authEnabled()) return next();
 
-  const token = req.cookies?.[AUTH_COOKIE];
-  if (verifyToken(token)) return next();
+  if (isOwner(req)) return next();
 
   return res.status(401).json({ error: "Not authenticated", authRequired: true });
 }
@@ -97,6 +100,7 @@ function requireAuth(req, res, next) {
 module.exports = {
   AUTH_COOKIE,
   authEnabled,
+  isOwner,
   getOwnerId,
   checkPassword,
   issueAuthCookie,

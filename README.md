@@ -18,6 +18,47 @@ restart durability depends on a configured database or persistent disk; see
 **Memory & the task loop** below. Set `SIA_PASSWORD` before exposing a new
 deployment to other people.
 
+## Google sign-in and member access
+
+Sign in with the private SIA owner password and open **Accounts**. The setup
+panel shows the site's exact origin and links to Google Auth Platform.
+Create a Web application client using [Google's setup instructions](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
+register the displayed origin, then save the public client ID in Accounts.
+The field asks for the SIA owner password to confirm changes. Never enter a
+Google password, OAuth client secret or API key there.
+
+Test with a different browser profile. Select **Continue with Google**,
+complete Google's sign-in, then approve the member from the owner account.
+If the Google app is in testing, the test account must be eligible to use it.
+The Google button appears only after a client ID is saved. A saved ID alone
+does not verify a live sign-in.
+
+- **Owner** can search Google accounts, inspect names, verified emails,
+  sign-in times and session status, approve or block members, and sign out
+  individual sessions or all sessions for one member. Anyone with the owner
+  password has owner privileges. Keep that password private.
+- **Member** can use free text chat after approval. Each Google account gets
+  separate saved chats, with a limit of 25 chats and 100 messages per chat.
+  A member has no access to the owner's chat, tools or connected computers.
+  The site sends the current message and recent context to OpenRouter's free
+  model route. Provider limits may apply.
+- **Session history** shows up to 20 recent SIA sessions per Google account,
+  including sign-out and revocation times. Sessions last up to 30 days. An
+  active session does not prove the user is online. Revocation blocks new
+  requests. It cannot recall data already displayed to the member.
+- **Storage** uses the configured Neon database or the local SIA data
+  directory. The owner dashboard excludes member messages. The server stores
+  member chats separately from its sign-in directory. The hosting operator
+  can still access stored data. SIA requests no Google service permissions.
+  It checks Google identity using the [Google Auth Library](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
+  and retains the account identifier, name, email, access state and session
+  records. Google ID tokens are never saved. Changing or disabling the client
+  signs out all Google members and keeps their saved chats.
+
+Run `npm run smoke:accounts` to exercise the local browser flow with synthetic
+identities and model replies. A real Google test needs a configured Google
+client and the member's consent.
+
 ## How it works
 
 ```

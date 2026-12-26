@@ -1250,6 +1250,16 @@ form.chat-history-row button {
   gap: 12px;
 }
 
+.login-box #google-login-link {
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+  text-align: center;
+  border: 1px solid var(--border);
+  padding: 10px;
+  border-radius: 10px;
+}
+
 .login-box h2 {
   margin: 0;
   font-size: 17px;

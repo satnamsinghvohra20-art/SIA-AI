@@ -26,6 +26,7 @@ data/device/screenshots/*
 !data/device/screenshots/.gitkeep
 data/device/files/
 data/sessions/
+data/accounts/
 data/device/paired/
 tmp/
 scratch/

@@ -12,6 +12,13 @@ const loginOverlay = document.getElementById("login-overlay");
 const loginForm = document.getElementById("login-form");
 const loginPassword = document.getElementById("login-password");
 const loginError = document.getElementById("login-error");
+const accountsButton = document.getElementById("accounts-btn");
+const googleLoginLink = document.getElementById("google-login-link");
+accountsButton.addEventListener("click", () => { location.assign("/accounts.html"); });
+window.addEventListener("storage", event => {
+  if (event.key === "sia-account-changed") location.replace("/");
+});
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 const newChatBtn = document.getElementById("new-chat-btn");
 const chatHistoryBtn = document.getElementById("chat-history-btn");
 const chatHistoryList = document.getElementById("chat-history-list");
@@ -140,6 +147,7 @@ if (neuralVoiceSelect) {
 }
 
 function showLogin() {
+  accountsButton.hidden = true;
   conversationDrafts.clear();
   // A modal approval must not block the password form. End voice capture
   // while signed out, then recover any pending decision from chat history.
@@ -177,6 +185,7 @@ loginForm.addEventListener("submit", async (e) => {
     }
     loginPassword.value = "";
     hideLogin();
+    accountsButton.hidden = false;
     resetConversationView();
     await initializeConversations();
     loadModels();
@@ -186,9 +195,23 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
-// Check whether this deployment requires a password.
+// Let password login and local development keep working if the account
+// directory is offline. Only verified members enter the separate chat UI.
 fetch("/api/auth-status")
-  .then(() => {
+  .then(response => response.json())
+  .then(async status => {
+    if (status.authRequired) {
+      const response = await fetch("/api/accounts/current", { cache: "no-store" });
+      if (!response.ok) throw new Error("Account status unavailable");
+      const current = await response.json();
+      if (current.role === "member") return location.replace("/member.html");
+      if (current.role !== "owner") {
+        googleLoginLink.hidden = !current.googleEnabled;
+        showLogin();
+        return;
+      }
+      accountsButton.hidden = false;
+    }
     initializeConversations();
     loadModels();
   })

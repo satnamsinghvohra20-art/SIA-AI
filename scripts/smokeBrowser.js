@@ -505,6 +505,7 @@ async function removeScratchDirectory(directory) {
 
 async function main() {
   const workflowSmoke = process.argv.includes("--workflows");
+  const accountSmoke = process.argv.includes("--accounts");
   const pcVoice = process.argv.includes("--pc-voice");
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
@@ -520,6 +521,7 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const server = spawn(process.execPath, [
+    ...(accountSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "googleAccounts.cjs")] : []),
     ...(workflowSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "workflowProvider.cjs")] : []),
     path.join(projectRoot, "server", "index.js"),
   ], {
@@ -663,6 +665,14 @@ async function main() {
       return overlay && overlay.hidden ? true : null;
     })()`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
+
+    if (accountSmoke) {
+      await require("./smokeAccounts")(devtools, baseUrl);
+      if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
+        throw new Error("Account UI error: " + JSON.stringify(browserErrors));
+      }
+      return;
+    }
 
     if (pcVoice) {
       await require("./smokePcVoice").checkPcVoice(devtools, waitForPageValue, baseUrl);

@@ -28,7 +28,9 @@ const mobileBridge = require("./deviceControl/mobileBridge");
 const browserBridge = require("./deviceControl/browserBridge");
 const desktopBridge = require("./deviceControl/desktopBridge");
 const { createDesktopPairingStore } = require("./deviceControl/desktopPairingStore");
+const { createAccountsRouter } = require("./accounts/router");
 const {
+  callOpenRouter,
   streamOpenRouterCompletion,
   isFreeTierAccount,
   refreshAccountTier,
@@ -92,6 +94,15 @@ app.use(express.urlencoded({ limit: "100kb", extended: true }));
 const clientDirectory = path.join(__dirname, "..", "client");
 const clientVersion = require("node:fs").readFileSync(path.join(clientDirectory, "index.html"), "utf8")
   .match(/<script src="app\.js\?v=([\d.]+)"/)?.[1];
+app.use((req, res, next) => {
+  if (["/accounts.html", "/google.html", "/member.html"].includes(req.path)) {
+    res.set("Cache-Control", "private, no-store");
+    res.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    res.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+    res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  next();
+});
 app.use(express.static(clientDirectory));
 
 // ElevenLabs Premade Free Tier Voices
@@ -180,6 +191,11 @@ const loginLimiter = rateLimit({
 
 app.use(sessionMiddleware);
 
+// Google sessions are restricted to this router. They never receive the
+// password owner's signed cookie, session privileges or companion access.
+const accountsRouter = createAccountsRouter({ loginLimiter, chatLimiter, answer: callOpenRouter });
+app.use("/api/accounts", accountsRouter);
+
 // Public Endpoints (Accessible without auth)
 app.post("/api/login", loginLimiter, (req, res) => {
   const { password } = req.body || {};
@@ -190,10 +206,7 @@ app.post("/api/login", loginLimiter, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/logout", (req, res) => {
-  auth.clearAuthCookie(res);
-  res.json({ ok: true });
-});
+app.post("/api/logout", accountsRouter.logout);
 
 app.get("/api/auth-status", (req, res) => {
   res.json({ authRequired: auth.authEnabled() });

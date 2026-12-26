@@ -1,0 +1,68 @@
+:root { color-scheme: dark; --ink:#eef3fa; --dim:#a7b5c9; --accent:#69e4cd; --border:#313947; --panel:#1b202b; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; background:#11151c; color:var(--ink); font:15px/1.55 "Segoe UI",system-ui,sans-serif; }
+.shell { max-width:960px; margin:auto; padding:0 24px 64px; }
+header, .heading, .row, nav, .session { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+header, .heading, .session { justify-content:space-between; }
+header { border-bottom:1px solid var(--border); padding:18px 0; margin-bottom:38px; }
+nav { gap:20px; }
+a { color:var(--accent); text-underline-offset:3px; }
+.brand { color:var(--ink); font-size:22px; font-weight:750; display:flex; align-items:center; gap:10px; text-decoration:none; }
+.brand span { color:var(--accent); font-size:36px; line-height:1; }
+.kicker { color:var(--accent); font-size:11px; letter-spacing:.14em; font-weight:700; text-transform:uppercase; }
+h1,h2,p { margin:0; }
+h1 { font-size:clamp(26px,4vw,36px); font-weight:650; letter-spacing:-.035em; }
+h2 { font-size:18px; font-weight:600; }
+p,small,li,.metrics span { color:var(--dim); }
+p { margin:8px 0 18px; }
+small { display:block; font-size:13px; }
+li + li { margin-top:8px; }
+code, p, h1, h2, .identity, .turn { overflow-wrap:anywhere; }
+button, input, textarea, select { background:#121721; color:var(--ink); border:1px solid var(--border); font:inherit; border-radius:10px; padding:10px 14px; min-width:0; }
+button { font-size:14px; background:#232b38; cursor:pointer; font-weight:600; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.48; cursor:default; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.primary { background:var(--accent); color:#101c1c; }
+.danger { color:#ffb2b2; }
+.card, .metrics > div { border:1px solid var(--border); background:var(--panel); border-radius:15px; padding:20px; }
+.card { margin:16px 0; }
+.signin { max-width:470px; margin:7vh auto 0; padding:30px; }
+#google-button { margin-top:24px; min-height:42px; }
+#notice { position:sticky; top:8px; z-index:1; background:#17312f; border-radius:10px; padding:12px 16px; color:var(--accent); }
+#notice.error { color:#ffb2b2; background:#382029; }
+summary { cursor:pointer; font-weight:600; }
+.badge { display:inline-block; font-weight:600; font-size:12px; padding:3px 10px; background:#273346; border-radius:99px; color:#bdd7f6; margin-left:8px; }
+.badge.approved,.badge.active { color:var(--accent); background:#173533; }
+.badge.pending { color:#ffdf91; background:#423722; }
+.badge.blocked { color:#ffb2b2; background:#402631; }
+.origin { background:#111720; padding:12px; border-radius:12px; justify-content:space-between; }
+label { display:grid; gap:6px; margin:14px 0 4px; }
+form .row { margin:16px 0; }
+input, select, textarea { flex:1; max-width:100%; }
+.metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:24px 0; }
+.metrics b { display:block; color:var(--accent); font-size:26px; }
+.filters input { flex:3; }
+.identity { flex:1; min-width:min(100%,250px); }
+.card details, .session { border-top:1px solid var(--border); padding-top:12px; margin-top:12px; }
+.session { font-size:14px; }
+#snapshot { font-size:13px; }
+.thread { overflow-y:auto; min-height:140px; max-height:56vh; margin-top:16px; padding:8px 0; }
+.turn { max-width:88%; background:var(--panel); padding:14px 18px; margin-bottom:12px; border-radius:15px; white-space:pre-wrap; }
+.turn.user { margin-left:auto; background:#1a3536; }
+.turn small { color:var(--accent); margin-bottom:8px; }
+#send-form .row { align-items:stretch; }
+textarea { resize:vertical; }
+@media(max-width:590px) {
+  .shell { padding:0 14px 32px; }
+  header { margin-bottom:22px; }
+  nav { gap:12px; }
+  .card { padding:15px; }
+  .metrics { gap:6px; }
+  .metrics > div { padding:10px; display:flex; flex-direction:column; justify-content:space-between; }
+  .metrics span { font-size:12px; }
+  .filters > *, #chats { flex-basis:100%; }
+  .turn { max-width:96%; }
+  #send-form .row { gap:8px; }
+}
