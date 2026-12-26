@@ -3,7 +3,7 @@
 <!-- portfolio-summary:start -->
 ## Project overview
 **About:** Multi-model AI assistant and orchestration platform with secure access controls and connected automation tools.
-**Deployment:** Hosted at https://sia-production-b745073e.up.railway.app. Configure SIA_PASSWORD and private AI-provider credentials before hosting another copy.
+[Open the private SIA workspace](https://sia-production-b745073e.up.railway.app/). Only the configured Google owner can sign in.
 <!-- portfolio-summary:end -->
 
 One chat box. SIA classifies requests and routes them through configured
@@ -20,98 +20,36 @@ deployment to other people.
 
 ## Sign in to SIA
 
-On a hosted installation the server checks the session before returning a
-workspace. A signed-out visitor sees the sign-in page, including when visiting
-a private page directly. A valid session restores the corresponding workspace.
+Choose **Continue with Google** and select the configured owner account.
+Successful sign-in opens the main SIA workspace directly. **Remember this
+device** keeps the session in this browser for up to 30 days. Use **Sign out**
+before leaving a shared device. Old account links redirect to the home page.
 
-- **Remember this device** is optional for SIA, Google and owner sign-ins.
-  Choose it on a private device to keep SIA signed in for up to 30 days in
-  the same browser. Otherwise SIA uses a browser session cookie. Some browsers
-  restore sessions after restarting. Use **Sign out** to clear the sign-in
-  before sharing a device. The choice applies to new sign-ins and never grants
-  device permissions or changes account approval. Existing sessions keep their
-  previous expiration dates.
-- **Owner sign-in** uses the private `SIA_PASSWORD`. Open **Accounts** to
-  copy a shareable sign-in link, search for members, review sign-ins, block or
-  approve a member, or sign out individual sessions. Filter by **Google** and
-  expand **Google account details** for the shared display name, email,
-  verification at sign-in and SIA session history. Older accounts with
-  incomplete history show an unavailable first sign-in date. Keep the owner
-  password private.
-- **Create account** takes a SIA username and a unique 12–128 character
-  password. Usernames are case-insensitive and do not require an email.
-  Save your password. There is no email recovery. A member can close their
-  SIA account after deleting saved chats and confirming the password.
-- **Automatic approval** is on by default for both SIA and Google members.
-  Switch it off in Accounts to review new sign-ups manually. Switching it on
-  grants access to waiting members. Blocked accounts stay blocked.
-- **Member chat** uses the shared free OpenRouter allowance. Current prompts
-  and recent context go to the model provider. Each member can save up to
-  25 private text chats of 100 messages each. Members cannot use the owner's
-  PC, device tools, private history or account controls. Drafts stay in memory
-  while switching chats. Refreshing clears unsent drafts, restores the selected
-  chat and checks interrupted replies without resubmitting the prompt.
-- **Online now** counts each member once when a visible SIA tab has checked in
-  within the last minute. Tabs check in every 20 seconds and report when hidden.
-  The owner directory refreshes every 15 seconds while visible. An online badge
-  cannot tell you whether someone is looking at the screen. Open the member's
-  details to see each session. Older tabs must reload to start reporting.
-  Presence lives in memory on one server and is rebuilt after restarts.
-  Deployments with multiple server processes need a shared presence store.
-- **Device labels** show an approximate browser and platform such as Edge on
-  Windows. SIA saves this label at sign-in and shows a current label while
-  online. Older sign-ins may have no label. The directory does not store
-  raw browser headers, hardware identifiers or IP addresses.
-- **Session history** shows up to 20 recent SIA sessions per member. A valid
-  session can last 30 days and does not prove the member is currently online.
-  Revoking a session blocks new requests. The owner dashboard excludes
-  passwords and member messages. The operator of the database can access
-  stored data. SIA stores salted scrypt password hashes for username accounts
-  and keeps each member's conversations separate from the directory.
-- **Live support** starts in an approved member's chat. Open **Live support**,
-  choose a topic and review the measured response time. **Approve & start**
-  shares that single timing measurement and topic with the SIA owner. The
-  browser measures the time to load the support status, including server work.
-  This does not test model availability. Support cannot access chats, screens,
-  files, passwords or device controls.
-  - In **Accounts → Live support**, the owner can acknowledge or close the
-    request. The owner cannot start a request for someone else. The owner
-    queue refreshes every 15 seconds and active members check every 5 seconds
-    while the page is visible.
-  - **End support** closes the request on the server. Sign-out of the
-    originating session, revocation and a 10-minute timeout also end support.
-    Refreshing the page restores the same request. Remembered sign-ins never
-    approve new requests. The member can see the last ten requests and the
-    owner sees up to twenty recent closed requests. Closed entries retain
-    the topic, status, reference and times without the timing measurement.
-- **Limits** apply to all members. A directory supports up to 500 accounts.
-  Each IP can make five registration attempts per hour. A block applies to
-  one account. Public registration cannot verify the identity of a person
-  behind a new username.
+The default server exposes no member registration, member page, password
+login or user directory. It keeps previous member data separate and does
+not copy it into the owner's chat history. Owner sessions are independent of
+old browser credentials. A login does not pair another device.
 
-### Optional Google sign-in
+### Private owner configuration
 
-Open **Accounts → Google sign-in**. Create a Web application client using
-[Google's setup instructions](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
-register the displayed origin and save the public client ID. Confirm with
-the SIA owner password. Never enter a Google password or client secret here.
-After saving the client ID, open the [live sign-in page](https://sia-production-b745073e.up.railway.app/login.html)
-in a signed-out browser. Select **Continue with Google** and choose a Google
-account. Google controls the account chooser and consent screen. SIA requests
-the [Google sign-in button](https://developers.google.com/identity/gsi/web/reference/js-reference)
-with automatic account selection disabled. A verified sign-in creates or
-reopens the matching member account. No separate SIA password is required.
-If Google is unavailable, members can still use a SIA username and password.
-The owner signs in separately.
+The hosted deployment stores the Web client ID and the owner's stable
+Google account identifier in a private `owner` record. After checking the
+audience, issuer, expiry, nonce and verified email, SIA matches the
+[Google subject identifier](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+The server declines access if configuration or storage is unavailable.
 
-Google identity is verified with the [Google Auth Library](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
-SIA retains the account identifier, name, verified email, access status and
-session records. It does not store Google ID tokens or request Google service
-access. Changing the client signs out Google sessions. SIA username sessions
-continue working. Google and SIA username accounts are always separate.
+For a migration, run `node --use-system-ca scripts/configureGoogleOwner.js`
+from a trusted server console with the existing account store configured.
+Provide `SIA_OWNER_EMAIL` in the environment for this command only. It must
+match exactly one approved, previously verified Google member. The command
+refuses to replace an existing owner. Keep all personal identifiers and
+secrets out of version control.
 
-Run `npm run smoke:accounts` for browser checks against an isolated server
-with real SIA password handling, simulated Google identities and model replies.
+The previous account UI is reserved for the isolated loopback development
+harness. It requires both `HOST=127.0.0.1` and the explicit `--local-accounts`
+argument. Do not expose that harness or point it at production data.
+Run `npm run smoke:owner` to test the default sign-in flow using simulated
+identities in a temporary profile.
 
 ## How it works
 
@@ -150,7 +88,7 @@ npm ci
 # macOS/Linux: cp .env.example .env
 # then edit .env and paste your key from https://openrouter.ai/keys
 
-# 3. Run it
+# 3. Configure the owner in the private account store before starting
 npm start
 ```
 
@@ -202,8 +140,8 @@ sia-ai/
 │   ├── modelRegistry.js     # category -> configured model mapping (EDIT THIS to tune routing)
 │   ├── openrouterClient.js  # thin wrapper around the OpenRouter API
 │   ├── session.js           # per-browser session cookie -> isolated brain state
-│   ├── auth.js               # password gate + signed auth cookie
-│   ├── accounts/            # member sign-in, access controls and text chats
+│   ├── auth.js               # session cookie and companion identity helpers
+│   ├── accounts/             # private owner access and local development routes
 │   └── memory/
 │       ├── brainStore.js    # persistence: chat history, task/plan state, atomic writes
 │       └── loop.js          # standalone autonomous task loop (multi-step, resumable)
@@ -211,9 +149,7 @@ sia-ai/
 │   └── sessions/<id>/       # one brain-state.json + brain.md per session (git-ignored)
 ├── client/
 │   ├── index.html            # owner workspace, served after login
-│   ├── login.html            # member sign-in, account creation and owner sign-in
-│   ├── accounts.html         # member directory and session controls
-│   ├── member.html           # member chat and history
+│   ├── owner-login.html      # Google-only sign-in screen
 │   ├── style.css
 │   └── app.js                 # owner chat UI and history
 ├── .env.example
@@ -253,19 +189,15 @@ plan checklist, decision log, and any blockers needing your attention.
 
 ## Auth & sessions
 
-Production requires `SIA_PASSWORD`. Development without it serves an open
-workspace and disables member login. Bind that mode only to a private local
-interface. Never commit `.env`. Use `.env.example` as the blank template.
+Production still requires `SIA_PASSWORD` as a server setting for internal
+compatibility. It does not grant hosted access. Keep `SESSION_SECRET` and
+other configuration private. Never commit `.env`.
 
-The server checks the `sia_auth` cookie for workspace and account access.
-The owner session uses a signed token. Member sessions use opaque tokens
-checked against active session records. The owner's browser uses a separate
-`sia_session` cookie to identify chat and task history. Member history follows
-the member ID across browsers. The model catalog and voice configuration
-require owner access. The health probe and sign-in endpoints remain public.
-The standalone `/api/voice-command` route checks the `X-Sia-Password` header.
-Login failures are limited to 10 per 15 minutes per IP. The chat allowance
-is also rate-limited to 60 requests per 15 minutes per IP.
+SIA checks the opaque `sia_auth` cookie against active owner sessions.
+Signing out revokes the current session. Up to 20 sessions can be active.
+The separate `sia_session` cookie identifies the browser's chat and task
+history. Hosted voice requests also require the Google owner session.
+Password-only standalone voice clients cannot access the hosted routes.
 
 ## Customizing the routing
 
@@ -336,7 +268,7 @@ servers or connect to the deprecated HTTP+SSE transport.
 - **Cost tracking** — OpenRouter returns token usage per call; log it per category
 - **Model evaluation** — compare candidate models on representative tasks;
   OpenRouter usage rankings measure adoption, not per-task accuracy
-- **Account recovery** — add a verified recovery method for SIA username accounts
+- **Account recovery** — document a private recovery process for loss of owner access
 - See `FEATURES.md` for a fuller prioritized backlog
 
 ## Device Control

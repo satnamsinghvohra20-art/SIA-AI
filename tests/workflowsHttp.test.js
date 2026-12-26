@@ -18,7 +18,7 @@ function events(text) {
 test("five workflows pass authenticated HTTP, approval, source and history boundaries", { timeout: 60000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "sia-workflows-"));
   const log = path.join(directory, "provider.jsonl");
-  const child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/workflowProvider.cjs"), "server/index.js"], {
+  const child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/workflowProvider.cjs"), "server/index.js", "--local-accounts"], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"], env: {
       ...process.env, NODE_ENV: "production", PORT: "0", HOST: "127.0.0.1",
       SIA_PASSWORD: "workflow-test-only", SESSION_SECRET: "workflow-test-secret",

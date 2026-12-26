@@ -510,6 +510,7 @@ async function removeScratchDirectory(directory) {
 async function main() {
   const workflowSmoke = process.argv.includes("--workflows");
   const accountSmoke = process.argv.includes("--accounts");
+  const ownerSmoke = process.argv.includes("--owner");
   const pcVoice = process.argv.includes("--pc-voice");
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
@@ -519,15 +520,22 @@ async function main() {
   const profileDir = path.join(scratchRoot, "chrome-profile");
   const fakeMicrophonePath = path.join(scratchRoot, "fake-microphone.wav");
   await fs.mkdir(dataDir, { recursive: true });
+  if (ownerSmoke) {
+    await fs.mkdir(path.join(dataDir, "accounts"));
+    await fs.writeFile(path.join(dataDir, "accounts", "owner.json"), JSON.stringify({
+      clientId: "123456789-fixture.apps.googleusercontent.com", subject: "selected", sessions: [],
+    }));
+  }
   if (pcVoice) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath);
   else await writeFakeMicrophoneAudio(fakeMicrophonePath);
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const server = spawn(process.execPath, [
-    ...(accountSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "googleAccounts.cjs")] : []),
+    ...(accountSmoke || ownerSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "googleAccounts.cjs")] : []),
     ...(workflowSmoke ? ["--require", path.join(projectRoot, "tests", "helpers", "workflowProvider.cjs")] : []),
     path.join(projectRoot, "server", "index.js"),
+    ...(ownerSmoke ? [] : ["--local-accounts"]),
   ], {
     cwd: projectRoot,
     env: {
@@ -636,6 +644,11 @@ async function main() {
       devtools.send("Network.enable"),
       devtools.send("Log.enable"),
     ]);
+    if (ownerSmoke) {
+      await require("./smokeOwner")(devtools, baseUrl, waitForPageValue);
+      if (browserErrors.exceptions.length) throw new Error("Browser exception in owner flow.");
+      return;
+    }
     const loaded = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("SIA page did not finish loading.")), timeoutMs);
       devtools.on("Page.loadEventFired", () => {

@@ -23,7 +23,7 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   async function boot() {
     base = null;
     output = "";
-    child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/googleAccounts.cjs"), "server/index.js"], {
+    child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/googleAccounts.cjs"), "server/index.js", "--local-accounts"], {
       cwd: path.join(__dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: {
         ...process.env, NODE_ENV: "production", PORT: "0", HOST: "127.0.0.1",
         SIA_PASSWORD: password, SESSION_SECRET: "account-test-secret-only",

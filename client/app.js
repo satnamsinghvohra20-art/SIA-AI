@@ -182,7 +182,8 @@ async function verifyWorkspace() {
     showLogin();
     return false;
   }
-  accountsButton.hidden = ownerSignout.hidden = false;
+  accountsButton.hidden = current.googleOnly === true;
+  ownerSignout.hidden = false;
   return true;
 }
 

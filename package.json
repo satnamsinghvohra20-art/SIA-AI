@@ -12,6 +12,7 @@
     "test": "node --test --test-concurrency=2",
     "smoke:browser": "node scripts/smokeBrowser.js",
     "smoke:accounts": "node scripts/smokeBrowser.js --accounts",
+    "smoke:owner": "node scripts/smokeBrowser.js --owner",
     "smoke:pc-voice": "node scripts/smokeBrowser.js --pc-voice",
     "smoke:workflows": "node scripts/smokeBrowser.js --workflows",
     "daemon": "node scripts/sia247Daemon.js",

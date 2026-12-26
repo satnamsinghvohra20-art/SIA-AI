@@ -20,7 +20,7 @@ async function stopServer(child) {
 }
 
 async function startServer(t, dataDir, environment = {}, args = []) {
-  const child = spawn(process.execPath, [...args, serverPath], {
+  const child = spawn(process.execPath, [...args, serverPath, "--local-accounts"], {
     cwd: path.join(__dirname, ".."),
     env: {
       ...process.env,

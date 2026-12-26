@@ -23,7 +23,7 @@ function createAccountStore({
   }
 
   function filename(key) {
-    if (!/^(directory|member-[0-9a-f-]{36})$/.test(key)) throw new Error("Invalid account record.");
+    if (!/^(owner|directory|member-[0-9a-f-]{36})$/.test(key)) throw new Error("Invalid account record.");
     return path.join(directory, key + ".json");
   }
 
@@ -37,6 +37,7 @@ function createAccountStore({
       try { return { data: JSON.parse(await fs.readFile(file, "utf8")) }; }
       catch (error) { if (error.code !== "ENOENT") throw error; }
     }
+    if (key === "owner") return { data: {}, version: null };
     return { data: key === "directory" ? { clientId: "", accounts: [] } : { chats: [] }, version: null };
   }
 

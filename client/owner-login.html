@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a101a">
+  <title>Sign in · SIA</title>
+  <link rel="stylesheet" href="/owner-login.css?v=1">
+  <script defer src="/owner-login.js?v=1"></script>
+</head>
+<body>
+  <main aria-labelledby="title">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 144 72" fill="none" stroke-linecap="round" stroke-width="10">
+        <defs>
+          <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2=".4">
+            <stop stop-color="#74ffdc"/><stop offset=".52" stop-color="#34ccf9"/><stop offset="1" stop-color="#647bff"/>
+          </linearGradient>
+        </defs>
+        <path d="M72 36C89 13 97 9 109 9C125 9 135 21 135 36S125 63 109 63C83 63 63 9 35 9C19 9 9 21 9 36S19 63 35 63C47 63 56 58 72 36Z" stroke="url(#ribbon)"/>
+        <path d="M60 22Q72 35 84 50" stroke="#162039" stroke-opacity=".5" stroke-width="12"/>
+        <path d="M58 20Q72 35 86 52" stroke="#34ccf9"/>
+      </svg>
+    </div>
+    <h1 id="title">SIA</h1>
+    <p class="subtitle">Sign in to your private workspace</p>
+    <div id="google-button" aria-label="Google sign-in"></div>
+    <p id="status" role="status">Loading Google sign-in…</p>
+    <button id="retry" type="button" hidden>Try again</button>
+    <label><input id="remember" type="checkbox" autocomplete="off">Remember this device for 30 days</label>
+  </main>
+</body>
+</html>

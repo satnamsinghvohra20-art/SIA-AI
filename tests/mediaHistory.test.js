@@ -8,7 +8,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 test("completed images reopen through authenticated history across chat, stream, Council and Device Control", { timeout: 60000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "sia-media-history-"));
-  const child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/mediaProvider.cjs"), "server/index.js"], {
+  const child = spawn(process.execPath, ["--require", path.join(__dirname, "helpers/mediaProvider.cjs"), "server/index.js", "--local-accounts"], {
     cwd: path.join(__dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: {
       ...process.env, NODE_ENV: "production", PORT: "0", HOST: "127.0.0.1",
       SIA_PASSWORD: "media-test-only", SESSION_SECRET: "media-test-secret",

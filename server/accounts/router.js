@@ -1,24 +1,15 @@
 const { Router } = require("express");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
-const { OAuth2Client } = require("google-auth-library");
+const { installGoogleSignIn, verifyGoogle } = require("./google");
 const auth = require("../auth");
 const { createAccountStore } = require("./store");
 const { createPassword, matchesPassword } = require("./password");
 const { createPresence, deviceLabel, ONLINE_MS } = require("./presence");
 const support = require("./support");
 
-const google = new OAuth2Client();
-const CHALLENGE_MS = 10 * 60 * 1000;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-const COOKIE = "sia_google_challenge";
-const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" };
 const digest = value => createHash("sha256").update(value).digest("hex");
 const issue = (status, message) => Object.assign(new Error(message), { accountStatus: status });
-
-async function verifyGoogle(credential, clientId) {
-  const ticket = await google.verifyIdToken({ idToken: credential, audience: clientId });
-  return ticket.getPayload();
-}
 
 function sessionFor(directory, cookie) {
   if (!/^member-[a-f0-9]{64}$/.test(cookie || "")) return null;
@@ -75,7 +66,6 @@ function publicAccount(account, presence) {
 
 function createAccountsRouter({ store = createAccountStore(), verify = verifyGoogle, loginLimiter, signupLimiter = loginLimiter, chatLimiter, answer }) {
   const router = Router();
-  const challenges = new Map();
   const running = new Map();
   const presence = createPresence();
   setInterval(presence.sweep, ONLINE_MS).unref();
@@ -163,7 +153,6 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       user.sessions.length = Math.min(user.sessions.length, 20);
       return profile(user);
     });
-    res.clearCookie(COOKIE, cookieOptions);
     auth.setSignInCookie(res, cookie, remembered);
     res.json({ ok: true, profile: result });
   }
@@ -219,50 +208,16 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     res.json({ ok: true });
   }));
 
-  router.post("/challenge", loginLimiter, route(async (req, res) => {
-    if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
-    const { clientId, autoApprove } = await read();
-    if (!clientId) throw issue(409, "The owner has not enabled Google sign-in.");
-    for (const [key, item] of challenges) if (item.until <= Date.now()) challenges.delete(key);
-    if (challenges.size >= 1000) throw issue(429, "Too many sign-in attempts. Try again later.");
-    const nonce = randomBytes(32).toString("hex");
-    // Each open sign-in page gets a one-time nonce. A second tab must not
-    // overwrite the proof tying the first nonce to the same browser.
-    const previous = req.cookies?.[COOKIE];
-    const binding = /^[a-f0-9]{64}$/.test(previous || "") ? previous : randomBytes(32).toString("hex");
-    challenges.set(nonce, { clientId, binding, until: Date.now() + CHALLENGE_MS });
-    res.cookie(COOKIE, binding, { ...cookieOptions, sameSite: "strict", maxAge: CHALLENGE_MS });
-    res.json({ clientId, nonce, autoApprove: autoApprove !== false });
-  }));
-
-  router.post("/google", loginLimiter, route(async (req, res) => {
-    if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
-    const { nonce, credential } = req.body || {};
-    const challenge = challenges.get(nonce);
-    if (!challenge || req.cookies?.[COOKIE] !== challenge.binding || challenge.until <= Date.now()) {
-      throw issue(403, "The sign-in request expired. Reload this page and try again.");
-    }
-    challenges.delete(nonce);
-    if (typeof credential !== "string" || !credential || credential.length > 16384) throw issue(400, "Missing Google sign-in response.");
-    let claims;
-    try { claims = await verify(credential, challenge.clientId); }
-    catch { throw issue(401, "Google sign-in could not be verified. Reload and try again."); }
-    if (!claims || claims.nonce !== nonce || claims.aud !== challenge.clientId ||
-        !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) ||
-        !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() ||
-        typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255 ||
-        claims.email_verified !== true || typeof claims.email !== "string" ||
-        !claims.email.includes("@") || claims.email.length > 320) {
-      throw issue(401, "A verified Google account is required. Reload and try again.");
-    }
-    await signIn(req, res, directory => {
-      if (directory.clientId !== challenge.clientId) throw issue(409, "Google login settings changed. Reload the page.");
+  installGoogleSignIn(router, {
+    loginLimiter, route, read, verify, signedIn: auth.isOwner,
+    accept: (req, res, claims, clientId) => signIn(req, res, directory => {
+      if (directory.clientId !== clientId) throw issue(409, "Google login settings changed. Reload the page.");
       const user = directory.accounts.find(item => item.subject === claims.sub) || newAccount(directory, { subject: claims.sub });
       user.email = claims.email;
       user.name = typeof claims.name === "string" ? claims.name.trim().slice(0, 100) : "";
       return user;
-    });
-  }));
+    }),
+  });
 
   const logout = route(async (req, res) => {
     const cookie = req.cookies?.[auth.AUTH_COOKIE];

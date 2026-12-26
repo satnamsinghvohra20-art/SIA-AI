@@ -10,7 +10,7 @@ const WebSocket = require("ws");
 test("authenticated hosted device commands reach the paired desktop owner", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-desktop-http-"));
   const port = 31000 + Math.floor(Math.random() * 20000);
-  const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js")], {
+  const child = spawn(process.execPath, [path.join(__dirname, "..", "server", "index.js"), "--local-accounts"], {
     cwd: path.join(__dirname, ".."),
     env: {
       ...process.env,

@@ -29,6 +29,7 @@ const browserBridge = require("./deviceControl/browserBridge");
 const desktopBridge = require("./deviceControl/desktopBridge");
 const { createDesktopPairingStore } = require("./deviceControl/desktopPairingStore");
 const { createAccountsRouter } = require("./accounts/router");
+const { createOwnerRouter } = require("./accounts/owner");
 const {
   callOpenRouter,
   streamOpenRouterCompletion,
@@ -79,6 +80,11 @@ if (process.env.NODE_ENV === "production" && !process.env.SIA_PASSWORD) {
   throw new Error("SIA_PASSWORD must be configured before SIA can start in production.");
 }
 
+// Keep the older multi-user test harness restricted to explicit local runs.
+const localAccounts = process.argv.includes("--local-accounts");
+if (localAccounts && process.env.HOST !== "127.0.0.1") {
+  throw new Error("Local account development requires HOST=127.0.0.1.");
+}
 const app = express();
 // Railway places one trusted reverse proxy in front of the app.
 app.set("trust proxy", 1);
@@ -97,7 +103,10 @@ const clientVersion = require("node:fs").readFileSync(path.join(clientDirectory,
 // Only scripts and styles are public static assets. Route documents through
 // the session check even on a direct link, before any workspace HTML is sent.
 const assets = express.static(clientDirectory, { index: false, redirect: false });
-app.use((req, res, next) => /^\/[\w.-]+\.(?:css|js)$/.test(req.path) ? assets(req, res, next) : next());
+app.use((req, res, next) => {
+  if (!localAccounts && /^\/(?:accounts\.(?:js|css)|support\.js)$/i.test(req.path)) return res.sendStatus(404);
+  return /^\/[\w.-]+\.(?:css|js)$/.test(req.path) ? assets(req, res, next) : next();
+});
 
 // ElevenLabs Premade Free Tier Voices
 const ELEVENLABS_VOICES = {
@@ -185,15 +194,17 @@ const loginLimiter = rateLimit({
 
 app.use(sessionMiddleware);
 
-// Google sessions are restricted to this router. They never receive the
-// password owner's signed cookie, session privileges or companion access.
+// Only the private Google router is mounted on the hosted app.
 const signupStore = sharedRateLimitStore("member-signup");
 const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
   ...(signupStore ? { store: signupStore } : {}),
   message: { error: "Too many sign-up attempts. Try again in an hour." },
 });
-const accountsRouter = createAccountsRouter({ loginLimiter, signupLimiter, chatLimiter, answer: callOpenRouter });
+const accountsRouter = localAccounts
+  ? createAccountsRouter({ loginLimiter, signupLimiter, chatLimiter, answer: callOpenRouter })
+  : createOwnerRouter({ loginLimiter });
+const requireWorkspace = localAccounts ? auth.requireAuth : accountsRouter.requireOwner;
 app.use("/api/accounts", accountsRouter);
 
 app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/accounts.html"], async (req, res) => {
@@ -203,6 +214,11 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
   res.set("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
   res.set("Referrer-Policy", "strict-origin-when-cross-origin");
   const send = file => res.sendFile(file, { root: clientDirectory, cacheControl: false });
+  if (!localAccounts) {
+    if (req.path !== "/" && req.path !== "/index.html") return res.redirect("/");
+    try { return send(await accountsRouter.signedIn(req) ? "index.html" : "owner-login.html"); }
+    catch { return res.status(503).send("SIA could not verify access. Please reload in a moment."); }
+  }
   if (!auth.authEnabled()) return send("index.html"); // local development only
   if (auth.isOwner(req)) {
     if (req.path === "/accounts.html") return send("accounts.html");
@@ -225,6 +241,7 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
 
 // Public Endpoints (Accessible without auth)
 app.post("/api/login", loginLimiter, (req, res) => {
+  if (!localAccounts) return res.status(403).json({ error: "Password sign-in is disabled." });
   const { password } = req.body || {};
   if (!auth.checkPassword(password)) {
     return res.status(401).json({ error: "Incorrect password" });
@@ -233,10 +250,15 @@ app.post("/api/login", loginLimiter, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/logout", accountsRouter.logout);
+app.post("/api/logout", (req, res, next) => {
+  if (!localAccounts && (!req.is("application/json") || (req.get("Sec-Fetch-Site") && req.get("Sec-Fetch-Site") !== "same-origin"))) {
+    return res.sendStatus(403);
+  }
+  next();
+}, accountsRouter.logout);
 
 app.get("/api/auth-status", (req, res) => {
-  res.json({ authRequired: auth.authEnabled() });
+  res.json({ authRequired: !localAccounts || auth.authEnabled() });
 });
 
 // Public liveness probe for Railway/Render. Keep this before API auth so the
@@ -305,7 +327,7 @@ if (process.env.RAILWAY_SERVICE_ID && getPersistenceStatus() === "not_configured
 }
 
 // Model and voice configuration are for the signed-in workspace.
-app.get("/api/models", auth.requireAuth, async (req, res) => {
+app.get("/api/models", requireWorkspace, async (req, res) => {
   try {
     const all = await getAllModels();
     res.json({
@@ -324,7 +346,7 @@ app.get("/api/models", auth.requireAuth, async (req, res) => {
 });
 
 // Live model health, latency telemetry & account tier status
-app.get("/api/models/health", auth.requireAuth, async (req, res) => {
+app.get("/api/models/health", requireWorkspace, async (req, res) => {
   await refreshAccountTier(false, { waitForRefresh: true });
   let liveModels = null;
   try { liveModels = await getLiveModelIds(); } catch (_) { /* Availability is unknown when the public catalog cannot be checked. */ }
@@ -338,7 +360,7 @@ app.get("/api/models/health", auth.requireAuth, async (req, res) => {
   res.json({ ok: true, ...getModelHealthReport(), dailySpendBudget, modelAvailability });
 });
 
-app.get("/api/tts/config", auth.requireAuth, (req, res) => {
+app.get("/api/tts/config", requireWorkspace, (req, res) => {
   res.json({
     hasElevenLabs: Boolean(process.env.ELEVENLABS_API_KEY),
     voices: ELEVENLABS_VOICES,
@@ -347,10 +369,14 @@ app.get("/api/tts/config", auth.requireAuth, (req, res) => {
 });
 
 // Android app's own TTS) is responsible for the actual audio.
-app.post("/api/voice-command", chatLimiter, async (req, res) => {
+function requireVoiceUser(req, res, next) {
+  if (!localAccounts) return requireWorkspace(req, res, next);
   if (!auth.checkPassword(req.headers["x-sia-password"])) {
     return res.status(401).json({ error: "Missing/incorrect X-Sia-Password header" });
   }
+  next();
+}
+app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) => {
 
   const { text, sessionId, forceModel } = req.body || {};
   if (!text || typeof text !== "string") {
@@ -490,13 +516,8 @@ app.post("/api/voice-command", chatLimiter, async (req, res) => {
   }
 });
 
-// Remote voice clients don't have the browser's signed session cookie, so
-// approval resumes against the explicit voice session protected by the same
-// SIA password. The caller must ask the user before posting approved: true.
-app.post("/api/voice-command/confirm", chatLimiter, async (req, res) => {
-  if (!auth.checkPassword(req.headers["x-sia-password"])) {
-    return res.status(401).json({ error: "Missing/incorrect X-Sia-Password header" });
-  }
+// Confirmations use the same identity check as the initial command.
+app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req, res) => {
 
   const { taskId, confirmationId, approved, sessionId } = req.body || {};
   if (!taskId || typeof taskId !== "string" || !confirmationId || typeof confirmationId !== "string" || typeof approved !== "boolean") {
@@ -548,8 +569,8 @@ app.post("/api/voice-command/confirm", chatLimiter, async (req, res) => {
   }
 });
 
-// Protected Endpoints (Requires auth cookie if SIA_PASSWORD is set)
-app.use("/api", auth.requireAuth, (req, _res, next) => {
+// All remaining endpoints require the same workspace identity.
+app.use("/api", requireWorkspace, (req, _res, next) => {
   req.ownerId = auth.getOwnerId();
   desktopBridge.registerSessionOwner(req.sessionId, req.ownerId);
   next();
