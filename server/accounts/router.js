@@ -124,6 +124,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       user.sessions.length = Math.min(user.sessions.length, 20);
       return profile(user);
     });
+    res.clearCookie(COOKIE, cookieOptions);
     res.cookie(auth.AUTH_COOKIE, cookie, { ...cookieOptions, maxAge: SESSION_MS });
     res.json({ ok: true, profile: result });
   }
@@ -186,8 +187,12 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     for (const [key, item] of challenges) if (item.until <= Date.now()) challenges.delete(key);
     if (challenges.size >= 1000) throw issue(429, "Too many sign-in attempts. Try again later.");
     const nonce = randomBytes(32).toString("hex");
-    challenges.set(nonce, { clientId, until: Date.now() + CHALLENGE_MS });
-    res.cookie(COOKIE, nonce, { ...cookieOptions, sameSite: "strict", maxAge: CHALLENGE_MS });
+    // Each open sign-in page gets a one-time nonce. A second tab must not
+    // overwrite the proof tying the first nonce to the same browser.
+    const previous = req.cookies?.[COOKIE];
+    const binding = /^[a-f0-9]{64}$/.test(previous || "") ? previous : randomBytes(32).toString("hex");
+    challenges.set(nonce, { clientId, binding, until: Date.now() + CHALLENGE_MS });
+    res.cookie(COOKIE, binding, { ...cookieOptions, sameSite: "strict", maxAge: CHALLENGE_MS });
     res.json({ clientId, nonce, autoApprove: autoApprove !== false });
   }));
 
@@ -195,11 +200,10 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
     const { nonce, credential } = req.body || {};
     const challenge = challenges.get(nonce);
-    if (!challenge || req.cookies?.[COOKIE] !== nonce || challenge.until <= Date.now()) {
+    if (!challenge || req.cookies?.[COOKIE] !== challenge.binding || challenge.until <= Date.now()) {
       throw issue(403, "The sign-in request expired. Reload this page and try again.");
     }
     challenges.delete(nonce);
-    res.clearCookie(COOKIE, cookieOptions);
     if (typeof credential !== "string" || !credential || credential.length > 16384) throw issue(400, "Missing Google sign-in response.");
     let claims;
     try { claims = await verify(credential, challenge.clientId); }

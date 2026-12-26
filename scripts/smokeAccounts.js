@@ -21,9 +21,11 @@ module.exports = async function checkAccounts(browser, base) {
   const click = selector => evaluate("document.querySelector(" + JSON.stringify(selector) + ").click(); true");
   const googleScript = [
     "let init;",
-    "window.google = {accounts:{id:{initialize(settings){init=settings},renderButton(parent){",
+    "window.google = {accounts:{id:{initialize(settings){init=settings},renderButton(parent, options){",
+    "window.buttonSettings = {ux:init.ux_mode, automatic:init.auto_select, buttonAutomatic:init.button_auto_select, text:options.text, hint:Boolean(init.login_hint)};",
     "const button = document.createElement('button');button.id = 'google-fixture';",
-    "button.textContent='Simulate Google';button.onclick=()=>init.callback({credential:'test-identity|'+init.nonce+'|demo'});",
+    "button.textContent='Simulate Google';button.onclick=()=>{const choose=document.createElement('button');choose.id='choose-demo';",
+    "choose.textContent='Choose demo';choose.onclick=()=>init.callback({credential:'test-identity|'+init.nonce+'|demo'});parent.append(choose)};",
     "parent.append(button);}}}};",
   ].join("\n");
   browser.on("Fetch.requestPaused", ({ requestId }) => {
@@ -37,7 +39,8 @@ module.exports = async function checkAccounts(browser, base) {
   await wait("owner controls", "document.querySelector('#accounts-btn') && !document.querySelector('#accounts-btn').hidden");
   await click("#owner-signout");
   await wait("sign-in without Google", "document.querySelector('#policy')?.textContent === 'Instant member access'");
-  assert.equal(await evaluate("document.getElementById('google-login-link').hidden"), true);
+  assert.equal(await evaluate("document.getElementById('google-panel').hidden"), true);
+  assert.equal(await evaluate("Boolean(window.google)"), false);
   await browser.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
   for (const selector of ["#signup-mode", "#member-mode", "#owner-mode"]) {
     await click(selector);
@@ -78,7 +81,11 @@ module.exports = async function checkAccounts(browser, base) {
     return response.json();
   };
   await click("#signout");
-  await wait("Google sign-in link", "document.querySelector('#google-login-link') && !document.querySelector('#google-login-link').hidden");
+  await wait("Google on login page", "document.querySelector('#google-fixture') && !document.querySelector('#google-panel').hidden");
+  assert.equal(await evaluate("document.querySelector('#google-button').getBoundingClientRect().top < document.querySelector('#username').getBoundingClientRect().top"), true);
+  await click("#owner-mode");
+  assert.equal(await evaluate("document.querySelector('#google-panel').hidden"), true);
+  await click("#owner-mode");
   await click("#signup-mode");
   await evaluate("document.querySelector('#username').value='ChromeUser'; document.querySelector('#member-password').value='synthetic-member-only';document.querySelector('#repeat-password').value='different-password';document.querySelector('#member-form').requestSubmit();true");
   await wait("mismatch warning", "document.querySelector('#notice')?.textContent.includes('do not match')");
@@ -92,15 +99,23 @@ module.exports = async function checkAccounts(browser, base) {
   assert.equal((await admin()).accounts[0].loginCount, 2);
   await click("#close-account summary");
   await evaluate("window.confirm=()=>true;document.querySelector('#close-password').value='synthetic-member-only';document.querySelector('#close-form').requestSubmit();true");
-  await wait("account closed", "document.querySelector('#google-login-link')?.hidden === false");
+  await wait("account closed", "document.querySelector('#google-panel')?.hidden === false");
   assert.equal((await admin()).accounts.length, 0);
   console.log("SIA sign-up, password confirmation, repeat sign-in, directory session counts and closing an empty account passed.");
-  await click("#google-login-link");
   await wait("Google prompt", "document.getElementById('google-fixture')");
+  assert.deepEqual(await evaluate("window.buttonSettings"), { ux: "popup", automatic: false, buttonAutomatic: false, text: "continue_with", hint: false });
+  assert.equal(await evaluate("location.pathname"), "/");
   await click("#google-fixture");
+  await wait("account choice", "document.getElementById('choose-demo')");
+  assert.equal(await evaluate("location.pathname"), "/");
+  assert.equal((await admin()).accounts.length, 0);
+  await click("#choose-demo");
   await wait("automatic member access", "document.querySelector('#workspace') && !document.querySelector('#workspace').hidden && !document.querySelector('#member').hidden");
   const [account] = (await admin()).accounts;
   assert.equal(account.access, "approved");
+  assert.equal(account.provider, "google");
+  assert.equal(account.loginCount, 1);
+  console.log("Google sign-in appeared on the first screen. A simulated account choice went directly to member chat.");
   assert.equal(await evaluate("document.querySelector('#waiting').hidden"), true);
   await evaluate("document.getElementById('message').value='A test question'; document.getElementById('send-form').requestSubmit(); true");
   await wait("member reply", "document.querySelector('.turn.assistant')?.textContent.includes('Fixture reply')");

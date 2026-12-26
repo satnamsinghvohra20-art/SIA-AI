@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
-const html = ["index", "login", "accounts", "google", "member"].map(page =>
+const html = ["index", "login", "accounts", "member"].map(page =>
   fs.readFileSync("client/" + page + ".html", "utf8")).join("\n");
 // Audit all local scripts actually loaded by the page, including mic controls.
 const client = [...html.matchAll(/<script\b[^>]*\bsrc="\/?([\w.-]+\.js)(?:\?[^"]*)?"/g)]

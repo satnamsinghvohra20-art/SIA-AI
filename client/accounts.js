@@ -52,7 +52,27 @@ window.addEventListener("storage", event => { if (event.key === "sia-account-cha
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 
 async function startLogin() {
-  let mode = "member", configured = false, sending = false;
+  let mode = "member", configured = false, sending = false, googleStarted = false;
+  function showGoogle() {
+    const panel = byId("google-panel");
+    panel.hidden = !configured || mode === "owner";
+    if (panel.hidden || googleStarted) return;
+    googleStarted = true;
+    startGoogle(async (credential, nonce) => {
+      if (sending || mode === "owner") throw new Error("Please try Google sign-in again.");
+      sending = true;
+      byId("member-submit").disabled = true;
+      try {
+        await api("google", { credential, nonce });
+        identityChanged();
+        location.replace("/member.html");
+      } catch (error) {
+        sending = false;
+        byId("member-submit").disabled = false;
+        throw error;
+      }
+    });
+  }
   const nextAccounts = new URLSearchParams(location.search).get("next") === "accounts";
   const username = byId("username");
   const password = byId("member-password");
@@ -77,7 +97,7 @@ async function startLogin() {
     for (const id of ["repeat-field", "username-help", "password-help", "signup-info"]) byId(id).hidden = !signup;
     repeat.required = signup;
     password.autocomplete = signup ? "new-password" : "current-password";
-    byId("google-login-link").hidden = owner || !configured;
+    showGoogle();
     byId("policy").hidden = owner;
     if (focus) (owner ? ownerPassword : username).focus();
   }
@@ -119,47 +139,53 @@ async function startLogin() {
     if (sending) return;
     if (info.role !== "visitor") return location.replace(info.role === "member" ? "/member.html" : "/");
     configured = info.googleEnabled;
-    byId("google-login-link").hidden = mode === "owner" || !configured;
+    showGoogle();
     byId("policy").textContent = info.autoApprove ? "Instant member access" : "New accounts need approval";
   } catch {
     byId("policy").textContent = "Member status unavailable";
   }
 }
 
-async function startGoogle() {
-  byId("retry").onclick = () => location.reload();
+async function startGoogle(signIn) {
+  const button = byId("google-button");
+  const status = byId("google-progress");
+  const retry = byId("google-retry");
+  retry.onclick = () => location.reload();
   function problem(error) {
-    byId("google-progress").textContent = "";
-    byId("google-button").replaceChildren();
-    byId("retry").hidden = false;
-    failure(error);
+    button.replaceChildren();
+    status.textContent = error.message || "Could not start Google sign-in. Please retry.";
+    status.classList.add("error");
+    retry.hidden = false;
   }
   try {
-    const { clientId, nonce, autoApprove } = await api("challenge", {});
-    byId("approval-policy").textContent = autoApprove
-      ? "Verified Google users can start chatting immediately after sign-in."
-      : "The owner reviews new members before they can start chatting.";
-    await new Promise((resolve, reject) => {
+    const [{ clientId, nonce }] = await Promise.all([api("challenge", {}), new Promise((resolve, reject) => {
       const script = document.createElement("script");
+      const timer = setTimeout(() => reject(new Error("Google sign-in timed out. Check your connection and retry.")), 15000);
       script.src = "https://accounts.google.com/gsi/client";
       script.async = true;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error("Could not load Google sign-in. Check your connection and try again."));
+      script.onload = () => { clearTimeout(timer); resolve(); };
+      script.onerror = () => { clearTimeout(timer); reject(new Error("Google sign-in could not load. You can still use your SIA username.")); };
       document.head.append(script);
-    });
-    window.google.accounts.id.initialize({
-      client_id: clientId, nonce, auto_select: false,
+    })]);
+    const googleId = window.google?.accounts?.id;
+    if (!googleId) throw new Error("Google sign-in is unavailable in this browser.");
+    let used = false;
+    googleId.initialize({
+      client_id: clientId, nonce, ux_mode: "popup", auto_select: false, button_auto_select: false,
       callback: async response => {
-        byId("google-progress").textContent = "Verifying your Google account…";
+        if (used) return;
+        used = true;
+        button.replaceChildren();
+        status.textContent = "Verifying your Google account…";
         try {
-          await api("google", { credential: response.credential, nonce });
-          identityChanged();
-          location.replace("/member.html");
+          if (!response?.credential) throw new Error("Google did not return a sign-in. Please try again.");
+          await signIn(response.credential, nonce);
         } catch (error) { problem(error); }
       },
     });
-    window.google.accounts.id.renderButton(byId("google-button"), { type: "standard", theme: "outline", size: "large", text: "signin_with" });
-    byId("google-progress").textContent = "";
+    const width = Math.min(400, button.clientWidth || Math.max(200, window.innerWidth - 100));
+    googleId.renderButton(button, { type: "standard", theme: "outline", size: "large", text: "continue_with", width });
+    status.textContent = "";
   } catch (error) { problem(error); }
 }
 
@@ -479,5 +505,5 @@ async function startMember() {
   setInterval(() => { checkAccess().catch(failure); }, 60000);
 }
 
-const start = { login: startLogin, google: startGoogle, member: startMember, owner: startOwner };
+const start = { login: startLogin, member: startMember, owner: startOwner };
 start[view]().catch(failure);

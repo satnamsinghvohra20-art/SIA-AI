@@ -57,8 +57,14 @@ Open **Accounts → Google sign-in**. Create a Web application client using
 [Google's setup instructions](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
 register the displayed origin and save the public client ID. Confirm with
 the SIA owner password. Never enter a Google password or client secret here.
-Use a separate browser profile to test a real sign-in with an eligible user.
-The Google option appears when a client ID is configured.
+After saving the client ID, open the [live sign-in page](https://sia-production-b745073e.up.railway.app/login.html)
+in a signed-out browser. Select **Continue with Google** and choose a Google
+account. Google controls the account chooser and consent screen. SIA requests
+the [Google sign-in button](https://developers.google.com/identity/gsi/web/reference/js-reference)
+with automatic account selection disabled. A verified sign-in creates or
+reopens the matching member account. No separate SIA password is required.
+If Google is unavailable, members can still use a SIA username and password.
+The owner signs in separately.
 
 Google identity is verified with the [Google Auth Library](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
 SIA retains the account identifier, name, verified email, access status and

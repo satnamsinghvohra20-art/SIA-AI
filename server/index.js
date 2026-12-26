@@ -217,7 +217,7 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
     // Keep the independent owner sign-in available if member storage is down.
     return send("login.html");
   }
-  if (req.path === "/google.html") return send("google.html");
+  if (req.path === "/google.html") return res.redirect("/login.html");
   if (req.path === "/accounts.html") return res.redirect("/login.html?next=accounts");
   if (req.path === "/member.html") return res.redirect("/login.html");
   return send("login.html");

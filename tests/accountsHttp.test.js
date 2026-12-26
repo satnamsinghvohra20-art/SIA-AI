@@ -100,7 +100,12 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   await enter(a, "ignored", 401, "unverified");
   assert.equal((await owner("admin")).accounts.length, 0);
 
-  const first = (await enter(a, "alpha")).profile;
+  const firstTab = await a("challenge", {});
+  const secondTab = await a("challenge", {});
+  assert.notEqual(firstTab.nonce, secondTab.nonce);
+  const first = (await a("google", { nonce: firstTab.nonce, credential: "test-identity|" + firstTab.nonce + "|alpha" })).profile;
+  assert.equal((await a("current")).profile.id, first.id);
+  assert.equal((await owner("admin")).accounts.length, 1);
   assert.equal(first.access, "approved");
   assert.equal((await owner("admin")).autoApprove, true);
   assert.deepEqual((await a("chats")).chats, []);
@@ -170,10 +175,17 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   assert.equal((await owner("admin")).autoApprove, true);
   const migrated = JSON.parse(await fs.readFile(directoryFile, "utf8"));
   assert.equal(migrated.accounts.find(row => row.id === second.id).access, "approved");
+  await other("chats", null, 401);
+  // Exercise stale-tab rejection after the restart, with a fresh login
+  // failure budget separate from the invalid-credential cases above.
+  const staleLogin = await other("challenge", {});
+  await enter(other, "beta");
+  await other("google", { nonce: staleLogin.nonce, credential: "test-identity|" + staleLogin.nonce + "|other" }, 403);
+  assert.equal((await other("current")).profile.id, second.id);
+  await other("logout", {});
   assert.equal((await a("chats")).chats[0].id, chat.id);
   assert.equal((await a("chat", firstRequest)).chat.id, chat.id);
   assert.equal((await a("history", { requestId })).chats.length, 1);
-  await other("chats", null, 401);
   await a("delete-chat", { chatId: chat.id });
   assert.deepEqual((await a("chats")).chats, []);
   assert.equal((await a("history", { requestId })).requestStatus, "unknown");

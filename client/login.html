@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=3">
-  <script defer src="/accounts.js?v=3"></script>
+  <link rel="stylesheet" href="/accounts.css?v=4">
+  <script defer src="/accounts.js?v=4"></script>
 </head>
 <body data-view="login">
   <main class="entry">
@@ -13,6 +13,13 @@
       <div class="brand"><span aria-hidden="true">∞</span> SIA</div>
       <h1 id="login-title">Sign in to SIA</h1>
       <p id="login-description">Continue to your private chats.</p>
+      <section id="google-panel" aria-label="Google sign-in" hidden>
+        <div id="google-button"></div>
+        <small id="google-progress" role="status">Loading Google sign-in…</small>
+        <button type="button" id="google-retry" hidden>Retry Google sign-in</button>
+        <small>Google shares your name, email and account ID with SIA. The owner can see your name, email and SIA sign-in history.</small>
+        <div class="login-divider">or use your SIA username</div>
+      </section>
       <div class="login-tabs" role="group" aria-label="Member access">
         <button type="button" id="member-mode" aria-pressed="true">Sign in</button>
         <button type="button" id="signup-mode" aria-pressed="false">Create account</button>
@@ -31,7 +38,6 @@
         <button class="primary" type="submit" id="owner-submit">Open workspace</button>
       </form>
       <p role="status" id="notice" hidden></p>
-      <a id="google-login-link" href="/google.html" hidden>Continue with Google</a>
       <div class="login-footer">
         <button type="button" id="owner-mode">Owner sign-in</button>
         <span id="policy"></span>
