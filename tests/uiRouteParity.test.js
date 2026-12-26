@@ -2,13 +2,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
-const html = ["index", "login", "accounts", "member"].map(page =>
+const html = ["index", "owner-login", "login", "accounts", "member"].map(page =>
   fs.readFileSync("client/" + page + ".html", "utf8")).join("\n");
 // Audit all local scripts actually loaded by the page, including mic controls.
 const client = [...html.matchAll(/<script\b[^>]*\bsrc="\/?([\w.-]+\.js)(?:\?[^"]*)?"/g)]
   .map(([, file]) => fs.readFileSync("client/" + file, "utf8")).join("\n");
 const server = fs.readFileSync("server/index.js", "utf8");
-const accounts = fs.readFileSync("server/accounts/router.js", "utf8");
+const accounts = ["router", "google", "owner"].map(file =>
+  fs.readFileSync("server/accounts/" + file + ".js", "utf8")).join("\n");
 
 test("every visible form control is wired into the client application", () => {
   const controls = [...html.matchAll(/<(?:button|input|select|textarea)\b[^>]*\bid="([^"]+)"[^>]*>/g)]
@@ -34,7 +35,7 @@ test("every literal API path called by the client has a server route", () => {
     .map((match) => match[2])
     .filter((path) => path.startsWith("/api/"))
     .map((path) => path.split("?")[0].replace(/\$\{[^}]+\}/g, ":param").replace(/\/$/, ""));
-  for (const match of client.matchAll(/\bapi\("([\w/-]+)"/g)) paths.push(accountPrefix + match[1]);
+  for (const match of client.matchAll(/\b(?:api|submit)\("([\w/-]+)"/g)) paths.push(accountPrefix + match[1]);
   const missing = [...new Set(paths.filter((path) => {
     const pathParts = path.split("/");
     return !routes.some((route) => {
