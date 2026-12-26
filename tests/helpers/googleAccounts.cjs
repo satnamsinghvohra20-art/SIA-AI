@@ -12,5 +12,6 @@ OAuth2Client.prototype.verifyIdToken = async ({ idToken, audience }) => {
 require("../../server/openrouterClient").callOpenRouter = async options => {
   if (!options.strictModel || options.model !== "openrouter/free" || options.tools) throw new Error("Expected free text chat only");
   if (options.messages.at(-1).content === "Unreachable") throw new Error("Simulated unavailable provider");
+  if (options.messages.at(-1).content === "Slow member reply") await new Promise(resolve => setTimeout(resolve, 1800));
   return "Fixture reply to " + options.messages.at(-1).content;
 };

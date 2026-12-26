@@ -2,6 +2,7 @@
 
 const byId = id => document.getElementById(id);
 const view = document.body.dataset.view;
+let memberSession;
 const stamp = value => new Date(value).toLocaleString();
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -17,18 +18,20 @@ function note(message = "", error = false) {
 }
 function failure(error) { note(error.message || "Request failed. Please try again.", true); }
 function identityChanged() {
+  try { sessionStorage.removeItem("sia-member-view"); } catch { /* Storage is optional. */ }
   try { localStorage.setItem("sia-account-changed", String(Date.now())); } catch { /* Storage is optional. */ }
 }
 async function api(path, body) {
   const res = await fetch("/api/accounts/" + path, {
     method: body ? "POST" : "GET", cache: "no-store", credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1" },
+    headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1",
+      ...(memberSession ? { "X-SIA-Member-Session": memberSession } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
     if (res.status === 401 && view !== "google") location.replace("/");
-    throw new Error(data?.error || "SIA could not complete the request.");
+    throw Object.assign(new Error(data?.error || "SIA could not complete the request."), { status: data ? res.status : 0 });
   }
   return data;
 }
@@ -57,7 +60,10 @@ async function startGoogle() {
     failure(error);
   }
   try {
-    const { clientId, nonce } = await api("challenge", {});
+    const { clientId, nonce, autoApprove } = await api("challenge", {});
+    byId("approval-policy").textContent = autoApprove
+      ? "Verified Google users can start chatting immediately after sign-in."
+      : "The owner reviews new members before they can start chatting.";
     await new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = "https://accounts.google.com/gsi/client";
@@ -147,6 +153,11 @@ async function startOwner() {
     const data = await api("admin");
     if (requestNumber !== refreshVersion) return;
     accounts = data.accounts;
+    byId("auto-approve").setAttribute("aria-checked", String(data.autoApprove));
+    byId("auto-approve").textContent = data.autoApprove ? "On" : "Off";
+    byId("approval-help").textContent = data.autoApprove
+      ? "Verified Google users can start chatting immediately. Blocked users stay blocked."
+      : "You review new sign-ins. Turning this on also approves everyone waiting. Blocked users stay blocked.";
     refreshed = Date.now();
     if (reset || byId("client-id").value === configured) byId("client-id").value = data.clientId;
     configured = data.clientId;
@@ -166,6 +177,15 @@ async function startOwner() {
     } finally { byId("password").value = ""; }
   }
   let refreshVersion = 0;
+  byId("auto-approve").onclick = event => {
+    const button = event.currentTarget;
+    const enabled = button.getAttribute("aria-checked") !== "true";
+    busy(button, async () => {
+      await api("admin/auto-approval", { enabled });
+      await refresh();
+      note(enabled ? "Automatic approval is on for verified members." : "New members will wait for your approval.");
+    });
+  };
   byId("origin").textContent = location.origin;
   byId("copy-origin").onclick = event => busy(event.currentTarget, async () => {
     await navigator.clipboard.writeText(location.origin);
@@ -186,79 +206,179 @@ async function startOwner() {
 }
 
 async function startMember() {
-  let chats = [];
-  let selected = "";
+  const drafts = new Map();
+  const loaded = new Map();
+  let chats = [], selected = "", locked = false, needsRefresh = false;
   const selector = byId("chats");
   const input = byId("message");
   const thread = byId("messages");
-  function select(id) {
-    const current = chats.find(item => item.id === id);
-    selected = current?.id || "";
+  const pointerKey = "sia-member-view";
+  function pointer() {
+    try {
+      const state = JSON.parse(sessionStorage.getItem(pointerKey));
+      if (state?.session === memberSession) return state;
+    } catch { /* Browsers may disable storage. */ }
+    return {};
+  }
+  function remember(requestId) {
+    // No message content, tokens or drafts go into browser storage.
+    try { sessionStorage.setItem(pointerKey, JSON.stringify({ session: memberSession, chatId: selected, requestId })); }
+    catch { /* The current tab still works without refresh recovery. */ }
+  }
+  function saveDraft() {
+    if (input.value) drafts.set(selected, input.value);
+    else drafts.delete(selected);
+  }
+  function render(chat) {
+    selected = chat?.id || "";
+    if (chat) loaded.set(chat.id, chat);
     selector.replaceChildren(new Option("New chat", ""), ...chats.map(item => new Option(item.title, item.id)));
     selector.value = selected;
-    byId("delete").disabled = !current;
-    input.value = "";
+    byId("delete").disabled = locked || !selected;
+    input.value = drafts.get(selected) || "";
     thread.replaceChildren();
-    if (!current) thread.append(el("p", "What would you like to talk about?"));
-    for (const message of current?.messages || []) {
+    if (!chat) thread.append(el("p", "What would you like to talk about?"));
+    for (const message of chat?.messages || []) {
       const turn = el("article", undefined, "turn " + message.role);
       turn.append(el("small", (message.role === "user" ? "You" : "SIA") + " · " + stamp(message.at)), document.createTextNode(message.content));
       thread.append(turn);
     }
     thread.scrollTop = thread.scrollHeight;
+    remember();
+  }
+  function changed() {
+    try { localStorage.setItem("sia-member-update", crypto.randomUUID()); } catch { /* Optional tab sync. */ }
+  }
+  function lock(value) {
+    locked = value;
+    input.disabled = selector.disabled = byId("new-chat").disabled = byId("send").disabled = value;
+    byId("delete").disabled = value || !selected;
+    if (!value && needsRefresh) {
+      needsRefresh = false;
+      queueMicrotask(syncTabs);
+    }
+  }
+  async function restore(chatId, requestId) {
+    let page;
+    const deadline = Date.now() + 90000;
+    if (requestId) note("Checking the original reply…");
+    do {
+      page = await api("history", { chatId, requestId });
+      if (page.requestStatus !== "running" || Date.now() >= deadline) break;
+      await new Promise(resolve => setTimeout(resolve, 1800));
+    } while (true);
+    chats = page.chats;
+    loaded.clear();
+    for (const id of drafts.keys()) if (id && !chats.some(item => item.id === id)) drafts.delete(id);
+    if (page.requestStatus === "saved") drafts.delete(chatId);
+    render(page.chat);
+    if (page.requestStatus === "running") {
+      remember(requestId);
+      note("SIA is still working on the original message. Refresh to check again.", true);
+    } else if (page.requestStatus === "unknown") {
+      note("SIA could not confirm a saved reply. Check your chat before sending again.", true);
+    } else if (chatId && !page.chat) {
+      note("This chat is no longer available.", true);
+    } else note();
+  }
+  async function switchChat(id, refresh = false) {
+    if (locked) return;
+    saveDraft();
+    note();
+    if (!refresh && (!id || loaded.has(id))) return render(loaded.get(id));
+    lock(true);
+    try { await restore(id); }
+    catch (error) { selector.value = selected; failure(error); }
+    finally { lock(false); }
+  }
+  function syncTabs() {
+    if (byId("workspace").hidden) return;
+    if (locked) needsRefresh = true;
+    else switchChat(selected, true);
   }
   async function load() {
     const data = await api("current");
-    if (data.role !== "member") return location.replace("/");
+    if (data.role !== "member" || (memberSession && memberSession !== data.sessionId)) return location.replace("/");
+    memberSession = data.sessionId;
     const profile = data.profile;
     byId("member-name").textContent = profile.name ? "Hi, " + profile.name : "SIA chat";
     byId("email").textContent = profile.email;
     byId("member").hidden = false;
     byId("waiting").hidden = profile.access === "approved";
-    byId("workspace").hidden = profile.access !== "approved";
-    if (profile.access === "approved") {
-      chats = (await api("chats")).chats;
-      select(chats[0]?.id);
-    }
+    if (profile.access !== "approved") return;
+    const state = pointer();
+    lock(true);
+    try {
+      await restore(state.chatId, state.requestId);
+      byId("workspace").hidden = false;
+    } catch (error) {
+      byId("waiting").hidden = false;
+      byId("waiting").querySelector("h2").textContent = "Could not load your chats";
+      byId("waiting").querySelector("p").textContent = "Your sign-in succeeded. Try loading your saved chats again.";
+      byId("recheck").textContent = "Retry";
+      throw error;
+    } finally { lock(false); }
   }
   byId("recheck").onclick = event => busy(event.currentTarget, load);
-  selector.onchange = () => select(selector.value);
-  byId("new-chat").onclick = () => select("");
+  selector.onchange = () => switchChat(selector.value);
+  byId("new-chat").onclick = () => switchChat("");
   byId("delete").onclick = async () => {
-    if (!selected || !confirm("Delete this SIA chat?")) return;
+    if (locked || !selected || !confirm("Delete this SIA chat?")) return;
     const chatId = selected;
+    lock(true);
     try {
       await api("delete-chat", { chatId });
+      drafts.delete(chatId);
+      loaded.delete(chatId);
       chats = chats.filter(item => item.id !== chatId);
-      select(chats[0]?.id);
-    } catch (error) { failure(error); }
+      render(null);
+      changed();
+      note("Chat deleted.");
+    } catch (error) {
+      if (error.status === 404) await restore(chatId).catch(failure);
+      else failure(error);
+    } finally { lock(false); }
   };
-  byId("send-form").onsubmit = event => {
+  byId("send-form").onsubmit = async event => {
     event.preventDefault();
-    if (!input.value.trim()) return;
-    busy(byId("send"), async () => {
-      input.disabled = selector.disabled = byId("new-chat").disabled = byId("delete").disabled = true;
-      note("SIA is replying…");
-      try {
-        const { chat } = await api("chat", { message: input.value, chatId: selected });
-        chats = [chat, ...chats.filter(item => item.id !== chat.id)];
-        select(chat.id);
-        note();
-      } finally {
-        input.disabled = selector.disabled = byId("new-chat").disabled = false;
-        byId("delete").disabled = !selected;
-        input.focus();
+    if (locked || !input.value.trim()) return;
+    const chatId = selected;
+    const requestId = crypto.randomUUID();
+    saveDraft();
+    remember(requestId);
+    lock(true);
+    note("SIA is replying…");
+    try {
+      const { chat } = await api("chat", {
+        message: input.value, chatId, requestId,
+        expectedMessageCount: loaded.get(chatId)?.messages.length || 0,
+      });
+      drafts.delete(chatId);
+      chats = [{ id: chat.id, title: chat.title }, ...chats.filter(item => item.id !== chat.id)];
+      render(chat);
+      changed();
+      note();
+    } catch (error) {
+      if (!error.status || [502, 504].includes(error.status)) {
+        await restore(chatId, requestId).catch(failure);
+      } else {
+        remember();
+        if (error.status === 404 || error.status === 409) await restore(chatId).catch(failure);
+        failure(error);
       }
-    });
+    } finally {
+      lock(false);
+      input.focus();
+    }
   };
   await load();
-  const signedInAs = byId("email").textContent;
   async function checkAccess() {
     if (document.hidden) return;
     const current = await api("current");
-    if (current.role !== "member" || current.profile.email !== signedInAs) return location.replace("/");
-    if ((current.profile.access === "approved") !== byId("waiting").hidden) await load();
+    if (current.role !== "member" || current.sessionId !== memberSession) return location.replace("/");
+    if (current.profile.access === "approved" && !byId("waiting").hidden) await load();
   }
+  window.addEventListener("storage", event => { if (event.key === "sia-member-update") syncTabs(); });
   document.addEventListener("visibilitychange", () => { checkAccess().catch(failure); });
   setInterval(() => { checkAccess().catch(failure); }, 60000);
 }

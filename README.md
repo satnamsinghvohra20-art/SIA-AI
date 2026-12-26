@@ -27,8 +27,12 @@ register the displayed origin, then save the public client ID in Accounts.
 The field asks for the SIA owner password to confirm changes. Never enter a
 Google password, OAuth client secret or API key there.
 
-Test with a different browser profile. Select **Continue with Google**,
-complete Google's sign-in, then approve the member from the owner account.
+Test with a different browser profile. Select **Continue with Google** and
+complete Google's sign-in. **Accounts → Automatic approval** is on by default.
+Verified Google users can start chatting immediately, including members
+waiting for approval before the update. Blocked accounts stay blocked.
+Turn it off to review future sign-ups manually. Turning it back on approves
+all waiting members. Approved members share the site's free request allowance.
 If the Google app is in testing, the test account must be eligible to use it.
 The Google button appears only after a client ID is saved. A saved ID alone
 does not verify a live sign-in.
@@ -39,6 +43,9 @@ does not verify a live sign-in.
   password has owner privileges. Keep that password private.
 - **Member** can use free text chat after approval. Each Google account gets
   separate saved chats, with a limit of 25 chats and 100 messages per chat.
+  Switching chats keeps unsent drafts in the open tab. Refreshing restores
+  the selected saved chat and checks for any interrupted reply without
+  resubmitting the prompt. Unsent drafts are cleared on refresh.
   A member has no access to the owner's chat, tools or connected computers.
   The site sends the current message and recent context to OpenRouter's free
   model route. Provider limits may apply.

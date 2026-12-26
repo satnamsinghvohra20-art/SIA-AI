@@ -90,13 +90,20 @@ test("Google members get isolated chats and the owner manages access without rec
   assert.equal((await owner("admin")).accounts.length, 0);
 
   const first = (await enter(a, "alpha")).profile;
-  assert.equal(first.access, "pending");
-  await a("chats", null, 403);
-  await a("chat", { message: "hello" }, 403);
+  assert.equal(first.access, "approved");
+  assert.equal((await owner("admin")).autoApprove, true);
+  assert.deepEqual((await a("chats")).chats, []);
+  await a("admin/auto-approval", { enabled: false }, 401);
+  await owner("admin/auto-approval", { enabled: "false" }, 400);
+  await owner("admin/auto-approval", { enabled: false });
   const second = (await enter(b, "beta")).profile;
+  assert.equal(second.access, "pending");
+  await b("chats", null, 403);
+  await b("chat", { message: "hello" }, 403);
   const manage = (account, action, sessionId) => owner("admin/manage", { accountId: account.id, action, sessionId });
-  await manage(first, "approve");
-  await manage(second, "approve");
+  await owner("admin/auto-approval", { enabled: true });
+  assert.equal((await b("current")).profile.access, "approved");
+  assert.deepEqual((await b("chats")).chats, []);
   for (const route of ["admin", "/api/conversations", "/api/history", "/api/desktop-companion/status", "/api/media/config"]) {
     await a(route, null, 401);
   }
@@ -105,8 +112,27 @@ test("Google members get isolated chats and the owner manages access without rec
   }
   await a("chat", { message: "Unreachable" }, 503);
   assert.deepEqual((await a("chats")).chats, []);
-  const { chat } = await a("chat", { message: "private question" });
+  const requestId = require("node:crypto").randomUUID();
+  const firstRequest = { message: "private question", requestId, expectedMessageCount: 0 };
+  const { chat } = await a("chat", firstRequest);
   assert.equal(chat.messages[1].content, "Fixture reply to private question");
+  assert.deepEqual((await a("chat", firstRequest)).chat, chat, "retry must not save another conversation");
+  await a("chat", { ...firstRequest, message: "another prompt" }, 409);
+  await a("chat", { message: "wrong version", chatId: chat.id, expectedMessageCount: 0 }, 409);
+  await a("chat", { message: "bad ID", requestId: "invalid" }, 400);
+  await a("history", { requestId: [requestId] }, 400);
+  await a("delete-chat", {}, 404);
+  const recovered = await a("history", { requestId, chatId: "" });
+  assert.equal(recovered.requestStatus, "saved");
+  assert.deepEqual(recovered.chat, chat);
+  assert.deepEqual(recovered.chats, [{ id: chat.id, title: chat.title }]);
+  const wrongMember = await b("history", { requestId, chatId: chat.id });
+  assert.deepEqual(wrongMember, { requestStatus: "unknown", chat: null, chats: [] });
+  const stale = { "X-SIA-Member-Session": (await a("current")).sessionId };
+  await b("history", {}, 401, stale);
+  await b("chat", { message: "From a stale tab" }, 401, stale);
+  await b("delete-chat", { chatId: chat.id }, 401, stale);
+  assert.equal((await a("history", { chatId: "" })).chat, null, "an empty new chat must remain selected");
   assert.equal((await b("chats")).chats.length, 0);
   await b("chat", { message: "different", chatId: chat.id }, 404);
   await b("delete-chat", { chatId: chat.id }, 404);
@@ -122,14 +148,30 @@ test("Google members get isolated chats and the owner manages access without rec
   assert.equal((await a("chats")).chats.length, 1);
   await stop();
   assert.doesNotMatch(output, /test-identity|private question|alpha@example\.test/);
+  // Upgrade a directory from the version that required manual approval.
+  const directoryFile = path.join(dir, "accounts", "directory.json");
+  const legacy = JSON.parse(await fs.readFile(directoryFile, "utf8"));
+  delete legacy.autoApprove;
+  legacy.accounts.find(row => row.id === second.id).access = "pending";
+  await fs.writeFile(directoryFile, JSON.stringify(legacy));
   await boot();
+  assert.equal((await b("current")).profile.access, "approved");
+  assert.equal((await owner("admin")).autoApprove, true);
+  const migrated = JSON.parse(await fs.readFile(directoryFile, "utf8"));
+  assert.equal(migrated.accounts.find(row => row.id === second.id).access, "approved");
   assert.equal((await a("chats")).chats[0].id, chat.id);
+  assert.equal((await a("chat", firstRequest)).chat.id, chat.id);
+  assert.equal((await a("history", { requestId })).chats.length, 1);
   await other("chats", null, 401);
   await a("delete-chat", { chatId: chat.id });
   assert.deepEqual((await a("chats")).chats, []);
+  assert.equal((await a("history", { requestId })).requestStatus, "unknown");
   await manage(first, "block");
   await a("chats", null, 401);
+  await owner("admin/auto-approval", { enabled: false });
+  await owner("admin/auto-approval", { enabled: true });
   await enter(a, "alpha", 403);
+  assert.equal((await owner("admin")).accounts.find(row => row.id === first.id).access, "blocked");
   await manage(first, "approve");
   await enter(a, "alpha");
   await manage(first, "revokeAll");

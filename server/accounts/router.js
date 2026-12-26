@@ -7,6 +7,7 @@ const { createAccountStore } = require("./store");
 const google = new OAuth2Client();
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const CHALLENGE_MS = 10 * 60 * 1000;
+const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const COOKIE = "sia_google_challenge";
 const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" };
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -39,6 +40,13 @@ function profile({ id, name, email, access, lastLogin, loginCount }) {
   return { id, name, email, access, lastLogin, loginCount };
 }
 
+function applyApprovalPolicy(directory) {
+  if (directory.autoApprove === false) return;
+  for (const account of directory.accounts) {
+    if (account.access === "pending") account.access = "approved";
+  }
+}
+
 function publicAccount(account) {
   return {
     ...profile(account),
@@ -52,9 +60,19 @@ function publicAccount(account) {
 function createAccountsRouter({ store = createAccountStore(), verify = verifyGoogle, loginLimiter, chatLimiter, answer }) {
   const router = Router();
   const challenges = new Map();
-  const running = new Set();
-  const read = () => store.read("directory");
-  const update = mutate => store.update("directory", mutate);
+  const running = new Map();
+  const update = mutate => store.update("directory", directory => {
+    applyApprovalPolicy(directory);
+    return mutate(directory);
+  });
+  const read = async () => {
+    const directory = await store.read("directory");
+    // Older installations had no setting and may have a waiting list.
+    if (directory.autoApprove !== false && directory.accounts.some(item => item.access === "pending")) {
+      return update(current => current);
+    }
+    return directory;
+  };
   const route = handler => async (req, res) => {
     try { await handler(req, res); }
     catch (error) {
@@ -75,20 +93,20 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     if (auth.isOwner(req)) return res.json({ role: "owner" });
     const directory = await read();
     const member = sessionFor(directory, req.cookies?.[auth.AUTH_COOKIE]);
-    if (member) return res.json({ role: "member", profile: profile(member.account) });
+    if (member) return res.json({ role: "member", profile: profile(member.account), sessionId: member.session.id });
     res.json({ role: "visitor", googleEnabled: Boolean(directory.clientId) });
   }));
 
   router.post("/challenge", loginLimiter, route(async (req, res) => {
     if (auth.isOwner(req)) throw issue(409, "Sign out of the owner account before switching users.");
-    const { clientId } = await read();
+    const { clientId, autoApprove } = await read();
     if (!clientId) throw issue(409, "The owner has not enabled Google sign-in.");
     for (const [key, item] of challenges) if (item.until <= Date.now()) challenges.delete(key);
     if (challenges.size >= 1000) throw issue(429, "Too many sign-in attempts. Try again later.");
     const nonce = randomBytes(32).toString("hex");
     challenges.set(nonce, { clientId, until: Date.now() + CHALLENGE_MS });
     res.cookie(COOKIE, nonce, { ...cookieOptions, sameSite: "strict", maxAge: CHALLENGE_MS });
-    res.json({ clientId, nonce });
+    res.json({ clientId, nonce, autoApprove: autoApprove !== false });
   }));
 
   router.post("/google", loginLimiter, route(async (req, res) => {
@@ -119,7 +137,8 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       let user = directory.accounts.find(item => item.subject === claims.sub);
       if (!user) {
         if (directory.accounts.length >= 500) throw issue(409, "New sign-ins are full. Contact the SIA owner.");
-        user = { id: randomUUID(), subject: claims.sub, access: "pending", sessions: [], loginCount: 0 };
+        const access = directory.autoApprove === false ? "pending" : "approved";
+        user = { id: randomUUID(), subject: claims.sub, access, sessions: [], loginCount: 0 };
         directory.accounts.push(user);
       }
       if (user.access === "blocked") throw issue(403, "Your SIA access is blocked. Contact the SIA owner.");
@@ -152,7 +171,17 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   router.use("/admin", auth.requireAuth);
   router.get("/admin", route(async (_req, res) => {
     const directory = await read();
-    res.json({ clientId: directory.clientId, accounts: directory.accounts.map(publicAccount).sort((a, b) => b.lastLogin - a.lastLogin) });
+    res.json({ clientId: directory.clientId, autoApprove: directory.autoApprove !== false,
+      accounts: directory.accounts.map(publicAccount).sort((a, b) => b.lastLogin - a.lastLogin) });
+  }));
+  router.post("/admin/auto-approval", route(async (req, res) => {
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") throw issue(400, "Choose automatic or manual member approval.");
+    await update(directory => {
+      directory.autoApprove = enabled;
+      applyApprovalPolicy(directory);
+    });
+    res.json({ ok: true, autoApprove: enabled });
   }));
   router.post("/admin/setup", loginLimiter, route(async (req, res) => {
     if (!auth.checkPassword(req.body?.password)) throw issue(403, "The SIA owner password is incorrect.");
@@ -189,14 +218,35 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   async function approved(req) {
     const member = sessionFor(await read(), req.cookies?.[auth.AUTH_COOKIE]);
     if (!member) throw issue(401, "Please sign in again.");
+    const expected = req.get("X-SIA-Member-Session");
+    if (expected && expected !== member.session.id) throw issue(401, "Your sign-in changed. Reload this page.");
     if (member.account.access !== "approved") throw issue(403, "Waiting for the SIA owner to approve access.");
     return "member-" + member.account.id;
   }
   router.get("/chats", route(async (req, res) => {
     res.json(await store.read(await approved(req)));
   }));
+  // Fetch just the selected conversation and a lightweight list. A recovering
+  // tab can locate a reply by its request ID without re-running the model.
+  router.post("/history", route(async (req, res) => {
+    const key = await approved(req);
+    const { chatId, requestId } = req.body || {};
+    if (requestId != null && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) throw issue(400, "Invalid message request ID.");
+    const pending = running.get(key);
+    const { chats } = await store.read(key);
+    const saved = requestId && chats.find(entry => entry.messages.some(m => m.requestId === requestId));
+    const chat = saved || (chatId == null ? chats[0] : chats.find(item => item.id === chatId));
+    res.json({
+      chats: chats.map(({ id, title }) => ({ id, title })),
+      chat: chat || null,
+      requestStatus: !requestId ? null : saved ? "saved" : pending?.requestId === requestId ? "running" : "unknown",
+    });
+  }));
   router.post("/delete-chat", route(async (req, res) => {
-    await store.update(await approved(req), data => {
+    const key = await approved(req);
+    const pending = running.get(key);
+    if (pending && pending.chatId === req.body?.chatId) throw issue(409, "Wait for the reply before deleting this chat.");
+    await store.update(key, data => {
       const index = data.chats.findIndex(chat => chat.id === req.body?.chatId);
       if (index < 0) throw issue(404, "Chat not found.");
       data.chats.splice(index, 1);
@@ -205,18 +255,33 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   }));
   router.post("/chat", chatLimiter, route(async (req, res) => {
     const key = await approved(req);
-    const { message, chatId } = req.body || {};
+    const { message, chatId, requestId, expectedMessageCount } = req.body || {};
+    if (requestId != null && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) throw issue(400, "Invalid message request ID.");
     if (typeof message !== "string" || !message.trim() || message.length > 4000) throw issue(400, "Enter a message up to 4,000 characters.");
     if (running.has(key)) throw issue(409, "Wait for your current reply to finish.");
-    running.add(key);
+    running.set(key, { chatId, requestId });
     try {
       const { chats } = await store.read(key);
+      if (requestId) {
+        const original = chats.find(chat => chat.messages.some(m => m.requestId === requestId));
+        if (original) {
+          const turn = original.messages.find(m => m.requestId === requestId);
+          if (turn.content !== message.trim() || (chatId ? chatId !== original.id : turn !== original.messages[0])) {
+            throw issue(409, "This request ID has already been used for a different message.");
+          }
+          return res.json({ chat: original });
+        }
+      }
       const current = chatId ? chats.find(chat => chat.id === chatId) : null;
       if (chatId && !current) throw issue(404, "Chat not found.");
       if (!chatId && chats.length >= 25) throw issue(409, "Delete a previous chat to start another one.");
       const previous = current?.messages || [];
+      if (expectedMessageCount !== undefined && previous.length !== expectedMessageCount) {
+        throw issue(409, "This chat changed in another tab. Check the latest messages before sending.");
+      }
       if (previous.length >= 100) throw issue(409, "Start a new chat to continue.");
       const user = { role: "user", content: message.trim(), at: Date.now() };
+      if (requestId) user.requestId = requestId;
       let text;
       try {
         text = await answer({
@@ -229,11 +294,15 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
       if (await approved(req) !== key) throw issue(403, "Access changed. Sign in again.");
       const reply = { role: "assistant", content: text.trim().slice(0, 12000), at: Date.now() };
       const chat = await store.update(key, data => {
+        if (requestId && data.chats.some(entry => entry.messages.some(m => m.requestId === requestId))) {
+          throw issue(409, "This message was already saved.");
+        }
         const existing = chatId ? data.chats.find(item => item.id === chatId) : null;
         if (chatId && (!existing || existing.messages.length !== previous.length)) throw issue(409, "This chat changed. Refresh to continue.");
         if (!chatId && data.chats.length >= 25) throw issue(409, "Delete a previous chat to start another one.");
         const record = existing || { id: randomUUID(), title: user.content.slice(0, 72), messages: [] };
-        if (!existing) data.chats.unshift(record);
+        if (existing) data.chats.splice(data.chats.indexOf(existing), 1);
+        data.chats.unshift(record);
         record.messages.push(user, reply);
         return record;
       });

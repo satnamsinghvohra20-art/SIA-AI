@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Accounts · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=1">
-  <script defer src="/accounts.js?v=1"></script>
+  <link rel="stylesheet" href="/accounts.css?v=2">
+  <script defer src="/accounts.js?v=2"></script>
 </head>
 <body data-view="owner">
   <div class="shell">
@@ -19,8 +19,15 @@
         <div><div class="kicker">Owner controls</div><h1>Accounts</h1></div>
         <button id="refresh" type="button">Refresh</button>
       </div>
-      <p>Review who has signed in with Google. Approving a member gives them their own SIA text chats. Your PC, messages and owner workspace stay private.</p>
+      <p>Review Google sign-ins and manage access to SIA. Each member gets their own text chats. Your PC, messages and owner workspace stay private.</p>
       <div id="owner" hidden>
+        <section class="card approval-setting">
+          <div>
+            <h2>Automatic approval</h2>
+            <small id="approval-help">Verified Google users get member chat access. Blocked users stay blocked.</small>
+          </div>
+          <button id="auto-approve" type="button" role="switch" aria-checked="false" aria-label="Automatically approve verified Google users" aria-describedby="approval-help">Off</button>
+        </section>
         <details id="setup" class="card">
           <summary>Google sign-in <span class="badge" id="setup-state"></span></summary>
           <ol>

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Google sign-in · SIA</title>
-  <link rel="stylesheet" href="/accounts.css?v=1">
-  <script defer src="/accounts.js?v=1"></script>
+  <link rel="stylesheet" href="/accounts.css?v=2">
+  <script defer src="/accounts.js?v=2"></script>
 </head>
 <body data-view="google">
   <div class="shell">
@@ -19,7 +19,8 @@
         <div class="kicker">Member access</div>
         <h1>Sign in to SIA</h1>
         <p>Google shares your name, email and account identifier with SIA. The SIA owner can see your name, verified email, sign-in times and SIA session status, and can approve or revoke your access.</p>
-        <p>New members need approval before starting a chat. SIA does not request access to Gmail, Drive, contacts or your Google password.</p>
+        <p id="approval-policy"></p>
+        <p>SIA does not request access to Gmail, Drive, contacts or your Google password.</p>
         <div id="google-button"></div>
         <p id="google-progress" role="status">Checking Google sign-in…</p>
         <button type="button" id="retry" hidden>Try again</button>
