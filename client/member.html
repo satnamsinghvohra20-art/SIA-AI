@@ -5,23 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Member chat · SIA</title>
   <link rel="stylesheet" href="/accounts.css?v=8">
+  <link rel="stylesheet" href="/studio.css?v=1">
+  <script defer src="/studio.js?v=1"></script>
   <script defer src="/support.js?v=1"></script>
-  <script defer src="/accounts.js?v=9"></script>
+  <script defer src="/accounts.js?v=10"></script>
 </head>
 <body data-view="member">
   <div class="shell">
     <header>
-      <a class="brand" href="/" aria-label="SIA home"><span>∞</span> SIA</a>
-      <nav><button id="signout" type="button">Sign out</button></nav>
+      <a class="sia-logo" href="/" aria-label="Sia home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3C26 17 29 21 45 24C29 27 26 31 24 45C22 31 19 27 3 24C19 21 22 17 24 3Z" fill="currentColor"/><circle cx="38" cy="9" r="4" fill="#ffce99"/></svg>Sia</a>
+      <nav>
+        <button id="browse" type="button" aria-haspopup="dialog">History</button>
+        <button id="new-chat" type="button">＋ New chat</button>
+        <button type="button" class="motion" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5V15M13 5V15"/></svg></button>
+        <button id="profile" type="button" aria-haspopup="dialog">Account</button>
+      </nav>
     </header>
+    <dialog id="history-panel" aria-labelledby="history-title">
+      <form method="dialog"><h2 id="history-title">Chat history</h2><button aria-label="Close history">×</button></form>
+      <input type="search" id="chat-filter" placeholder="Search by title…" aria-label="Search by title" autofocus>
+      <div id="results"></div>
+    </dialog>
     <p role="status" id="notice" hidden></p>
     <main>
       <div id="member" hidden>
-        <div class="kicker">Member space</div>
+        <dialog id="profile-panel" aria-labelledby="member-name">
+          <form method="dialog"><span class="eyebrow">Account</span><button aria-label="Close account panel">×</button></form>
         <h1 id="member-name">SIA chat</h1>
         <p id="email"></p>
         <p class="session-info" id="member-session"></p>
         <small id="presence-info">The SIA owner can see your sign-in device type, browser and whether a SIA tab is visible.</small>
+        <button id="signout" type="button">Sign out</button>
+        </dialog>
         <details class="card support" id="member-support" hidden>
           <summary>Live support <span class="badge" id="support-badge">Request help</span></summary>
           <p id="support-note" role="status"></p>
@@ -61,19 +76,31 @@
           <button id="recheck">Check access</button>
         </section>
         <section id="workspace" hidden>
-          <div class="row">
-            <button id="new-chat" type="button">+ New chat</button>
+          <div class="chat-tools">
             <select id="chats" aria-label="Previous chats"></select>
-            <button id="delete" class="danger" type="button" disabled>Delete chat</button>
+            <button id="export" type="button" disabled>Export</button>
+            <button id="delete" class="danger" type="button" disabled>Delete</button>
           </div>
           <div class="thread" role="log" aria-label="Current chat" id="messages"></div>
+          <section class="start" id="suggestions" aria-labelledby="greeting">
+            <canvas class="silk" aria-hidden="true"></canvas>
+            <h2 id="greeting">What’s on your <em>mind?</em></h2>
+            <p>Start with a question or try a suggestion.</p>
+            <div class="starters"></div>
+          </section>
           <form id="send-form">
-            <div class="row">
-              <textarea id="message" maxlength="4000" rows="3" required placeholder="Ask SIA a question…" aria-label="Message"></textarea>
-              <button class="primary" id="send" type="submit">Send</button>
+            <textarea id="message" maxlength="4000" rows="1" required placeholder="Ask Sia anything…" aria-label="Message"></textarea>
+            <div class="compose-actions">
+              <button type="button" id="ideas">Prompts</button>
+              <span id="count">0 / 4000</span>
+              <button class="primary" id="send" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11L12 4L19 11"/></svg></button>
             </div>
           </form>
-          <small>SIA saves these chats to your account. Recent messages go to a free OpenRouter model. Member chat has no PC or messaging controls.</small>
+          <small class="disclosure">Chats are saved in Sia. Recent messages go to a free OpenRouter model.</small>
+          <dialog id="ideas-panel" aria-labelledby="ideas-title">
+            <form method="dialog"><h2 id="ideas-title">Prompt library</h2><button aria-label="Close prompts">×</button></form>
+            <div class="prompt-list"></div>
+          </dialog>
           <details id="close-account" hidden>
             <summary>Close my SIA account</summary>
             <p>Delete any saved chats first. Closing your account permanently removes your username and signs out all your sessions.</p>

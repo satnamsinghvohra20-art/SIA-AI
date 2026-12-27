@@ -3,27 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a101a">
+  <meta name="theme-color" content="#0c0d14">
   <title>Sign in · SIA</title>
-  <link rel="stylesheet" href="/owner-login.css?v=1">
+  <link rel="stylesheet" href="/studio.css?v=1">
+  <script defer src="/studio.js?v=1"></script>
   <script defer src="/owner-login.js?v=2"></script>
 </head>
-<body>
-  <main aria-labelledby="title">
-    <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 144 72" fill="none" stroke-linecap="round" stroke-width="10">
-        <defs>
-          <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2=".4">
-            <stop stop-color="#74ffdc"/><stop offset=".52" stop-color="#34ccf9"/><stop offset="1" stop-color="#647bff"/>
-          </linearGradient>
-        </defs>
-        <path d="M72 36C89 13 97 9 109 9C125 9 135 21 135 36S125 63 109 63C83 63 63 9 35 9C19 9 9 21 9 36S19 63 35 63C47 63 56 58 72 36Z" stroke="url(#ribbon)"/>
-        <path d="M60 22Q72 35 84 50" stroke="#162039" stroke-opacity=".5" stroke-width="12"/>
-        <path d="M58 20Q72 35 86 52" stroke="#34ccf9"/>
-      </svg>
+<body class="welcome">
+  <section class="art" aria-label="Sia">
+    <div class="art-top"><a class="sia-logo" href="/" aria-label="Sia home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3C26 17 29 21 45 24C29 27 26 31 24 45C22 31 19 27 3 24C19 21 22 17 24 3Z" fill="currentColor"/><circle cx="38" cy="9" r="4" fill="#ffce99"/></svg>Sia</a><button type="button" class="motion" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5V15M13 5V15"/></svg></button></div>
+    <canvas class="silk" aria-hidden="true"></canvas>
+    <div class="intro"><p class="eyebrow">Your AI assistant</p>
+      <h2>What’s on<br>your <em>mind?</em></h2>
     </div>
-    <h1 id="title">SIA</h1>
-    <p class="subtitle">Sign in with any verified Google account</p>
+  </section>
+  <main aria-labelledby="title">
+    <h1 id="title">Welcome to Sia</h1>
+    <p class="subtitle">Sign in with any verified Google account to start a conversation or pick up where you left off.</p>
     <div id="google-button" aria-label="Google sign-in"></div>
     <p id="status" role="status">Loading Google sign-in…</p>
     <button id="retry" type="button" hidden>Try again</button>

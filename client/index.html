@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SIA · Adaptive AI Assistant</title>
   <link rel="stylesheet" href="style.css?v=2.6.28" />
+  <link rel="stylesheet" href="/studio.css?v=1">
+  <script defer src="/studio.js?v=1"></script>
 </head>
-<body>
+<body class="owner-view">
   <p id="auth-retry" role="alert" hidden>SIA could not check your sign-in. <a href="/">Try again</a></p>
   <div class="app" id="app-root">
     <!-- SIA status bar -->
@@ -22,31 +24,27 @@
 
     <header class="app-header">
       <div class="header-top">
-        <div class="brand">
-          <span class="brand-dot hiltron-reactor-dot"></span>
-          <h1>Sia</h1>
-          <span class="brand-badge hiltron-badge">SOVEREIGN CORE</span>
-        </div>
+        <div class="brand"><a class="sia-logo" href="/" aria-label="Sia home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3C26 17 29 21 45 24C29 27 26 31 24 45C22 31 19 27 3 24C19 21 22 17 24 3Z" fill="currentColor"/><circle cx="38" cy="9" r="4" fill="#ffce99"/></svg>Sia</a><button type="button" class="motion" aria-label="Pause motion" title="Pause motion"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5V15M13 5V15"/></svg></button></div>
         <div class="header-actions">
           <button id="sentinel-btn" class="live-voice-btn sentinel-btn" type="button" title="View Sia Ambient Sentinel Daily Briefing & Health">
             <span class="live-orb-mini sentinel-orb-glow"></span>
-            <span>🛡️ Sentinel</span>
+            <span>Sentinel</span>
           </button>
           <button id="consensus-toggle-btn" class="live-voice-btn consensus-btn" type="button" title="Toggle Council of configured AI models">
             <span class="live-orb-mini consensus-orb-glow"></span>
-            <span>🏛️ Council of AI</span>
+            <span>Council</span>
           </button>
           <button id="knowledge-btn" class="live-voice-btn memory-btn" type="button" title="View Sia's Long-Term Knowledge Graph">
             <span class="live-orb-mini memory-orb-glow"></span>
-            <span>🧠 Memory Graph</span>
+            <span>Memory</span>
           </button>
           <button id="models-catalog-btn" class="live-voice-btn models-btn" type="button" title="Browse available AI models">
             <span class="live-orb-mini model-orb-glow"></span>
-            <span id="models-btn-label">🌐 AI Models</span>
+            <span id="models-btn-label">Models</span>
           </button>
           <button id="media-studio-btn" class="live-voice-btn media-studio-btn" type="button" title="Generate or edit images and videos">
             <span class="live-orb-mini"></span>
-            <span>🎨 Media Studio</span>
+            <span>Studio</span>
           </button>
           <button id="device-control-btn" class="live-voice-btn" type="button" title="Open Device Control">
             <span class="live-orb-mini"></span>
@@ -54,7 +52,7 @@
           </button>
           <button id="live-voice-btn" class="live-voice-btn jarvis-hud-btn" type="button" title="Start Sia Live and speak naturally. The microphone listens while Live Voice is open; mute or close it to stop.">
             <span class="live-orb-mini jarvis-orb-glow"></span>
-            <span>⚡ Sia Live</span>
+            <span>Sia Live</span>
           </button>
           <button id="voice-toggle-btn" class="voice-toggle-btn" type="button" title="Auto-speak AI responses (Voice Mode)">
             <svg class="voice-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -178,34 +176,11 @@
 
     <main class="chat-window" id="chat-window">
       <div class="empty-state" id="empty-state">
-        <div class="empty-hero-orb hiltron-reactor-orb"></div>
-        <p class="empty-title">Meet SIA</p>
-        <p class="empty-sub">A practical AI assistant that routes tasks, remembers useful context, and asks before consequential device actions.</p>
-        <div class="starter-chips-grid" id="starter-chips-grid">
-          <button class="starter-chip" data-prompt="play interstellar soundtrack on spotify" type="button">
-            <span class="chip-icon">🎵</span>
-            <span class="chip-label">Acoustic Resonance: Interstellar</span>
-          </button>
-          <button class="starter-chip" data-prompt="open flipkart and place order for iphone 15" type="button">
-            <span class="chip-icon">🛒</span>
-            <span class="chip-label">Find iPhone 15 options</span>
-          </button>
-          <button class="starter-chip" data-prompt="Initiate a full-scale multi-model council debate analyzing quantum computing architectures vs classical supercomputers." type="button">
-            <span class="chip-icon">🏛️</span>
-            <span class="chip-label">Quantum AI Council Deliberation</span>
-          </button>
-          <button class="starter-chip" data-prompt="Write an ultra-high performance async Python FastAPI backend with Redis caching and JWT authentication" type="button">
-            <span class="chip-icon">⚡</span>
-            <span class="chip-label">FastAPI Architecture Synthesis</span>
-          </button>
-          <button class="starter-chip" data-prompt="take a screenshot of my screen and analyze what is open" type="button">
-            <span class="chip-icon">🖼️</span>
-            <span class="chip-label">Omni-Vision UI Screen Analysis</span>
-          </button>
-          <button class="starter-chip" data-prompt="Run full system hardware diagnostic and memory telemetry check" type="button">
-            <span class="chip-icon">🛡️</span>
-            <span class="chip-label">System Hardware Diagnostics</span>
-          </button>
+        <div class="start">
+          <canvas class="silk" aria-hidden="true"></canvas>
+          <h2>What’s on your <em>mind?</em></h2>
+          <p>Ask Sia a question or start a guided task.</p>
+          <div class="starters"></div>
         </div>
       </div>
 
@@ -522,7 +497,7 @@
           <input
             id="message-input"
             type="text"
-            placeholder="Type or speak your task... (or drag & drop files)"
+            placeholder="Ask Sia anything…"
             autocomplete="off"
           />
           <button type="button" id="mic-btn" class="mic-btn" title="Record one voice instruction; for continuous voice requests, start Sia Live and speak naturally.">
@@ -567,7 +542,7 @@
   <script src="fileDownload.js?v=1.0.0"></script>
   <script src="voiceActivity.js?v=1.0.19"></script>
   <script src="workflows.js?v=1.0.1"></script>
-  <script src="app.js?v=2.7.82"></script>
+  <script src="app.js?v=2.7.84"></script>
   <script src="micCheck.js?v=1.0.0"></script>
 </body>
 </html>

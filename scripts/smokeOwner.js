@@ -43,6 +43,8 @@ module.exports = async function smokeOwner(browser, base, wait) {
   assert.equal(await run("!!document.querySelector('input[type=password], #member-form, #signup-mode, #app-root')"), false);
   await run("window.testAccount='another';document.querySelector('#choose').click();true");
   await check("document.querySelector('#workspace')?.hidden===false", "member chat");
+  await run("document.getElementById('ideas').click(); document.querySelector('.prompt-list button').click(); true");
+  assert.equal(await run("document.getElementById('message').value.length > 10 && !document.querySelector('.turn')"), true);
   assert.equal(await run("!document.querySelector('#app-root') && document.documentElement.scrollWidth<=innerWidth"), true);
   await run("document.querySelector('#message').value='Hello';document.querySelector('#send-form').requestSubmit();true");
   await check("document.querySelector('#messages')?.textContent.includes('Fixture reply to Hello')", "member reply");

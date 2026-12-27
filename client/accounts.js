@@ -450,6 +450,61 @@ async function startMember() {
     if (input.value) drafts.set(selected, input.value);
     else drafts.delete(selected);
   }
+  function resizeDraft() {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 144) + "px";
+    byId("count").textContent = input.value.length + " / 4000";
+  }
+  input.addEventListener("input", resizeDraft);
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing && !event.shiftKey &&
+        (event.ctrlKey || event.metaKey || matchMedia("(pointer:fine)").matches)) {
+      event.preventDefault();
+      byId("send-form").requestSubmit();
+    }
+  });
+  function listHistory() {
+    const query = byId("chat-filter").value.trim().toLocaleLowerCase();
+    const results = byId("results");
+    results.replaceChildren();
+    for (const item of chats.filter(row => row.title.toLocaleLowerCase().includes(query))) {
+      const button = el("button", item.title);
+      button.type = "button";
+      button.setAttribute("aria-current", String(item.id === selected));
+      button.onclick = () => {
+        byId("history-panel").close();
+        switchChat(item.id);
+      };
+      results.append(button);
+    }
+    if (!results.children.length) results.append(el("p", query ? "No matching chats." : "Your saved chats will appear here."));
+  }
+  byId("chat-filter").oninput = listHistory;
+  byId("browse").onclick = () => {
+    byId("chat-filter").value = "";
+    listHistory();
+    byId("history-panel").showModal();
+  };
+  byId("profile").onclick = () => byId("profile-panel").showModal();
+  byId("ideas").onclick = () => byId("ideas-panel").showModal();
+  document.addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" &&
+        !byId("workspace").hidden && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      byId("browse").click();
+    }
+  });
+  byId("export").onclick = () => {
+    const chat = loaded.get(selected);
+    if (!chat) return;
+    const text = chat.messages.map(m => (m.role === "user" ? "You" : "Sia") +
+      " · " + stamp(m.at) + "\n" + m.content).join("\n\n");
+    const link = el("a");
+    link.href = URL.createObjectURL(new Blob([text], { type:"text/plain;charset=utf-8" }));
+    link.download = "Sia-" + new Date().toISOString().slice(0,10) + ".txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  };
   function render(chat) {
     selected = chat?.id || "";
     if (chat) loaded.set(chat.id, chat);
@@ -458,13 +513,27 @@ async function startMember() {
     byId("delete").disabled = locked || !selected;
     input.value = drafts.get(selected) || "";
     thread.replaceChildren();
-    if (!chat) thread.append(el("p", "What would you like to talk about?"));
+    thread.hidden = !chat;
+    byId("suggestions").hidden = Boolean(chat);
+    byId("export").disabled = locked || !selected;
+    if (byId("history-panel").open) listHistory();
+    requestAnimationFrame(resizeDraft);
     for (const message of chat?.messages || []) {
       const turn = el("article", undefined, "turn " + message.role);
       turn.append(el("small", (message.role === "user" ? "You" : "SIA") + " · " + stamp(message.at)), document.createTextNode(message.content));
+      const copy = el("button", "Copy", "copy-turn");
+      copy.type = "button";
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(message.content);
+          copy.textContent = "Copied";
+          setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+        } catch { note("Clipboard unavailable. Select the message to copy it.", true); }
+      };
+      turn.firstChild.append(copy);
       thread.append(turn);
     }
-    thread.scrollTop = thread.scrollHeight;
+    requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
     remember();
   }
   function changed() {
@@ -473,7 +542,9 @@ async function startMember() {
   function lock(value) {
     locked = value;
     input.disabled = selector.disabled = byId("new-chat").disabled = byId("send").disabled = value;
-    byId("delete").disabled = value || !selected;
+    byId("export").disabled = byId("delete").disabled = value || !selected;
+    byId("ideas").disabled = byId("browse").disabled = value;
+    byId("send-form").setAttribute("aria-busy", String(value));
     if (!value && needsRefresh) {
       needsRefresh = false;
       queueMicrotask(syncTabs);
@@ -523,7 +594,7 @@ async function startMember() {
     const firstVisit = !memberSession;
     memberSession = data.sessionId;
     googleOnly = data.googleOnly === true;
-    if (googleOnly) byId("presence-info").textContent = "Your chats are saved to this Google account in SIA. Chat has no device access.";
+    if (googleOnly) byId("presence-info").textContent = "Sia saves your chats separately for this account. Chat has no device access.";
     if (firstVisit) checkIn();
     const profile = data.profile;
     showSession("member-session", data.session);
@@ -539,6 +610,7 @@ async function startMember() {
     try {
       await restore(state.chatId, state.requestId);
       byId("workspace").hidden = false;
+      resizeDraft();
     } catch (error) {
       byId("waiting").hidden = false;
       byId("waiting").querySelector("h2").textContent = "Could not load your chats";

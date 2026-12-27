@@ -928,7 +928,7 @@ function loadModels() {
 
       // Populate model overrides from the current catalog response.
       if (overrideSelect) {
-        overrideSelect.innerHTML = `<option value="">🤖 Auto-Route (Intelligent)</option>`;
+        overrideSelect.innerHTML = `<option value="">Auto-route</option>`;
 
         const catGroup = document.createElement("optgroup");
         catGroup.label = "⚡ Specialized Superpowers (Auto)";
@@ -1081,7 +1081,7 @@ function selectModel(model) {
   }
 
   if (modelsBtnLabel) {
-    modelsBtnLabel.textContent = model ? `${model.icon || "⚡"} ${model.name.split(" ")[0]}` : "🌐 AI Models";
+    modelsBtnLabel.textContent = model ? `${model.icon || "⚡"} ${model.name.split(" ")[0]}` : "Models";
   }
 
   renderModelCards();
@@ -5031,22 +5031,6 @@ if (workflowDialog) {
     } catch (error) { workflowError.textContent = error.message; }
   });
 }
-
-document.addEventListener("click", (e) => {
-  const chip = e.target.closest(".starter-chip");
-  if (!chip) return;
-  const promptText = chip.dataset.prompt;
-  if (!promptText || !input) return;
-  input.value = promptText;
-  input.focus();
-  if (composer) {
-    if (typeof composer.requestSubmit === "function") {
-      composer.requestSubmit();
-    } else {
-      composer.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-    }
-  }
-});
 
 // ============================================================
 // Global Keyboard Shortcuts (Ctrl+K, Ctrl+M, Escape, Ctrl+Enter)
