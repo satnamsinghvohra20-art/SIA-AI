@@ -543,7 +543,7 @@ async function startMember() {
     locked = value;
     input.disabled = selector.disabled = byId("new-chat").disabled = byId("send").disabled = value;
     byId("export").disabled = byId("delete").disabled = value || !selected;
-    byId("ideas").disabled = byId("browse").disabled = value;
+    byId("voice-launch").disabled = byId("ideas").disabled = byId("browse").disabled = value;
     byId("send-form").setAttribute("aria-busy", String(value));
     if (!value && needsRefresh) {
       needsRefresh = false;
@@ -575,6 +575,7 @@ async function startMember() {
   }
   async function switchChat(id, refresh = false) {
     if (locked) return;
+    if (id !== selected && byId("voice-panel").open) byId("voice-panel").close();
     saveDraft();
     note();
     if (!refresh && (!id || loaded.has(id))) return render(loaded.get(id));
@@ -585,6 +586,7 @@ async function startMember() {
   }
   function syncTabs() {
     if (byId("workspace").hidden) return;
+    if (byId("voice-panel").open) byId("voice-panel").close();
     if (locked) needsRefresh = true;
     else switchChat(selected, true);
   }
@@ -654,7 +656,11 @@ async function startMember() {
   };
   byId("send-form").onsubmit = async event => {
     event.preventDefault();
-    if (locked || !input.value.trim()) return;
+    if (byId("voice-panel").open) return;
+    await sendMessage(input.value);
+  };
+  async function sendMessage(message, spoken = false) {
+    if (locked || !message.trim()) return;
     const chatId = selected;
     const requestId = crypto.randomUUID();
     saveDraft();
@@ -663,14 +669,15 @@ async function startMember() {
     note("SIA is replying…");
     try {
       const { chat } = await api("chat", {
-        message: input.value, chatId, requestId,
+        message, chatId, requestId,
         expectedMessageCount: loaded.get(chatId)?.messages.length || 0,
       });
-      drafts.delete(chatId);
+      if (!spoken) drafts.delete(chatId);
       chats = [{ id: chat.id, title: chat.title }, ...chats.filter(item => item.id !== chat.id)];
       render(chat);
       changed();
       note();
+      return chat.messages.at(-1).content;
     } catch (error) {
       if (!error.status || [502, 504].includes(error.status)) {
         await restore(chatId, requestId).catch(failure);
@@ -681,9 +688,14 @@ async function startMember() {
       }
     } finally {
       lock(false);
-      input.focus();
+      if (!spoken) input.focus();
     }
-  };
+  }
+  if (window.setupVoiceChat) {
+    window.setupVoiceChat(text => sendMessage(text, true));
+  } else {
+    byId("voice-launch").hidden = true;
+  }
   window.addEventListener("storage", event => { if (event.key === "sia-member-update") syncTabs(); });
   const checkIn = () => { if (!document.hidden) reportPresence(true); };
   document.addEventListener("visibilitychange", () => reportPresence(!document.hidden));

@@ -1,0 +1,52 @@
+body button#voice-launch {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:#26253c;color:#d9d6ff;border:1px solid #444265;border-radius:14px;
+  padding:9px 12px;min-height:40px;font:550 14px var(--sans);flex:none
+}
+#voice-launch svg {width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+body button#voice-launch:hover {background:#353454}
+#voice-panel {text-align:center;background:radial-gradient(ellipse at top,#282744,var(--panel) 52%);overscroll-behavior:contain}
+.voice-top,.voice-actions,.voice-check {display:flex;align-items:center;justify-content:space-between;gap:10px}
+#voice-panel #voice-close {font-size:22px;line-height:1;padding:8px 12px}
+.voice-wave {display:flex;justify-content:center;align-items:center;gap:6px;height:92px;margin:10px 0;
+  background:radial-gradient(ellipse closest-side,#908aff22,transparent)}
+.voice-wave i {width:6px;height:25px;background:linear-gradient(#f3dcff,#9c97ff);border-radius:12px}
+.voice-wave i:nth-child(2n){height:45px;animation-delay:-.35s!important}
+.voice-wave i:nth-child(3n){height:34px;animation-delay:-.6s!important}
+.voice-wave i:nth-child(4){height:60px;animation-delay:-.12s!important}
+:is([data-phase=listening],[data-phase=speaking]) .voice-wave i {animation:voice-level .72s ease-in-out infinite alternate}
+[data-phase=speaking] .voice-wave i {background:linear-gradient(#fff3d2,#ffbc94);animation-duration:.48s}
+[data-phase=waiting] .voice-wave {animation:voice-level 1s infinite alternate}
+@keyframes voice-level {from {transform:scaleY(.32)} to {transform:scaleY(1.18)}}
+#voice-state {color:var(--ink);font-weight:550;margin:0 0 18px}
+#voice-text {max-height:21dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;
+  padding:14px;background:var(--bg);border-radius:14px;margin-bottom:16px}
+#voice-panel label {font-size:14px;text-align:left}
+#voice-lang,#voice-draft {display:block;width:100%;margin:6px 0 10px;font-size:16px}
+#voice-panel .voice-check {display:flex;justify-content:flex-start;margin:14px 0}
+#voice-auto {flex:none;width:17px;height:17px;accent-color:var(--accent)}
+#voice-info {text-align:left;line-height:1.5}
+.voice-actions {margin-top:20px}
+#voice-panel .voice-actions button {flex:1;padding:12px 4px;font-size:14px}
+#voice-panel #voice-start {background:var(--accent);color:#141525}
+@media(max-width:480px) {
+  .compose-actions {gap:6px}
+  body button#voice-launch {padding:7px 9px;font-size:13px}
+  .owner-view #override-select {flex-basis:98px}
+}
+@media(max-width:360px) {
+  .compose-actions {flex-wrap:wrap}
+  #count {display:none}
+  #send {margin-left:auto}
+  .owner-view #voice-launch svg {display:none}
+  .owner-view #override-select {flex-basis:84px}
+}
+#voice-panel .voice-actions {position:sticky;bottom:-1px;padding:8px 0;background:var(--panel)}
+@media(max-height:750px) {
+  body[data-view=member] #voice-panel {max-height:94dvh;padding:15px}
+  .voice-wave {height:54px;margin:6px 0}
+  #voice-state {margin-bottom:8px}
+  #voice-panel .voice-check {margin:8px 0}
+  #voice-text {max-height:14dvh;margin-bottom:8px;padding:9px}
+  #voice-panel .voice-actions {margin-top:8px}
+}

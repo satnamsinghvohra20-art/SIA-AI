@@ -3166,6 +3166,7 @@ function closeLiveMode() {
 
 if (liveVoiceBtn) {
   liveVoiceBtn.addEventListener("click", openLiveMode);
+  document.getElementById("voice-launch")?.addEventListener("click", openLiveMode);
 }
 if (liveCloseBtn) {
   liveCloseBtn.addEventListener("click", closeLiveMode);

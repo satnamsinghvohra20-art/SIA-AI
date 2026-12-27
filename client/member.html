@@ -6,9 +6,11 @@
   <title>Member chat · SIA</title>
   <link rel="stylesheet" href="/accounts.css?v=8">
   <link rel="stylesheet" href="/studio.css?v=1">
+  <link rel="stylesheet" href="/voice-chat.css?v=1">
+  <script defer src="/voice-chat.js?v=1"></script>
   <script defer src="/studio.js?v=1"></script>
   <script defer src="/support.js?v=1"></script>
-  <script defer src="/accounts.js?v=10"></script>
+  <script defer src="/accounts.js?v=11"></script>
 </head>
 <body data-view="member">
   <div class="shell">
@@ -92,11 +94,41 @@
             <textarea id="message" maxlength="4000" rows="1" required placeholder="Ask Sia anything…" aria-label="Message"></textarea>
             <div class="compose-actions">
               <button type="button" id="ideas">Prompts</button>
+              <button type="button" class="voice-launch" id="voice-launch" aria-label="Voice chat" title="Voice chat">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></svg>Voice
+              </button>
               <span id="count">0 / 4000</span>
               <button class="primary" id="send" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11L12 4L19 11"/></svg></button>
             </div>
           </form>
           <small class="disclosure">Chats are saved in Sia. Recent messages go to a free OpenRouter model.</small>
+          <dialog id="voice-panel" aria-labelledby="voice-heading">
+            <div class="voice-top">
+              <h2 id="voice-heading">Voice chat</h2>
+              <button type="button" id="voice-close" aria-label="End voice chat">×</button>
+            </div>
+            <div class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <p id="voice-state" role="status"></p>
+            <div id="voice-text" tabindex="0" hidden></div>
+            <label for="voice-lang">Conversation language</label>
+            <select id="voice-lang">
+              <option value="en-IN">English (India)</option>
+              <option value="hi-IN">हिन्दी</option>
+              <option value="mr-IN">मराठी</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+            </select>
+            <label class="voice-check"><input id="voice-auto" type="checkbox"> Listen again after each reply</label>
+            <small id="voice-info">Your browser may process speech online. When you finish speaking, Sia sends the transcript to chat and saves it like a typed message.</small>
+            <form id="voice-keyboard" hidden>
+              <textarea id="voice-draft" maxlength="4000" rows="2" aria-label="Voice chat message" placeholder="Type or use your keyboard microphone"></textarea>
+              <button type="submit">Send</button>
+            </form>
+            <div class="voice-actions">
+              <button type="button" id="voice-start">Start talking</button>
+              <button type="button" id="voice-end">End chat</button>
+            </div>
+          </dialog>
           <dialog id="ideas-panel" aria-labelledby="ideas-title">
             <form method="dialog"><h2 id="ideas-title">Prompt library</h2><button aria-label="Close prompts">×</button></form>
             <div class="prompt-list"></div>
