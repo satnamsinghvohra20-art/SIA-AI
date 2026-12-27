@@ -7,10 +7,12 @@
   <link rel="stylesheet" href="/accounts.css?v=8">
   <link rel="stylesheet" href="/studio.css?v=1">
   <link rel="stylesheet" href="/voice-chat.css?v=1">
-  <script defer src="/voice-chat.js?v=1"></script>
+  <script defer src="/voice-chat.js?v=2"></script>
   <script defer src="/studio.js?v=1"></script>
   <script defer src="/support.js?v=1"></script>
-  <script defer src="/accounts.js?v=11"></script>
+  <script defer src="/accounts.js?v=12"></script>
+  <link rel="stylesheet" href="/phone.css?v=1">
+  <script defer src="/phone.js?v=1"></script>
 </head>
 <body data-view="member">
   <div class="shell">
@@ -94,6 +96,7 @@
             <textarea id="message" maxlength="4000" rows="1" required placeholder="Ask Sia anything…" aria-label="Message"></textarea>
             <div class="compose-actions">
               <button type="button" id="ideas">Prompts</button>
+              <button id="phone-launch" type="button" aria-haspopup="dialog">Phone</button>
               <button type="button" class="voice-launch" id="voice-launch" aria-label="Voice chat" title="Voice chat">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></svg>Voice
               </button>
@@ -119,7 +122,7 @@
               <option value="en-GB">English (UK)</option>
             </select>
             <label class="voice-check"><input id="voice-auto" type="checkbox"> Listen again after each reply</label>
-            <small id="voice-info">Your browser may process speech online. When you finish speaking, Sia sends the transcript to chat and saves it like a typed message.</small>
+            <small id="voice-info">Your browser may process speech online. Phone commands open for review. Other transcripts go to your saved chat.</small>
             <form id="voice-keyboard" hidden>
               <textarea id="voice-draft" maxlength="4000" rows="2" aria-label="Voice chat message" placeholder="Type or use your keyboard microphone"></textarea>
               <button type="submit">Send</button>

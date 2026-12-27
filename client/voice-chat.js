@@ -78,6 +78,7 @@ window.setupVoiceChat = function setupVoiceChat(send) {
     const id = generation;
     text = text.trim();
     if (!text || text.length > 4000) return state("ready", "Please try a shorter message.");
+    if (window.reviewPhoneCommand?.(text)) return;
     display("You · " + text);
     state("waiting", "Waiting for Sia…");
     const reply = await send(text).catch(() => null);

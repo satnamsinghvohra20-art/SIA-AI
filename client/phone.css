@@ -1,0 +1,49 @@
+#phone-panel {
+  color-scheme:dark;box-sizing:border-box;color:#f3f2ff;background:radial-gradient(ellipse at 50% -12%,#32304e,transparent 43%),#101119;
+  width:min(520px,96vw);max-height:92dvh;border:1px solid #37374c;border-radius:22px;overflow:auto;
+  overscroll-behavior:contain;padding:20px;font:15px/1.5 system-ui,sans-serif;text-align:left
+}
+#phone-panel *,#phone-panel *::before {box-sizing:border-box}
+#phone-panel [hidden] {display:none!important}
+#phone-panel::backdrop {background:#040510cf;backdrop-filter:blur(6px)}
+#phone-panel[open] {animation:arrive .22s ease}
+#phone-panel .ph-bar,#phone-panel .ph-actions,#phone-panel [data-command] {display:flex;gap:8px;align-items:center;justify-content:space-between}
+#phone-panel strong {font-size:19px;letter-spacing:-.04em}
+#phone-panel strong span {font-size:14px;font-weight:400;color:#b6b3ce;letter-spacing:0}
+#phone-panel h2 {font:400 clamp(30px,7vw,40px)/1.14 Georgia,serif;letter-spacing:-.045em;margin:26px 0 14px}
+#phone-panel em {color:#c3bdff}
+#phone-panel p {color:#bfc1d7;font-size:14px;margin:12px 0 18px;overflow-wrap:anywhere}
+#phone-panel button,#phone-panel input,#phone-panel textarea {
+  min-width:0;color:#f4f3ff;padding:11px 13px;border:1px solid #36364b;
+  border-radius:14px;font:500 14px/1.45 system-ui,sans-serif;background:#1d1e2c;cursor:pointer;min-height:44px
+}
+#phone-panel :focus-visible {outline:2px solid #b7b4fc;outline-offset:1px}
+#phone-panel button:active {transform:scale(.97)}
+#phone-panel button:hover {border-color:#837ec0}
+#phone-panel input,#phone-panel textarea {display:block;flex:1;width:100%;font-size:16px;cursor:text;background:#0b0c13}
+#phone-panel label {display:grid;gap:7px;margin-bottom:14px;color:#c8c6df}
+#phone-panel .ph-speak {width:100%;margin:12px 0 20px;color:#171522;background:#c3bdff;font-weight:650}
+#phone-panel .ph-grid {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+#phone-panel .ph-grid button {text-align:left;min-height:78px;background:linear-gradient(130deg,#1e2030,#181923);transition:transform .2s}
+#phone-panel .ph-grid small {display:block;font-size:12px;margin-top:4px;color:#bdbdd2}
+#phone-panel .ph-grid b {font-weight:600}
+#phone-panel .ph-grid b:after {content:" ↗︎";float:right;color:#bcb8ff}
+#phone-panel [type=submit] {background:#c3bdff;color:#171522;font-weight:650}
+#phone-panel [data-feedback] {color:#ffd3a4;position:sticky;bottom:0;background:#242236;padding:10px;border-radius:12px}
+#phone-panel [data-feedback]:empty {display:none}
+#phone-panel .ph-actions {margin-top:18px}
+#phone-panel .ph-actions button {flex:1}
+body[data-view=member] .compose-actions {gap:6px}
+body[data-view=member] .compose-actions #phone-launch {color:#cbc6ff}
+@media(max-width:520px){
+  body[data-view=member] #count {display:none}
+  body[data-view=member] #send {margin-left:auto}
+  body[data-view=member] .compose-actions button:not(#send) {padding:8px;font-size:13px}
+}
+@media(max-width:350px){
+  body[data-view=member] #voice-launch svg {display:none}
+  #phone-panel {padding:12px}
+  #phone-panel .ph-grid button {padding:10px}
+}
+body.native-phone {background:#101119;margin:0}
+.native-phone #phone-panel {width:100%;max-width:620px;margin:auto;min-height:100vh;max-height:none;border:none;border-radius:0;padding:20px 16px 36px}

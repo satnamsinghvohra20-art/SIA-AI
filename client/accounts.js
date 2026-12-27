@@ -657,6 +657,7 @@ async function startMember() {
   byId("send-form").onsubmit = async event => {
     event.preventDefault();
     if (byId("voice-panel").open) return;
+    if (window.reviewPhoneCommand?.(input.value)) return;
     await sendMessage(input.value);
   };
   async function sendMessage(message, spoken = false) {
