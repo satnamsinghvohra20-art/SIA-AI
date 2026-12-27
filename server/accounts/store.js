@@ -23,7 +23,7 @@ function createAccountStore({
   }
 
   function filename(key) {
-    if (!/^(owner|directory|member-[0-9a-f-]{36})$/.test(key)) throw new Error("Invalid account record.");
+    if (!/^(owner|directory|google-[a-f0-9]{64}|member-[0-9a-f-]{36})$/.test(key)) throw new Error("Invalid account record.");
     return path.join(directory, key + ".json");
   }
 

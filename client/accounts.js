@@ -412,10 +412,11 @@ async function startOwner() {
 }
 
 async function startMember() {
+  let googleOnly = false;
   const tab = crypto.randomUUID();
   let sequence = 0;
   async function reportPresence(visible) {
-    if (!memberSession) return;
+    if (googleOnly || !memberSession) return;
     const report = ++sequence;
     try {
       const state = await api("presence", { tab, sequence: report, visible });
@@ -521,6 +522,8 @@ async function startMember() {
     if (data.role !== "member" || (memberSession && memberSession !== data.sessionId)) return location.replace("/");
     const firstVisit = !memberSession;
     memberSession = data.sessionId;
+    googleOnly = data.googleOnly === true;
+    if (googleOnly) byId("presence-info").textContent = "Your chats are saved to this Google account in SIA. Chat has no device access.";
     if (firstVisit) checkIn();
     const profile = data.profile;
     showSession("member-session", data.session);
@@ -530,7 +533,7 @@ async function startMember() {
     byId("member").hidden = false;
     byId("waiting").hidden = profile.access === "approved";
     if (profile.access !== "approved") return;
-    supportUI.member(data.supportActive);
+    if (!googleOnly) supportUI.member(data.supportActive);
     const state = pointer();
     lock(true);
     try {

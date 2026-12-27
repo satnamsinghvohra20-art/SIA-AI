@@ -3,7 +3,7 @@
 <!-- portfolio-summary:start -->
 ## Project overview
 **About:** Multi-model AI assistant and orchestration platform with secure access controls and connected automation tools.
-[Open the private SIA workspace](https://sia-production-b745073e.up.railway.app/). Only the configured Google owner can sign in.
+[Open SIA](https://sia-production-b745073e.up.railway.app/). Any verified Google account can use text chat.
 <!-- portfolio-summary:end -->
 
 One chat box. SIA classifies requests and routes them through configured
@@ -20,15 +20,15 @@ deployment to other people.
 
 ## Sign in to SIA
 
-Choose **Continue with Google** and select the configured owner account.
-Successful sign-in opens the main SIA workspace directly. **Remember this
-device** keeps the session in this browser for up to 30 days. Use **Sign out**
-before leaving a shared device. Old account links redirect to the home page.
+Choose **Continue with Google**. Verified Google users receive individual
+text chat with saved history and no manual approval. The configured owner
+alone receives the full workspace, including memory and device actions.
+**Remember this device** keeps a session for up to 30 days. Sign out on shared devices.
 
-The default server exposes no member registration, member page, password
-login or user directory. It keeps previous member data separate and does
-not copy it into the owner's chat history. Owner sessions are independent of
-old browser credentials. A login does not pair another device.
+The hosted server keeps member profiles and sessions separate from the owner
+and legacy account directory. It does not offer password login, a user
+directory or live support. Member chat uses the free model route and shares
+the server's provider capacity. The Google client must allow external users.
 
 ### Private owner configuration
 

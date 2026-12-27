@@ -327,6 +327,12 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
     if (member.account.access !== "approved") throw issue(403, "Waiting for the SIA owner to approve access.");
     return "member-" + member.account.id;
   }
+  installMemberChat(router, { store, running, approved, route, chatLimiter, answer });
+  return router;
+}
+
+// The hosted Google flow and the local account harness share only text chat.
+function installMemberChat(router, { store, running, approved, route, chatLimiter, answer }) {
   router.get("/chats", route(async (req, res) => {
     res.json(await store.read(await approved(req)));
   }));
@@ -416,4 +422,4 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
   return router;
 }
 
-module.exports = { createAccountsRouter, verifyGoogle };
+module.exports = { createAccountsRouter, verifyGoogle, installMemberChat };

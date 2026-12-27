@@ -31,7 +31,7 @@ test("enrollment requires a unique verified Google record and cannot replace an 
   assert.equal(record.subject, "selected");
 });
 
-test("default Google-only workspace rejects other accounts, obsolete entry points and revoked sessions", { timeout: 100000 }, async t => {
+test("default Google-only workspace isolates verified members and rejects obsolete entry points and revoked sessions", { timeout: 100000 }, async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-private-workspace-"));
   const password = "isolated-test-only";
   const store = createAccountStore({ directory: path.join(dir, "accounts"), connectionString: "" });
@@ -71,7 +71,7 @@ test("default Google-only workspace rejects other accounts, obsolete entry point
     for (const cookie of res.headers.getSetCookie()) {
       const pair = cookie.split(";")[0];
       jar.set(pair.split("=")[0], pair);
-      if (pair.startsWith("sia_auth=google-")) {
+      if (/^sia_auth=(google|guest)-/.test(pair)) {
         assert.ok(cookie.includes("HttpOnly") && cookie.includes("Secure"));
         assert.equal(cookie.includes("Max-Age=2592000"), body.rememberDevice === true);
       }
@@ -95,7 +95,33 @@ test("default Google-only workspace rejects other accounts, obsolete entry point
     await call("/api/accounts/google", expected, data);
     return data;
   };
-  await login("fixture", 403); // matching email alone is insufficient
+  await login("fixture", 200, "", true);
+  const guestCookie = jar.get("sia_auth");
+  const first = await call("/api/accounts/current", 200);
+  assert.equal(first.role, "member");
+  assert.match(await call("/", 200), /id="member"/);
+  const session = { "X-SIA-Member-Session": first.sessionId };
+  await call("/api/conversations", 401);
+  await call("/api/accounts/admin", 401);
+  await call("/api/voice-command", 401, {});
+  await call("/api/accounts/chat", 401, { message: "Hello" });
+  const { chat } = await call("/api/accounts/chat", 200, { message: "Hello" }, session);
+  assert.equal(chat.messages[1].content, "Fixture reply to Hello");
+  await call("/api/accounts/logout", 200, {});
+  await call("/api/accounts/chats", 401, null, { cookie: guestCookie, ...session });
+  await login("second", 200);
+  const second = await call("/api/accounts/current", 200);
+  const other = { "X-SIA-Member-Session": second.sessionId };
+  await call("/api/accounts/chats", 401, null, session);
+  assert.deepEqual((await call("/api/accounts/chats", 200, null, other)).chats, []);
+  await call("/api/accounts/delete-chat", 404, { chatId: chat.id }, other);
+  await call("/api/logout", 200, {});
+  await login("fixture", 200);
+  const restored = await call("/api/accounts/current", 200);
+  assert.equal((await call("/api/accounts/chats", 200, null, {
+    "X-SIA-Member-Session": restored.sessionId,
+  })).chats[0].id, chat.id);
+  await call("/api/accounts/logout", 200, {});
   await login("selected", 401, "unverified");
   await login("selected", 401, "wrong-client");
   assert.equal((await store.read("owner")).sessions.length, 0);

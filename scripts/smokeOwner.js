@@ -42,8 +42,11 @@ module.exports = async function smokeOwner(browser, base, wait) {
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && window.renderWidth>200"), true);
   assert.equal(await run("!!document.querySelector('input[type=password], #member-form, #signup-mode, #app-root')"), false);
   await run("window.testAccount='another';document.querySelector('#choose').click();true");
-  await check("document.querySelector('#status.error')?.textContent.includes('does not have access')", "refuse another account");
-  await run("document.querySelector('#retry').click();true");
+  await check("document.querySelector('#workspace')?.hidden===false", "member chat");
+  assert.equal(await run("!document.querySelector('#app-root') && document.documentElement.scrollWidth<=innerWidth"), true);
+  await run("document.querySelector('#message').value='Hello';document.querySelector('#send-form').requestSubmit();true");
+  await check("document.querySelector('#messages')?.textContent.includes('Fixture reply to Hello')", "member reply");
+  await run("document.querySelector('#signout').click();true");
   await check("document.querySelector('#choose')", "fresh Google prompt");
   await run("window.testAccount='selected';document.querySelector('#remember').click();document.querySelector('#choose').click();true");
   await check("document.getElementById('owner-signout')?.hidden===false && document.querySelector('#message-input')", "main SIA workspace");
@@ -54,5 +57,5 @@ module.exports = async function smokeOwner(browser, base, wait) {
   await check("!window.previousPage && document.getElementById('owner-signout')?.hidden===false", "owner workspace restored");
   await run("document.querySelector('#owner-signout').click();true");
   await check("document.querySelector('#choose') && !document.getElementById('app-root')", "sign-out");
-  console.log("Passed simulated Google owner flow, mobile layout, denial, retry, main workspace, refresh and logout.");
+  console.log("Passed simulated Google owner flow, mobile layout, member chat, account switching, main workspace, refresh and logout.");
 };

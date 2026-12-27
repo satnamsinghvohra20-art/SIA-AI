@@ -66,7 +66,7 @@ async function start() {
         const result = await submit("google", {
           nonce: challenge.nonce, credential: response.credential, rememberDevice: remember.checked,
         });
-        if (result?.role !== "owner") throw new Error("Could not verify access.");
+        if (!["owner", "member"].includes(result?.role)) throw new Error("Could not verify access.");
         try { localStorage.setItem("sia-account-changed", String(Date.now())); } catch { /* optional */ }
         location.replace("/");
       } catch (error) { problem(error); }

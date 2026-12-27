@@ -104,7 +104,6 @@ const clientVersion = require("node:fs").readFileSync(path.join(clientDirectory,
 // the session check even on a direct link, before any workspace HTML is sent.
 const assets = express.static(clientDirectory, { index: false, redirect: false });
 app.use((req, res, next) => {
-  if (!localAccounts && /^\/(?:accounts\.(?:js|css)|support\.js)$/i.test(req.path)) return res.sendStatus(404);
   return /^\/[\w.-]+\.(?:css|js)$/.test(req.path) ? assets(req, res, next) : next();
 });
 
@@ -194,7 +193,7 @@ const loginLimiter = rateLimit({
 
 app.use(sessionMiddleware);
 
-// Only the private Google router is mounted on the hosted app.
+// Only the Google sign-in router is mounted on the hosted app.
 const signupStore = sharedRateLimitStore("member-signup");
 const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
@@ -203,7 +202,7 @@ const signupLimiter = rateLimit({
 });
 const accountsRouter = localAccounts
   ? createAccountsRouter({ loginLimiter, signupLimiter, chatLimiter, answer: callOpenRouter })
-  : createOwnerRouter({ loginLimiter });
+  : createOwnerRouter({ loginLimiter, chatLimiter, answer: callOpenRouter });
 const requireWorkspace = localAccounts ? auth.requireAuth : accountsRouter.requireOwner;
 app.use("/api/accounts", accountsRouter);
 
@@ -216,7 +215,10 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
   const send = file => res.sendFile(file, { root: clientDirectory, cacheControl: false });
   if (!localAccounts) {
     if (req.path !== "/" && req.path !== "/index.html") return res.redirect("/");
-    try { return send(await accountsRouter.signedIn(req) ? "index.html" : "owner-login.html"); }
+    try {
+      if (await accountsRouter.signedIn(req)) return send("index.html");
+      return send(await accountsRouter.hasMember(req) ? "member.html" : "owner-login.html");
+    }
     catch { return res.status(503).send("SIA could not verify access. Please reload in a moment."); }
   }
   if (!auth.authEnabled()) return send("index.html"); // local development only
