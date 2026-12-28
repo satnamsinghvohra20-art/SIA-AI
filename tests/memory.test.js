@@ -67,16 +67,16 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
     assert.equal(brain.getContextForModel(session).at(-1).content, "New question");
   });
 
-  await t.test("unanswered retries do not displace a recent property enquiry from context", async () => {
-    const session = "enquiry-retries";
-    await brain.appendMessage(session, "user", "Budget 80 lakh in Mohali");
-    await brain.appendMessage(session, "assistant", "What size?", { extractKnowledge: false });
+  await t.test("unanswered retries do not displace a recent request from context", async () => {
+    const session = "request-retries";
+    await brain.appendMessage(session, "user", "Plan my study session");
+    await brain.appendMessage(session, "assistant", "How long?", { extractKnowledge: false });
     for (let i = 0; i < 4; i++) {
-      await brain.appendMessage(session, "user", "2 bedrooms", { failedReply: true });
+      await brain.appendMessage(session, "user", "2 hours", { failedReply: true });
       await brain.appendMessage(session, "assistant", "Offline", { failedReply: true });
     }
-    const messages = brain.getContextForModel(session, "Two bedrooms").filter(m => m.role !== "system");
-    assert.deepEqual(messages.map(m => m.content), ["Budget 80 lakh in Mohali", "What size?"]);
+    const messages = brain.getContextForModel(session, "Two hours").filter(m => m.role !== "system");
+    assert.deepEqual(messages.map(m => m.content), ["Plan my study session", "How long?"]);
   });
 
   await t.test("a locked Markdown snapshot cannot turn a saved message into a failed chat", async locked => {

@@ -21,3 +21,11 @@ test("SIA identity includes creator and requested character preferences with hon
   assert.match(prompt, /Describe microphone and device-control availability from the current session and connected tools/);
   assert.match(prompt, /return only the requested content without an unrelated disclaimer/);
 });
+
+test("SIA keeps the same general personal assistant role with and without tools", () => {
+  for (const includeTools of [false, true]) {
+    const prompt = systemPrompt({ includeTools });
+    assert.match(prompt, /Keep each project's details separate/);
+    assert.doesNotMatch(prompt, /property enquiries|site visit preferences|real estate agent/i);
+  }
+});

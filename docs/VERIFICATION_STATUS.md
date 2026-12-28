@@ -6,8 +6,8 @@ Results describe the tested revision and observations, not permanent service ava
 ## Chat, memory and companion checks following 6848680
 
 - The local Windows suite passed all 849 tests with no skips. The isolated browser, workflow, account, owner, PC voice and paired-PC checks passed. Voice used generated audio. Google accounts and third-party actions were simulated in the workflow and account checks.
-- An authenticated local server saved a synthetic property enquiry. After a restart, the local model recalled the location and budget and reported that no visit had been booked. After a second restart the saved conversation contained both messages. A separate PostgreSQL check exercised insert, update, read and delete on a temporary table.
-- Regression tests cover failed reply recovery, changes to saved facts during extraction, stale cached responses, voice session restrictions, Android pairing and ambiguous device results. Android screen fixtures cover incomplete drafts and old messages. No customer was messaged, phone call placed or visit scheduled.
+- An authenticated local server saved a synthetic project record. After a restart, the local model recalled its details. After a second restart the saved conversation contained both messages. A separate PostgreSQL check exercised insert, update, read and delete on a temporary table.
+- Regression tests cover failed reply recovery, changes to saved facts during extraction, stale cached responses, voice session restrictions, Android pairing and ambiguous device results. Android screen fixtures cover incomplete drafts and old messages. No external message was sent or call placed.
 - A live free-model request was rate limited. Local fallback depends on a reachable model. A physical microphone, an installed Android update and real WhatsApp delivery remain separate device checks.
 
 ## Update for revision 19beefb (Dec 28, 2026)

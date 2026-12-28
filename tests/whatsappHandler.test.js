@@ -197,9 +197,9 @@ test("WhatsApp Android does not confuse text left in the composer with a sent me
 test("Android WhatsApp checks the last draft and rejects a stale or partial message as a receipt", async t => {
   t.after(restore);
   let taps = 0;
-  let draft = "Property update";
-  let after = "Property update";
-  const before = () => "SIA_SCREEN_V2\n[1,1] Property update\n[20,30] (editable) " + draft + "\n[50,60] (tappable) Send";
+  let draft = "Project update";
+  let after = "Project update";
+  const before = () => "SIA_SCREEN_V2\n[1,1] Project update\n[20,30] (editable) " + draft + "\n[50,60] (tappable) Send";
   const { sendWhatsappMessage } = loadHandler({
     mobileBridge: {
       isDeviceConnected: () => true,
@@ -213,11 +213,11 @@ test("Android WhatsApp checks the last draft and rejects a stale or partial mess
     mobile: { readScreen: async () => ({ screen: taps ? "SIA_SCREEN_V2\n[1,1] " + after : before() }) },
     mobileUi: { tapLabel: originals.mobileTapLabel, sleep: async () => {} },
   });
-  const submit = () => sendWhatsappMessage({ to: "+91 98765 43210", message: "Property update" }, { sessionId: "android-session" });
+  const submit = () => sendWhatsappMessage({ to: "+91 98765 43210", message: "Project update" }, { sessionId: "android-session" });
   await assert.rejects(submit(), /check the chat before retrying/i);
   assert.equal(taps, 1);
   taps = 0;
-  after = "Property update tomorrow";
+  after = "Project update tomorrow";
   await assert.rejects(submit(), /check the chat before retrying/i);
   assert.equal(taps, 1);
   taps = 0;
