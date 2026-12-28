@@ -1,0 +1,32 @@
+node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Git & IDE
+.git
+.gitignore
+.gemini
+.agents
+.vscode
+.idea
+
+# Environment & local secrets (pass via docker-compose or -e)
+.env
+.env.local
+.env.*.local
+
+# Temporary & test files
+test*.js
+scratch
+tmp
+data/device/screenshots/*
+data/device/paired/
+data/device/files/
+data/accounts/
+data/sessions/
+data/knowledge.json
+*.png
+*.jpg
+*.log
