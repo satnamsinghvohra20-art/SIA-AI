@@ -2,7 +2,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { setImmediate: nextTurn } = require("node:timers/promises");
+const { setImmediate: nextTurn, setTimeout: delay } = require("node:timers/promises");
 const WebSocket = require("ws");
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, PC_DICTATION_PREPARE } = require("../server/deviceControl/companionProtocol");
 const { transcribePcm, warmDictation, prepareDictation, closeDictation } = require("./windowsDictation");
@@ -134,6 +134,11 @@ function connect() {
         return;
       }
       console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
+      // Windows process creation can block the socket loop on a cold PC.
+      // Let a short-lived connection close before speculative helper startup.
+      // Incoming actions still run immediately and can start helpers on demand.
+      if (process.platform === "win32") await delay(500, undefined, { ref: false });
+      if (stopped || activeSocket !== ws || ws.readyState !== WebSocket.OPEN) return;
       warmDictation();
       // Give socket events a turn between Windows process launches. A
       // superseded connection must not keep starting background work.
