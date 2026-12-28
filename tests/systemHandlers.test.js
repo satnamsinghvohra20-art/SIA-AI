@@ -106,6 +106,28 @@ test("Linux screenshot reports a clear error when ImageMagick is missing", async
   }
 });
 
+test("Windows screenshot allows a cold PowerShell startup and validates the saved image", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sia-windows-screenshot-"));
+  try {
+    const result = await system.takeScreenshot({}, {
+      platform: "win32",
+      screenshotDir: tempDir,
+      runImpl: async (command, args, options) => {
+        assert.equal(command, "powershell.exe");
+        assert.equal(options.timeout, 60_000);
+        const script = args.at(-1);
+        assert.match(script, /CopyFromScreen/);
+        const savePath = script.match(/\$bmp\.Save\('([^']+)'/i)?.[1];
+        assert.ok(savePath);
+        fs.writeFileSync(savePath.replace(/\//g, path.sep), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      },
+    });
+    assert.equal(fs.statSync(result.screenshot).size, 8);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("system information labels Windows clearly and reports architecture separately", async () => {
   const info = await system.getSystemInfo();
   const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };

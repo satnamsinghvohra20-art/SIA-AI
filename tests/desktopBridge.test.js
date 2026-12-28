@@ -34,8 +34,8 @@ test("desktop commands get enough time for Windows helpers to start", () => {
   assert.equal(desktopBridge.commandTimeoutMs("set_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("adjust_volume"), 60_000);
   assert.equal(desktopBridge.commandTimeoutMs("transcribe_pcm"), 55_000);
-  assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 90_000);
-  assert.equal(desktopBridge.commandTimeoutMs("capture_screen_for_analysis"), 45_000);
+  assert.equal(desktopBridge.commandTimeoutMs("take_screenshot"), 130_000);
+  assert.equal(desktopBridge.commandTimeoutMs("capture_screen_for_analysis"), 130_000);
 });
 
 test("hosted window and workstation lock actions allow slow Windows startup", () => {

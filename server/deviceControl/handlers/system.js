@@ -1210,7 +1210,7 @@ try {
   if ($graphics) { $graphics.Dispose() }
   if ($bmp) { $bmp.Dispose() }
 }`;
-    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000 });
+    await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 60_000 });
   } else if (platform === "linux") {
     try {
       await runImpl("import", ["-window", "root", file], { timeout: 20_000 });
