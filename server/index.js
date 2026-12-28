@@ -60,6 +60,7 @@ const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
 const { prepareMediaIntent } = require("./mediaIntent");
 const { dispatchDeviceMediaIntent } = require("./deviceControl/mediaDispatch");
+const { buildSpreadsheetDashboard } = require("./spreadsheetDashboard");
 const { createRequestLogger } = require("./requestLogger");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
@@ -1293,6 +1294,27 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           sendEvent("done", { ok: true, answer: cached.answer, fromCache: true });
           return res.end();
         }
+      }
+    }
+
+    // Dashboard requests over uploaded tables can be answered with exact,
+    // deterministic calculations. This avoids an exhausted or slow model
+    // provider and keeps ordinary spreadsheet questions on normal routing.
+    if (!workflow && !forceModel && (!forceCategory || forceCategory === "data")) {
+      const dashboardAnswer = buildSpreadsheetDashboard(userText, files);
+      if (dashboardAnswer) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", dashboardAnswer);
+        sendEvent("routing", {
+          category: "data",
+          classifiedBy: "deterministic_spreadsheet_dashboard",
+          model: "sia-spreadsheet-dashboard",
+          modelLabel: "📊 SIA Spreadsheet Dashboard",
+          why: "Computed sales metrics directly from the attached table; no AI provider request was needed.",
+        });
+        sendEvent("token", { content: dashboardAnswer });
+        sendEvent("done", { ok: true, answer: dashboardAnswer });
+        return res.end();
       }
     }
 

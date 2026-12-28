@@ -437,6 +437,8 @@ module.exports = {
   processUploadedFile,
   validateProcessedFiles,
   formatMultimodalMessage,
+  detectTableDelimiter,
+  parseDelimitedRows,
   parseCsvToMarkdown,
   MAX_IMAGE_SIZE_BYTES,
   MAX_PDF_SIZE_BYTES,

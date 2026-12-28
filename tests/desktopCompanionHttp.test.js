@@ -814,13 +814,19 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   // Keep this integration test independent of external AI providers while
   // still exercising the new server-to-companion inference path.
   let localInferenceRequests = 0;
+  let lastLocalMessages = null;
   ws.on("message", (raw) => {
     const message = JSON.parse(raw.toString());
     if (message.action !== "local_model_infer") return;
     localInferenceRequests += 1;
+    lastLocalMessages = message.params?.messages || null;
     const instruction = [...(message.params?.messages || [])]
       .reverse()
       .find((item) => item.role === "user")?.content || "";
+    if (typeof instruction === "string" && instruction.includes("SIA_XLSX_LOCAL_FALLBACK_TEST")) {
+      ws.send(JSON.stringify({ id: message.id, ok: true, result: { content: "XLSX_LOCAL_OK", model: "ollama/test-model" } }));
+      return;
+    }
     if (instruction === "Give me a short greeting about the sunrise.") {
       ws.send(JSON.stringify({ id: message.id, ok: true, result: { content: "Good morning, sunshine.", model: "ollama/test-model" } }));
       return;
@@ -844,6 +850,71 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
         model: "ollama/test-model",
       },
     }));
+  });
+
+  await t.test("uploaded Excel data reaches the paired local model after the provider is unavailable", async () => {
+    const [{ createWorkbook, addWorksheet }, { setCell }, { workbookToBytes }] = await Promise.all([
+      import("@office-kit/xlsx/workbook"),
+      import("@office-kit/xlsx/worksheet"),
+      import("@office-kit/xlsx/io"),
+    ]);
+    const workbook = createWorkbook();
+    const sales = addWorksheet(workbook, "Sales");
+    setCell(sales, 1, 1, "Product");
+    setCell(sales, 1, 2, "Quantity");
+    setCell(sales, 1, 3, "Unit Price");
+    setCell(sales, 2, 1, "Widget");
+    setCell(sales, 2, 2, 2);
+    setCell(sales, 2, 3, 125);
+    const bytes = await workbookToBytes(workbook, { mtime: new Date("2020-01-01T00:00:00Z") });
+    const dataUrl = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${Buffer.from(bytes).toString("base64")}`;
+    const processed = await post("/api/files/process", {
+      name: "sales.xlsx",
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      dataUrl,
+    });
+    assert.equal(processed.status, 200);
+    const { file } = await processed.json();
+    assert.equal(file.kind, "tabular");
+
+    const { conversation } = await (await post("/api/conversations", {})).json();
+    const before = localInferenceRequests;
+    const response = await post("/api/chat/stream", {
+      message: "SIA_XLSX_LOCAL_FALLBACK_TEST: Analyze this workbook.",
+      files: [file],
+      conversationId: conversation.id,
+    });
+    assert.equal(response.status, 200);
+    const events = (await response.text()).split("\n\n").filter(Boolean).map(block => {
+      const [event, data] = block.split("\ndata: ");
+      return { event, data: JSON.parse(data) };
+    });
+    const done = events.find(event => event.event === "event: done")?.data;
+    assert.equal(done?.ok, true);
+    assert.equal(done.answer, "XLSX_LOCAL_OK");
+    assert.equal(localInferenceRequests, before + 1);
+    const attachedMessage = lastLocalMessages?.find(message => message.role === "user")?.content;
+    assert.equal(typeof attachedMessage, "string");
+    assert.match(attachedMessage, /Sheet: Sales/);
+    assert.match(attachedMessage, /Widget\t2\t125/);
+    assert.match((await history(conversation.id)).messages.at(-1).content, /XLSX_LOCAL_OK/);
+
+    const dashboardResponse = await post("/api/chat/stream", {
+      message: "make the dashboard of analysis",
+      files: [file],
+      conversationId: conversation.id,
+    });
+    const dashboardEvents = (await dashboardResponse.text()).split("\n\n").filter(Boolean).map(block => {
+      const [event, data] = block.split("\ndata: ");
+      return { event, data: JSON.parse(data) };
+    });
+    const dashboardDone = dashboardEvents.find(event => event.event === "event: done")?.data;
+    assert.equal(dashboardDone?.ok, true);
+    assert.match(dashboardDone.answer, /Gross sales \| 250/);
+    assert.match(dashboardDone.answer, /Net sales \| 250/);
+    assert.equal(dashboardEvents.find(event => event.event === "event: routing")?.data.classifiedBy, "deterministic_spreadsheet_dashboard");
+    assert.equal(localInferenceRequests, before + 1, "a deterministic dashboard must not call the local model");
+    assert.match((await history(conversation.id)).messages.at(-1).content, /Net sales \| 250/);
   });
 
   await t.test("the streamed tokens read aloud contain exactly one copy of the answer", async () => {
