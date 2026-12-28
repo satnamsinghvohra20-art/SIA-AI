@@ -51,6 +51,14 @@ argument. Do not expose that harness or point it at production data.
 Run `npm run smoke:owner` to test the default sign-in flow using simulated
 identities in a temporary profile.
 
+After a Railway deploy, run `npm run smoke:hosted -- https://YOUR-SIA-HOST`
+from the clean checkout you deployed. Replace the example URL with your
+site's HTTPS origin. This check expects the Git revision, client version,
+chat and voice scripts, private sign-in page and connected memory database
+to match the SIA setup. It checks that signed-out visitors cannot use chats,
+PC status or dictation. It sends no credentials or recordings. A successful
+result still requires a separate signed-in test for the owner workspace.
+
 ## How it works
 
 ```
@@ -344,10 +352,20 @@ in this browser.
   to the PC. This option uses no external speech-to-text service and does
   not fall back to one when the PC is unavailable. The desktop helper reads
   the submitted recording, without opening the PC's microphone. Your browser
-  still needs microphone access. The companion starts the Windows speech
-  helper when it connects. Each recording gets a fresh recognizer inside
-  that process. The helper closes on disconnect. Replies and optional voice
-  output have their own provider settings.
+  still needs microphone access. The updated companion loads the first speech
+  grammar when it connects. While Windows starts, the browser keeps your
+  recording locally and shows a waiting message. You can cancel during this
+  wait. If the PC reconnects after the check, repeat your request so the audio
+  only goes to the connection that was checked. Each recording gets a fresh
+  recognizer. The helper closes on disconnect. Older companions keep their
+  original transcription behavior until restarted from the updated files.
+
+Wait for **Listening** before speaking. On a busy PC, the live sound meter
+can miss words already in the recording. If it times out in Windows PC mode,
+chat and Device Control check that recording again in your browser. A recovered
+phrase is transcribed on the paired PC and left for review. Check the words
+before choosing **Send** or **Run**. Automatic mode does not upload recordings
+that the meter marked as silent.
 
 After updating the repository on a previously paired Windows PC, run
 `node scripts/startDesktopCompanion.js` once to load the updated helper.
@@ -360,6 +378,11 @@ On Windows with English speech and Chrome installed, `npm run smoke:pc-voice`
 uses a synthesized voice in a temporary browser profile. The test exercises
 recording, automatic stopping, Windows transcription and task dispatch with
 a simulated window list. It never uses your real microphone.
+
+Run `npm run smoke:owner-pc` on Windows to check a complete read-only task.
+It uses a temporary Google identity, generated speech, an isolated local server
+and a separate desktop pairing that can only read system information. The test
+compares the reply with Windows and reloads the chat to check saved history.
 
 | Device | How it's controlled | Setup |
 |---|---|---|

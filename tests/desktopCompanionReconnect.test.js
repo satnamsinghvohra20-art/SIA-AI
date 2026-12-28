@@ -121,6 +121,7 @@ test("desktop companion exits and closes local controls when replaced by a newer
   const ownerId = `replacement-owner-${Date.now()}`;
   const pairToken = desktopBridge.createPairing(sessionId, ownerId);
   const child = spawn(process.execPath, [
+    "--require", require.resolve("./helpers/observeCompanionStartup.cjs"),
     path.join(__dirname, "..", "desktop-companion", "agent.js"),
     `http://127.0.0.1:${port}`,
     sessionId,
@@ -154,6 +155,10 @@ test("desktop companion exits and closes local controls when replaced by a newer
     } catch { return false; }
   }, 15_000, "companion did not save its owner credential");
   await waitFor(() => output.includes("connected."), 15_000, "companion did not connect initially");
+  await waitFor(() => output.includes("speech startup") &&
+    (process.platform !== "win32" || output.includes("controls startup")), 60_000, "companion did not launch its helpers");
+  assert.match(output, /speech startup after save, handlers deferred/);
+  if (process.platform === "win32") assert.match(output, /controls startup after save, handlers deferred/);
   const saved = JSON.parse(await fs.readFile(statePath, "utf8"));
 
   const url = new URL(`/ws/desktop?sessionId=${encodeURIComponent(sessionId)}&ownerId=${encodeURIComponent(ownerId)}`, `ws://127.0.0.1:${port}`);
@@ -174,6 +179,8 @@ test("desktop companion exits and closes local controls when replaced by a newer
   await waitFor(() => output.includes("replaced this companion connection"), 5000, "old companion did not report replacement");
   await waitFor(() => child.exitCode !== null, 10_000, "replaced companion left its background process running");
   assert.equal(child.exitCode, 0);
+  assert.match(output, /controls closed/);
+  assert.match(output, /speech closed/);
 });
 
 test("desktop companion exits and closes local controls after its saved credential is rejected", async (t) => {

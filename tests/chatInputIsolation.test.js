@@ -38,6 +38,36 @@ function setup() {
   return { ctx, readers, events, response };
 }
 
+test("the chat and device meter catches short syllables between polls while filtering a single click", async () => {
+  for (const speech of [true, false]) {
+    const { ctx } = setup();
+    let now = 0, sample, interval, stopped;
+    ctx.Date = { now: () => now };
+    ctx.window.AudioContext = class {
+      state = "running";
+      sampleRate = 48000;
+      createMediaStreamSource() { return { connect() {} }; }
+      createAnalyser() {
+        return { getFloatTimeDomainData(buffer) {
+          // The analyser holds only its latest window of sound.
+          for (let i = 0; i < buffer.length; i++) {
+            const at = now - (buffer.length - i) / 48;
+            buffer[i] = (speech ? [935, 1335, 1735].some(start => at >= start && at < start + 78)
+              : at >= 975 && at < 978) ? 0.07 : 0;
+          }
+        } };
+      }
+    };
+    ctx.window.setInterval = (fn, ms) => { sample = fn; interval = ms; return 1; };
+    ctx.stopVoiceCapture = (_, reason) => { stopped = reason; };
+    vm.runInContext(src.slice(src.indexOf("async function startVoiceActivityDetection("),
+      src.indexOf("const dictationSource =")), ctx);
+    await ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+    for (now = interval; now <= 20100 && !stopped; now += interval) sample();
+    assert.equal(stopped, speech ? "silence" : "no-speech");
+  }
+});
+
 test("a chat change drops attached, processing and unread files", async () => {
   const {ctx, readers, response} = setup();
   await ctx.handleFiles([{name:"a.txt",type:"text/plain"},{name:"b.png",type:"image/png"}]);
@@ -48,11 +78,37 @@ test("a chat change drops attached, processing and unread files", async () => {
   assert.equal(ctx.pendingAttachedFiles.length,0);
 });
 
+test("a recovered recording always requires review, and cloud mode never uploads a missed phrase", async () => {
+  for (const pc of [true, false]) {
+    const {ctx, events, response} = setup();
+    ctx.addErrorMessage = message => { events.notice = message; };
+    ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => pc,
+      preparePcRecording: async (pcm, _controller, recovery) => {
+        assert.equal(recovery, true);
+        return { pcm, connectionId: "paired" };
+      } };
+    await ctx.toggleVoiceCapture(ctx.micBtn, assert.fail);
+    events.capture.noSpeech = true;
+    events.capture.speechStarted = false;
+    events.dataavailable({data:new Blob(["test"])});
+    response.resolve({ok:true,json:async () => ({text:"check system information",needsReview:false})});
+    await events.stop();
+    if (pc) {
+      assert.equal(ctx.input.value, "check system information");
+      assert.match(events.notice, /No task has started/);
+    } else {
+      assert.equal(events.request, undefined);
+      assert.match(events.failure, /did not hear/);
+    }
+  }
+});
+
 for (const device of [false, true]) test("uncertain PC dictation stays editable with no action, device = " + device, async () => {
   const {ctx, events, response} = setup();
   ctx.deviceInstruction = { value: "", focus(){} };
   ctx.deviceLogLine = ctx.addErrorMessage = message => { events.notice = message; };
-  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true, encodePcAudio: async blob => blob };
+  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true,
+    preparePcRecording: async pcm => ({ pcm, connectionId: "paired" }) };
   const sent = [];
   await ctx.toggleVoiceCapture(device ? ctx.deviceMicBtn : ctx.micBtn, text => sent.push(text));
   events.dataavailable({data:new Blob(["test"])});
@@ -60,8 +116,27 @@ for (const device of [false, true]) test("uncertain PC dictation stays editable 
   await events.stop();
   assert.deepEqual(sent, []);
   assert.equal(events.failure, undefined);
+  assert.equal(events.request.headers["X-SIA-Dictation-Connection"], "paired");
   assert.equal((device ? ctx.deviceInstruction : ctx.input).value, "please check");
   assert.match(events.notice, /No task has started/);
+});
+
+for (const device of [false,true]) test("abandoning PC speech during startup sends no recording, device = " + device, async () => {
+  const {ctx, events} = setup();
+  const warm = Promise.withResolvers();
+  let signal;
+  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true,
+    preparePcRecording: (_, controller) => { signal = controller.signal; return warm.promise; } };
+  await ctx.toggleVoiceCapture(device ? ctx.deviceMicBtn : ctx.micBtn, assert.fail);
+  events.dataavailable({data:new Blob(["recording"])});
+  const stopped = events.stop();
+  if (device) ctx.closeDevicePanel();
+  else ctx.cancelConversationInputs();
+  assert.equal(signal.aborted, true);
+  warm.resolve({ pcm: new Blob(["audio"]), connectionId: "old" });
+  await stopped;
+  assert.equal(events.request, undefined);
+  assert.equal(events.failure, undefined);
 });
 
 for (const switchChat of [true,false]) test("voice transcription with chat switch = " + switchChat, async () => {

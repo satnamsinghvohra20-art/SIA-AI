@@ -105,9 +105,11 @@ test("Live Voice ends one full task over a steady fan and never submits the fan 
 
 test("PC mode ignores stale browser speech and never runs an uncertain transcript", async () => {
   const {ctx,recorders,sent,resumed} = setup();
-  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true, encodePcAudio: async audio => audio };
+  ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true,
+    preparePcRecording: async pcm => ({ pcm, connectionId: "paired" }) };
   const requests = [];
-  ctx.fetch = async url => {
+  ctx.fetch = async (url, options) => {
+    assert.equal(options.headers["X-SIA-Dictation-Connection"], "paired");
     requests.push(url);
     return { ok: true, json: async () => ({ text: "Wrong words", needsReview: true }) };
   };
@@ -121,6 +123,32 @@ test("PC mode ignores stale browser speech and never runs an uncertain transcrip
   assert.deepEqual(sent, []);
   assert.equal(resumed.length, 1);
   assert.match(ctx.liveAssistantCaption.textContent, /Nothing ran/);
+});
+
+test("Live Voice keeps audio local while Windows starts and discards it on interruption", async () => {
+  for (const interrupt of ["muted", "closed", "new turn"]) {
+    const {ctx,recorders,timers,sent,resumed} = setup();
+    const ready = Promise.withResolvers();
+    ctx.SiaVoiceActivity = { ...ctx.SiaVoiceActivity, usesPcDictation: () => true,
+      preparePcRecording: () => ready.promise };
+    const uploads = [];
+    ctx.fetch = url => uploads.push(url);
+    ctx.startLiveSpeechSegment();
+    ctx.liveSegmentHadVoice = true;
+    recorders[0].events.dataavailable({ data: new Blob(["audio"]) });
+    ctx.stopLiveSpeechSegment();
+    const waiting = recorders[0].events.stop();
+    assert.match(ctx.liveAssistantCaption.textContent, /Waiting for Windows/);
+    assert.equal(timers.has(60000), false, "transcription deadline starts only after preparation");
+    if (interrupt === "muted") ctx.isLiveMuted = true;
+    if (interrupt === "closed") ctx.isLiveModeActive = false;
+    if (interrupt === "new turn") ctx.liveTurn++;
+    ready.resolve({ pcm: new Blob(["pcm"]), connectionId: "paired" });
+    await waiting;
+    assert.deepEqual(uploads, []);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(resumed, []);
+  }
 });
 
 test("a recorder stopping before the track-ended notification discards partial speech", async () => {

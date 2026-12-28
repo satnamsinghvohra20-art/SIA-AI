@@ -2,20 +2,16 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { setImmediate: nextTurn } = require("node:timers/promises");
 const WebSocket = require("ws");
-const { ACTIONS } = require("../server/deviceControl/actionRegistry");
-const system = require("../server/deviceControl/handlers/system");
-const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
-const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm, warmDictation, closeDictation } = require("./windowsDictation");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, PC_DICTATION_PREPARE } = require("../server/deviceControl/companionProtocol");
+const { transcribePcm, warmDictation, prepareDictation, closeDictation } = require("./windowsDictation");
 const { captureScreenForAnalysis } = require("./screenCapture");
 const { installStartupAfterPairing } = require("./installStartupAfterPairing");
 const { warm: warmWindowsControls, close: closeWindowsControls } = require("../server/deviceControl/powershellRunner");
 const allowed = require("./actionPolicy");
 const { createLocalOllamaInference } = require("./localModel");
 const invokeLocalModel = createLocalOllamaInference();
-
-if (process.platform === "win32") warmWindowsControls().catch(() => {});
 
 const [argOrigin, argSessionId, pairToken, argOwnerId] = process.argv.slice(2);
 const stateDirectory = process.env.LOCALAPPDATA
@@ -63,19 +59,25 @@ function stopAgent() {
 process.once("SIGINT", stopAgent);
 process.once("SIGTERM", stopAgent);
 
-async function saveCredential(nextCredential) {
+function saveCredential(nextCredential) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   const tempPath = `${statePath}.${process.pid}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify({ origin, sessionId, ownerId, credential: nextCredential }), { mode: 0o600 });
   fs.renameSync(tempPath, statePath);
   credential = nextCredential;
-  if (process.platform === "win32" && process.env.SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART !== "1") {
-    try {
-      await installStartupAfterPairing();
-      console.log("SIA Desktop Companion will reconnect after Windows sign-in.");
-    } catch (error) {
-      console.error("Could not enable automatic reconnect after Windows sign-in:", error.message);
-    }
+}
+
+let startupConfigured = false;
+async function setupReconnect() {
+  if (startupConfigured || process.platform !== "win32" || process.env.SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART === "1") return;
+  // Don't start another installer on every transient socket interruption.
+  startupConfigured = true;
+  try {
+    await installStartupAfterPairing();
+    console.log("SIA Desktop Companion will reconnect after Windows sign-in.");
+  } catch (error) {
+    startupConfigured = false;
+    console.error("Could not enable automatic reconnect after Windows sign-in:", error.message);
   }
 }
 
@@ -93,6 +95,7 @@ function connect() {
   if (stopped) return;
   const url = new URL(wsUrl);
   const options = { handshakeTimeout: 15_000, headers: {} };
+  options.headers["X-SIA-Dictation-Prepare"] = "1";
   const deviceName = os.hostname();
   if (/^[a-z0-9_. -]{1,63}$/i.test(deviceName)) options.headers["X-SIA-Device-Name"] = deviceName;
   if (credential) {
@@ -108,7 +111,6 @@ function connect() {
   ws.on("pong", () => { waitingForPong = false; });
   ws.on("open", () => {
     reconnectDelay = 1000;
-    warmDictation();
     // A laptop waking from sleep may still have a socket that appears open.
     // Test the transport, never repeat a device command to test connectivity.
     heartbeat = setInterval(() => {
@@ -122,12 +124,24 @@ function connect() {
   ws.on("message", async (raw) => {
     let msg; try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === "desktop_companion_credential" && typeof msg.credential === "string") {
+      if (stopped || activeSocket !== ws || ws.readyState !== WebSocket.OPEN) return;
+      // Persist the pairing before launching any Windows helpers. A cold
+      // shell or recognizer must not hold up the first reconnect credential.
       try {
-        await saveCredential(msg.credential);
-        if (activeSocket === ws && ws.readyState === WebSocket.OPEN) console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
+        saveCredential(msg.credential);
       } catch (error) {
         console.error("The PC is connected, but SIA could not save the desktop reconnection credential:", error.message);
+        return;
       }
+      console.log("SIA Desktop Companion connected. It will reconnect after network interruptions.");
+      warmDictation();
+      // Give socket events a turn between Windows process launches. A
+      // superseded connection must not keep starting background work.
+      await nextTurn();
+      if (stopped || activeSocket !== ws || ws.readyState !== WebSocket.OPEN) return;
+      if (process.platform === "win32") warmWindowsControls().catch(() => {});
+      await nextTurn();
+      if (!stopped && activeSocket === ws && ws.readyState === WebSocket.OPEN) await setupReconnect();
       return;
     }
     if (!msg.id) return;
@@ -135,17 +149,23 @@ function connect() {
       let result;
       if (msg.action === "local_model_infer") {
         result = await invokeLocalModel(msg.params || {});
+      } else if (msg.action === PC_DICTATION_PREPARE) {
+        result = await prepareDictation();
       } else if (msg.action === PC_DICTATION_ACTION) {
         result = await transcribePcm(msg.params?.pcm);
       } else if (msg.action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) {
         if (!allowed.has("take_screenshot")) throw new Error("Screen capture is not enabled in this desktop companion.");
+        const system = require("../server/deviceControl/handlers/system");
+        const { getActiveWindowSummary } = require("../server/deviceControl/handlers/screenReader");
         result = await captureScreenForAnalysis({
           targetApp: msg.params?.targetApp,
           system,
           getActiveWindowSummary,
         });
       } else {
-        if (!allowed.has(msg.action) || !ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
+        if (!allowed.has(msg.action)) throw new Error("This desktop action is not supported by the local companion.");
+        const { ACTIONS } = require("../server/deviceControl/actionRegistry");
+        if (!ACTIONS[msg.action]) throw new Error("This desktop action is not supported by the local companion.");
         result = await ACTIONS[msg.action].handler(msg.params || {}, {
           platform: os.platform(),
           sessionId,
@@ -172,16 +192,15 @@ function connect() {
   ws.on("error", (error) => console.error("SIA desktop connection error:", error.message));
   ws.on("close", (code, reason) => {
     clearInterval(heartbeat);
-    if (activeSocket === ws) {
-      activeSocket = null;
-      closeDictation();
-    }
+    if (activeSocket !== ws) return;
+    activeSocket = null;
     if (stopped) return;
     if (code === 4001) {
-      stopAgent();
       console.error(`SIA replaced this companion connection: ${reason.toString()}`);
+      stopAgent();
       return;
     }
+    closeDictation();
     console.error(`SIA desktop companion disconnected (${code}); reconnecting.`);
     scheduleReconnect();
   });

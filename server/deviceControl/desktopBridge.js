@@ -1,6 +1,6 @@
 const { WebSocketServer } = require("ws");
 const { createHmac, randomBytes, randomUUID, timingSafeEqual } = require("crypto");
-const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, disconnectPending } = require("./companionProtocol");
+const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, PC_DICTATION_PREPARE, disconnectPending } = require("./companionProtocol");
 const pairs = new Map();
 const clients = new Map();
 const ownerClients = new Map();
@@ -141,6 +141,8 @@ function attach(server, { pairingStore, expectedOwner } = {}) {
       const name = req.headers["x-sia-device-name"];
       ws.deviceName = typeof name === "string" && /^[a-z0-9_. -]{1,63}$/i.test(name) ? name.trim() : "";
       ws.pairingId = pairingId || null;
+      ws.connectionId = randomUUID();
+      ws.canPrepareDictation = req.headers["x-sia-dictation-prepare"] === "1";
       registry.set(registryKey, ws);
       reconnects.get(key)?.settle(isReconnect && !isInitialPair);
       if (ownerId) sessionOwners.set(sessionId, ownerId);
@@ -190,8 +192,25 @@ function connectionStatus(sessionId, ownerId = null) {
   if (ws?.readyState !== 1) return { connected: false };
   return { connected: true, pairingId: ws.pairingId, deviceName: ws.deviceName || null };
 }
+
+// The ID binds the following upload to the very same connection. It never
+// grants access by itself. Older companions only accept the PCM command.
+async function prepareDictation(sessionId, ownerId) {
+  const ws = resolveClient(sessionId, ownerId);
+  if (ws?.readyState !== 1) throw new Error("Your local SIA Desktop Companion is not connected.");
+  if (ws.canPrepareDictation) {
+    ws.preparingSpeech ??= sendCommand(sessionId, PC_DICTATION_PREPARE, {}, ownerId)
+      .finally(() => { ws.preparingSpeech = null; });
+    const result = await ws.preparingSpeech;
+    if (result?.unavailable === true) return { unavailable: true };
+    if (result?.ready !== true) throw new Error("Windows speech recognizer did not start.");
+  }
+  return { connectionId: ws.connectionId };
+}
+
 function commandTimeoutMs(action) {
   if (action === "local_model_infer") return 125_000;
+  if (action === PC_DICTATION_PREPARE) return 95_000;
   if (action === PC_DICTATION_ACTION) return 55_000;
   if (action === "open_app" || action === "open_url" || action === "list_running_apps") return 60_000;
   if (action === "window_control" || action === "lock_workstation") return 45_000;
@@ -201,9 +220,12 @@ function commandTimeoutMs(action) {
   return 20_000;
 }
 
-function sendCommand(sessionId, action, params = {}, ownerId = null) {
+function sendCommand(sessionId, action, params = {}, ownerId = null, expectedConnection) {
   const ws = resolveClient(sessionId, ownerId);
   if (!ws || ws.readyState !== 1) return Promise.reject(new Error("Your local SIA Desktop Companion is not connected."));
+  if (expectedConnection !== undefined && expectedConnection !== ws.connectionId) {
+    return Promise.reject(new Error("Desktop connection changed before dictation."));
+  }
   const id = randomUUID();
   return new Promise((resolve, reject) => {
     const timeout = commandTimeoutMs(action);
@@ -212,4 +234,4 @@ function sendCommand(sessionId, action, params = {}, ownerId = null) {
     ws.send(JSON.stringify({ id, action, params }));
   });
 }
-module.exports = { attach, createPairing, isConnected, connectionStatus, registerSessionOwner, sendCommand, commandTimeoutMs, waitForReconnect };
+module.exports = { attach, createPairing, isConnected, connectionStatus, registerSessionOwner, sendCommand, commandTimeoutMs, waitForReconnect, prepareDictation };

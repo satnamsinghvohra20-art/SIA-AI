@@ -65,6 +65,33 @@ test("companion prewarming can be confirmed before the user records speech", asy
   assert.equal((await request).text, "ready before recording");
 });
 
+test("slow Windows preparation never spends the recording deadline or sends audio", async t => {
+  const pc = setup(t, { timeoutMs: 10 });
+  const ready = pc.prepareDictation();
+  const [child] = pc.children;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(child.stdin.read(), null);
+  child.stdout.write("ready\n");
+  assert.deepEqual(await ready, { ready: true });
+  const pending = pc.transcribePcm("AAE=");
+  await assert.rejects(pc.prepareDictation(), /busy/);
+  child.reply(1, "new words");
+  assert.equal((await pending).text, "new words");
+});
+
+test("preparation distinguishes a missing recognizer and a disconnected PC", async t => {
+  const pc = setup(t);
+  const missing = pc.prepareDictation();
+  pc.children[0].emit("close", 3);
+  assert.deepEqual(await missing, { unavailable: true });
+  const stopped = pc.prepareDictation();
+  pc.closeDictation();
+  await assert.rejects(stopped, /did not start/);
+  const other = setup(t, { platform: "linux" });
+  assert.deepEqual(await other.prepareDictation(), { unavailable: true });
+  assert.equal(other.children.length, 0);
+});
+
 test("dictation rejects malformed recordings and unsupported PCs before launch", async t => {
   const pc = setup(t);
   for (const audio of ["", null, "AQ==", "AAE==", "A".repeat(Math.ceil(MAX_DICTATION_BYTES / 3) * 4 + 4)]) {

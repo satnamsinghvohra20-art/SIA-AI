@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 
 // The identity provider and server verification fixture run on loopback only.
-module.exports = async function smokeOwner(browser, base, wait) {
+module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) {
   if (new URL(base).hostname !== "127.0.0.1") throw new Error("Use the isolated browser server.");
   const js = `
     let options;
@@ -58,6 +58,7 @@ module.exports = async function smokeOwner(browser, base, wait) {
   await run("window.previousPage=true; true");
   await browser.send("Page.reload",{ignoreCache:true});
   await check("!window.previousPage && document.getElementById('owner-signout')?.hidden===false", "owner workspace restored");
+  if (checkWorkspace) await checkWorkspace();
   await run("document.querySelector('#owner-signout').click();true");
   await check("document.querySelector('#choose') && !document.getElementById('app-root')", "owner sign-out");
   console.log("Passed owner-only Google denial, mobile layout, owner workspace, refresh and logout.");

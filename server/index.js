@@ -153,6 +153,13 @@ const deviceLimiter = rateLimit({
   message: { error: "Too many device-control requests — slow down and try again in a few minutes." },
 });
 
+// Readiness is a status check for a socket on this process. It must not
+// consume the owner's budget for sending commands or running chat.
+const speechReadinessLimiter = rateLimit({
+  windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false,
+  message: { error: "Too many Windows speech checks. Wait a minute and try again." },
+});
+
 const mediaLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 12,
@@ -895,6 +902,29 @@ app.get("/api/conversations/search", chatLimiter, (req, res) => {
     res.status(500).json({ error: "Could not search previous chats." });
   }
 });
+// Warm up Windows with an empty request. Keep the recording in the browser
+// until the paired companion has loaded its grammar.
+app.post("/api/voice/prepare-pc", speechReadinessLimiter, async (req, res) => {
+  res.set("Cache-Control", "no-store, private");
+  if (!desktopBridge.isConnected(req.sessionId, req.ownerId)
+      && !await desktopBridge.waitForReconnect(req.sessionId, req.ownerId)) {
+    return res.status(503).json({ error: "PC dictation needs a connection. Pair your Windows PC in Device Control." });
+  }
+  if (res.destroyed || req.aborted) return;
+  try {
+    const result = await desktopBridge.prepareDictation(req.sessionId, req.ownerId);
+    if (result.unavailable) {
+      return res.status(503).json({ error: "Windows dictation requires a paired PC with English speech installed." });
+    }
+    return res.json({ connectionId: result.connectionId });
+  } catch (error) {
+    if (error.message === "PC dictation is busy.") {
+      return res.status(409).json({ error: "Windows is transcribing another request. Please try again when it finishes." });
+    }
+    return res.status(503).json({ error: "Windows speech was not ready. Check the PC connection and repeat your request. No audio was sent." });
+  }
+});
+
 // An explicit PC-only route must never forward recordings to speech providers.
 app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
   type: "application/octet-stream", limit: MAX_DICTATION_BYTES, inflate: false,
@@ -912,7 +942,7 @@ app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
   if (res.destroyed || req.aborted) return;
   try {
     const result = await desktopBridge.sendCommand(req.sessionId, PC_DICTATION_ACTION,
-      { pcm: req.body.toString("base64") }, req.ownerId);
+      { pcm: req.body.toString("base64") }, req.ownerId, req.get("X-SIA-Dictation-Connection"));
     if (result?.unavailable) {
       return res.status(503).json({ error: "No English speech recognizer is installed on the paired PC." });
     }
@@ -930,6 +960,8 @@ app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
       code, error: message + " No cloud transcription was attempted.",
     });
     switch (error?.message) {
+      case "Desktop connection changed before dictation.":
+        return fail(409, "PC_DICTATION_CHANGED", "The PC connection changed. No audio was forwarded to the PC. Please repeat the full request.");
       case "PC dictation is busy.":
         return fail(409, "PC_DICTATION_BUSY", "Windows is transcribing another recording. Wait for it to finish, then speak again.");
       case "Windows dictation is still starting.":

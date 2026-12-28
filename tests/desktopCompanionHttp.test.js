@@ -62,9 +62,15 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     .map((value) => value.split(";")[0]).join("; ");
   assert.ok(cookie.includes("sia_session="));
 
-  const dictate = (bytes, signedIn = true) => fetch(base + "/api/voice/transcribe/pc", {
+  const prepare = (signedIn = true) => fetch(base + "/api/voice/prepare-pc", {
+    method: "POST", headers: signedIn ? { Cookie: cookie } : {},
+  });
+  assert.equal((await prepare(false)).status, 401);
+  assert.equal((await prepare()).status, 503);
+  const dictate = (bytes, signedIn = true, connection) => fetch(base + "/api/voice/transcribe/pc", {
     method: "POST", body: Buffer.from(bytes),
-    headers: { "content-type": "application/octet-stream", ...(signedIn ? { Cookie: cookie } : {}) },
+    headers: { "content-type": "application/octet-stream", ...(signedIn ? { Cookie: cookie } : {}),
+      ...(connection ? { "X-SIA-Dictation-Connection": connection } : {}) },
   });
   assert.equal((await dictate([1, 2], false)).status, 401);
   assert.equal((await dictate([1])).status, 400);
@@ -543,6 +549,10 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     ws.once("error", reject);
   });
   const credential = await credentialPromise;
+  const legacy = await prepare();
+  assert.equal(legacy.status, 200);
+  const originalConnection = (await legacy.json()).connectionId;
+  assert.ok(originalConnection, "older paired PCs work without a new preparation command");
 
   await t.test("PC dictation relays only PCM and returns review flags without issuing an action", async () => {
     const frames = [];
@@ -1212,13 +1222,20 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
   await new Promise(resolve => setTimeout(resolve, 250));
   socketUrl.searchParams.delete("pairToken");
-  const returning = new WebSocket(socketUrl, { headers: { Authorization: "Bearer " + credential } });
+  const returning = new WebSocket(socketUrl, { headers: { Authorization: "Bearer " + credential, "X-SIA-Dictation-Prepare": "1" } });
   t.after(() => returning.terminate());
   const actions = [];
   const utterances = [];
+  const preparations = [];
+  let prepared = { ready: true };
   returning.on("message", raw => {
     const msg = JSON.parse(raw.toString());
     if (!msg.action) return;
+    if (msg.action === "prepare_dictation") {
+      preparations.push(msg.params);
+      returning.send(JSON.stringify({ id: msg.id, ok: true, result: prepared }));
+      return;
+    }
     if (msg.action === "transcribe_pcm") {
       utterances.push(msg.params.pcm);
       const result = { text: "Check my schedule", confidence: 0.98, review: false };
@@ -1235,4 +1252,21 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   assert.deepEqual(utterances, [Buffer.from([2, 0, 4, 0]).toString("base64")]);
   assert.deepEqual(actions, [["open_app", "notepad"]]);
   assert.match(recovered.answer, /Opened Notepad/i);
+  await t.test("speech readiness carries no audio and an old recording cannot cross a reconnection", async () => {
+    const stale = await dictate([8,0], true, originalConnection);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "PC_DICTATION_CHANGED");
+    assert.equal(utterances.length, 1);
+    const fresh = await prepare();
+    assert.equal(fresh.status, 200);
+    const { connectionId } = await fresh.json();
+    assert.ok(connectionId && connectionId !== originalConnection);
+    assert.equal((await dictate([6,0], true, connectionId)).status, 200);
+    assert.equal(utterances.length, 2);
+    for (prepared of [{ unavailable: true }, {}, { ready: "yes" }]) {
+      assert.equal((await prepare()).status, 503);
+    }
+    assert.deepEqual(preparations, [{}, {}, {}, {}]);
+    assert.equal(utterances.length, 2);
+  });
 });

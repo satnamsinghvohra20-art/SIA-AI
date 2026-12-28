@@ -71,8 +71,15 @@
     const frame = measureVoice(capture.activity ||= {}, rms, now, capture.noiseFloor);
     if (frame.noiseOnly) capture.speechStarted = false;
     if (frame.active) {
-      capture.voiceFrames = (Number.isFinite(capture.voiceFrames) ? capture.voiceFrames : 0) + 1;
-      if (capture.voiceFrames >= 2) {
+      // Overlapping analyser windows can see a single click more than once.
+      // Require sustained activity to start, then keep short final sounds.
+      if (!capture.voiceFrames || now - capture.previousFrameAt > 300) {
+        capture.voiceFrames = 0;
+        capture.voiceOnset = now;
+      }
+      capture.previousFrameAt = now;
+      capture.voiceFrames++;
+      if (capture.speechStarted || (capture.voiceFrames >= 2 && now - capture.voiceOnset >= 65)) {
         capture.speechStarted = true;
         capture.lastVoiceAt = now;
       }
@@ -122,6 +129,70 @@
     // noise-processed recording much lower in the synthetic mic test.
     return { echoCancellation: true, noiseSuppression: !pc, autoGainControl: !pc,
       ...(microphoneId ? { deviceId: { exact: microphoneId } } : {}) };
+  }
+
+  // Under load the recorder can have the opening words even if the page
+  // couldn't poll the meter. Recheck the recording in this browser. Limit
+  // recovery to one distinct phrase and strip the long idle tail.
+  async function recoverPcPhrase(pcm, signal) {
+    const samples = new DataView(await pcm.arrayBuffer());
+    signal.throwIfAborted();
+    const frameBytes = 400 * 2; // 25 ms at 16 kHz, signed 16-bit mono
+    const capture = { noiseFloor: 0.003 };
+    let first, last, activeFrames = 0;
+    for (let offset = 0; offset + frameBytes <= samples.byteLength; offset += frameBytes) {
+      let energy = 0;
+      for (let i = offset; i < offset + frameBytes; i += 2) {
+        energy += (samples.getInt16(i, true) / 32768) ** 2;
+      }
+      const time = offset / 32;
+      updateCaptureFrame(capture, Math.sqrt(energy / 400), time, time);
+      if (!capture.voiceFrames) continue;
+      if (last !== undefined && time - last >= SPEECH_END_SILENCE_MS) return null;
+      first ??= time;
+      last = time;
+      activeFrames++;
+    }
+    if (!capture.speechStarted || !capture.activity?.varied || activeFrames < 8 ||
+        samples.byteLength / 32 - last < SPEECH_END_SILENCE_MS) return null;
+    return pcm.slice(Math.max(0, first - 500) * 32, (last + 525) * 32, pcm.type);
+  }
+
+  async function preparePcRecording(audio, controller, recoverMissedSpeech = false) {
+    const { signal } = controller;
+    const timeout = root.setTimeout(() => controller.abort(new Error(
+      "Windows speech took too long to start. No task was submitted. Check your PC connection and try again."
+    )), 105_000);
+    try {
+      const ready = async () => {
+        const response = await root.fetch("/api/voice/prepare-pc", {
+          method: "POST", credentials: "same-origin", signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          throw Object.assign(new Error("Sign in to SIA before using voice input."), { authRequired: true });
+        }
+        if (!response.ok || typeof data.connectionId !== "string" || !data.connectionId) {
+          throw new Error(data.error || "Could not check Windows speech. Check your PC connection and try again.");
+        }
+        return data.connectionId;
+      };
+      if (recoverMissedSpeech) {
+        const pcm = await recoverPcPhrase(await encodePcAudio(audio, signal), signal);
+        if (!pcm) throw new Error("SIA did not hear a complete phrase. Wait for Listening, then speak again.");
+        const connectionId = await ready();
+        signal.throwIfAborted();
+        return { pcm, connectionId };
+      }
+      const [pcm, connectionId] = await Promise.all([encodePcAudio(audio, signal), ready()]);
+      signal.throwIfAborted();
+      return { pcm, connectionId };
+    } catch (error) {
+      if (!signal.aborted) controller.abort(error);
+      throw signal.reason || error;
+    } finally {
+      root.clearTimeout(timeout);
+    }
   }
 
   async function encodePcAudio(audio, signal) {
@@ -217,7 +288,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, selectedMicrophone, selectMicrophone, measureVoice, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
+  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, selectedMicrophone, selectMicrophone, measureVoice, preparePcRecording, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

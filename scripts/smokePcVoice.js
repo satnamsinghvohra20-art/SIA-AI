@@ -2,12 +2,12 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const assert = require("node:assert/strict");
 const WebSocket = require("ws");
-const { PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm, warmDictation, waitForWarm, closeDictation } = require("../desktop-companion/windowsDictation");
+const { PC_DICTATION_ACTION, PC_DICTATION_PREPARE } = require("../server/deviceControl/companionProtocol");
+const { transcribePcm, warmDictation, prepareDictation, closeDictation } = require("../desktop-companion/windowsDictation");
 
 const phrase = "What programs are currently running";
 
-async function writeSpeechFixture(destination) {
+async function writeSpeechFixture(destination, words = phrase) {
   if (process.platform !== "win32") throw new Error("This smoke test needs Windows with English speech installed.");
   await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
     $ErrorActionPreference = 'Stop'
@@ -24,7 +24,7 @@ async function writeSpeechFixture(destination) {
       $prompt.AppendBreak([TimeSpan]::FromSeconds(40))
       $speaker.Speak($prompt)
     } finally { $speaker.Dispose() }
-  `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: phrase }, windowsHide: true, timeout: 60000 });
+  `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: words }, windowsHide: true, timeout: 60000 });
 }
 
 async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
@@ -33,7 +33,8 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   endpoint.searchParams.set("sessionId", pairing.sessionId);
   endpoint.searchParams.set("pairToken", pairing.pairToken);
   endpoint.searchParams.set("ownerId", pairing.command.split(" ").at(-1));
-  const pc = new WebSocket(endpoint);
+  const pc = new WebSocket(endpoint, { headers: { "X-SIA-Dictation-Prepare": "1" } });
+  const preparationMs = [];
   const actions = [], transcripts = [], uploads = [];
   const processingMs = [], failures = [];
   pc.on("message", async raw => {
@@ -42,7 +43,12 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     actions.push(action);
     try {
       let result;
-      if (action === PC_DICTATION_ACTION) {
+      if (action === PC_DICTATION_PREPARE) {
+        assert.deepEqual(params, {});
+        const start = Date.now();
+        result = await prepareDictation();
+        preparationMs.push(Date.now() - start);
+      } else if (action === PC_DICTATION_ACTION) {
         const start = Date.now();
         try { result = await transcribePcm(params.pcm); }
         finally { processingMs.push(Date.now() - start); }
@@ -60,10 +66,8 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   });
   try {
     await new Promise((resolve, reject) => { pc.once("open", resolve); pc.once("error", reject); });
-    // The real Windows agent warms its recognizer on companion connection.
-    // Match that behavior before the smoke task begins and verify readiness.
+    // Begin recording right after connection, without waiting for Windows.
     warmDictation();
-    if (!await waitForWarm(90_000)) throw new Error("Windows speech recognizer could not start.");
     devtools.on("Network.requestWillBeSent", ({ request }) => {
       if (request.url.includes("/api/voice/transcribe")) uploads.push(new URL(request.url).pathname);
     });
@@ -79,17 +83,16 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
       document.getElementById("live-voice-btn").click();
       return true;
     })()`);
-    // This first utterance starts a cold Windows recognizer. Allow its longer
-    // startup deadline as well as capture and reply.
-    // A second upload must still fail instead of passing on a retry.
+    // Allow startup, capture, and reply, but never accept a second upload.
     const outcome = await waitForPageValue(devtools, `liveAssistantCaption.textContent.includes("Windows was unsure")
-      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening", 70_000);
+      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening", 175_000);
     assert.equal(outcome, "complete", "Windows did not return a confident result");
     const replies = await devtools.evaluate(`document.getElementById("live-end-btn").click(); window.voiceTestReplies`);
     assert.equal(replies.length, 1);
     assert.match(replies[0], /Voice test editor/);
     assert.deepEqual(uploads, ["/api/voice/transcribe/pc"]);
-    assert.deepEqual(actions, [PC_DICTATION_ACTION, "list_running_apps"]);
+    const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION, "list_running_apps"];
+    assert.deepEqual(actions, turn);
     assert.equal(transcripts[0].text.toLowerCase(), phrase.toLowerCase());
     const history = await devtools.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(x=>x.messages)`);
     assert.equal(history.at(-2).content.toLowerCase(), phrase.toLowerCase());
@@ -107,9 +110,9 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     await waitForPageValue(devtools, `document.getElementById("device-log").innerText.includes("Voice test editor")`,
       "device microphone dispatch");
     assert.deepEqual(uploads, Array(3).fill("/api/voice/transcribe/pc"));
-    assert.deepEqual(actions, Array(3).fill([PC_DICTATION_ACTION, "list_running_apps"]).flat());
+    assert.deepEqual(actions, Array(3).fill(turn).flat());
     assert.deepEqual(transcripts.map(result => result.text.toLowerCase()), Array(3).fill(phrase.toLowerCase()));
-    console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads, processingMs });
+    console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads, preparationMs, processingMs });
   } catch (error) {
     const status = await devtools.evaluate(`[liveState,liveAssistantCaption.textContent,liveMicStatus.textContent,
       document.getElementById("device-log").innerText,deviceMicBtn.title,activeVoiceCapture?.recorder?.state,input.placeholder]`);

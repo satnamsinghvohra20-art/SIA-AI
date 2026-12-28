@@ -248,6 +248,71 @@ test("steady noise alone never triggers upload and the threshold recovers in a q
   assert.equal(capture.speechStarted, true);
 });
 
+test("Windows preparation checks readiness without uploading and fails closed on a late response", async () => {
+  for (const scenario of ["ready", "error", "timeout", "cancel"]) {
+    const waiting = Promise.withResolvers();
+    const controller = new AbortController();
+    let deadline, cleared = false;
+    const requests = [];
+    const window = {
+      setTimeout(fn, ms) { assert.equal(ms, 105000); deadline = fn; return 77; },
+      clearTimeout(id) { assert.equal(id, 77); cleared = true; },
+      fetch(url, opts) { requests.push([url, opts.method, opts.body]); return waiting.promise; },
+      OfflineAudioContext: class {
+        async decodeAudioData() {
+          return { sampleRate: 16000, numberOfChannels: 1, length: 2, getChannelData: () => [0.5, -1] };
+        }
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve("../client/voiceActivity"), "utf8"), { window, Blob });
+    const prepared = window.SiaVoiceActivity.preparePcRecording(new Blob(["test"]), controller);
+    if (scenario === "timeout") deadline();
+    if (scenario === "cancel") controller.abort();
+    waiting.resolve({ ok: scenario !== "error", json: async () => ({ connectionId: "current", error: "PC disconnected" }) });
+    if (scenario === "ready") {
+      const result = await prepared;
+      assert.equal(result.connectionId, "current");
+      assert.equal(result.pcm.size, 4);
+    } else {
+      await assert.rejects(prepared, /took too long|aborted|PC disconnected/i);
+    }
+    assert.deepEqual(requests, [["/api/voice/prepare-pc", "POST", undefined]]);
+    assert.equal(cleared, true);
+  }
+});
+
+test("a missed PC phrase must be sustained, varied and followed by silence before recovery", async () => {
+  for (const kind of ["silence", "click", "fan", "cutoff", "speech"]) {
+    const samples = new Float32Array(16000 * 20);
+    if (kind === "click") samples.fill(.4, 100, 150);
+    if (kind === "fan") samples.fill(.02, 0, 16000 * 8);
+    if (kind === "speech" || kind === "cutoff") {
+      const start = kind === "speech" ? 8000 : samples.length - 16000;
+      for (let i = 0; i < 16000; i++) samples[start + i] = (i % 2400 < 1200 ? .08 : .02) * Math.sin(i / 9);
+    }
+    const calls = [];
+    const window = {
+      setTimeout, clearTimeout,
+      fetch: async url => { calls.push(url); return {ok:true, json:async () => ({connectionId:"paired"})}; },
+      OfflineAudioContext: class {
+        async decodeAudioData() {
+          return { sampleRate: 16000, numberOfChannels: 1, length: samples.length, getChannelData: () => samples };
+        }
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve("../client/voiceActivity"), "utf8"), { window, Blob });
+    const pending = window.SiaVoiceActivity.preparePcRecording(new Blob(["test"]), new AbortController(), true);
+    if (kind === "speech") {
+      const result = await pending;
+      assert.ok(result.pcm.size >= 32000 && result.pcm.size <= 72000);
+      assert.deepEqual(calls, ["/api/voice/prepare-pc"]);
+    } else {
+      await assert.rejects(pending, /did not hear/, kind);
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
 test("a selected microphone is requested exactly across recorded dictation modes", () => {
   const storage = new Map();
   const open = () => {
@@ -283,7 +348,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.19"[\s\S]*src="app\.js\?v=/);
+  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.20"[\s\S]*src="app\.js\?v=/);
 });
 
 test("chat microphone explains automatic submission after speech", () => {

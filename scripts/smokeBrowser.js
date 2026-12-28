@@ -510,7 +510,8 @@ async function removeScratchDirectory(directory) {
 async function main() {
   const workflowSmoke = process.argv.includes("--workflows");
   const accountSmoke = process.argv.includes("--accounts");
-  const ownerSmoke = process.argv.includes("--owner");
+  const ownerPc = process.argv.includes("--owner-pc");
+  const ownerSmoke = ownerPc || process.argv.includes("--owner");
   const pcVoice = process.argv.includes("--pc-voice");
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
@@ -526,7 +527,8 @@ async function main() {
       clientId: "123456789-fixture.apps.googleusercontent.com", subject: "selected", sessions: [],
     }));
   }
-  if (pcVoice) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath);
+  if (ownerPc) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath, "Show system information");
+  else if (pcVoice) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath);
   else await writeFakeMicrophoneAudio(fakeMicrophonePath);
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -645,7 +647,9 @@ async function main() {
       devtools.send("Log.enable"),
     ]);
     if (ownerSmoke) {
-      await require("./smokeOwner")(devtools, baseUrl, waitForPageValue);
+      await require("./smokeOwner")(devtools, baseUrl, waitForPageValue, ownerPc
+        ? () => require("./smokeOwnerPc")(devtools, baseUrl, dataDir, waitForPageValue, stopProcess)
+        : undefined);
       if (browserErrors.exceptions.length) throw new Error("Browser exception in owner flow.");
       return;
     }

@@ -12,12 +12,10 @@ $english = $installed | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq '
 if (-not $english) { exit 3 }
 
 # Each recording has a fresh engine and stream. Clear its events before the next one.
-function Read-SiaRecording([byte[]]$samples, [int]$sequence) {
-  $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($english)
+function Read-SiaRecording($engine, [byte[]]$samples, [int]$sequence) {
   $stream = [IO.MemoryStream]::new($samples, $false)
   try {
     $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(16000, 16, 1)
-    $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
     $engine.SetInputToAudioStream($stream, $format)
     $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(1200)
     $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(1500)
@@ -49,25 +47,31 @@ function Read-SiaRecording([byte[]]$samples, [int]$sequence) {
       Unregister-Event -SourceIdentifier $name -ErrorAction SilentlyContinue
       Remove-Event -SourceIdentifier $name -ErrorAction SilentlyContinue
     }
-    $engine.Dispose()
     $stream.Dispose()
   }
 }
 $reader = [IO.BinaryReader]::new([Console]::OpenStandardInput())
 $sequence = 0
-[Console]::Out.WriteLine('ready')
-[Console]::Out.Flush()
 while ($true) {
-  try { $length = $reader.ReadInt32() } catch [IO.EndOfStreamException] { break }
-  if ($length -lt 2 -or $length -gt ${MAX_DICTATION_BYTES} -or ($length % 2)) { exit 4 }
-  $samples = $reader.ReadBytes($length)
-  if ($samples.Length -ne $length) { exit 4 }
-  $sequence++
+  $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($english)
+  $samples = $null
   try {
-    [Console]::Out.WriteLine((Read-SiaRecording $samples $sequence))
+    # Load the grammar while idle, before announcing readiness or reading audio.
+    $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    if ($sequence -eq 0) {
+      [Console]::Out.WriteLine('ready')
+      [Console]::Out.Flush()
+    }
+    try { $length = $reader.ReadInt32() } catch [IO.EndOfStreamException] { break }
+    if ($length -lt 2 -or $length -gt ${MAX_DICTATION_BYTES} -or ($length % 2)) { exit 4 }
+    $samples = $reader.ReadBytes($length)
+    if ($samples.Length -ne $length) { exit 4 }
+    $sequence++
+    [Console]::Out.WriteLine((Read-SiaRecording $engine $samples $sequence))
     [Console]::Out.Flush()
   } finally {
-    [Array]::Clear($samples, 0, $length)
+    $engine.Dispose()
+    if ($null -ne $samples) { [Array]::Clear($samples, 0, $samples.Length) }
     $samples = $null
   }
 }
@@ -91,7 +95,8 @@ function createDictationWorker({
     }
     for (const waiter of state.readyWaiters || []) {
       clearTimeout(waiter.timer);
-      waiter.reject(new Error("Windows speech recognizer did not start."));
+      if (unavailable) waiter.resolve(false);
+      else waiter.reject(new Error("Windows speech recognizer did not start."));
     }
     state.readyWaiters?.clear();
     if (state.child.exitCode == null) state.child.kill();
@@ -216,7 +221,14 @@ function createDictationWorker({
     });
   }
 
-  return { transcribePcm, warmDictation, waitForWarm, closeDictation: () => retire(worker) };
+  async function prepareDictation() {
+    if (platform !== "win32") return { unavailable: true };
+    if (worker?.request) throw new Error("PC dictation is busy.");
+    start();
+    return await waitForWarm() ? { ready: true } : { unavailable: true };
+  }
+
+  return { transcribePcm, warmDictation, waitForWarm, prepareDictation, closeDictation: () => retire(worker) };
 }
 
 module.exports = { createDictationWorker, ...createDictationWorker() };
