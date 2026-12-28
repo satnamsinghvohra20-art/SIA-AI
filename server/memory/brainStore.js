@@ -441,7 +441,7 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent, clientTurnId } = {}) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent, clientTurnId, extractKnowledge = true } = {}) {
   const state = readState(sessionId);
   // Only a completed server task can attach a result. Never archive image bytes or provider URLs.
   const message = { role, content, at };
@@ -473,7 +473,7 @@ async function appendMessage(sessionId, role, content, { knowledgeSessionId = se
   }
 
   // Trigger background knowledge graph extraction for assistant answers
-  if (role === "assistant" && state.recent_messages.length >= 2) {
+  if (extractKnowledge && role === "assistant" && state.recent_messages.length >= 2) {
     const lastUserMsg = [...state.recent_messages].reverse().find(m => m.role === "user");
     if (lastUserMsg) {
       setImmediate(() => {

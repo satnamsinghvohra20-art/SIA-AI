@@ -99,16 +99,11 @@ function createLocalOllamaInference({
   preferredModel = process.env.SIA_LOCAL_MODEL || "qwen3:4b-instruct",
   timeoutMs = 120_000,
 } = {}) {
-  return async function invokeLocalModel({ messages, tools, max_tokens = 1200, temperature = 0.2 } = {}) {
-    const normalizedMessages = normalizeMessages(messages);
-    const normalizedTools = normalizeTools(tools);
-    if (typeof fetchImpl !== "function") throw new Error("The local Ollama client is unavailable.");
-
-    const firstNonSystemMessage = normalizedMessages.findIndex((message) => message.role !== "system");
-    const policyIndex = firstNonSystemMessage < 0 ? normalizedMessages.length : firstNonSystemMessage;
-    normalizedMessages.splice(policyIndex, 0, { role: "system", content: LOCAL_RESPONSE_POLICY });
-
-    const startedAt = Date.now();
+  // Share only discovery within this client. Each turn and tool request
+  // still gets its own inference with its full, current context.
+  let discovery;
+  let selection;
+  async function discover() {
     let tagsResponse;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -130,6 +125,27 @@ function createLocalOllamaInference({
     const model = selected?.name || selected?.model;
     if (typeof model !== "string" || !model) throw new Error("Ollama did not report an installed model name.");
 
+    selection = { model, expires: Date.now() + 60_000 };
+    return model;
+  }
+
+  function selectModel() {
+    if (selection && Date.now() < selection.expires) return selection.model;
+    if (!discovery) discovery = discover().finally(() => { discovery = null; });
+    return discovery;
+  }
+
+  return async function invokeLocalModel({ messages, tools, max_tokens = 1200, temperature = 0.2 } = {}) {
+    const normalizedMessages = normalizeMessages(messages);
+    const normalizedTools = normalizeTools(tools);
+    if (typeof fetchImpl !== "function") throw new Error("The local Ollama client is unavailable.");
+
+    const firstNonSystemMessage = normalizedMessages.findIndex((message) => message.role !== "system");
+    const policyIndex = firstNonSystemMessage < 0 ? normalizedMessages.length : firstNonSystemMessage;
+    normalizedMessages.splice(policyIndex, 0, { role: "system", content: LOCAL_RESPONSE_POLICY });
+
+    const startedAt = Date.now();
+    const model = await selectModel();
     const maxTokens = Math.max(32, Math.min(2048, Math.floor(Number(max_tokens) || 1200)));
     const temp = Math.max(0, Math.min(1, Number.isFinite(Number(temperature)) ? Number(temperature) : 0.2));
     let response;
@@ -149,9 +165,11 @@ function createLocalOllamaInference({
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
+      if (selection?.model === model) selection = null;
       throw new Error("The local Ollama model did not finish in time.");
     }
     if (!response.ok) {
+      if (selection?.model === model) selection = null;
       if (response.status === 404) throw new Error("The configured local Ollama model is unavailable.");
       throw new Error(`The local Ollama model returned HTTP ${response.status}.`);
     }

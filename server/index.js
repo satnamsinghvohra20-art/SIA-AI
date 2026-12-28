@@ -44,6 +44,7 @@ const { buildRequest: buildWorkflowRequest } = require("../client/workflows");
 const mcpClient = require("./plugins/mcpClient");
 const { getModelByIdSync, matchBestModelFrom300, getAllModels, getLiveModelIds, getModelCatalogSummary } = require("./modelsCatalog");
 const { semanticCache } = require("./semanticCache");
+const { instantAnswer } = require("./instantAnswers");
 const { validateChatMessage } = require("./chatValidation");
 const { getChatError } = require("./chatErrors");
 const { goalPlanner } = require("./goalPlanner");
@@ -482,6 +483,16 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
       });
     }
 
+    if (!forceModel && !fastResult.deferredForApproval) {
+      const direct = instantAnswer(text, {
+        timeZone: req.body.timeZone, history: () => brain.readHistory(sid, { limit: 2 }).messages,
+      });
+      if (direct) {
+        await brain.appendMessage(sid, "user", text);
+        await brain.appendMessage(sid, "assistant", direct.answer, { extractKnowledge: false });
+        return res.json({ ...direct, reply: direct.answer });
+      }
+    }
     const voiceClassification = fastResult.deferredForApproval
       ? { category: "device_control", method: "approval_guard" }
       : await classify(text);
@@ -681,6 +692,23 @@ function scheduleDeviceWork(req, run) {
   req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run);
 }
 
+// A quick task can finish during the first HTTP round trip. Return its
+// original snapshot directly, or let the panel follow the same task ID.
+async function initialDeviceSnapshot(req, task) {
+  if (req.body.waitForResult === true && req.backgroundWork) {
+    let timer;
+    try {
+      await Promise.race([
+        req.backgroundWork,
+        new Promise(resolve => { timer = setTimeout(resolve, 350); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return deviceAgent.getTaskSnapshot(req.sessionId, task.id);
+}
+
 function chatIndexUnavailable(res, error) {
   if (error?.code !== "CHAT_INDEX_UNAVAILABLE") return false;
   res.status(503).json({ code: error.code, error: error.message });
@@ -735,13 +763,13 @@ function chatMessageInfo(req) {
   };
 }
 
-async function appendConversationMessage(req, conversationId, memorySessionId, role, content, mediaIntent) {
+async function appendConversationMessage(req, conversationId, memorySessionId, role, content, mediaIntent, extractKnowledge = true) {
   if (deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
   // Some routes save both sides only after inference. Keep the receipt time
   // of the prompt separate from the time the answer actually finished.
   const state = await brain.appendMessage(memorySessionId, role, content, {
-    mediaIntent, clientTurnId: req.body?.clientTurnId,
+    mediaIntent, clientTurnId: req.body?.clientTurnId, extractKnowledge,
     knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
   });
   const saved = state.recent_messages.at(-1);
@@ -754,6 +782,20 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
     req.assistantMessageAt = saved.at;
   }
   conversations.touch(req.sessionId, conversationId, role, content);
+}
+
+async function directChatAnswer(req, conversationId, memorySessionId, text) {
+  const direct = instantAnswer(text, {
+    timeZone: req.body.timeZone,
+    history: () => brain.readHistory(memorySessionId, { limit: 3 }).messages
+      .filter(item => !req.editedMessageId || item.id !== req.editedMessageId),
+  });
+  if (!direct) return null;
+  await appendConversationMessage(req, conversationId, memorySessionId, "user", text);
+  // Save every turn, but don't spend an extra AI call extracting profile
+  // facts from an arithmetic answer, greeting or clock reading.
+  await appendConversationMessage(req, conversationId, memorySessionId, "assistant", direct.answer, undefined, false);
+  return direct;
 }
 
 async function persistDeviceTaskMessage(task, role, content) {
@@ -1276,7 +1318,14 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       }
 
       // Never let an old cached answer shadow a real device action.
-      if (automaticRoutingRequest) {
+      if (automaticRoutingRequest && !workflow && !fastResult.deferredForApproval) {
+        const direct = await directChatAnswer(req, conversationId, memorySessionId, userText);
+        if (direct) {
+          sendEvent("routing", direct.routing);
+          sendEvent("token", { content: direct.answer });
+          sendEvent("done", { ok: true, answer: direct.answer, model: direct.routing.model });
+          return res.end();
+        }
         const cached = semanticCache.get(userText, { scope: memorySessionId });
         if (cached) {
           await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
@@ -1848,6 +1897,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     }
 
     if (automaticRoutingRequest) {
+      const direct = await directChatAnswer(req, conversationId, memorySessionId, message);
+      if (direct) return res.json({ ...direct, ...chatMessageInfo(req) });
       const cached = semanticCache.get(message, { scope: memorySessionId });
       if (cached) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
@@ -1856,7 +1907,6 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
     }
 
-    const persistedHistory = chatContext(req, memorySessionId, message);
     const autoClassification = await classify(message);
     const isDevice = autoClassification.category === "device_control";
 
@@ -1895,7 +1945,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     } else {
       result = await route({
         message,
-        history: persistedHistory,
+        history: chatContext(req, memorySessionId, message),
+        classification,
         forceCategory: forceCategory || null,
         forceModel,
         requestId: req.requestId,
@@ -2077,7 +2128,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
             try { await persistDeviceTaskMessage(task, "assistant", task.finalAnswer); } catch { /* Keep the task failure visible. */ }
           }
         });
-        return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
+        return res.json(await initialDeviceSnapshot(req, task));
       }
 
       const snapshot = await deviceAgent.startTask({
@@ -2169,7 +2220,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
           }
         }
       });
-      return res.json(deviceAgent.getTaskSnapshot(req.sessionId, task.id));
+      return res.json(await initialDeviceSnapshot(req, task));
     }
 
     const fastResult = !compound && await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });

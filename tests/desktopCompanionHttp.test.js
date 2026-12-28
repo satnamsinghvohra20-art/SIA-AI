@@ -1074,6 +1074,19 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }
   }
   assert.deepEqual(commands, ["list_running_apps", "get_system_info", "list_running_apps", "get_system_info"]);
+  await t.test("a quick background action can finish in the original response with a single execution", async () => {
+    const before = commands.length;
+    const response = await fetch(base + "/api/device/command", {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: "Show system info", background: true, waitForResult: true }),
+    });
+    const snapshot = await response.json();
+    assert.equal(snapshot.status, "done");
+    assert.match(snapshot.finalAnswer, /test-pc/);
+    const stored = await (await fetch(base + "/api/device/task/" + snapshot.taskId, { headers: { Cookie: cookie } })).json();
+    assert.equal(stored.finalAnswer, snapshot.finalAnswer);
+    assert.deepEqual(commands.slice(before), ["get_system_info"]);
+  });
   for (const [path, key, instruction] of [
     ["chat/stream", "message", "Which apps are running right now?"],
     ["chat", "message", "What apps are open on my laptop?"],

@@ -196,4 +196,36 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   assert.equal(actions.filter(command => command.params?.action === "add_to_cart").length, 1);
   assert.equal(actions.some(command => command.params?.action === "submit_order"), false);
   assert.match((await history(shopping.conversationId)).messages.at(-1).content, /cart/i);
+
+  await t.test("instant chat and voice answers preserve history without sending any browser command", async () => {
+    const headers = { Cookie: cookie, "X-Sia-Password": "workflow-test-only", "Content-Type": "application/json" };
+    async function send(path, input) {
+      const response = await fetch(base + "/api/" + path, { method: "POST", headers, body: JSON.stringify(input) });
+      assert.equal(response.status, 200);
+      if (path !== "chat/stream") return response.json();
+      const events = await response.text();
+      assert.match(events, /event: token/);
+      return JSON.parse(events.split("event: done\ndata: ")[1].split("\n")[0]);
+    }
+    const conversationId = await create();
+    const before = actions.length;
+    const first = await send("chat/stream", { conversationId, message: "Calculate 11 plus 2 then calculate 217 minus 83" });
+    assert.match(first.answer, /2\. 134/);
+    const question = "What was the result of the subtraction in my previous request? Answer with just the number.";
+    const recalled = await send("chat", { conversationId, message: question });
+    assert.equal(recalled.answer, "134");
+    assert.equal(recalled.routing.classifiedBy, "instant_answer");
+    assert.ok(recalled.userMessageId && recalled.assistantMessageId);
+    const second = await send("chat", { conversationId, message: "What is 82 minus 19?" });
+    assert.equal(second.answer, "63");
+    const again = await send("chat/stream", { conversationId, message: question });
+    assert.equal(again.answer, "63");
+    assert.equal(again.model, "sia-direct");
+    const recent = await (await fetch(base + "/api/history?conversationId=" + conversationId, { headers })).json();
+    assert.equal(recent.messages.length, 8);
+    assert.equal(recent.messages.at(-1).content, "63");
+    const voice = await send("voice-command", { text: "Sia, what is 23 times 19?" });
+    assert.equal(voice.reply, "437");
+    assert.equal(actions.length, before);
+  });
 });

@@ -21,6 +21,7 @@ class SemanticCache {
 
   isNonCacheable(text) {
     const t = text.toLowerCase();
+    if (/\b(?:previous|last|earlier|prior|again|above|that|this|you said|i said|my request|result|answer|total)\b/i.test(t)) return true;
     const dynamicContext = /\b(?:now|today|tonight|tomorrow|this week|next week|current|currently|latest|recent|live|time|date|weather|news|stock|price|prices|cost|battery|screenshot|screen|clipboard|volume|calendar|meeting|appointment|schedule|inbox|email|unread|message|chat|whatsapp|notification|cart|order|task|reminder|shutdown|restart|delete|move|rename|scroll|click|mouse|type|press)\b/i;
     return dynamicContext.test(t);
   }
