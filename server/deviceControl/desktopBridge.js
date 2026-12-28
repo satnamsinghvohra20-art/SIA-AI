@@ -215,6 +215,9 @@ function commandTimeoutMs(action) {
   if (action === "open_app" || action === "open_url" || action === "list_running_apps") return 60_000;
   if (action === "window_control" || action === "lock_workstation") return 45_000;
   if (action === "ui_read_screen") return 40_000;
+  // A cold Windows PowerShell session can take its 60-second startup window
+  // before the screenshot handler gets its own 20 seconds to capture.
+  if (action === "take_screenshot") return 90_000;
   if (action === SCREEN_CAPTURE_FOR_ANALYSIS_ACTION) return 45_000;
   if (action === "set_volume" || action === "adjust_volume") return 60_000;
   return 20_000;
