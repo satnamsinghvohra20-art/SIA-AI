@@ -12,6 +12,7 @@ Results describe the tested revision and observations, not permanent service ava
 - Current-checkout browser smokes passed for owner access, all five workflows, and owner-PC generated speech. The Windows voice smoke transcribed the synthetic English phrase in SIA Live, chat and Device Control, with one upload per surface. These isolated checks use simulated Google identities and workflow/model responses; generated speech is not a physical-microphone test.
 - A Chrome window opened the deployed SIA sign-in page. No authenticated Chrome workspace or companion action was tested because Google sign-in must be completed by the account owner.
 - A read-only Neon check confirmed the invited co-owner has the owner role and shares the configured Google client. The invitation has no bound Google subject and no active sessions yet, so that account's live Google sign-in remains unverified.
+- The production dependency audit reported 0 known vulnerabilities. The local `.env` is ignored and untracked; the key-pattern scan of Git history found no matches. This scan is limited to the checked patterns and does not establish that credentials shared outside Git remain private.
 
 ## Update for revision 35eb5cc
 
