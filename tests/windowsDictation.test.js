@@ -53,6 +53,18 @@ test("Windows dictation starts silently, sends only length-prefixed samples and 
   assert.equal(child.kills, 1);
 });
 
+test("companion prewarming can be confirmed before the user records speech", async t => {
+  const { children, warmDictation, waitForWarm, transcribePcm } = setup(t);
+  warmDictation();
+  const ready = waitForWarm();
+  assert.equal(children.length, 1);
+  children[0].stdout.write("ready\n");
+  assert.equal(await ready, true);
+  const request = transcribePcm("AAE=");
+  children[0].reply(1, "ready before recording");
+  assert.equal((await request).text, "ready before recording");
+});
+
 test("dictation rejects malformed recordings and unsupported PCs before launch", async t => {
   const pc = setup(t);
   for (const audio of ["", null, "AQ==", "AAE==", "A".repeat(Math.ceil(MAX_DICTATION_BYTES / 3) * 4 + 4)]) {

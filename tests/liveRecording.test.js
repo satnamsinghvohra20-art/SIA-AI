@@ -178,7 +178,7 @@ test("incomplete recordings and timed-out transcriptions never dispatch a partia
     if(failure === "recording") recorders[0].events.error({error:new Error("Microphone lost")});
     const stopping = recorders[0].events.stop();
     if(failure === "timeout") {
-      timers.get(40000)();
+      timers.get(60000)();
       response.resolve({ok:true,json:async()=>({text:"partial task"})});
     }
     await stopping;

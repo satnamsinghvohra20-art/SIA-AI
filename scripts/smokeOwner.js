@@ -38,26 +38,27 @@ module.exports = async function smokeOwner(browser, base, wait) {
   };
   const run = expr => browser.evaluate(expr);
   await browser.send("Page.navigate", {url:base + "/member.html"});
-  await check("document.querySelector('#choose') && location.pathname === '/'", "Google-only landing page");
+  await check("document.querySelector('#choose') && location.pathname === '/'", "owner-only Google landing page");
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && window.renderWidth>200"), true);
-  assert.equal(await run("!!document.querySelector('input[type=password], #member-form, #signup-mode, #app-root')"), false);
+  assert.equal(await run("!!document.querySelector('input[type=password], #member-form, #signup-mode, #member, #app-root')"), false);
+  assert.match(await run("document.querySelector('main .subtitle').textContent"), /authorized for this private Sia workspace/i);
+
   await run("window.testAccount='another';document.querySelector('#choose').click();true");
-  await check("document.querySelector('#workspace')?.hidden===false", "member chat");
-  await run("document.getElementById('ideas').click(); document.querySelector('.prompt-list button').click(); true");
-  assert.equal(await run("document.getElementById('message').value.length > 10 && !document.querySelector('.turn')"), true);
-  assert.equal(await run("!document.querySelector('#app-root') && document.documentElement.scrollWidth<=innerWidth"), true);
-  await run("document.querySelector('#message').value='Hello';document.querySelector('#send-form').requestSubmit();true");
-  await check("document.querySelector('#messages')?.textContent.includes('Fixture reply to Hello')", "member reply");
-  await run("document.querySelector('#signout').click();true");
-  await check("document.querySelector('#choose')", "fresh Google prompt");
+  await check("document.querySelector('#retry')?.hidden===false && /does not have access/i.test(document.querySelector('#status').textContent)", "non-owner Google denial");
+  assert.equal(await run("location.pathname==='/' && !document.querySelector('#app-root')"), true);
+
+  await run("document.querySelector('#retry').click();true");
+  await check("document.querySelector('#choose')", "fresh owner sign-in prompt");
   await run("window.testAccount='selected';document.querySelector('#remember').click();document.querySelector('#choose').click();true");
-  await check("document.getElementById('owner-signout')?.hidden===false && document.querySelector('#message-input')", "main SIA workspace");
+  await check("document.getElementById('owner-signout')?.hidden===false && document.querySelector('#message-input')", "main Sia owner workspace");
   assert.equal(await run("document.getElementById('accounts-btn').hidden && !document.getElementById('member')"), true);
+  assert.equal(await run("document.documentElement.scrollWidth<=innerWidth"), true);
+
   await browser.send("Emulation.clearDeviceMetricsOverride");
   await run("window.previousPage=true; true");
   await browser.send("Page.reload",{ignoreCache:true});
   await check("!window.previousPage && document.getElementById('owner-signout')?.hidden===false", "owner workspace restored");
   await run("document.querySelector('#owner-signout').click();true");
-  await check("document.querySelector('#choose') && !document.getElementById('app-root')", "sign-out");
-  console.log("Passed simulated Google owner flow, mobile layout, member chat, account switching, main workspace, refresh and logout.");
+  await check("document.querySelector('#choose') && !document.getElementById('app-root')", "owner sign-out");
+  console.log("Passed owner-only Google denial, mobile layout, owner workspace, refresh and logout.");
 };

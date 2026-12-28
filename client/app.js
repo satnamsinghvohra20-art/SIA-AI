@@ -2150,7 +2150,7 @@ async function toggleVoiceCapture(button, onTranscript) {
       }
       setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
       const transcription = capture.transcription = new AbortController();
-      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out. Please try again.")), 40_000);
+      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out. Please try again.")), 60_000);
       let transcript, needsReview = false;
       try {
         let audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
@@ -2525,7 +2525,7 @@ function startLiveSpeechSegment() {
       }
       const transcription = new AbortController();
       liveSegmentTranscribing = transcription;
-      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out.")), 40_000);
+      const deadline = window.setTimeout(() => transcription.abort(new Error("Speech transcription timed out.")), 60_000);
       const recordingTurn = liveTurn;
       liveSegmentHadError = false;
       if (liveState === "LISTENING") {

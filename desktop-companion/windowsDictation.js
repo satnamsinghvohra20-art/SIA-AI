@@ -74,7 +74,7 @@ while ($true) {
 `;
 
 function createDictationWorker({
-  platform = process.platform, spawnImpl = spawn, timeoutMs = 30_000, startupTimeoutMs = 90_000,
+  platform = process.platform, spawnImpl = spawn, timeoutMs = 45_000, startupTimeoutMs = 90_000,
 } = {}) {
   let worker = null;
 
@@ -89,6 +89,11 @@ function createDictationWorker({
       if (unavailable) request.resolve({ unavailable: true });
       else request.reject(new Error(reason));
     }
+    for (const waiter of state.readyWaiters || []) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error("Windows speech recognizer did not start."));
+    }
+    state.readyWaiters?.clear();
     if (state.child.exitCode == null) state.child.kill();
   }
 
@@ -122,6 +127,11 @@ function createDictationWorker({
       if (line !== "ready") return retire(state);
       state.ready = true;
       clearTimeout(state.startup);
+      for (const waiter of state.readyWaiters) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(true);
+      }
+      state.readyWaiters.clear();
       writeRequest(state);
       return;
     }
@@ -142,7 +152,7 @@ function createDictationWorker({
     const child = spawnImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
       windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     });
-    const state = worker = { child, buffer: "", sequence: 0, ready: false, request: null };
+    const state = worker = { child, buffer: "", sequence: 0, ready: false, request: null, readyWaiters: new Set() };
     state.startup = setTimeout(() => retire(state), startupTimeoutMs);
     child.once("error", () => retire(state));
     child.once("close", code => retire(state, code === 3));
@@ -189,7 +199,24 @@ function createDictationWorker({
     try { start(); } catch {}
   }
 
-  return { transcribePcm, warmDictation, closeDictation: () => retire(worker) };
+  function waitForWarm(timeout = startupTimeoutMs) {
+    const state = worker;
+    if (platform !== "win32" || !state) return Promise.resolve(false);
+    if (state.ready) return Promise.resolve(true);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          state.readyWaiters.delete(waiter);
+          reject(new Error("Windows speech recognizer did not start in time."));
+        }, timeout),
+      };
+      state.readyWaiters.add(waiter);
+    });
+  }
+
+  return { transcribePcm, warmDictation, waitForWarm, closeDictation: () => retire(worker) };
 }
 
 module.exports = { createDictationWorker, ...createDictationWorker() };

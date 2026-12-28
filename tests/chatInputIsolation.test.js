@@ -149,7 +149,7 @@ test("an expired transcription cannot execute even if the transport returns late
   await ctx.toggleVoiceCapture(ctx.micBtn, text => sent.push(text));
   events.dataavailable({data:new Blob(["audio"])});
   const pending = events.stop();
-  events[40000]?.();
+  events[60000]?.();
   response.resolve({ok:true,json:async () => ({text:"open calendar"})});
   await pending;
   assert.deepEqual(sent, []);

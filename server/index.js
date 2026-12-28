@@ -217,7 +217,7 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
     if (req.path !== "/" && req.path !== "/index.html") return res.redirect("/");
     try {
       if (await accountsRouter.signedIn(req)) return send("index.html");
-      return send(await accountsRouter.hasMember(req) ? "member.html" : "owner-login.html");
+      return send("owner-login.html");
     }
     catch { return res.status(503).send("SIA could not verify access. Please reload in a moment."); }
   }

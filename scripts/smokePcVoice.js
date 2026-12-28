@@ -3,7 +3,7 @@ const { promisify } = require("node:util");
 const assert = require("node:assert/strict");
 const WebSocket = require("ws");
 const { PC_DICTATION_ACTION } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm, closeDictation } = require("../desktop-companion/windowsDictation");
+const { transcribePcm, warmDictation, waitForWarm, closeDictation } = require("../desktop-companion/windowsDictation");
 
 const phrase = "What programs are currently running";
 
@@ -60,6 +60,10 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   });
   try {
     await new Promise((resolve, reject) => { pc.once("open", resolve); pc.once("error", reject); });
+    // The real Windows agent warms its recognizer on companion connection.
+    // Match that behavior before the smoke task begins and verify readiness.
+    warmDictation();
+    if (!await waitForWarm(90_000)) throw new Error("Windows speech recognizer could not start.");
     devtools.on("Network.requestWillBeSent", ({ request }) => {
       if (request.url.includes("/api/voice/transcribe")) uploads.push(new URL(request.url).pathname);
     });
@@ -75,11 +79,11 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
       document.getElementById("live-voice-btn").click();
       return true;
     })()`);
-    // This first utterance starts a cold Windows recognizer. Observe the
-    // full 35 s bridge / 40 s client deadlines as well as capture and reply.
+    // This first utterance starts a cold Windows recognizer. Allow its longer
+    // startup deadline as well as capture and reply.
     // A second upload must still fail instead of passing on a retry.
     const outcome = await waitForPageValue(devtools, `liveAssistantCaption.textContent.includes("Windows was unsure")
-      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening", 50_000);
+      ? "uncertain" : window.voiceTestReplies.length && liveState === "LISTENING" && "complete"`, "a full spoken task and return to listening", 70_000);
     assert.equal(outcome, "complete", "Windows did not return a confident result");
     const replies = await devtools.evaluate(`document.getElementById("live-end-btn").click(); window.voiceTestReplies`);
     assert.equal(replies.length, 1);
