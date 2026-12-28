@@ -1,0 +1,24 @@
+name: Publish Sia Notch 1.4
+on:
+  push:
+    branches: [publish-sia-notch-14]
+    paths: ['parts/**']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed APK bytes
+        run: |
+          cat parts/part-* > SiaNotch-1.4.apk
+          echo 'b3febc97c1d1459fffb9f024189ffdd12de36cd92048e1815dcf41da6ff6a190  SiaNotch-1.4.apk' | sha256sum --check -
+      - name: Publish verified Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create sia-notch-v1.4 SiaNotch-1.4.apk --target 84d58a7e363351d70c640e10c66d59b5b6bca553 --title "Sia Notch 1.4" --notes "Signed Android app with voice shortcuts and optional screen controls. SHA-256: b3febc97c1d1459fffb9f024189ffdd12de36cd92048e1815dcf41da6ff6a190"
