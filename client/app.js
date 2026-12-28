@@ -589,7 +589,8 @@ async function initializeConversations() {
   try {
     await refreshConversationList();
     if (generation !== historyGeneration) return;
-    historyGeneration += 1;
+    // Restoring the same conversation must not invalidate an early send.
+    // A real conversation change already advances this in resetConversationView.
     loadHistory();
   } catch (error) {
     console.warn("SIA chat history could not be loaded:", error.message);

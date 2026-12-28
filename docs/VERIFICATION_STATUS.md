@@ -5,6 +5,8 @@ Results describe the tested revision and observations, not permanent service ava
 
 ## Verified in this audit
 
+The owner browser test now delays the first conversation list and chat response to reproduce sending during startup. Before the fix, Edge stayed at “Waiting for SIA…” with Send disabled. After the fix, the same controlled timing passed twice in Edge and once in Chrome. The browser test uses an isolated account and a simulated WhatsApp companion.
+
 On Railway, a temporary conversation created before revision `67860b3` survived the rollout. The saved message IDs, timestamps, text, title, pin and search result matched. The temporary conversation was then deleted and its removal verified.
 
 Edge's local microphone meter detected a peak of −10 dBFS and stopped. The check measures sound only. Two later generated phrases failed on the hosted Windows transcription route after roughly 35 seconds. After loading the updated desktop companion, the same two phrases transcribed exactly in 3.25 s and 2.24 s. A third generated recording, “Show system information”, reached the paired Windows PC through the live transcription and chat APIs. Its response matched the PC's processor count and memory, and history contained one request and one reply. The test chat was removed. This API check did not use a human speaker or test speaker playback.

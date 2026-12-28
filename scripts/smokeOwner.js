@@ -8,14 +8,19 @@ const WebSocket = require("ws");
 // Only a loopback test socket receives these requests. No WhatsApp account.
 async function checkMessaging(browser, base, check) {
   const run = expr => browser.evaluate(expr);
-  await check("activeConversationId && !sendBtn.disabled", "owner chat ready");
+  await check("activeConversationId && !sendBtn.disabled && window.restoreStarted", "owner chat restoring");
   await run("if (autoVoiceEnabled) voiceToggleBtn.click(); true");
-  const enter = async message => {
+  const enter = async (message, duringRestore = false) => {
     await run("input.value=" + JSON.stringify(message) + "; input.dispatchEvent(new Event('input')); sendBtn.click(); true");
+    if (duringRestore) {
+      await run("window.releaseList(); true");
+      await check("historyLoadToken > 0 && !historyLoading", "saved chat loaded during first send");
+      await run("window.releaseStream(); true");
+    }
     await check("!sendBtn.disabled && !input.value", "owner command response");
     return run("chatWindow.innerText");
   };
-  const offline = await enter("Message Lee Hey, are you free?");
+  const offline = await enter("Message Lee Hey, are you free?", true);
   assert.match(offline, /no browser or Android companion is connected/i);
   assert.doesNotMatch(offline, /internal error/i);
   const pair = await run('fetch("/api/browser-companion/pair",{method:"POST"}).then(r=>r.json())');
@@ -79,7 +84,9 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
       const state = await browser.evaluate(`({ path:location.pathname, ready:document.readyState,
         status:document.querySelector('#status')?.textContent,
         signout:document.querySelector('#owner-signout')?.textContent,
-        signedOut:!!document.querySelector('#google-button'), hidden:document.body.hidden })`);
+        signedOut:!!document.querySelector('#google-button'), hidden:document.body.hidden,
+        sendDisabled:document.querySelector('#send-btn')?.disabled,
+        waiting:document.querySelector('.stream-route-chip .model-name')?.textContent })`);
       throw new Error(error.message + " " + JSON.stringify(state));
     }
   };
@@ -102,9 +109,24 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth"), true);
 
   await browser.send("Emulation.clearDeviceMetricsOverride");
+  // Reproduce an immediate send during startup. Control only the order of
+  // the two local requests, leaving their actual responses intact.
+  const gates = !checkWorkspace && await browser.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    (() => {
+      const request = window.fetch.bind(window);
+      const list = new Promise(resolve => window.releaseList = resolve);
+      const stream = new Promise(resolve => window.releaseStream = resolve);
+      window.fetch = async (url, ...args) => {
+        if (url === "/api/conversations") { window.restoreStarted = true; await list; }
+        if (url === "/api/chat/stream") await stream;
+        return request(url, ...args);
+      };
+    })();
+  `});
   await run("window.previousPage=true; true");
   await browser.send("Page.reload",{ignoreCache:true});
   await check("!window.previousPage && document.getElementById('owner-signout')?.hidden===false", "owner workspace restored");
+  if (gates) await browser.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:gates.identifier});
   if (checkWorkspace) await checkWorkspace();
   else await checkMessaging(browser, base, check);
   await run("document.querySelector('#owner-signout').click();true");
