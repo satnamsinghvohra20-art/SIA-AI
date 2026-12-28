@@ -9,7 +9,7 @@ Results describe the tested revision and observations, not permanent service ava
 - Railway reported revision `35eb5cc7949f9994ee852ac6c0542e5d2893e670`, healthy status, configured persistence and a connected memory database. The signed-out hosted smoke check passed all 15 checks.
 - GitHub checks on documentation revision `4719ff8a9c84c9b59f848b18738a57a24150e5be` completed successfully: `test`, `browser-smoke` and `android-companion`.
 - In the existing authenticated Edge tab, `open calculator` went through Direct Dispatcher and returned “Opened Calculator, sir.” Windows showed a visible Calculator window. The longer request “Open Calculator on this PC and confirm only after verifying it opened.” initially fell through and returned an internal error; after the launch wording fix, that exact request also went through Direct Dispatcher and Windows again showed a visible Calculator window.
-- The local test checkout could not read the private Neon owner record, so the second owner's live Google sign-in remains unverified. This pass did not use the physical microphone or live-test every integration.
+- A read-only Neon check using Node's system CA confirmed the requested second Google address is configured with owner role. Its Google subject is not yet bound and it has no SIA sessions, so fresh live sign-in by that account remains unverified. The first address's existing Edge session is in the owner workspace. A plain Node invocation without `--use-system-ca` failed TLS verification; the production startup flag allowed the read. This pass did not use the physical microphone or live-test every integration.
 
 ## Verified in this audit
 
@@ -85,7 +85,7 @@ The Windows replacement test once timed out before the new companion saved its p
 
 ## Pending live verification
 
-- **Google sign-in** still needs a fresh login on the deployed revision with both owners. The simulated identities do not verify access through Google's account chooser.
+- **Google sign-in** is configured for the primary owner and one promoted co-owner. The co-owner's record is not yet bound to a Google subject; that account still needs a fresh live sign-in on the deployed revision. Simulated identities do not verify access through Google's account chooser.
 
 - **Browser and desktop actions** still need testing on other PCs and browsers.
   A connected companion in one session does not verify another session.
