@@ -24,16 +24,16 @@ test("chat error responses explain unavailable quota or local fallback", () => {
   assert.match(result.message, /unavailable or out of quota/);
 });
 
-test("free quota exhaustion is explicit without implying that paid requests are allowed", () => {
+test("free quota exhaustion gives accurate local fallback guidance without enabling paid requests", () => {
   const result = getChatError(Object.assign(new Error("OpenRouter free daily request quota exhausted"), {
     code: "FREE_DAILY_QUOTA_EXHAUSTED",
   }));
   assert.equal(result.status, 503);
   assert.equal(result.code, "AI_FREE_QUOTA_EXHAUSTED");
   assert.match(result.message, /daily free AI request limit is exhausted/i);
-  assert.match(result.message, /no local model could answer/i);
-  assert.match(result.message, /Desktop Companion to the same signed-in SIA account/i);
-  assert.match(result.message, /Ollama is running with an installed model/i);
+  assert.match(result.message, /local Ollama fallback did not return a usable answer/i);
+  assert.match(result.message, /paired PC companion is connected/i);
+  assert.match(result.message, /Ollama responds on that PC/i);
   assert.match(result.message, /Paid model requests remain disabled/);
 });
 

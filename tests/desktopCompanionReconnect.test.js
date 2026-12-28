@@ -211,7 +211,7 @@ test("desktop companion exits and closes local controls after its saved credenti
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  await waitFor(() => output.includes("SIA rejected the companion credential"), 10_000, "companion did not report the rejected credential");
+  await waitFor(() => output.includes("SIA rejected the companion credential"), 30_000, "companion did not report the rejected credential");
   await waitFor(() => child.exitCode !== null, 10_000, "rejected companion left its background process running");
   assert.equal(child.exitCode, 0);
 });

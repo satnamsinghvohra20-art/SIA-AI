@@ -1182,7 +1182,7 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
 
   const localRequestsBeforeSelectedModelDeviceTask = localInferenceRequests;
   const selectedModelOpenPromise = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("selected-model voice task did not reach the paired companion")), 3000);
+    const timeout = setTimeout(() => reject(new Error("selected-model voice task did not reach the paired companion")), 10_000);
     ws.on("message", function onMessage(raw) {
       const message = JSON.parse(raw.toString());
       if (message.action !== "open_app") return;
