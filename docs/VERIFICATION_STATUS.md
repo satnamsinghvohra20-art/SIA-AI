@@ -3,14 +3,14 @@
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 
-## Update for revision a441b67 (Chrome live verification)
+## Update for revision 76e81ee (Chrome live checks on parent revision a441b67)
 
-- The full Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions run `52288830821` completed successfully for `test`, `browser-smoke` and `android-companion`. Railway reported revision `a441b67a716860fe10b971f136e73492d71d74e6` healthy; the signed-out hosted smoke passed all 15 checks.
+- The full local Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions run `52293712932` completed successfully for `test`, `browser-smoke` and `android-companion`. Railway health returned `healthy` at revision `76e81ee9a45b3d5996f6effeac58d05558864b3f`, and the signed-out hosted smoke passed all 15 checks for that revision.
 - On Dec 28, 2026, the existing signed-in Chrome SIA tab showed SIA Companion 1.5.12 connected, Device Control showed the browser companion connected and the paired PC connected.
 - Direct Ollama on that PC returned the exact text `SIA_LOCAL_TEST_OK` using `qwen3:4b-instruct` in about 19 seconds. A fresh SIA chat then returned the same exact text and labeled the route `Local Ollama · qwen3:4b-instruct` (about 23 seconds from send to reply). This confirms text-only local fallback through the paired PC on this session.
 - A read-only SIA browser task returned the current tab title and URL exactly (`SIA · Adaptive AI Assistant`, `https://sia-production-b745073e.up.railway.app/`) without navigating or changing the page. Device Control's read-only open-window action returned three desktop windows (Chrome/SIA, ChatGPT and Edge), with zero minimized.
 - An earlier attached spreadsheet dashboard request on this session ended with a quota/local-fallback error. Its exact cause is unknown, and the live text-only fallback result does not verify spreadsheet analysis or dashboard generation. This pass also did not test natural microphone input, WhatsApp delivery, shopping/cart work, image/video generation, or every external integration.
-- The quota error guidance now avoids telling users to connect a companion as though disconnection were established; it directs them to check both the paired PC connection and local Ollama response. The focused chat-error test covers this wording.
+- Revision `76e81ee` changes quota error guidance so it no longer tells users to connect a companion as though disconnection were established; it directs them to check both the paired PC connection and local Ollama response. The focused chat-error test covers this wording.
 - The first full local run had two timing failures under load. Both tests passed individually; their startup waits were increased, and the follow-up full Windows run passed all 829 tests (0 failures, 0 skipped).
 
 ## Update for revision 030b2c3
