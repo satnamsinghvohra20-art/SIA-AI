@@ -7,6 +7,7 @@ Results describe the tested revision and observations, not permanent service ava
 
 - The full Windows test suite passed: 828 tests, 0 failures, 0 skipped.
 - Railway reported revision `35eb5cc7949f9994ee852ac6c0542e5d2893e670`, healthy status, configured persistence and a connected memory database. The signed-out hosted smoke check passed all 15 checks.
+- GitHub checks on documentation revision `4719ff8a9c84c9b59f848b18738a57a24150e5be` completed successfully: `test`, `browser-smoke` and `android-companion`.
 - In the existing authenticated Edge tab, `open calculator` went through Direct Dispatcher and returned “Opened Calculator, sir.” Windows showed a visible Calculator window. The longer request “Open Calculator on this PC and confirm only after verifying it opened.” initially fell through and returned an internal error; after the launch wording fix, that exact request also went through Direct Dispatcher and Windows again showed a visible Calculator window.
 - The local test checkout could not read the private Neon owner record, so the second owner's live Google sign-in remains unverified. This pass did not use the physical microphone or live-test every integration.
 
