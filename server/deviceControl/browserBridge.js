@@ -6,8 +6,29 @@ const { disconnectPending } = require("./companionProtocol");
 const pairings = new Map();
 const devices = new Map();
 const pending = new Map();
+const connecting = new Map();
 const COMMAND_TIMEOUT_MS = 60_000;
 const CONTACT_LOOKUP_TIMEOUT_MS = 18_000;
+
+// A tab waking up can submit a request while the extension is still pairing.
+// Only wait for that same browser session, and never queue/replay an action.
+function expectConnection(sessionId) {
+  if (isConnected(sessionId) || connecting.has(sessionId)) return;
+  let settle;
+  const ready = new Promise(resolve => { settle = resolve; });
+  const timer = setTimeout(() => finish(false), 4000);
+  timer.unref();
+  function finish(connected) {
+    clearTimeout(timer);
+    connecting.delete(sessionId);
+    settle(connected);
+  }
+  connecting.set(sessionId, { ready, finish });
+}
+
+function waitForPairing(sessionId) {
+  return connecting.get(sessionId)?.ready ?? Promise.resolve(isConnected(sessionId));
+}
 
 function createPairing(sessionId) {
   if (!sessionId) throw new Error("No SIA session is available.");
@@ -16,6 +37,7 @@ function createPairing(sessionId) {
   }
   const pairToken = randomBytes(24).toString("hex");
   pairings.set(pairToken, { sessionId, expiresAt: Date.now() + 60_000 });
+  expectConnection(sessionId);
   return pairToken;
 }
 
@@ -40,6 +62,7 @@ function attach(server) {
         previous.close(4001, "New SIA browser connection");
       }
       devices.set(sessionId, ws);
+      connecting.get(sessionId)?.finish(true);
       logStructuredEvent("browser_companion.connection", { action: "connect", status: "connected" });
       let alive = true;
       ws.on("pong", () => { alive = true; });
@@ -64,7 +87,10 @@ function attach(server) {
       ws.on("close", () => {
         clearInterval(heartbeat);
         disconnectPending(pending, ws, "Browser companion");
-        if (devices.get(sessionId) === ws) devices.delete(sessionId);
+        if (devices.get(sessionId) === ws) {
+          devices.delete(sessionId);
+          expectConnection(sessionId);
+        }
         logStructuredEvent("browser_companion.connection", { action: "disconnect", status: "disconnected" });
       });
       ws.on("error", (err) => logStructuredEvent("browser_companion.connection", { action: "websocket", status: "failed", code: err?.code || "BROWSER_SOCKET_FAILED" }));
@@ -95,5 +121,5 @@ function sendCommand(sessionId, type, params = {}) {
   });
 }
 
-module.exports = { attach, createPairing, isConnected, sendCommand };
+module.exports = { attach, createPairing, isConnected, waitForPairing, sendCommand };
 

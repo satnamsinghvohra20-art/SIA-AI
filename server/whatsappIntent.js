@@ -15,6 +15,53 @@ const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<mes
 const MAX_CONTACT_NAME_WORDS = 8;
 const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
 const pendingContactClarifications = new Map();
+const SHORT_MESSAGE = /^(?:(?:send\s+(?:a\s+)?)?(?:message|msg|text)|(?:send\s+)?whatsapp)\s+(?:to\s+)?([\s\S]+)$/iu;
+const CHANNEL = /\b(?:on|via|through|using)\s+(?:whatsapp|telegram|instagram|messenger|sms|signal|email|gmail|imessage|facebook|slack)\b/i;
+const BODY_START = /\s+(?=(?:hi|hello|hey|namaste|sat sri akal|thanks|thank you|please|i|we|can|could|how|are|what|where|when|good morning|good evening|happy|meet|call|नमस्ते|हैलो|ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ)(?=$|[\s,!?'"’]))/iu;
+const SEPARATOR = /(?<!\d):|:(?!\d)|[,;\n]|(?<!\b\p{L})[.!?](?=\s)|\s+(?:saying|that)\s+/iu;
+
+// A short command such as “Message Sam Hi, are you free?” defaults to
+// WhatsApp. Only send a single, clearly bounded name to contact search.
+// Never turn the rest of the sentence into search queries or assume that
+// the first word is the whole name.
+function parseShortMessage(text, missingMessage) {
+  const match = text.match(SHORT_MESSAGE);
+  if (!match) return null;
+  const target = match[1].trim();
+  if (/^(?:file|folder|editor|history|summary|settings|notifications?|format|template|example|messages?|speech|me|web|whatsapp|status)\b/i.test(target)) return null;
+  const quoted = target.match(/^(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’)(?:\s*[:,;]\s*|\s+)([\s\S]+)$/u);
+  if (quoted) {
+    const to = (quoted[1] || quoted[2] || quoted[3] || quoted[4]).trim();
+    if (quoted[5].search(CHANNEL) === 0 &&
+        !/[:,;]\s*$/u.test(target.slice(0, -quoted[5].length))) return null;
+    const message = cleanMessage(quoted[5], { separated: true });
+    return to && message ? { recognized: true, to, message } : missingMessage;
+  }
+  if (/^["'“‘]/u.test(target)) return missingMessage;
+  const boundary = target.match(SEPARATOR);
+  const strongBoundary = boundary && /^[:;\n]$/.test(boundary[0]);
+  if (/^my\b/i.test(target) && !strongBoundary) return null;
+  // Allow displayed names like "24 Seven" without treating a complete
+  // phone number followed by a greeting as the name of a business.
+  const numericName = strongBoundary && /^\d{1,6}\s+\p{L}/u.test(normalizePhoneText(target.slice(0, boundary.index)));
+  if (!numericName && /^[+\d(]/.test(normalizePhoneText(target))) {
+    const phone = parseWhatsAppBody("to " + target, "", missingMessage);
+    if (phone.message?.search(CHANNEL) === 0 && !/[:,;\n]/u.test(target.slice(0, -phone.message.length))) return null;
+    return phone;
+  }
+  // Bind the recipient before interpreting "to ... on WhatsApp" inside
+  // a message. A time such as 6:30 is not a recipient separator.
+  const phrase = target.match(BODY_START);
+  const split = !strongBoundary && phrase && (!boundary || phrase.index < boundary.index) ? phrase : boundary;
+  const to = target.slice(0, split?.index ?? target.length).trim();
+  if (CHANNEL.test(to)) return null;
+  if (!split) {
+    return { recognized: true, error: "Please separate the WhatsApp recipient and message with a colon, like “Message Sam Lee: I’ll call later.” Nothing was sent." };
+  }
+  const message = cleanMessage(target.slice(split.index + split[0].length), { separated: true });
+  if (!to || !message || to.length > 100 || /^(?:to|send|message|text|everyone|all)$/i.test(to)) return missingMessage;
+  return { recognized: true, to, message };
+}
 
 function phoneNumberFromClarification(instruction) {
   const text = normalizePhoneText(normalizeDeviceRequest(instruction));
@@ -39,6 +86,11 @@ function numericRecipientAndMessage(remainder) {
   let end = 0;
   for (const token of text.matchAll(/\S+/gu)) {
     if (!/^[+\d().-]+$/u.test(normalizePhoneText(token[0]))) break;
+    // A quantity after a full number could also be another group of
+    // phone digits. Require an explicit boundary instead of appending it.
+    if (end > 64 || (end && toWaMeNumber(text.slice(0, end))?.length >= 10)) {
+      return { error: "Please put a colon after the complete WhatsApp number so I can tell where the message starts. Nothing was sent." };
+    }
     end = token.index + token[0].length;
   }
   if (!end || end === text.length) return null;
@@ -118,6 +170,9 @@ function parseWhatsAppMessageRequest(instruction, { contactName = "" } = {}) {
       return parseWhatsAppBody(appFirst[1], contactName, missingMessage);
     }
   }
+  const short = RECIPIENT_FIRST_MESSAGE_REQUEST.test(text) || RECIPIENT_FIRST_MISSING_MESSAGE.test(text)
+    ? null : parseShortMessage(text, missingMessage);
+  if (short) return short;
   if (/^(?:send|text|message|dm)\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to\s+[^,:;!?]+\s+(?:on|via|through)\s+whatsapp[.!?]*$/iu.test(text)) {
     return missingMessage;
   }
@@ -160,6 +215,7 @@ function parseWhatsAppBody(raw, contactName, missingMessage) {
   }
   const numericRequest = numericRecipientAndMessage(remainder.replace(/^to\s+/i, ""));
   if (numericRequest) {
+    if (numericRequest.error) return { recognized: true, error: numericRequest.error };
     if (!numericRequest.message) return missingMessage;
     if (!toWaMeNumber(numericRequest.to)) {
       return { recognized: true, error: "Use a complete WhatsApp number with its country code (7 to 15 digits). Nothing was sent." };
@@ -312,6 +368,9 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
   }
 
   const parsed = parseWhatsAppMessageRequest(instruction);
+  if (sessionId && parsed.recognized && !parsed.error && !browserBridge.isConnected(sessionId)) {
+    await browserBridge.waitForPairing(sessionId);
+  }
   if (parsed.recognized && parsed.to && parsed.message) {
     const number = phoneNumberFromClarification(parsed.to);
     if (number) return { ...parsed, number };
@@ -413,4 +472,5 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
   }
 }
 
-module.exports = { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification };
+module.exports = { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification,
+  isShortMessageCommand: text => SHORT_MESSAGE.test(text) };

@@ -40,6 +40,8 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
   context.isLiveMuted = false;
   context.liveState = "THINKING";
   await send("old transcript", 0);
+  assert.equal(context.isMessagingRequest("Message Example Hi, how are you?"), true);
+  assert.equal(context.whatsAppSubmissionId("Message Example Hi, how are you?"), "12345678-1111-4000-8000-123456789abc");
   const second = send("send WhatsApp message Example hello", 2);
   assert.equal(requests.length, 2);
   assert.equal(requests[1].body.message, "send WhatsApp message Example hello");

@@ -20,6 +20,9 @@ test("paired browser companion receives and returns tab commands", async (t) => 
 
   const sessionId = `test-${Date.now()}`;
   const pairToken = browserBridge.createPairing(sessionId);
+  assert.equal(await browserBridge.waitForPairing("different-session"), false);
+  const awaitingConnection = browserBridge.waitForPairing(sessionId);
+  assert.equal(browserBridge.waitForPairing(sessionId), awaitingConnection);
   client = new WebSocket(
     `ws://127.0.0.1:${server.address().port}/ws/browser?sessionId=${sessionId}&pairToken=${pairToken}`
   );
@@ -38,6 +41,7 @@ test("paired browser companion receives and returns tab commands", async (t) => 
     client.once("error", reject);
   });
   assert.equal(browserBridge.isConnected(sessionId), true);
+  assert.equal(await awaitingConnection, true);
 
   const result = await browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", {
     url: "https://example.com/",

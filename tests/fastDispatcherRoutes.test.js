@@ -463,6 +463,10 @@ test("hosted minimize and lock commands reach the paired PC and surface connecti
 test("commands with external or protected effects are held for the approval-capable agent", () => {
   for (const command of [
     "Send WhatsApp message Anuj hello",
+    "Message Ali Hi! Are you free?",
+    "Text Priya Sharma: hello",
+    "Message +44 7700 900123: Hi",
+    "Message Sam",
     "press enter",
     "delete file notes.txt",
     "run command whoami",

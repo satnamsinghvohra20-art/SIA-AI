@@ -1,6 +1,5 @@
 const path = require("path");
 const system = require("./deviceControl/handlers/system");
-const whatsapp = require("./deviceControl/handlers/whatsapp");
 const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
 const desktopBridge = require("./deviceControl/desktopBridge");
@@ -17,7 +16,7 @@ const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:syste
  * -----------------------------------------------------
  * Directly executes deterministic owner commands across apps, websites,
  * files/folders, shell/terminal, UI typing/keys/scrolling, media, volume,
- * brightness, clipboard, WhatsApp, and phone calls without LLM delay.
+ * brightness and clipboard. Messaging is handled by the WhatsApp router.
  */
 
 function cleanCommandRaw(text) {
@@ -242,52 +241,8 @@ async function executeSingleIntent(rawInput, context = {}) {
     };
   }
 
-  // Parse familiar WhatsApp wording consistently with the
-  // device agent, including the compact "send WhatsApp message Anuj hello" form.
-  const waRequest = parseWhatsAppMessageRequest(raw);
-  if (waRequest.recognized) {
-    if (waRequest.error) {
-      return {
-        action: "send_whatsapp_message",
-        params: { to: "", message: "" },
-        summary: waRequest.error,
-        result: { ok: false, error: waRequest.error },
-      };
-    }
-    const { to, message } = waRequest;
-    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
-    return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
-  }
-
-  // 2A. Flexible WhatsApp: "send <msg> to <recipient> on whatsapp" / "tell <recipient> on whatsapp <msg>"
-  const waMsgFirst = raw.match(/^(?:send|text|message|tell)\s+(.+?)\s+to\s+([a-zA-Z0-9\s+._-]+?)\s+on\s+whatsapp$/i);
-  if (waMsgFirst) {
-    const message = waMsgFirst[1].trim().replace(/^["']|["']$/g, "");
-    const to = waMsgFirst[2].trim();
-    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
-    return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
-  }
-  const waTellOn = raw.match(/^(?:tell|message|text)\s+([a-zA-Z0-9\s+._-]+?)\s+on\s+whatsapp\s*[:,-]?\s*(?:saying|that)?\s*(.+)$/i);
-  if (waTellOn) {
-    const to = waTellOn[1].trim();
-    const message = waTellOn[2].trim().replace(/^["']|["']$/g, "");
-    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
-    return { action: "send_whatsapp_message", params: { to, message }, summary: `Dispatched WhatsApp message to ${to}`, result: res };
-  }
-
-  // 2B. Direct Messaging (WhatsApp, Messages, Text):
-  const waMatch = raw.match(/^(?:send\s+(?:a\s+)?(?:whatsapp|message|text|msg)(?:\s+to)?|(?:whatsapp|message|text))\s+([a-zA-Z0-9\s+]+?)(?:\s+(?:message|msg|saying|text|that)?\s*[:,-]?\s*(.+))?$/i);
-  if (waMatch && !text.startsWith("send email") && !/^(?:message|text)\s+(?:file|folder)/i.test(text)) {
-    const to = waMatch[1].trim();
-    const message = waMatch[2] ? waMatch[2].trim() : "Hello";
-    const res = await whatsapp.sendWhatsappMessage({ to, message }, context);
-    return {
-      action: "send_whatsapp_message",
-      params: { to, message },
-      summary: `Dispatched message to ${to}`,
-      result: res,
-    };
-  }
+  // Messaging runs only through the verified WhatsApp submission path.
+  // The fast dispatcher must never guess a recipient or invent a body.
 
   // 3. File & Folder Operations (sandboxed to SIA_DEVICE_ROOT)
   // 3a. Create / write file: "create file X with Y", "write 'Y' to file X", "save Y in X"

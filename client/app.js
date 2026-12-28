@@ -3013,8 +3013,14 @@ function handleLiveSpeechResult(text, isFinal = false) {
 }
 
 let liveTurn = 0;
+function isMessagingRequest(text) {
+  // Only a routing hint. The server authenticates and reparses the exact
+  // instruction before deciding whether a message can be sent.
+  return (/\bwhatsapp\b/i.test(text) && /\b(?:send|text|message|tell|dm)\b/i.test(text)) ||
+    /^\s*(?:(?:hey\s+)?sia[\s,:-]+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:send\s+(?:a\s+)?)?(?:message|text|msg|whatsapp)\s+/i.test(text);
+}
 function whatsAppSubmissionId(text) {
-  return /\bwhatsapp\b/i.test(text) ? globalThis.crypto?.randomUUID?.() : undefined;
+  return isMessagingRequest(text) ? globalThis.crypto?.randomUUID?.() : undefined;
 }
 async function dispatchLiveConversation(spokenText, recordingTurn = null, capturedAt = Date.now()) {
   if (!spokenText || spokenText.trim().length === 0) return;
@@ -3875,8 +3881,7 @@ composer.addEventListener("submit", async (e) => {
   // Give each new submission one ID regardless of click, Enter or dictation.
   // Only the server can match the command to a recipient and authorize a send.
   const explicitSend = submittedWorkflow?.id === "customer_followup" && submittedWorkflow.sendNow === true;
-  const messageCommand = !submittedWorkflow && !editingMessageId && !attachedFiles.length &&
-    /\bwhatsapp\b/i.test(message) && /\b(?:send|text|message|tell|dm)\b/i.test(message);
+  const messageCommand = !submittedWorkflow && !editingMessageId && !attachedFiles.length && isMessagingRequest(message);
   const whatsAppSendId = explicitSend || messageCommand ? whatsAppSubmissionId(message) : undefined;
 
   let editedElement = null;

@@ -311,13 +311,20 @@ need the browser extension. Chat alone needs only a browser and sign-in.
 - Shell commands exist and require explicit approval before execution.
   `run_script` can also invoke registered scripts from
   `server/deviceControl/scripts/`.
-- WhatsApp Web reuses the existing tab. Explicit WhatsApp commands in chat,
-  Live Voice, Device Control and Customer follow-up send directly after the
-  recipient check. A missing or ambiguous recipient stops the action.
-  Separate the recipient from the message with a colon, for example
-  `Send a WhatsApp message to Priya Sharma: Meet at 5:30?` or
-  `Send +1 202 555 0112 a WhatsApp message: I’ll call tomorrow.`
-  Use the full international number for unsaved contacts. The parser accepts
+- Short commands beginning with `Message`, `Text`, `Msg` or `WhatsApp`
+  default to WhatsApp. Use a colon after the exact displayed name or full
+  international number, especially when the message starts with digits.
+  Examples include `Message Priya Sharma: Meet at 5:30?` and
+  `Message +1 202 555 0112: 2 seats, please.` A clear greeting also works,
+  as in `Message Sam Lee Hi, are you free?`
+  Direct requests in chat, Live Voice, Device Control and Customer follow-up
+  send after the recipient check. An unclear recipient stops the action.
+  Keep SIA Companion connected in the same browser with WhatsApp Web
+  signed in, or use a paired Android companion. SIA reuses the open
+  WhatsApp Web tab. If the extension disconnects, choose **Reconnect to SIA**
+  in its popup and check Device Control. If the send result is uncertain,
+  check WhatsApp before retrying.
+  The parser accepts
   Devanagari, Gurmukhi, Arabic-Indic and Persian digits in phone numbers.
   Digits in the message keep their original formatting.
   Model-generated actions and calls retain their review step. Android actions

@@ -7,6 +7,8 @@ const os = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createAccountStore } = require("../server/accounts/store");
 const { configureOwner } = require("../scripts/configureGoogleOwner");
+const WebSocket = require("ws");
+const { randomUUID } = require("node:crypto");
 
 const clientId = "123456789-fixture.apps.googleusercontent.com";
 const owner = { email: "fixture@example.test", subject: "selected", access: "approved", lastLogin: 100 };
@@ -113,6 +115,65 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
   assert.equal((await call("/api/accounts/current", 200)).role, "owner");
   assert.match(await call("/", 200), /id="app-root"/);
   await call("/api/conversations", 200);
+  await t.test("the private workspace routes everyday message commands without a model or a second send", async t => {
+    const first = "Message anuj Hi bro how you are doing?";
+    const offline = await call("/api/chat/stream", 200, {message: first});
+    assert.match(offline, /companion/i);
+    assert.doesNotMatch(offline, /event: error|internal error|model catalog|AI provider/i);
+    const pair = await call("/api/browser-companion/pair", 200, {});
+    const wsUrl = new URL("/ws/browser", "ws://127.0.0.1:" + port);
+    wsUrl.searchParams.set("sessionId", pair.sessionId);
+    wsUrl.searchParams.set("pairToken", pair.pairToken);
+    const companion = new WebSocket(wsUrl);
+    t.after(() => companion.terminate());
+    const lookups = [], sends = [];
+    companion.on("message", raw => {
+      const { id, type, params } = JSON.parse(raw);
+      if (type === "ping") return;
+      let result;
+      if (type === "resolve_whatsapp_contact") {
+        lookups.push(params.candidates);
+        const name = params.candidates[0];
+        result = { available:true, contact:name, ambiguous:name === "Alex", matches:[name] };
+      } else if (type === "send_whatsapp") {
+        sends.push(params);
+        result = { sent:true, verified:params.to !== "Unconfirmed", reusedTab:true };
+      } else assert.fail(type);
+      companion.send(JSON.stringify({id, ok:true, result}));
+    });
+    await require("node:events").once(companion, "open");
+    const {conversation} = await call("/api/conversations", 201, {});
+    const submit = {message:first, conversationId:conversation.id, whatsAppSendId:randomUUID()};
+    const answer = await call("/api/chat/stream", 200, submit);
+    assert.match(answer, /Confirmed the WhatsApp message to anuj was sent/i);
+    assert.doesNotMatch(answer, /event: error|internal error|approval required/i);
+    assert.match(await call("/api/chat/stream", 200, submit), /DUPLICATE_SEND/);
+    assert.equal(sends.length, 1);
+    const saved = await call("/api/history?conversationId=" + conversation.id, 200);
+    assert.deepEqual(saved.messages.map(m => m.role), ["user","assistant"]);
+    assert.equal(saved.messages[0].content, first);
+    assert.match(saved.messages[1].content, /confirmed.*sent/i);
+    const spoken = await call("/api/chat", 200, {message:"Message anuj hi bro how you're doing?"});
+    assert.equal(spoken.routing.model, "direct-whatsapp");
+    const device = await call("/api/device/command", 200, {instruction:"Message Priya Kaur: I'll arrive at 6:30."});
+    assert.equal(device.status, "done");
+    const phone = await call("/api/chat", 200, {message:"Message +1 202 555 0149: 2 seats please."});
+    assert.equal(phone.routing.model, "direct-whatsapp");
+    assert.deepEqual(sends, [
+      {to:"anuj",message:"Hi bro how you are doing?"},
+      {to:"anuj",message:"hi bro how you're doing?"},
+      {to:"Priya Kaur",message:"I'll arrive at 6:30."},
+      {to:"+1 202 555 0149",number:"12025550149",message:"2 seats please."},
+    ]);
+    assert.deepEqual(lookups, [["anuj"],["anuj"],["anuj"],["Priya Kaur"]]);
+    const uncertain = await call("/api/chat/stream", 200, {message:"Message Unconfirmed: call back"});
+    assert.doesNotMatch(uncertain, /Confirmed the WhatsApp message|internal error/i);
+    assert.match(uncertain, /check the chat|could not verify|did not confirm|not confirmed/i);
+    assert.equal(sends.length, 5);
+    const ambiguous = await call("/api/chat/stream", 200, {message:"Message Alex Hi there!"});
+    assert.match(ambiguous, /multiple WhatsApp contacts/i);
+    assert.equal(sends.length, 5);
+  });
   await call("/api/accounts/admin", 401);
   await call("/api/accounts/logout", 200, {});
   await call("/api/conversations", 401, null, { cookie: previous });

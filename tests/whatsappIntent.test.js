@@ -6,6 +6,73 @@ const browserBridge = require("../server/deviceControl/browserBridge");
 const mobileBridge = require("../server/deviceControl/mobileBridge");
 const { prepareWhatsAppSubmission } = require("../server/whatsappSubmission");
 
+test("short WhatsApp commands isolate the exact recipient and preserve the full body", async t => {
+  t.mock.method(browserBridge, "isConnected", () => true);
+  const lookups = [];
+  t.mock.method(browserBridge, "sendCommand", async (_, type, {candidates}) => {
+    assert.equal(type, "resolve_whatsapp_contact");
+    lookups.push(candidates);
+    return {contact:candidates[0], available:true};
+  });
+  const cases = [
+    ["Message anuj Hi bro how you are doing?", "anuj", "Hi bro how you are doing?"],
+    ["Message anuj hi bro how you're doing?", "anuj", "hi bro how you're doing?"],
+    ["Message Lia M. Roy: Can we meet at 5:30?\nPlease confirm.", "Lia M. Roy", "Can we meet at 5:30?\nPlease confirm."],
+    ["Sia, please message Priya Kaur Hello Priya, how are you?", "Priya Kaur", "Hello Priya, how are you?"],
+    ["Send a message to Dev: please send this to Chris on WhatsApp", "Dev", "please send this to Chris on WhatsApp"],
+    ["Message Priya Hi! remind Dev to call on WhatsApp", "Priya", "Hi! remind Dev to call on WhatsApp"],
+    ["Text ‘Marta López’: I'll be there when I can.", "Marta López", "I'll be there when I can."],
+    ["Send msg to ਅਮਨ ਸਿੰਘ ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ ਜੀ", "ਅਮਨ ਸਿੰਘ", "ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ ਜੀ"],
+    ["Message ज्योति नमस्ते जी", "ज्योति", "नमस्ते जी"],
+    ["Message Shop 2: 3 parcels", "Shop 2", "3 parcels"],
+    ["Message 24 Seven: 3 parcels", "24 Seven", "3 parcels"],
+    ["Message My Mom: Back at 7.", "My Mom", "Back at 7."],
+    ["Message City Call Center: I need help.", "City Call Center", "I need help."],
+    ["Message Taylor Can Lee: Are you coming?", "Taylor Can Lee", "Are you coming?"],
+    ["Message Sam meet me at 5:30", "Sam", "meet me at 5:30"],
+    ["WhatsApp Ana María: Call me if possible.", "Ana María", "Call me if possible."],
+    ["Message Team 😊: See you at 7!", "Team 😊", "See you at 7!"],
+  ];
+  for (const [command,to,message] of cases) {
+    const parsed = await resolveWhatsAppMessageRequest(command, "short-commands");
+    assert.deepEqual(parsed, { recognized:true, to, message }, command);
+    assert.deepEqual(lookups.at(-1), [to]);
+    const submission = prepareWhatsAppSubmission("short-commands", {}, command, parsed);
+    assert.equal(submission.explicitWhatsAppSend, true, command);
+  }
+  assert.equal(lookups.length, cases.length);
+});
+
+test("short messages never guess a body, cross channels or send from an edit", async t => {
+  const lookup = t.mock.method(browserBridge, "sendCommand", async () => ({}));
+  t.mock.method(browserBridge, "isConnected", () => true);
+  for (const input of ["Message Sam", "Message Priya Singh", "Message Riya:", "Text +1 202 555 0143", "Message +123: hi"]) {
+    const result = await resolveWhatsAppMessageRequest(input, "empty");
+    assert.ok(result.error, input);
+    assert.equal(result.message, undefined);
+  }
+  for (const input of ["Text editor", "Text to speech", "Message history", "Text file notes.txt",
+    "Message Mary on Telegram: hello", "Message Kim on Instagram: hi", "Don't message Sam hi",
+    "What message should I write?", "Write a message to Sam: test"]) {
+    assert.equal(parseWhatsAppMessageRequest(input).recognized, false, input);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+  for (const prefix of ["Message", "Send a WhatsApp message to"]) {
+    const unclear = await resolveWhatsAppMessageRequest(prefix + " +1 202 555 0149 2 seats", "empty");
+    assert.match(unclear.error, /colon/i);
+    assert.equal(unclear.to, undefined);
+    const clear = await resolveWhatsAppMessageRequest(prefix + " +1 202 555 0149: 2 seats", "empty");
+    assert.equal(clear.number, "12025550149");
+    assert.equal(clear.message, "2 seats");
+  }
+  const input = "Message Rita: Good morning";
+  const parsed = parseWhatsAppMessageRequest(input);
+  for (const options of [{editedMessageId:"old"}, {reviewBeforeSend:true}, {files:[{}]}, {workflow:{}}, {whatsAppSendId:42}]) {
+    assert.equal(prepareWhatsAppSubmission("checked", options, input, parsed).explicitWhatsAppSend, false);
+  }
+  assert.equal(prepareWhatsAppSubmission("checked", {}, input, {...parsed,to:"Rita Sharma"}).explicitWhatsAppSend, false);
+});
+
 test("WhatsApp intent parser understands the compact request and clear multi-word names", () => {
   assert.deepEqual(parseWhatsAppMessageRequest("Send WhatsApp message anuj hello."), {
     recognized: true,

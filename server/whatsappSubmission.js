@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
+const { parseWhatsAppMessageRequest, isShortMessageCommand } = require("./whatsappIntent");
 const browserBridge = require("./deviceControl/browserBridge");
 const mobileBridge = require("./deviceControl/mobileBridge");
 
@@ -18,6 +18,7 @@ function isSendCommand(instruction) {
   const command = String(instruction || "").trim()
     .replace(/^(?:(?:hey|hi|okay|ok)\s+)?(?:sia[\s,:-]+)?/i, "")
     .replace(/^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+|i\s+(?:want|need)\s+you\s+to\s+)?(?:please\s+)?/i, "");
+  if (isShortMessageCommand(command)) return true;
   return /^(?:send|text|message|tell|dm|(?:open|launch|go\s+to)\s+whatsapp\s+(?:and\s+then|and|then)\s+(?:please\s+)?(?:send|message|text))\s/i.test(command)
     && /\bwhatsapp\b/i.test(command);
 }
@@ -54,7 +55,7 @@ function prepareWhatsAppSubmission(sessionId, body, instruction, parsed, { formS
   // Do not consume a submission if there is nowhere to send it.
   if (!browserBridge.isConnected(sessionId) && !mobileBridge.isDeviceConnected(sessionId)) {
     return { ...review, parsedWhatsAppRequest: { recognized: true,
-      error: "I couldn't send the WhatsApp message because no browser or Android companion is connected to this SIA chat. Connect the companion, then try again." } };
+      error: "Nothing was sent because no browser or Android companion is connected to this SIA chat. In this browser, open the SIA Companion extension and choose Reconnect to SIA. Check Device Control for “Browser companion connected” before retrying." } };
   }
   if (!claim(sessionId, id, parsed)) return { duplicate };
   return { parsedWhatsAppRequest: parsed, explicitWhatsAppSend: true };
