@@ -1,3 +1,5 @@
+[**Download Sia Notch 1.4 for Android (APK, 53 MB)**](https://github.com/satnamsinghvohra20-art/SIA-AI/releases/download/sia-notch-v1.4/SiaNotch-1.4.apk) · [Release details](https://github.com/satnamsinghvohra20-art/SIA-AI/releases/tag/sia-notch-v1.4)
+
 # Sia — Multi-Model Orchestrator
 
 <!-- portfolio-summary:start -->
