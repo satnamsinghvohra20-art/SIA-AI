@@ -48,6 +48,37 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
     assert.equal(brain.readHistory(session).messages[0].clientTurnId, undefined);
   });
 
+  await t.test("failed turns remain searchable without entering recall, summaries or knowledge extraction", async sub => {
+    const session = "interrupted-reply";
+    const extract = sub.mock.method(graph, "extractAndSyncKnowledge", async () => {});
+    for (let i = 0; i < 11; i++) {
+      await brain.appendMessage(session, "user", "Unanswered cobalt " + i, { failedReply: true });
+      await brain.appendMessage(session, "assistant", "Provider unavailable", { failedReply: true });
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(extract.mock.callCount(), 0);
+    assert.equal(brain.readState(session).chat_summary, "");
+    assert.equal(brain.searchHistory(session, "cobalt", 20).length, 11);
+    assert.doesNotMatch(JSON.stringify(brain.getContextForModel(session, "cobalt")), /Unanswered cobalt|Provider unavailable/);
+    const prompt = brain.readHistory(session).messages.at(-2);
+    const { message } = brain.replaceRecentUserMessage(session, prompt.id, "New question");
+    assert.equal(message.failedReply, undefined);
+    assert.equal(brain.claimEditedMessage(session, prompt.id, "New question"), true);
+    assert.equal(brain.getContextForModel(session).at(-1).content, "New question");
+  });
+
+  await t.test("unanswered retries do not displace a recent property enquiry from context", async () => {
+    const session = "enquiry-retries";
+    await brain.appendMessage(session, "user", "Budget 80 lakh in Mohali");
+    await brain.appendMessage(session, "assistant", "What size?", { extractKnowledge: false });
+    for (let i = 0; i < 4; i++) {
+      await brain.appendMessage(session, "user", "2 bedrooms", { failedReply: true });
+      await brain.appendMessage(session, "assistant", "Offline", { failedReply: true });
+    }
+    const messages = brain.getContextForModel(session, "Two bedrooms").filter(m => m.role !== "system");
+    assert.deepEqual(messages.map(m => m.content), ["Budget 80 lakh in Mohali", "What size?"]);
+  });
+
   await t.test("a locked Markdown snapshot cannot turn a saved message into a failed chat", async locked => {
     const sync = require("node:fs");
     const original = sync.renameSync;

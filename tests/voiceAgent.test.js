@@ -21,7 +21,7 @@ test("standalone voice device tasks save the transcript and confirmed result", a
       },
     },
     brainStore: {
-      appendMessage: async (_session, role, content) => messages.push({ role, content }),
+      appendMessage: async (_session, role, content, options) => messages.push({ role, content, options }),
     },
     flushMemory: async () => { flushCount += 1; },
     routeImpl: async () => assert.fail("device tasks should not go through the chat model"),
@@ -31,6 +31,7 @@ test("standalone voice device tasks save the transcript and confirmed result", a
   await handleCommand("simulated-audio.wav");
 
   assert.equal(instruction, "open Calculator");
+  assert.equal(messages[1].options?.extractKnowledge, false);
   assert.deepEqual(messages.map(({ role, content }) => ({ role, content })), [
     { role: "user", content: "Sia, open Calculator" },
     { role: "assistant", content: "Opened Calculator." },

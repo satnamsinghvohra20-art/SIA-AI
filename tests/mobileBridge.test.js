@@ -30,11 +30,11 @@ async function setup(t) {
     else process.env.ANDROID_PAIR_TOKEN = previousToken;
   });
 
-  function connect(sessionId, token = PAIR_TOKEN) {
+  function connect(sessionId, token = PAIR_TOKEN, authorization) {
     const url = new URL(baseUrl);
     url.searchParams.set("sessionId", sessionId);
-    url.searchParams.set("token", token);
-    const socket = new WebSocket(url);
+    if (token !== null) url.searchParams.set("token", token);
+    const socket = new WebSocket(url, { headers: authorization ? { Authorization: authorization } : {} });
     clients.add(socket);
     return socket;
   }
@@ -85,6 +85,31 @@ test("Android bridge authenticates the pairing token and validates session ids",
     invalidSession.on("error", () => {});
   });
   assert.equal(invalidStatus, 401);
+});
+
+test("Android pairing rejects empty configuration and never falls back from a bad header", async t => {
+  const { connect } = await setup(t);
+  for (const [expected, token, header] of [["", "", null], ["  ", "  ", null], [PAIR_TOKEN, PAIR_TOKEN, "Bearer wrong"]]) {
+    process.env.ANDROID_PAIR_TOKEN = expected;
+    const client = connect("test_pairing", token, header);
+    const status = await new Promise(resolve => {
+      client.once("open", () => resolve(101));
+      client.once("error", () => {});
+      client.once("unexpected-response", (_req, res) => { res.resume(); resolve(res.statusCode); });
+    });
+    assert.equal(status, 401);
+  }
+});
+
+test("Android pairing accepts the header with no token in the URL", async t => {
+  const { connect } = await setup(t);
+  const client = connect("header_pairing", null, "Bearer " + PAIR_TOKEN);
+  await once(client, "open");
+  assert.equal(mobileBridge.isDeviceConnected("header_pairing"), true);
+  const pending = mobileBridge.sendCommand("header_pairing", "read_screen");
+  const { id } = await nextMessage(client);
+  client.send(JSON.stringify({ id, ok: true }));
+  await assert.rejects(pending, /no result/);
 });
 
 test("Android bridge sends commands and resolves only their matching connection response", async (t) => {

@@ -1,3 +1,5 @@
+const { isGreeting } = require("./accounts/quickReply");
+
 // Conversation-scoped LRU. Even a single changed word, number or operator
 // can reverse the meaning of a request. Reuse exact prompts only.
 class SemanticCache {
@@ -22,10 +24,10 @@ class SemanticCache {
   isNonCacheable(text) {
     const t = text.toLowerCase();
     const dynamicContext = /\b(?:now|today|tonight|tomorrow|this week|next week|current|currently|latest|recent|live|time|date|weather|news|stock|price|prices|cost|battery|screenshot|screen|clipboard|volume|calendar|meeting|appointment|schedule|inbox|email|unread|message|chat|whatsapp|notification|cart|order|task|reminder|shutdown|restart|delete|move|rename|scroll|click|mouse|type|press)\b/i;
-    return dynamicContext.test(t);
+    return isGreeting(t) || dynamicContext.test(t);
   }
 
-  get(rawQuery, { scope } = {}) {
+  get(rawQuery, { scope, context } = {}) {
     if (!scope || !rawQuery || this.isNonCacheable(rawQuery)) {
       this.misses++;
       return null;
@@ -40,17 +42,18 @@ class SemanticCache {
     const entry = this.cache.get(cacheKey);
     if (entry) {
       this.cache.delete(cacheKey);
-      if (now - entry.timestamp < this.ttlMs) {
+      if (now - entry.timestamp < this.ttlMs && entry.context === context) {
         this.cache.set(cacheKey, entry);
         this.hits++;
-        return { ...entry, fromCache: true, matchType: "exact" };
+        const { context: _, ...reply } = entry;
+        return { ...reply, fromCache: true, matchType: "exact" };
       }
     }
     this.misses++;
     return null;
   }
 
-  set(rawQuery, data, { scope } = {}) {
+  set(rawQuery, data, { scope, context } = {}) {
     if (!scope || !rawQuery || !data || this.isNonCacheable(rawQuery)) return;
     if (data.ok === false || data.taskId || data.pendingConfirmation || data.awaitingConfirmation ||
         data.steps?.length || ["device_control", "autonomous_dag"].includes(data.routing?.category)) return;
@@ -67,7 +70,8 @@ class SemanticCache {
       answer: data.answer || data.reply,
       routing: data.routing || null,
       steps: [],
-      timestamp: Date.now(),
+      timestamp: data.fromCache ? data.timestamp : Date.now(),
+      context,
       scope,
     });
   }

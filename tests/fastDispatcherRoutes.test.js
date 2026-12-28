@@ -105,7 +105,33 @@ test("spoken configuration requests read only the paired PC's reported fields", 
   }
   reply = {};
   assert.equal((await tryFastDispatch("my device specs", { sessionId: "test-session" })).ok, false);
+  const storage = () => tryFastDispatch("How much storage does my laptop have?", { sessionId: "test-session" });
+  reply = { platform: "fixturePC", totalMemMB: 2048 };
+  assert.equal((await storage()).ok, false, "RAM is not a disk reading");
+  reply = { ...reply, diskTotalBytes: 128 * 2 ** 30, diskFreeBytes: 40 * 2 ** 30 };
+  const result = await storage();
+  assert.equal(result.ok, true);
+  assert.match(result.answer, /128 GiB.*40 GiB free/);
+  assert.doesNotMatch(result.answer, /RAM/);
   assert.equal(isSafeDeterministicFastIntent("Explain how to change my device configuration"), false);
+});
+
+test("a missing screenshot path or a rejected companion result cannot report success", async t => {
+  const previous = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test";
+  t.after(() => {
+    if (previous === undefined) delete process.env.RAILWAY_SERVICE_ID;
+    else process.env.RAILWAY_SERVICE_ID = previous;
+  });
+  t.mock.method(desktopBridge, "isConnected", () => true);
+  let response;
+  t.mock.method(desktopBridge, "sendCommand", async () => response);
+  for (response of [undefined, { success: true }, { screenshot: "  " }, { success: false, error: "capture failed" }]) {
+    const result = await tryFastDispatch("take screenshot", { sessionId: "test-session" });
+    assert.equal(result.ok, false);
+    assert.equal(result.steps[0].result.ok, false);
+    assert.doesNotMatch(result.answer, /Captured screenshot|returned success/);
+  }
 });
 
 test("running-app replies show window evidence and identify older process-only inventories", async t => {

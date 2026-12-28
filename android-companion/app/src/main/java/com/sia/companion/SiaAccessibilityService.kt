@@ -117,13 +117,14 @@ class SiaAccessibilityService : AccessibilityService() {
     private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder) {
         if (node == null) return
         val label = node.text?.toString() ?: node.contentDescription?.toString()
-        if (!label.isNullOrBlank()) {
+        if (!node.isPassword && !label.isNullOrBlank()) {
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
             sb.append("[${bounds.centerX()},${bounds.centerY()}] ")
             if (node.isClickable) sb.append("(tappable) ")
             if (node.isEditable) sb.append("(editable) ")
-            sb.append(label).append("\n")
+            // Keep each accessibility label on its own record, including multiline drafts.
+            sb.append(label.replace('\n', ' ').replace('\r', ' ')).append("\n")
         }
         for (i in 0 until node.childCount) collectText(node.getChild(i), sb)
     }

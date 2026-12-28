@@ -394,7 +394,7 @@ function installMemberChat(router, { store, running, approved, route, chatLimite
       if (requestId) user.requestId = requestId;
       let text;
       try {
-        text = quickReply?.(user.content, req.body.timeZone) ?? await answer({
+        text = quickReply?.(user.content, req.body.timeZone, undefined, previous.length > 0) ?? await answer({
           model: "openrouter/free", strictModel: true, max_tokens: 750,
           messages: [{ role: "system", content: "You are SIA, a helpful text assistant. You cannot control devices, access accounts, or perform external actions in this chat." },
             ...previous.slice(-12).concat(user).map(({ role, content }) => ({ role, content }))],

@@ -110,6 +110,10 @@ test("desktop companion stays alive and reconnects after its server restarts", a
   assert.equal(info.architecture, os.arch());
   assert.equal(info.hostname, os.hostname());
   assert.equal(info.totalMemMB, Math.round(os.totalmem() / 1024 / 1024));
+  const disk = await desktopBridge.sendCommand(sessionId, "get_system_info", { includeStorage: true });
+  const actual = await require("node:fs/promises").statfs(os.homedir());
+  assert.equal(disk.diskTotalBytes, actual.blocks * actual.bsize);
+  assert.ok(disk.diskFreeBytes >= 0 && disk.diskFreeBytes <= disk.diskTotalBytes);
 });
 
 test("desktop companion exits and closes local controls when replaced by a newer connection", async (t) => {

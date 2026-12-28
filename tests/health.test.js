@@ -139,6 +139,15 @@ test("health probe is public while private APIs remain authenticated", async (t)
     : String(login.headers.get("set-cookie") || "").split(/, (?=[^;,]+=)/);
   const cookie = loginCookies.map((item) => item.split(";")[0]).filter(Boolean).join("; ");
   assert.ok(cookie, "login should issue an auth cookie");
+  await t.test("invalid memory fields cannot create entries that the memory panel cannot render", async () => {
+    for (const body of [{ value: "   " }, { category: "contact", key: ["buyer"], value: "Call" },
+        { category: "contact", key: "buyer", value: { hidden: "not a label" } }]) {
+      const response = await fetch(base + "/api/memory/knowledge", {
+        method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400);
+    }
+  });
   const workspace = await (await fetch(base, { headers: { Cookie: cookie } })).text();
   assert.match(workspace, /id="media-studio-btn"/);
   const appAsset = workspace.match(/src="(app\.js\?v=[\d.]+)"/);
@@ -188,6 +197,9 @@ test("health probe is public while private APIs remain authenticated", async (t)
     assert.equal(recording.status, 503, mime);
     assert.match((await recording.json()).error, /no speech provider key/);
   }
+  const initialSessions = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
+  assert.equal(initialSessions.status, 200);
+  assert.deepEqual((await initialSessions.json()).conversations, []);
   const streamFailure = await fetch(`${base}/api/chat/stream`, {
     method: "POST",
     headers: { Cookie: cookie, "Content-Type": "application/json" },
@@ -208,6 +220,19 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(unavailableChatBody.code, "AI_PROVIDER_NOT_CONFIGURED");
   assert.match(unavailableChatBody.error, /provider is not configured/);
   assert.doesNotMatch(JSON.stringify(unavailableChatBody), /OPENROUTER_API_KEY|test-only-password/);
+  const streamedError = JSON.parse(streamFailureBody.split("event: error\ndata: ")[1].split("\n")[0]);
+  const failedTurns = await (await fetch(base + "/api/history", { headers: { Cookie: cookie } })).json();
+  const saved = failedTurns.messages.slice(-4);
+  assert.deepEqual(saved.map(m => m.id), [
+    streamedError.userMessageId, streamedError.assistantMessageId,
+    unavailableChatBody.userMessageId, unavailableChatBody.assistantMessageId,
+  ]);
+  assert.equal(new Set(saved.map(m => m.id)).size, 4);
+  assert.ok(saved.every(m => m.failedReply && m.at));
+  assert.deepEqual(saved.map(m => m.content), [
+    "Tell me a short story about a blue cat", streamedError.error,
+    "Tell me a short story about a blue cat", unavailableChatBody.error,
+  ]);
 
   const tooLongMessage = "x".repeat(120001);
   for (const route of ["/api/chat", "/api/chat/stream", "/api/chat/consensus"]) {
@@ -281,9 +306,8 @@ test("health probe is public while private APIs remain authenticated", async (t)
   });
   assert.equal(forgedImageInChat.status, 400);
 
-  const initialSessions = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
-  assert.equal(initialSessions.status, 200);
-  assert.deepEqual((await initialSessions.json()).conversations, []);
+  const afterErrors = await fetch(`${base}/api/conversations`, { headers: { Cookie: cookie } });
+  assert.deepEqual((await afterErrors.json()).conversations.map(chat => chat.title), ["Tell me a short story about a blue cat"]);
 
   const createdResponse = await fetch(`${base}/api/conversations`, {
     method: "POST",
@@ -404,6 +428,16 @@ test("health probe is public while private APIs remain authenticated", async (t)
   assert.equal(consensusMediaResult.mediaIntent.kind, "image");
   assert.equal(consensusMediaResult.routing.category, "media_generation");
 
+  await t.test("invalid voice scope or blank transcript fails before routing or saving", async () => {
+    for (const body of [{ text: "Create lion videos", sessionId: "bad scope" }, { text: "   " }]) {
+      const response = await fetch(base + "/api/voice-command", {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Sia-Password": "test-only-password" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400);
+    }
+  });
+
   const voiceMediaChat = await fetch(`${base}/api/voice-command`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Sia-Password": "test-only-password" },
@@ -413,6 +447,12 @@ test("health probe is public while private APIs remain authenticated", async (t)
   const voiceMediaResult = await voiceMediaChat.json();
   assert.equal(voiceMediaResult.mediaIntent.kind, "video");
   assert.equal(voiceMediaResult.routing.category, "media_generation");
+  const voiceUnavailable = await fetch(base + "/api/voice-command", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Sia-Password": "test-only-password" },
+    body: JSON.stringify({ text: "Tell me a short story about a blue cat", sessionId: "voice-provider-test" }),
+  });
+  assert.equal(voiceUnavailable.status, 503);
+  assert.equal((await voiceUnavailable.json()).code, "AI_PROVIDER_NOT_CONFIGURED");
 
   const excessiveChatRequests = [];
   for (let i = 0; i < 61; i += 1) {

@@ -90,6 +90,17 @@ test("long-term memories are shared across a user's chats and old chat memories 
   assert.equal(concurrentKnowledge.projects["Alpha archive"], "Concurrent memory regression");
   assert.equal(concurrentKnowledge.user.preferences.response_style, "quiet");
 
+  await t.test("a slow extraction cannot reverse a correction or restore a deleted fact", async () => {
+    const fact = concurrentKnowledge.facts.find(row => row.text.includes("page refresh"));
+    const pending = graph.extractAndSyncKnowledge(ownerSession, "Remember the previous update", "Okay.");
+    graph.addFact(ownerSession, "user_preference", "response_style", "formal");
+    graph.deleteFact(ownerSession, fact.id);
+    await pending;
+    const result = graph.readKnowledge(ownerSession);
+    assert.equal(result.user.preferences.response_style, "formal");
+    assert.equal(result.facts.some(row => row.text === fact.text), false);
+  });
+
   const longTurn = `Remember only this project detail. ${"extra words ".repeat(600)}`;
   await graph.extractAndSyncKnowledge(ownerSession, longTurn, "assistant reply ".repeat(200));
   const lastPayload = extractionPayloads.at(-1);

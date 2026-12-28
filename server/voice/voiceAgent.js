@@ -56,10 +56,10 @@ function createVoiceCommandHandler({
     }
   };
 
-  const saveTurn = async (userText, assistantText) => {
+  const saveTurn = async (userText, assistantText, extractKnowledge = false) => {
     try {
       await brainStore.appendMessage(sessionId, "user", userText);
-      await brainStore.appendMessage(sessionId, "assistant", assistantText);
+      await brainStore.appendMessage(sessionId, "assistant", assistantText, { extractKnowledge });
       await flushMemory();
     } catch (error) {
       logEvent("memory.persistence", {
@@ -114,7 +114,7 @@ function createVoiceCommandHandler({
       const persistedHistory = brainStore.getContextForModel(sessionId, cleanedText);
       const result = await routeImpl({ message: cleanedText, history: persistedHistory, classification });
       const answer = String(result?.answer || "I couldn't get a response for that request.");
-      await saveTurn(rawText, answer);
+      await saveTurn(rawText, answer, true);
       await safeSpeak(answer);
     } catch (error) {
       logEvent("voice.command", {

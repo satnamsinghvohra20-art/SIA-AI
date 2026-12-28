@@ -429,6 +429,24 @@ async function openUrl({ url, browser = "default", reuseOnly = false }, { sessio
   return { openedUrl: fullUrl, browser: "Browser", launchRequested: true };
 }
 
+// Only the approval-gated call handler uses this. The web URL policy remains HTTP(S) only.
+async function openDialer(number, { platform = PLATFORM, runImpl = run } = {}) {
+  if (isHostedRuntime() || typeof number !== "string" || !/^\+?\d{3,15}$/.test(number)) {
+    throw new Error("A local dialer and valid phone number are required.");
+  }
+  const uri = "tel:" + number;
+  try {
+    if (platform === "win32") {
+      await runImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "Start-Process -FilePath " + quotePowerShellLiteral(uri) + " -ErrorAction Stop"], { timeout: 15000 });
+    } else {
+      await runImpl(platform === "darwin" ? "open" : "xdg-open", [uri], { timeout: 15000 });
+    }
+  } catch {
+    throw new Error("SIA could not open the local phone dialer. Check the default calling app.");
+  }
+}
+
 async function searchWeb({ query, engine = "google" }, { sessionId = null, ownerId = null, platform = PLATFORM, runImpl = run, launchImpl = launchDetached, focusImpl = focusExistingWindow, isDesktopCompanion = false } = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("Search query is required");
@@ -1242,7 +1260,18 @@ function formatUptime(seconds) {
   ].filter(Boolean).join(" ");
 }
 
-async function getSystemInfo() {
+async function getSystemInfo({ includeStorage = false } = {}) {
+  const disk = {};
+  if (includeStorage === true) {
+    try {
+      const { blocks, bavail, bsize } = await fs.statfs(os.homedir());
+      disk.diskTotalBytes = blocks * bsize;
+      disk.diskFreeBytes = bavail * bsize;
+    } catch (error) {
+      logStructuredEvent("device.storage", { action: "statfs", status: "failed", code: error.code });
+      throw new Error("Could not read the disk containing the PC user's home folder.");
+    }
+  }
   const uptimeSeconds = Math.round(os.uptime());
   const platformNames = { win32: "Windows", darwin: "macOS", linux: "Linux" };
   return {
@@ -1254,6 +1283,7 @@ async function getSystemInfo() {
     freeMemMB: Math.round(os.freemem() / 1024 / 1024),
     totalMemMB: Math.round(os.totalmem() / 1024 / 1024),
     cpuCount: os.cpus().length,
+    ...disk,
   };
 }
 
@@ -1629,6 +1659,7 @@ module.exports = {
   openApp,
   closeApp,
   openUrl,
+  openDialer,
   searchWeb,
   setVolume,
   adjustVolume,

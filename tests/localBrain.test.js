@@ -71,6 +71,30 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.doesNotMatch(result.routing.why, /0ms/);
 });
 
+test("offline property follow-ups receive bounded saved context instead of a generic help reply", async () => {
+  let request;
+  const result = await generateLocalFallback({
+    message: "Help me recall the budget and location for P47.",
+    history: [
+      { role: "system", content: "[SIA LONG-TERM KNOWLEDGE GRAPH MEMORY]\nPreferred locality: Mohali" },
+      { role: "system", content: "Earlier conversation summary: P47 budget 80 lakh." + "x".repeat(20000) },
+      { role: "system", content: "[RELEVANT EARLIER CHAT HISTORY — reference]\nuser: P47 is a 2 BHK enquiry" },
+      { role: "system", content: "Excluded system message" },
+      { role: "tool", content: "Excluded tool result" },
+    ],
+  }, {
+    checkOllamaAvailable: async () => true,
+    callOllama: async args => { request = args; return "80 lakh in Mohali."; },
+  });
+  assert.equal(result.answer, "80 lakh in Mohali.");
+  assert.match(request.prompt, /Mohali/);
+  assert.match(request.prompt, /80 lakh/);
+  assert.match(request.prompt, /2 BHK/);
+  assert.doesNotMatch(request.prompt, /Excluded/);
+  assert.doesNotMatch(request.system, /P47|80 lakh|Mohali/);
+  assert.ok(request.prompt.length < 13000);
+});
+
 test("local Ollama fallback reports the installed model when inference returns it", async () => {
   const result = await generateLocalFallback({ message: "Tell me a short joke." }, {
     checkOllamaAvailable: async () => true,

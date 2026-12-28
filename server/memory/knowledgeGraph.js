@@ -12,6 +12,9 @@ const GLOBAL_KNOWLEDGE_PATH = path.join(DATA_DIR, "knowledge.json");
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
 const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const MIGRATED_CONVERSATION_MEMORY = new Set();
+// The reply cache lives in this process too. Any successful knowledge write
+// invalidates answers computed with the old memory, including in-flight ones.
+let revision = 0;
 const MAX_MEMORY_CONTEXT_CHARS = 6000;
 const EXTRACTION_USER_TEXT_CHARS = 5000;
 const EXTRACTION_ASSISTANT_TEXT_CHARS = 1000;
@@ -199,6 +202,7 @@ function writeKnowledge(sessionId, data) {
     const tempPath = `${targetPath}.tmp`;
     fs.writeFileSync(tempPath, serialized, { mode: 0o600 });
     replaceMemoryFile(tempPath, targetPath);
+    revision++;
     trackFile(targetPath, serialized);
   } catch (e) {
     logStructuredEvent("memory.knowledge", { action: "write", status: "failed", code: e?.code || "KNOWLEDGE_WRITE_FAILED" });
@@ -206,6 +210,10 @@ function writeKnowledge(sessionId, data) {
   }
 
   return data;
+}
+
+function validMemoryKey(key) {
+  return typeof key === "string" && Boolean(key.trim()) && !["__proto__", "constructor", "prototype"].includes(key);
 }
 
 function addFact(sessionId, category, key, value) {
@@ -290,33 +298,23 @@ If no new persistent information was shared, return:
     const latestKnowledge = readKnowledge(sessionId);
     let hasChanges = false;
 
-    if (updates.user_name && updates.user_name !== "Sir" && updates.user_name !== latestKnowledge.user.name) {
+    if (typeof updates.user_name === "string" && updates.user_name.trim() && updates.user_name !== "Sir"
+        && latestKnowledge.user.name === currentKnowledge.user.name && updates.user_name !== latestKnowledge.user.name) {
       latestKnowledge.user.name = updates.user_name;
       hasChanges = true;
     }
 
-    if (updates.new_preferences && Object.keys(updates.new_preferences).length > 0) {
-      for (const [key, value] of Object.entries(updates.new_preferences)) {
-        if (latestKnowledge.user.preferences[key] !== value) {
-          latestKnowledge.user.preferences[key] = value;
-          hasChanges = true;
-        }
-      }
-    }
-
-    if (updates.new_contacts && Object.keys(updates.new_contacts).length > 0) {
-      for (const [key, value] of Object.entries(updates.new_contacts)) {
-        if (latestKnowledge.contacts[key] !== value) {
-          latestKnowledge.contacts[key] = value;
-          hasChanges = true;
-        }
-      }
-    }
-
-    if (updates.new_projects && Object.keys(updates.new_projects).length > 0) {
-      for (const [key, value] of Object.entries(updates.new_projects)) {
-        if (latestKnowledge.projects[key] !== value) {
-          latestKnowledge.projects[key] = value;
+    // Preserve fields changed while the model was running and merge unrelated additions.
+    for (const [changes, before, latest] of [
+      [updates.new_preferences, currentKnowledge.user.preferences, latestKnowledge.user.preferences],
+      [updates.new_contacts, currentKnowledge.contacts, latestKnowledge.contacts],
+      [updates.new_projects, currentKnowledge.projects, latestKnowledge.projects],
+    ]) {
+      if (!changes || typeof changes !== "object" || Array.isArray(changes)) continue;
+      for (const [key, value] of Object.entries(changes)) {
+        if (!validMemoryKey(key) || typeof value !== "string" || !value.trim()) continue;
+        if (latest[key] === before[key] && latest[key] !== value) {
+          latest[key] = value;
           hasChanges = true;
         }
       }
@@ -326,7 +324,9 @@ If no new persistent information was shared, return:
       for (const factText of updates.new_facts) {
         if (typeof factText === "string" && factText.trim().length > 3) {
           const normalizedFact = factText.trim().toLowerCase();
-          const isDup = latestKnowledge.facts.some((fact) => String(fact?.text || "").trim().toLowerCase() === normalizedFact);
+          // A fact in the input that disappeared while waiting was deleted.
+          const isDup = [currentKnowledge.facts, latestKnowledge.facts].some(facts =>
+            facts.some(fact => String(fact?.text || "").trim().toLowerCase() === normalizedFact));
           if (!isDup) {
             latestKnowledge.facts.push({
               id: `fact_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -414,6 +414,8 @@ function formatKnowledgeForPrompt(sessionId) {
 }
 
 module.exports = {
+  validMemoryKey,
+  getRevision: () => revision,
   readKnowledge,
   writeKnowledge,
   migrateConversationKnowledge,

@@ -5,7 +5,12 @@ the screen, in ANY app — via Android's Accessibility Service (the same
 mechanism TalkBack uses), not per-app APIs. Runs as a background service
 so it stays connected while you're not looking at it.
 
-Companion version **1.1.0 (version code 2)** adds editability metadata to
+Companion **1.1.1 (version code 3)** sends its pairing credential in an
+authorization header over a secure connection. Update the server first.
+The server also accepts the previous app's URL token during the transition.
+If the server rejects pairing, correct the settings and tap Save & Connect.
+
+Version **1.1.0 (version code 2)** added editability metadata to
 screen reads. SIA uses that metadata to tell a sent message from text still
 left in the message composer. Rebuild and install this version before using
 Android WhatsApp or Instagram send verification; older companions can still
@@ -30,11 +35,12 @@ a blank template.
 
 1. On the server machine, set `ANDROID_PAIR_TOKEN` in `.env` to any long
    random string, then restart `npm start`.
-2. Find that machine's local IP (`ipconfig` on Windows, `ifconfig`/`ip a`
-   on Mac/Linux) — phone and server need to be on the same WiFi network.
-3. Open the Sia Companion app → enter `ws://<that-ip>:3000` as the server
-   URL, paste the token, keep the session ID as `voice-loop` (must match
-   `VOICE_SESSION_ID` in the server's `.env` if you changed it).
+2. Use the secure HTTPS or WSS address of your own SIA deployment.
+   A self-hosted server needs TLS with a certificate trusted by the phone.
+3. Enter that base address without query parameters. Paste the pairing
+   token in its own field. Match the session ID to the browser session
+   for web tasks or to `VOICE_SESSION_ID` (default `voice-loop`) for the
+   standalone voice service.
 4. Tap **"1. Open Accessibility Settings"** → find **Sia Companion** →
    turn it on → accept the permission dialog. This step can't be done
    from inside the app itself; Android requires you to do it from

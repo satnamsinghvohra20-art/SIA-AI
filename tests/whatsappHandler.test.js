@@ -160,7 +160,10 @@ test("WhatsApp Android fallback opens a prefilled recipient link and verifies no
       openUrl: async ({ url }) => { opened.push(url); },
       readScreen: async () => ({ screen: "SIA_SCREEN_V2\n[20,30] (editable)\n[50,60] Hello Anuj" }),
     },
-    mobileUi: { tapLabel: async (_context, labels) => { taps.push(labels); }, sleep: async () => {} },
+    mobileUi: { tapLabel: async (_context, labels, options) => {
+      options.checkScreen("SIA_SCREEN_V2\n[20,30] (editable) Hello Anuj");
+      taps.push(labels);
+    }, sleep: async () => {} },
   });
   const result = await sendWhatsappMessage({ to: "+91 98765 43210", message: "Hello Anuj" }, { sessionId: "android-session" });
   assert.equal(opened[0], "https://wa.me/919876543210?text=Hello%20Anuj");
@@ -178,7 +181,10 @@ test("WhatsApp Android does not confuse text left in the composer with a sent me
       openUrl: async () => {},
       readScreen: async () => ({ screen: "SIA_SCREEN_V2\n[20,30] (editable) Hello Anuj" }),
     },
-    mobileUi: { tapLabel: async (_context, labels) => { taps.push(labels); }, sleep: async () => {} },
+    mobileUi: { tapLabel: async (_context, labels, options) => {
+      options.checkScreen("SIA_SCREEN_V2\n[20,30] (editable) Hello Anuj");
+      taps.push(labels);
+    }, sleep: async () => {} },
   });
 
   await assert.rejects(
@@ -186,6 +192,38 @@ test("WhatsApp Android does not confuse text left in the composer with a sent me
     /outside the composer.*may or may not have sent/,
   );
   assert.deepEqual(taps, [["Send"]]);
+});
+
+test("Android WhatsApp checks the last draft and rejects a stale or partial message as a receipt", async t => {
+  t.after(restore);
+  let taps = 0;
+  let draft = "Property update";
+  let after = "Property update";
+  const before = () => "SIA_SCREEN_V2\n[1,1] Property update\n[20,30] (editable) " + draft + "\n[50,60] (tappable) Send";
+  const { sendWhatsappMessage } = loadHandler({
+    mobileBridge: {
+      isDeviceConnected: () => true,
+      sendCommand: async (_session, action) => {
+        if (action === "read_screen") return { screen: before() };
+        assert.equal(action, "tap");
+        taps++;
+        return { tapped: true };
+      },
+    },
+    mobile: { readScreen: async () => ({ screen: taps ? "SIA_SCREEN_V2\n[1,1] " + after : before() }) },
+    mobileUi: { tapLabel: originals.mobileTapLabel, sleep: async () => {} },
+  });
+  const submit = () => sendWhatsappMessage({ to: "+91 98765 43210", message: "Property update" }, { sessionId: "android-session" });
+  await assert.rejects(submit(), /check the chat before retrying/i);
+  assert.equal(taps, 1);
+  taps = 0;
+  after = "Property update tomorrow";
+  await assert.rejects(submit(), /check the chat before retrying/i);
+  assert.equal(taps, 1);
+  taps = 0;
+  draft = "Different message";
+  await assert.rejects(submit(), /draft/i);
+  assert.equal(taps, 0);
 });
 
 test("WhatsApp does not claim delivery without a connected companion", async (t) => {

@@ -874,6 +874,7 @@ function verifiedSystemInfoAnswer(task) {
 function knownActionOutcome(entry) {
   if (!entry?.result?.ok) return null;
   const payload = entry.result.result || {};
+  if (entry.action === "place_call" && payload.verified === false && payload.note) return payload.note;
   if (entry.action === "open_app" && payload.opened) return `Opened ${payload.opened}.`;
   if (entry.action === "send_whatsapp_message" && payload.status === "sent" && payload.verified === true) {
     return `Confirmed the WhatsApp message to ${payload.to || entry.params?.to || "the selected contact"} was sent.`;

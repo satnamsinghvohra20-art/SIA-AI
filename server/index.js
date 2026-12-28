@@ -303,7 +303,7 @@ app.use(async (req, res, next) => {
     next();
   } catch (error) {
     logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "initialize", status: "failed", code: error?.code || "MEMORY_UNAVAILABLE" });
-    res.status(503).json({ error: "SIA memory storage is temporarily unavailable. Please retry shortly." });
+    res.status(503).json({ code: "MEMORY_UNAVAILABLE", error: "SIA memory storage is temporarily unavailable. Please retry shortly." });
   }
 });
 
@@ -392,21 +392,38 @@ function requireVoiceUser(req, res, next) {
   }
   next();
 }
+
+function voiceSession(req, res) {
+  const configured = process.env.VOICE_SESSION_ID || "voice-loop";
+  const sid = req.body?.sessionId ?? configured;
+  if (typeof sid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(sid)) {
+    res.status(400).json({ error: "sessionId contains unsupported characters" });
+    return null;
+  }
+  // Password-based local integrations can select their own voice loop.
+  // Hosted clients use the paired voice loop or their own browser session.
+  if (!localAccounts && sid !== req.sessionId && sid !== configured) {
+    res.status(403).json({ error: "Use this browser session or the configured SIA voice session." });
+    return null;
+  }
+  return sid;
+}
+
 app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) => {
 
-  const { text, sessionId, forceModel } = req.body || {};
-  if (!text || typeof text !== "string") {
-    return res.status(400).json({ error: "text (string) is required" });
-  }
+  const { text, forceModel } = req.body || {};
+  const inputError = validateChatMessage(text);
+  if (inputError) return res.status(inputError.status).json({ error: inputError.error.replace(/^message/, "text") });
 
-  const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
+  const sid = voiceSession(req, res);
+  if (!sid) return;
   const ownerId = auth.getOwnerId();
 
   try {
     const mediaReply = await prepareMediaIntent(text, mediaProvider, ownerId);
     if (mediaReply) {
       await brain.appendMessage(sid, "user", text);
-      await brain.appendMessage(sid, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent });
+      await brain.appendMessage(sid, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent, extractKnowledge: false });
       return res.json({
         ok: !mediaReply.error,
         reply: mediaReply.answer,
@@ -438,7 +455,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
           ? "The WhatsApp message was sent and verified."
           : "The WhatsApp message was not confirmed as sent.");
       await brain.appendMessage(sid, "user", text);
-      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
+      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer, { extractKnowledge: false });
       return res.json({
         ok: snapshot.status === "done",
         awaitingConfirmation: Boolean(awaitingConfirmation),
@@ -454,7 +471,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     if (goalPlanner.isCompoundGoal(text)) {
       const report = await goalPlanner.executeDAG(goalPlanner.decompose(text), { sessionId: sid, ownerId });
       await brain.appendMessage(sid, "user", text);
-      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary, { extractKnowledge: false });
       return res.json({
         ok: report.completed, answer: report.summary, reply: report.summary,
         steps: report.executedNodes, dag: report,
@@ -467,7 +484,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
     if (fastResult.matched) {
       await brain.appendMessage(sid, "user", text);
-      await brain.appendMessage(sid, "assistant", fastResult.answer);
+      await brain.appendMessage(sid, "assistant", fastResult.answer, { extractKnowledge: false });
       return res.json({
         ok: fastResult.ok !== false,
         reply: fastResult.answer,
@@ -496,7 +513,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
           ? "The device action completed successfully."
           : "The device action was not confirmed as complete.");
       await brain.appendMessage(sid, "user", text);
-      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
+      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer, { extractKnowledge: false });
       return res.json({
         ok: snapshot.status === "done",
         awaitingConfirmation: Boolean(awaitingConfirmation),
@@ -528,6 +545,8 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_command", status: "failed", code: err?.code || "VOICE_COMMAND_FAILED" });
+    const chatError = getChatError(err);
+    if (chatError.code !== "INTERNAL_ERROR") return res.status(chatError.status).json({ error: chatError.message, code: chatError.code });
     res.status(500).json({ error: "Something went wrong handling that voice command." });
   }
 });
@@ -535,14 +554,12 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
 // Confirmations use the same identity check as the initial command.
 app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req, res) => {
 
-  const { taskId, confirmationId, approved, sessionId } = req.body || {};
+  const { taskId, confirmationId, approved } = req.body || {};
   if (!taskId || typeof taskId !== "string" || !confirmationId || typeof confirmationId !== "string" || typeof approved !== "boolean") {
     return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
   }
-  const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
-  if (typeof sid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(sid)) {
-    return res.status(400).json({ error: "sessionId contains unsupported characters" });
-  }
+  const sid = voiceSession(req, res);
+  if (!sid) return;
 
   try {
     const snapshot = await deviceAgent.confirmPending({
@@ -556,7 +573,7 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
 
     const report = await goalPlanner.resumeAfterApproval(taskId, snapshot);
     if (report) {
-      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary, { extractKnowledge: false });
       return res.json({
         ...snapshot, taskId: report.awaitingConfirmation?.taskId || taskId,
         status: report.awaitingConfirmation ? "awaiting_confirmation" : report.completed ? "done" : "error",
@@ -571,7 +588,7 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
       : snapshot.finalAnswer || (snapshot.status === "done"
         ? "The device action completed successfully."
         : "The device action was not confirmed as complete.");
-    if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", reply);
+    if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", reply, { extractKnowledge: false });
     return res.json({
       ...snapshot,
       ok: snapshot.status === "done",
@@ -728,6 +745,22 @@ function chatContext(req, memorySessionId, message) {
   });
 }
 
+// Repeats may reuse the last answer only while both the chat and the shared
+// knowledge are unchanged. Capture the revision before starting inference.
+function conversationCache(req, scope) {
+  const revision = knowledgeGraph.getRevision();
+  const options = id => ({ scope, context: revision + "/" + id });
+  return {
+    get(prompt) {
+      const last = brain.readHistory(scope, { limit: 1 }).messages.at(-1);
+      return last?.id ? semanticCache.get(prompt, options(last.id)) : null;
+    },
+    save(prompt, result) {
+      if (req.assistantMessageId) semanticCache.set(prompt, result, options(req.assistantMessageId));
+    },
+  };
+}
+
 function chatMessageInfo(req) {
   return {
     userMessageId: req.userMessageId, userMessageAt: req.userMessageAt,
@@ -735,13 +768,15 @@ function chatMessageInfo(req) {
   };
 }
 
-async function appendConversationMessage(req, conversationId, memorySessionId, role, content, mediaIntent) {
+async function appendConversationMessage(req, conversationId, memorySessionId, role, content, {
+  mediaIntent, failedReply = false, extractKnowledge = false,
+} = {}) {
   if (deletingChats.has(memorySessionId)) return;
   if (role === "user" && req.editedMessageId) return;
   // Some routes save both sides only after inference. Keep the receipt time
   // of the prompt separate from the time the answer actually finished.
   const state = await brain.appendMessage(memorySessionId, role, content, {
-    mediaIntent, clientTurnId: req.body?.clientTurnId,
+    mediaIntent, failedReply, extractKnowledge, clientTurnId: req.body?.clientTurnId,
     knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
   });
   const saved = state.recent_messages.at(-1);
@@ -756,11 +791,23 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
+// Only for text inference. A failed network call during a device task can
+// have an unknown outcome and must never be converted to a retry prompt.
+async function saveInterruptedReply(req, conversationId, scope, prompt, notice) {
+  try {
+    await appendConversationMessage(req, conversationId, scope, "user", prompt, { failedReply: true });
+    await appendConversationMessage(req, conversationId, scope, "assistant", notice, { failedReply: true });
+  } catch {
+    // A second error while saving must not hide the original provider error.
+    logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "save_interruption", status: "failed", code: "INTERRUPTION_SAVE_FAILED" });
+  }
+}
+
 async function persistDeviceTaskMessage(task, role, content) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
   if (!conversations.list(task.sessionId).some((conversation) => conversation.id === task.conversationId)) return;
   const state = await brain.appendMessage(task.chatScope, role, content, {
-    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId,
+    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId, extractKnowledge: false,
   });
   if (role === "user") task.userMessageId = state.recent_messages.at(-1)?.id || null;
   conversations.touch(task.sessionId, task.conversationId, role, content);
@@ -1136,7 +1183,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     if (mediaReply) {
       const answer = mediaReply.answer;
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer, mediaReply.intent);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer, { mediaIntent: mediaReply.intent });
       sendEvent("routing", {
         category: "media_generation",
         classifiedBy: "sia_media_intent",
@@ -1208,6 +1255,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     }
 
     // 1. Autonomous Multi-Step Goal Planner (Auto-DAG)
+    const cache = conversationCache(req, memorySessionId);
     const automaticRoutingRequest = isAutomaticRoutingRequest({ forceModel, forceCategory });
     if (files.length === 0 && shouldAttemptFastDispatch({ forceModel, forceCategory })) {
       if (!workflow && goalPlanner.isCompoundGoal(userText)) {
@@ -1277,12 +1325,13 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
       // Never let an old cached answer shadow a real device action.
       if (automaticRoutingRequest) {
-        const cached = semanticCache.get(userText, { scope: memorySessionId });
+        const cached = cache.get(userText);
         if (cached) {
           await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
           await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+          cache.save(userText, cached);
 
-          sendEvent("routing", cached.routing || {
+          sendEvent("routing", cached.routing ? { ...cached.routing, fromCache: true } : {
             category: "cached",
             classifiedBy: "semantic_lru_cache",
             model: "in-memory-lru",
@@ -1338,7 +1387,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         requestId: req.requestId,
       });
       await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", blend.masterAnswer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", blend.masterAnswer, { extractKnowledge: true });
       sendEvent("token", { content: blend.masterAnswer });
       sendEvent("done", {
         ok: true,
@@ -1502,11 +1551,11 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
     const finalAnswer = streamResult.answer || "";
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
+    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer, { extractKnowledge: !workflow });
 
     // Populate Semantic LRU Cache for repeat recall
     if (files.length === 0 && finalAnswer && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
-      semanticCache.set(userText, {
+      cache.save(userText, {
         answer: finalAnswer,
         routing: {
           category: categoryName,
@@ -1515,7 +1564,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           modelLabel,
           why,
         },
-      }, { scope: memorySessionId });
+      });
     }
 
     sendEvent("done", {
@@ -1525,16 +1574,15 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     });
     res.end();
   } catch (err) {
-    if (awaitingTextReply && (streamController.signal.aborted || ["INCOMPLETE_STREAM", "AI_RESPONSE_TRUNCATED", "AI_RESPONSE_FILTERED"].includes(err?.code))) {
+    const chatError = getChatError(err);
+    if (awaitingTextReply && (streamController.signal.aborted || chatError.code !== "INTERNAL_ERROR")) {
       // Preserve the prompt and an explicit interruption, never partial tokens.
       const notice = streamController.signal.aborted
         ? "The chat disconnected before SIA finished this reply. Please retry."
-        : getChatError(err).message;
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", notice);
+        : chatError.message;
+      await saveInterruptedReply(req, conversationId, memorySessionId, userText, notice);
     }
     if (streamController.signal.aborted) return;
-    const chatError = getChatError(err);
     logModelCompletion({
       requestId: req.requestId,
       category: categoryName,
@@ -1575,7 +1623,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1597,7 +1645,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
 
     const attachmentNote = files.length ? "\n[Attached: " + files.map(file => file.name).join(", ") + "]" : "";
     await appendConversationMessage(req, conversationId, memorySessionId, "user", userText + attachmentNote);
-    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
+    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer, { extractKnowledge: !workflow });
 
     const modelNames = result.reportedModels.join(", ");
     res.json({
@@ -1686,8 +1734,12 @@ app.get("/api/memory/knowledge", (req, res) => {
 
 app.post("/api/memory/knowledge", (req, res) => {
   const { category, key, value } = req.body || {};
-  if (!value) {
+  if (!value || (typeof value === "string" && !value.trim())) {
     return res.status(400).json({ error: "value is required" });
+  }
+  if ((category != null && typeof category !== "string") || (key != null && !knowledgeGraph.validMemoryKey(key))
+      || (key && ["user_preference", "contact", "project"].includes(category) && typeof value === "object")) {
+    return res.status(400).json({ error: "Use a text category and key, and a single value for a named memory." });
   }
   const updated = knowledgeGraph.addFact(req.sessionId, category, key, value);
   res.json({ ok: true, knowledge: updated });
@@ -1745,13 +1797,14 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
   const memorySessionId = getConversationScope(req, res, conversationId);
   if (!memorySessionId) return;
 
+  let awaitingTextReply = false;
   try {
     if (!prepareResend(req, res, memorySessionId)) return;
 
     const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
     if (mediaReply) {
       await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1847,11 +1900,13 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       }
     }
 
+    const cache = conversationCache(req, memorySessionId);
     if (automaticRoutingRequest) {
-      const cached = semanticCache.get(message, { scope: memorySessionId });
+      const cached = cache.get(message);
       if (cached) {
         await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
         await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+        cache.save(message, cached);
         return res.json({ ...cached, cached: true, ...chatMessageInfo(req) });
       }
     }
@@ -1893,8 +1948,10 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         pendingConfirmation: snapshot.pendingConfirmation || null,
       };
     } else {
+      awaitingTextReply = true;
       result = await route({
         message,
+        classification,
         history: persistedHistory,
         forceCategory: forceCategory || null,
         forceModel,
@@ -1902,24 +1959,30 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
         sessionId: req.sessionId,
         ownerId: req.ownerId,
       });
+      awaitingTextReply = false;
     }
 
     await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
     if (!result.awaitingConfirmation) {
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
+      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer, { extractKnowledge: classification.category !== "device_control" });
     }
 
     // Save to Semantic LRU Cache for future repeat recall
     if (isAutomaticRoutingRequest({ forceModel, forceCategory }) && !result.awaitingConfirmation) {
-      semanticCache.set(message, result, { scope: memorySessionId });
+      cache.save(message, result);
     }
 
     res.json({ ...result, ...chatMessageInfo(req) });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "chat", status: "failed", code: err?.code || "CHAT_FAILED" });
-    brain.logBlocker(memorySessionId, "Chat request failed; see sanitized server event.");
     const chatError = getChatError(err);
-    res.status(chatError.status).json({ error: chatError.message, code: chatError.code });
+    if (awaitingTextReply && chatError.code !== "INTERNAL_ERROR") {
+      await saveInterruptedReply(req, conversationId, memorySessionId, message, chatError.message);
+    } else {
+      try { brain.logBlocker(memorySessionId, "Chat request failed; see sanitized server event."); }
+      catch { logStructuredEvent("memory.persistence", { requestId: req.requestId, action: "log_blocker", status: "failed" }); }
+    }
+    res.status(chatError.status).json({ error: chatError.message, code: chatError.code, ...chatMessageInfo(req) });
   }
 }));
 
@@ -2027,7 +2090,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         if (task) task.conversationId = conversationId;
         await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
         if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
-          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer, snapshot.mediaIntent);
+          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer, { mediaIntent: snapshot.mediaIntent });
         }
         return res.json({ ...snapshot, conversationId, ...chatMessageInfo(req) });
       }
@@ -2441,7 +2504,9 @@ const httpServer = app.listen(PORT, HOST, () => {
   logStructuredEvent("server.lifecycle", { action: "startup", status: "online", port: actualPort });
   ambientSentinel.start();
   // Warm up account tier and the live OpenRouter catalog during startup.
-  refreshAccountTier().then(() => getAllModels()).catch(() => {});
+  refreshAccountTier().then(() => getAllModels()).catch(error => {
+    logStructuredEvent("server.configuration", { action: "model_warmup", status: "failed", code: error?.code || "MODEL_WARMUP_FAILED" });
+  });
 
   if (!process.env.OPENROUTER_API_KEY) {
     logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "OPENROUTER_KEY_MISSING" });
@@ -2449,12 +2514,12 @@ const httpServer = app.listen(PORT, HOST, () => {
   if (!auth.authEnabled()) {
     logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "SIA_PASSWORD_MISSING" });
   }
-  if (!process.env.ANDROID_PAIR_TOKEN) {
+  if (!process.env.ANDROID_PAIR_TOKEN?.trim()) {
     logStructuredEvent("server.configuration", { action: "startup", status: "warning", code: "ANDROID_PAIR_TOKEN_MISSING" });
   }
 });
 
-// Android companion app connects here: ws://<host>:<port>/ws/mobile?token=...&sessionId=...
+// Current Android clients authenticate the /ws/mobile upgrade with a bearer header.
 // Browser and Android companions share this server but use separate WebSocket paths.
 browserBridge.attach(httpServer);
 desktopBridge.attach(httpServer, { expectedOwner: auth.getOwnerId(), pairingStore: createDesktopPairingStore() });

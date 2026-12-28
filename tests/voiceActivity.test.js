@@ -95,6 +95,56 @@ test("a lost Live Voice response checks the original chat without replaying a ta
   assert.match(errors[0], /won’t repeat the task/);
 });
 
+test("Live Voice shows SIA provider errors, then listens for a fresh command without replaying the last one", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const requests = [], errors = [], resumed = [], spoken = [], watches = [];
+  const failures = [
+    [503, "AI_FREE_QUOTA_EXHAUSTED", "Free requests are exhausted."],
+    [502, "AI_RESPONSE_TRUNCATED", "The reply was cut short."],
+    [503, "AI_PROVIDER_UNAVAILABLE", "The AI provider is unavailable."],
+  ];
+  const responses = [
+    ...failures.map(([status, code, error]) => ({ status, ok: false, json: async () => ({ code, error }) })),
+    { status: 200, ok: true, json: async () => ({ answer: "42" }) },
+    { status: 503, ok: false, json: async () => ({ error: "Proxy unavailable" }) },
+  ];
+  const context = vm.createContext({
+    isLiveModeActive: true, isLiveMuted: false, liveState: "LISTENING", historyGeneration: 7,
+    activeConversationId: "original", silenceTimer: null, recognition: null, liveAgentSelect: null,
+    overrideSelect: null, liveUserCaption: {}, liveAssistantCaption: {}, LIVE_ECHO_FILTER_MS: 200,
+    playChime() {}, detectAndLaunchImmediate() {}, SiaVoiceActivity: voiceActivity, lastSiaReplyEchoUntil: 0, lastSiaReplyForEcho: "",
+    setLiveState: state => { context.liveState = state; },
+    addUserMessage: () => ({ dataset: {}, remove() {} }), addAssistantMessage() {},
+    addErrorMessage: message => errors.push(message),
+    watchChatWork: (...args) => watches.push(args),
+    closeLiveMode() { context.isLiveModeActive = false; },
+    scheduleLiveListening(delay, message) { resumed.push(message); context.liveState = "LISTENING"; },
+    refreshConversationList: async () => {}, speakText: text => spoken.push(text),
+    setTimeout, clearTimeout, AbortSignal,
+    async fetch(url, options) {
+      requests.push(JSON.parse(options.body).message);
+      return responses.shift();
+    },
+  });
+  vm.runInContext(source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()")), context);
+  for (const [, code, error] of failures) {
+    await context.dispatchLiveConversation("Tell me more about " + code);
+    assert.equal(context.isLiveModeActive, true);
+    assert.equal(context.liveAssistantCaption.textContent, error);
+    assert.equal(errors.at(-1), error);
+    assert.equal(resumed.at(-1), error);
+  }
+  await context.dispatchLiveConversation("Calculate six times seven");
+  assert.deepEqual(spoken, ["42"]);
+  assert.equal(watches.length, 0);
+  context.liveState = "LISTENING";
+  await context.dispatchLiveConversation("Show my open windows");
+  assert.deepEqual(watches, [["original", 7, true]]);
+  assert.equal(context.isLiveModeActive, false);
+  assert.equal(requests.length, failures.length + 2);
+  assert.equal(new Set(requests).size, requests.length);
+});
+
 test("a delayed recording ignores playback and name-only input even after the echo window has elapsed", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
   const resumed = [];

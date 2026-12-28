@@ -10,7 +10,7 @@ const mobileUi = require("../server/deviceControl/handlers/mobileUiHelpers");
 const original = {
   sendCommand: mobileBridge.sendCommand,
   isConnected: mobileBridge.isDeviceConnected,
-  openUrl: system.openUrl,
+  openDialer: system.openDialer,
   mobileOpenUrl: require(mobilePath).openUrl,
   tapLabel: mobileUi.tapLabel,
 };
@@ -23,7 +23,7 @@ function reload(modulePath) {
 function restore() {
   mobileBridge.sendCommand = original.sendCommand;
   mobileBridge.isDeviceConnected = original.isConnected;
-  system.openUrl = original.openUrl;
+  system.openDialer = original.openDialer;
   mobileUi.tapLabel = original.tapLabel;
   delete require.cache[mobilePath];
   delete require.cache[callsPath];
@@ -90,18 +90,22 @@ test("phone calls prefer the paired phone and pass the call confirmation step", 
   const mobile = require(mobilePath);
   mobile.openUrl = async ({ url }) => { calls.push(["open", url]); };
   mobileUi.tapLabel = async (_context, labels) => { calls.push(["tap", labels]); };
-  system.openUrl = async ({ url }) => { calls.push(["host", url]); };
+  system.openDialer = async number => { calls.push(["host", number]); };
   const { placeCall } = reload(callsPath);
   const result = await placeCall({ to: "+1 555 123 4567" }, { sessionId: "phone-session" });
-  assert.deepEqual(calls, [["open", "tel:%2B1%20555%20123%204567"], ["tap", ["Call"]]]);
+  assert.deepEqual(calls, [["open", "tel:+15551234567"], ["tap", ["Call"]]]);
   assert.equal(result.method, "companion_phone_dialer");
+  assert.equal(result.verified, false);
+  mobileUi.tapLabel = async () => { throw new Error("connection lost"); };
+  await assert.rejects(reload(callsPath).placeCall({ to: "5551234567" }, { sessionId: "phone-session" }), /Check the phone/);
+  assert.ok(!calls.some(([action]) => action === "host"));
 });
 
 test("phone calls use the host dialer when Android is not paired or fails", async (t) => {
   const hostCalls = [];
   t.after(restore);
   mobileBridge.isDeviceConnected = () => false;
-  system.openUrl = async ({ url }) => { hostCalls.push(url); };
+  system.openDialer = async number => { hostCalls.push("tel:" + number); };
   const { placeCall } = reload(callsPath);
   const result = await placeCall({ to: "5551234567" }, {});
   assert.deepEqual(hostCalls, ["tel:5551234567"]);
@@ -114,4 +118,22 @@ test("phone calls use the host dialer when Android is not paired or fails", asyn
   assert.deepEqual(hostCalls, ["tel:5551234567", "tel:5557654321"]);
   assert.equal(fallback.method, "host_system_dialer");
   await assert.rejects(placeCall({}, {}), /to is required/);
+  await assert.rejects(placeCall({ to: "5551234567#123" }, {}), /phone number/);
+  const saved = process.env.RAILWAY_SERVICE_ID;
+  process.env.RAILWAY_SERVICE_ID = "test";
+  t.after(() => { if (saved === undefined) delete process.env.RAILWAY_SERVICE_ID; else process.env.RAILWAY_SERVICE_ID = saved; });
+  await assert.rejects(placeCall({ to: "5551234567" }, {}), /Connect the Android companion/);
+  assert.equal(hostCalls.length, 2);
+});
+
+test("only the dedicated local dialer accepts a validated telephone destination", async () => {
+  const commands = [];
+  const runImpl = async (command, args) => { commands.push([command, args]); };
+  for (const platform of ["win32", "darwin", "linux"]) {
+    await system.openDialer("+15551234567", { platform, runImpl });
+    await assert.rejects(system.openDialer("not a number", { platform, runImpl }));
+  }
+  assert.equal(commands.length, 3);
+  assert.ok(commands.every(([,args]) => args.at(-1).includes("tel:+15551234567")));
+  assert.throws(() => system.normalizeUrl("tel:5551234567"));
 });
