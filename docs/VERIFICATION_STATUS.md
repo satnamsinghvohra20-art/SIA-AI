@@ -3,6 +3,13 @@
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 
+## Update for revision 35eb5cc
+
+- The full Windows test suite passed: 828 tests, 0 failures, 0 skipped.
+- Railway reported revision `35eb5cc7949f9994ee852ac6c0542e5d2893e670`, healthy status, configured persistence and a connected memory database. The signed-out hosted smoke check passed all 15 checks.
+- In the existing authenticated Edge tab, `open calculator` went through Direct Dispatcher and returned “Opened Calculator, sir.” Windows showed a visible Calculator window. The longer request “Open Calculator on this PC and confirm only after verifying it opened.” initially fell through and returned an internal error; after the launch wording fix, that exact request also went through Direct Dispatcher and Windows again showed a visible Calculator window.
+- The local test checkout could not read the private Neon owner record, so the second owner's live Google sign-in remains unverified. This pass did not use the physical microphone or live-test every integration.
+
 ## Verified in this audit
 
 In an isolated browser, checking history after two exchanges displayed six bubbles for four saved records. With the fix, the browser matched each existing message to its saved ID. The owner test also dropped a chat response and the initial Device Control response after dispatch, then checked all eight saved messages in order. The simulated companion received exactly one send for each of three commands. A separate request with the same text but no saved response retained its interruption warning.
