@@ -58,25 +58,27 @@ async function sleep(ms) {
 /**
  * Polls read_screen up to `attempts` times (spaced `intervalMs` apart)
  * until an element matching one of `labels` shows up, then returns it.
- * Do not include phone contents or requested contact names in failures.
+ * Throws a clear error (including what WAS on screen) if it never shows.
  */
-async function waitForLabel(context, labels, { attempts = 6, intervalMs = 700, exact = false } = {}) {
+async function waitForLabel(context, labels, { attempts = 6, intervalMs = 700 } = {}) {
+  let lastScreenText = "";
   for (let i = 0; i < attempts; i++) {
     const { screen } = await mobile.readScreen({}, context);
+    lastScreenText = screen;
     const elements = parseScreen(screen);
-    const matches = exact ? elements.filter(el => el.tappable && !el.editable &&
-      labels.some(label => el.label.toLowerCase() === label.toLowerCase())) : [];
-    if (matches.length > 1) throw new Error("Multiple matching controls are visible on the phone. Choose the exact destination manually.");
-    const match = exact ? matches[0] : findByLabel(elements, labels);
+    const match = findByLabel(elements, labels);
     if (match) return match;
-    if (i + 1 < attempts) await sleep(intervalMs);
+    await sleep(intervalMs);
   }
-  throw new Error("SIA could not find the requested control on the phone. Check the active screen.");
+  throw new Error(
+    `Waited for one of [${labels.join(", ")}] to appear on screen but it never did. ` +
+      `What was actually visible: ${lastScreenText.slice(0, 400) || "(nothing readable)"}`
+  );
 }
 
 async function tapLabel(context, labels, opts) {
   const match = await waitForLabel(context, labels, opts);
-  await mobile.tap({ x: match.x, y: match.y, buttonText: match.label }, context, opts?.checkScreen);
+  await mobile.tap({ x: match.x, y: match.y, buttonText: match.label }, context);
   return match;
 }
 

@@ -110,9 +110,9 @@ const ACTIONS = {
     handler: system.takeScreenshot,
   },
   get_system_info: {
-    description: "Read platform, architecture, uptime, RAM and CPU count. Set includeStorage for total and available bytes on the home drive. Repeat uptimeFormatted exactly.",
+    description: "Read basic system stats (platform, architecture, uptime, memory, CPU count). The uptimeFormatted value is already converted; repeat it exactly and never recalculate it.",
     risk: "safe",
-    params: { type: "object", properties: { includeStorage: { type: "boolean" } } },
+    params: { type: "object", properties: {} },
     handler: system.getSystemInfo,
   },
   system_power: {
@@ -530,8 +530,8 @@ const ACTIONS = {
 
   place_call: {
     description:
-      "Request a call through the paired Android dialer, or open the local dialer on a local installation. " +
-      "Cannot verify connection or speak into the call. Carrier charges may apply.",
+      "Place an outbound phone call — free, opens the dialer on your paired phone and taps Call. " +
+      "Can only dial, can't speak a message into the call. Requires the Android companion app to be connected.",
     risk: "risky",
     params: {
       type: "object",

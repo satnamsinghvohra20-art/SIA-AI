@@ -322,9 +322,8 @@ function localFallbackRequestFromMessages(messages) {
   if (typeof current !== "string" || !current.trim()) {
     throw new Error("The offline fallback cannot process image, audio, or other non-text attachments. Reconnect an AI model and retry.");
   }
-  const { isMemoryReference } = require("./localBrain");
   const history = list.slice(0, latestUserIndex).filter((message) =>
-    message && (["user", "assistant"].includes(message.role) || isPlaybookMessage(message) || isMemoryReference(message)),
+    message && (["user", "assistant"].includes(message.role) || isPlaybookMessage(message)),
   );
   return { message: current, history };
 }

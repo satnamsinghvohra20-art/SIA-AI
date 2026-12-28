@@ -16,7 +16,7 @@ function requireSession(context) {
   return context.sessionId;
 }
 
-async function tap(params, context, checkScreen) {
+async function tap(params, context) {
   const sessionId = requireSession(context);
   const buttonText = String(params?.buttonText || "").trim();
   const x = Number(params?.x);
@@ -39,9 +39,6 @@ async function tap(params, context, checkScreen) {
     throw new Error(`Android screen no longer shows "${buttonText}" at the requested tap coordinates. Read the screen again before retrying.`);
   }
 
-  // Internal, synchronous preconditions run on the same frame as the
-  // coordinate check. No screen content is sent back as a tap argument.
-  if (checkScreen) checkScreen(screen);
   return mobileBridge.sendCommand(sessionId, "tap", { x, y });
 }
 

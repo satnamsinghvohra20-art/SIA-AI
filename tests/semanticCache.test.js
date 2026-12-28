@@ -32,8 +32,6 @@ test("semantic cache skips answers that can change with live data", () => {
     "Find the latest price for this phone.",
     "What is in my inbox?",
     "What is on my screen right now?",
-    "Hi Sia!",
-    "hello",
   ];
 
   for (const question of changingQuestions) {

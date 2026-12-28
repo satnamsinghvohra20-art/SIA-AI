@@ -169,27 +169,6 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   const direct = { ...directRequest, workflow: { ...directRequest.workflow, sendNow: true },
     conversationId: directChat, whatsAppSendId: require("node:crypto").randomUUID() };
   const stream = async payload => events(await (await request("/api/chat/stream", payload)).text());
-  await t.test("Live and typed chat reuse stable answers only while the conversation and memory still match", async () => {
-    const id = await create();
-    const question = "What is my favorite color?";
-    const ask = async message => (await request("/api/chat", { conversationId: id, message })).json();
-    const typed = async message => (await stream({ conversationId: id, message })).find(event => event.type === "done");
-    const first = await ask(question);
-    assert.ok(first.answer);
-    assert.equal((await typed(question)).fromCache, true);
-    assert.equal((await ask(question)).cached, true);
-    const change = await request("/api/memory/knowledge", { category: "user_preference", key: "color", value: "cobalt" });
-    assert.equal(change.status, 200);
-    assert.ok(!(await typed(question)).fromCache, "the updated preference must be read");
-    await ask("I prefer teal for this design.");
-    assert.ok(!(await ask(question)).cached, "the intervening context must be read");
-    assert.equal((await history(id)).messages.length, 12);
-    const logEntries = (await fs.readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
-    const turns = logEntries.filter(entry => entry.messages.at(-1)?.content === question);
-    assert.equal(turns.length, 3);
-    assert.match(JSON.stringify(turns[1].messages), /color = cobalt/);
-    assert.match(JSON.stringify(turns[2].messages), /prefer teal/);
-  });
   const mismatched = await request("/api/chat/stream", { ...direct, message: direct.message + " changed" });
   assert.equal(mismatched.status, 400);
   const sent = await stream(direct);
@@ -204,9 +183,6 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   assert.match(manual.find(e => e.type === "done").answer, /Confirmed.*sent/);
   const lastSend = actions.filter(c => c.type === "send_whatsapp").at(-1);
   assert.deepEqual(lastSend.params, { to: "Anuj", message: "Test 123" });
-  const logged = (await fs.readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
-  assert.equal(logged.some(entry => entry.messages[0]?.content.includes("UNTRUSTED_JSON_PAYLOAD") &&
-    entry.messages[0].content.includes("Test 123")), false, "a direct send must not spend quota extracting memories from the message");
   const shopping = await run("shopping_compare", { product: "Nova headphones", market: "India INR Delhi", stores: "Shop Example, Retail Example" });
   const cartPending = shopping.data.find(event => event.type === "steps");
   assert.equal(cartPending?.pendingConfirmation?.action, "add_to_cart", JSON.stringify(shopping.data));

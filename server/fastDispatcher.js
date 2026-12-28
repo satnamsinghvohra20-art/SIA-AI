@@ -585,27 +585,18 @@ async function executeSingleIntent(rawInput, context = {}) {
     const payload = actionPayload(res);
     const screenshotPath = typeof payload?.screenshot === "string" ? payload.screenshot.trim() : "";
     const summary = stepSucceeded(res)
-      ? `Captured screenshot and saved it to ${screenshotPath}`
+      ? screenshotPath
+        ? `Captured screenshot and saved it to ${screenshotPath}`
+        : "The screenshot action returned success, but the PC did not report where it saved the file."
       : failureText(res, "Could not capture screenshot");
     return { action: "take_screenshot", params: {}, summary, result: res };
   }
 
   // 14. System Info & Diagnostics
   if (systemInfoCommand.test(text) || deviceSpecsCommand.test(text)) {
-    const params = /\b(?:storage|disk\s+space)\b/i.test(text) ? { includeStorage: true } : {};
-    const res = await dispatchDeviceAction("get_system_info", params, context);
-    if (!stepSucceeded(res)) return { action: "get_system_info", params, summary: "Could not read system information", result: res };
+    const res = await dispatchDeviceAction("get_system_info", {}, context);
+    if (!stepSucceeded(res)) return { action: "get_system_info", params: {}, summary: "Could not read system information", result: res };
     const info = actionPayload(res);
-    if (params.includeStorage) {
-      const { diskTotalBytes: total, diskFreeBytes: free } = info;
-      if (!Number.isFinite(total) || !Number.isFinite(free) || total <= 0 || free < 0 || free > total) {
-        const error = "The PC returned no usable disk reading. Check that the desktop companion is up to date.";
-        return { action: "get_system_info", params, summary: error, result: { ok: false, error } };
-      }
-      const gib = bytes => Number((bytes / 2 ** 30).toFixed(2));
-      return { action: "get_system_info", params, result: res,
-        summary: `Home drive: ${gib(total)} GiB total, ${gib(free)} GiB free` };
-    }
     const details = [];
     if (info.platform) details.push([info.platform, info.architecture || info.arch].filter(Boolean).join(" "));
     if (Number.isFinite(info.totalMemMB)) {

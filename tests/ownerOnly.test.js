@@ -256,10 +256,6 @@ test("two verified owners can use the same tools with independent sign-ins and r
   assert.equal((await store.read("owner")).invite.subject, "invited");
   const desktopTwo = await call("/api/desktop-companion/pair", 200, {});
   assert.notEqual(desktopOne.sessionId, desktopTwo.sessionId);
-  await call("/api/voice-command", 403, { sessionId: desktopOne.sessionId, text: "Create lion videos" });
-  await call("/api/voice-command/confirm", 403, { sessionId: desktopOne.sessionId, taskId: randomUUID(),
-    confirmationId: randomUUID(), approved: false });
-  await call("/api/voice-command", 200, { sessionId: desktopTwo.sessionId, text: "Create lion videos" });
   assert.equal(desktopOne.command.split(" ").at(-1), desktopTwo.command.split(" ").at(-1));
   await expectOwner(first);
   await expectOwner(second);
@@ -312,10 +308,6 @@ test("only the invited verified identity can reach its own saved chat and no own
   assert.match(limit.error, /daily free AI limit/i);
   const quick = await call("/api/accounts/chat", 200, {message:"What is 23 times 19?"}, headers);
   assert.equal(quick.chat.messages[1].content, "437");
-  const greeting = await call("/api/accounts/chat", 200, { message: "Hello" }, headers);
-  const continued = await call("/api/accounts/chat", 200, { chatId: greeting.chat.id, message: "Hi" }, headers);
-  assert.match(greeting.chat.messages[1].content, /I’m Sia/);
-  assert.doesNotMatch(continued.chat.messages[3].content, /I’m Sia|Fixture reply/);
   await call("/api/accounts/logout", 200, {}, headers);
   await call("/api/accounts/history", 401, {}, {...headers,cookie:guest});
   await login("another", 403, "changed-subject");

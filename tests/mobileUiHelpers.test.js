@@ -42,9 +42,5 @@ test("mobile UI helper waits for a label, taps its coordinates, and reports miss
   assert.deepEqual(match, { x: 18, y: 29, tappable: true, editable: false, label: "Send" });
   await ui.tapLabel(context, ["Send"], { attempts: 1, intervalMs: 0 });
   assert.deepEqual(tapped, [{ x: 18, y: 29, buttonText: "Send" }]);
-  mobile.readScreen = async () => ({ screen: "[20,30] (editable) Maya\n[50,60] (tappable) Maya Kapoor\n[70,90] Private message" });
-  await assert.rejects(ui.waitForLabel(context, ["Maya"], { exact: true, attempts: 1, intervalMs: 0 }), error =>
-    /not find/i.test(error.message) && !/Maya|Private message/.test(error.message));
-  mobile.readScreen = async () => ({ screen: "[20,30] (tappable) Maya\n[50,60] (tappable) Maya" });
-  await assert.rejects(ui.waitForLabel(context, ["Maya"], { exact: true, attempts: 1 }), /multiple/i);
+  await assert.rejects(ui.waitForLabel(context, ["Missing"], { attempts: 1, intervalMs: 0 }), /What was actually visible:.*Send/);
 });

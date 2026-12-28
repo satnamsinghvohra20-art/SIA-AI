@@ -266,7 +266,6 @@ test("offline text fallback keeps conversation context and reports the actual pr
   const originalFallback = localBrain.generateLocalFallback;
   let fallbackInput;
   const saved = require("../server/memory/taskPlaybook").playbookMessage({ to_do: ["Confirm the release date."] });
-  const summary = { role: "system", content: "Earlier conversation summary: Confirm the launch plan." };
   process.env.SIA_FREE_ONLY = "true";
   localBrain.generateLocalFallback = async (input) => {
     fallbackInput = input;
@@ -283,7 +282,6 @@ test("offline text fallback keeps conversation context and reports the actual pr
       messages: [
         { role: "system", content: "Sia system prompt" },
         saved,
-        summary,
         { role: "user", content: "The launch is on April 22." },
         { role: "assistant", content: "I have noted the date." },
         { role: "user", content: "When is the launch?" },
@@ -293,7 +291,6 @@ test("offline text fallback keeps conversation context and reports the actual pr
     assert.equal(fallbackInput.message, "When is the launch?");
     assert.deepEqual(fallbackInput.history, [
       saved,
-      summary,
       { role: "user", content: "The launch is on April 22." },
       { role: "assistant", content: "I have noted the date." },
     ]);

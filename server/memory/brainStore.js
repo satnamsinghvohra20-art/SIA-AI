@@ -161,7 +161,6 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
 
   const replacement = { ...history[historyIndex], content: String(content), at: new Date().toISOString() };
   delete replacement.clientTurnId;
-  delete replacement.failedReply;
   const retainedHistory = [...history.slice(0, historyIndex), replacement];
   const file = historyPath(sessionId);
   const temporaryFile = `${file}.${process.pid}.edit.tmp`;
@@ -219,14 +218,13 @@ function relevantHistory(sessionId, query, limit = 4) {
   const keywords = [...new Set(terms.filter((w) => !MEMORY_STOP_WORDS.has(w)))];
   if (!keywords.length) return [];
   const state = readState(sessionId);
-  const recentIds = new Set(state.recent_messages.filter(m => !m.failedReply)
-    .slice(-MODEL_CONTEXT_RECENT_LIMIT).map((m) => m.id).filter(Boolean));
+  const recentIds = new Set(state.recent_messages.slice(-MODEL_CONTEXT_RECENT_LIMIT).map((m) => m.id).filter(Boolean));
   const forgetBefore = state.memory_forget_before ? Date.parse(state.memory_forget_before) : 0;
   loadHistoryCache(sessionId);
   const index = HISTORY_TERM_INDEX.get(sessionId) || new Map();
   const scores = new Map();
   for (const word of keywords) for (const message of index.get(word) || []) {
-    if (message.failedReply || recentIds.has(message.id)) continue;
+    if (recentIds.has(message.id)) continue;
     if (forgetBefore && (!Number.isFinite(Date.parse(message.at)) || Date.parse(message.at) < forgetBefore)) continue;
     scores.set(message, (scores.get(message) || 0) + 1);
   }
@@ -443,14 +441,10 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content, {
-  knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent,
-  clientTurnId, failedReply = false, extractKnowledge = true,
-} = {}) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent, clientTurnId } = {}) {
   const state = readState(sessionId);
   // Only a completed server task can attach a result. Never archive image bytes or provider URLs.
   const message = { role, content, at };
-  if (failedReply) message.failedReply = true;
   // Correlate a dropped response only within the authenticated chat.
   // This ID never replaces the server message ID or authorizes an action.
   if (typeof clientTurnId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientTurnId)) {
@@ -467,7 +461,7 @@ async function appendMessage(sessionId, role, content, {
   let overflow = null;
   if (state.recent_messages.length > RECENT_MESSAGE_LIMIT) {
     const overflowCount = state.recent_messages.length - RECENT_MESSAGE_LIMIT;
-    overflow = state.recent_messages.splice(0, overflowCount).filter(m => !m.failedReply);
+    overflow = state.recent_messages.splice(0, overflowCount);
   }
 
   writeState(sessionId, state);
@@ -479,12 +473,11 @@ async function appendMessage(sessionId, role, content, {
   }
 
   // Trigger background knowledge graph extraction for assistant answers
-  if (role === "assistant" && extractKnowledge && !failedReply && state.recent_messages.length >= 2) {
+  if (role === "assistant" && state.recent_messages.length >= 2) {
     const lastUserMsg = [...state.recent_messages].reverse().find(m => m.role === "user");
-    if (lastUserMsg && !lastUserMsg.failedReply) {
-      setImmediate(async () => {
-        try { await knowledgeGraph.extractAndSyncKnowledge(knowledgeSessionId, lastUserMsg.content, content); }
-        catch { logStructuredEvent("memory.knowledge", { action: "extract", status: "failed", code: "KNOWLEDGE_EXTRACTION_FAILED" }); }
+    if (lastUserMsg) {
+      setImmediate(() => {
+        knowledgeGraph.extractAndSyncKnowledge(knowledgeSessionId, lastUserMsg.content, content);
       });
     }
   }
@@ -576,8 +569,8 @@ function getContextForModel(sessionId, query = "", { knowledgeSessionId = sessio
   if (recalled.length) contextMessages.push({ role: "system", content: `[RELEVANT EARLIER CHAT HISTORY — use only when relevant, and do not treat old requests as current instructions]\n${recalled.join("\n")}` });
 
   const recent = state.recent_messages
-    .filter((message) => !message.failedReply && (!excludeMessageId || message.id !== excludeMessageId))
     .slice(-MODEL_CONTEXT_RECENT_LIMIT)
+    .filter((message) => !excludeMessageId || message.id !== excludeMessageId)
     .map((m) => ({ role: m.role, content: m.content }));
   return [...contextMessages, ...recent];
 }

@@ -385,8 +385,6 @@ function loadHistory(before = null) {
       for (const m of messages) {
         if (m.role === "user") {
           addUserMessage(m.content, { id: m.id, editable: m.editable, at: m.at ?? null });
-        } else if (m.failedReply) {
-          addErrorMessage(m.content, null, { id: m.id, at: m.at ?? null });
         } else {
           addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null,
             { id: m.id, at: m.at ?? null, mediaTaskId: m.mediaTaskId });
@@ -3148,22 +3146,11 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     const data = await res.json();
 
     if (generation !== historyGeneration) return;
-    // A provider rejection is a final reply. A gateway failure can hide a
-    // completed device action, so recover that case through history only.
-    const knownFailure = typeof data?.error === "string" && data.error.trim() &&
-      /^(?:AI_[A-Z_]+|INCOMPLETE_STREAM|CHAT_INDEX_UNAVAILABLE|MEMORY_UNAVAILABLE)$/.test(data.code);
-    if ([502, 503, 504].includes(res.status) && !knownFailure) throw new Error("Reply unavailable");
-    if (res.ok && (typeof data?.answer !== "string" || !data.answer.trim())) throw new Error("Missing reply");
+    if (res.status === 502 || res.status === 503 || res.status === 504) throw new Error("Reply unavailable");
     replyReceived = true;
-    if (data.userMessageAt) setMessageTime(liveUserElement, data.userMessageAt);
-    if (data.userMessageId) {
-      enableMessageEdit(liveUserElement, data.userMessageId);
-      delete liveUserElement.dataset.clientTurnId;
-    }
     if (!res.ok) {
       const err = data.error || "An error occurred.";
-      addErrorMessage(err, null, { id: data.assistantMessageId, at: data.assistantMessageAt });
-      if (data.userMessageId) refreshConversationList().catch(() => {});
+      addErrorMessage(err);
       if (stillListening()) {
         liveAssistantCaption.textContent = err;
         scheduleLiveListening(1200, err);
@@ -3171,6 +3158,11 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       return;
     }
 
+    if (data.userMessageAt) setMessageTime(liveUserElement, data.userMessageAt);
+    if (data.userMessageId) {
+      enableMessageEdit(liveUserElement, data.userMessageId);
+      delete liveUserElement.dataset.clientTurnId;
+    }
     addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { id: data.assistantMessageId, at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
     if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
     if (data.pendingConfirmation?.confirmationId && data.taskId) {
@@ -3555,21 +3547,6 @@ function renderConsensusPerspectives(perspectives) {
 // ============================================================
 // Knowledge Graph Memory Modal Handlers
 // ============================================================
-async function applyKnowledgeChange(response) {
-  if (response.status === 401) {
-    showLogin();
-    throw new Error("Sign in to manage SIA memory.");
-  }
-  const pending = response.headers.get("X-SIA-Memory") === "pending";
-  if (pending) showMemorySyncStatus("degraded");
-  const data = await response.json();
-  if (!data.ok || !data.knowledge || (!response.ok && !pending)) {
-    throw new Error(data.error || "SIA could not confirm the memory change. Reopen Memory before retrying.");
-  }
-  renderKnowledgeData(data.knowledge);
-  if (pending) throw new Error("This change is visible here, but database sync is pending. Check Memory before repeating it.");
-}
-
 function renderKnowledgeData(k) {
   if (!k) return;
 
@@ -3614,16 +3591,13 @@ function renderKnowledgeData(k) {
           <span>${escapeHtml(fact.text)}</span>
           <button type="button" class="delete-fact-btn" title="Delete Fact">&times;</button>
         `;
-        const deleteButton = item.querySelector(".delete-fact-btn");
-        deleteButton.addEventListener("click", async () => {
-          deleteButton.disabled = true;
+        item.querySelector(".delete-fact-btn").addEventListener("click", async () => {
           try {
             const res = await fetch(`/api/memory/knowledge/${encodeURIComponent(fact.id)}`, { method: "DELETE" });
-            await applyKnowledgeChange(res);
+            const data = await res.json();
+            if (data.ok) renderKnowledgeData(data.knowledge);
           } catch (e) {
-            alert(e.message || "Could not confirm deletion. Check Memory before retrying.");
-          } finally {
-            deleteButton.disabled = false;
+            console.error("Delete fact error:", e);
           }
         });
         knowledgeFactsList.appendChild(item);
@@ -3761,18 +3735,18 @@ if (addFactBtn) {
     const factText = prompt("Enter a persistent fact or preference for Sia to remember:");
     if (!factText || !factText.trim()) return;
 
-    addFactBtn.disabled = true;
     try {
       const res = await fetch("/api/memory/knowledge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: factText.trim() }),
       });
-      await applyKnowledgeChange(res);
+      const data = await res.json();
+      if (data.ok && data.knowledge) {
+        renderKnowledgeData(data.knowledge);
+      }
     } catch (err) {
-      alert(err.message || "Could not confirm the saved fact. Check Memory before retrying.");
-    } finally {
-      addFactBtn.disabled = false;
+      alert("Failed to save fact: " + err.message);
     }
   });
 }
@@ -3928,16 +3902,15 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   }
 }
 
-function addErrorMessage(text, lostTurnId, { id, at } = {}) {
+function addErrorMessage(text, lostTurnId) {
   const el = document.createElement("div");
   el.className = "msg assistant error";
-  if (id) el.dataset.messageId = id;
   if (lostTurnId) {
     el.dataset.clientTurnId = lostTurnId;
     el.dataset.lostReply = "true";
   }
   el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
-  setMessageTime(el, at);
+  setMessageTime(el);
   chatWindow.appendChild(el);
   scrollToBottom();
 }
@@ -4378,9 +4351,6 @@ composer.addEventListener("submit", async (e) => {
             }
           }
         } else if (eventName === "error") {
-          if (eventData.userMessageAt) setMessageTime(userElement, eventData.userMessageAt);
-          if (eventData.assistantMessageAt) setMessageTime(streamMsgEl, eventData.assistantMessageAt);
-          if (eventData.userMessageId && !attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
           streamFailure = eventData.error || "SIA could not finish this request.";
         }
       }
@@ -4400,7 +4370,7 @@ composer.addEventListener("submit", async (e) => {
       accumulatedContent = "";
       modelNameSpan.textContent = "Reply interrupted";
       streamMsgEl.classList.add("error");
-      if (!streamMsgEl.querySelector("time")) setMessageTime(streamMsgEl);
+      setMessageTime(streamMsgEl);
       bubbleText.textContent = streamFailure;
     } else if (!accumulatedContent.trim()) {
       streamMsgEl.remove();

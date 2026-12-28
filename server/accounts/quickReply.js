@@ -2,14 +2,9 @@
 
 // Only handle self-contained questions that have an exact answer here.
 // Partial matches, requests for explanations and follow-ups use normal chat.
-function isGreeting(input) {
-  return /^(?:hi|hey|hello|namaste|नमस्ते)(?:[ ,]+sia)?[.!?]*$/i.test(input.trim());
-}
-
-function quickReply(input, timeZone, now = new Date(), continuing = false) {
+function quickReply(input, timeZone, now = new Date()) {
   const text = input.trim().replace(/[.!?]+$/, "").trim();
-  if (isGreeting(text)) {
-    if (continuing) return "I’m here. What would you like to do next?";
+  if (/^(?:hi|hey|hello|namaste|नमस्ते)(?:[ ,]+sia)?$/i.test(text)) {
     return "Hi, I’m Sia! What would you like to work on?";
   }
   if (/^(?:who are you|what can you do|help)$/i.test(text)) {
@@ -38,4 +33,4 @@ function quickReply(input, timeZone, now = new Date(), continuing = false) {
   }
 }
 
-module.exports = { quickReply, isGreeting };
+module.exports = { quickReply };

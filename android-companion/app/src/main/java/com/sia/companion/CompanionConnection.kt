@@ -28,7 +28,6 @@ class CompanionConnection(
 
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
-        .followRedirects(false)
         .build()
     private var ws: WebSocket? = null
     private var reconnectAttempt = 0
@@ -40,19 +39,8 @@ class CompanionConnection(
     @Synchronized
     fun connect() {
         if (stopped || ws != null) return
-        val request = try {
-            require(sessionId.matches(Regex("[a-zA-Z0-9_-]{1,128}")) && token.isNotBlank())
-            // OkHttp normalizes wss to https internally.
-            val base = Request.Builder().url(serverUrl).build().url
-            require(base.isHttps && base.username.isEmpty() && base.password.isEmpty()
-                && base.query == null && base.fragment == null)
-            val url = base.newBuilder().encodedPath(base.encodedPath.trimEnd('/') + "/ws/mobile")
-                .addQueryParameter("sessionId", sessionId).build()
-            Request.Builder().url(url).header("Authorization", "Bearer $token").build()
-        } catch (_: IllegalArgumentException) {
-            onConnectionState(false, "Check the secure SIA URL, pairing token and session ID, then reconnect.")
-            return
-        }
+        val url = "$serverUrl/ws/mobile?token=$token&sessionId=$sessionId"
+        val request = Request.Builder().url(url).build()
         ws = client.newWebSocket(request, listener)
     }
 
@@ -68,22 +56,12 @@ class CompanionConnection(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (!isCurrent(webSocket)) return
-            try {
-                handleCommand(webSocket, JSONObject(text))
-            } catch (_: org.json.JSONException) {
-                android.util.Log.w("SiaCompanion", "Invalid SIA command")
-                onConnectionState(true, "SIA sent an invalid command. Check the task before retrying.")
-            }
+            handleCommand(webSocket, JSONObject(text))
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (!clearCurrent(webSocket)) return
-            if (response?.code == 401 || response?.code == 403) {
-                onConnectionState(false, "Pairing rejected. Check the token and session ID, then tap Save & Connect.")
-                return
-            }
-            android.util.Log.w("SiaCompanion", "Connection lost, retrying")
+            android.util.Log.w("SiaCompanion", "Connection lost: ${t.message}, retrying...")
             onConnectionState(false, "Connection failed. Retrying automatically…")
             scheduleReconnect()
         }

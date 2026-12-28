@@ -27,7 +27,7 @@ class MainActivity : AppCompatActivity() {
         val sessionField = findViewById<EditText>(R.id.sessionField)
         val statusText = findViewById<TextView>(R.id.statusText)
 
-        urlField.setText(prefs.getString("server_url", ""))
+        urlField.setText(prefs.getString("server_url", "ws://192.168.1.100:3000"))
         tokenField.setText(prefs.getString("pair_token", ""))
         sessionField.setText(prefs.getString("session_id", "voice-loop"))
 
@@ -36,15 +36,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.connectButton).setOnClickListener {
-            val address = urlField.text.toString().trim()
-            if (!address.startsWith("wss://", true) && !address.startsWith("https://", true)) {
-                urlField.error = "Use the secure https:// or wss:// address of your SIA server."
-                return@setOnClickListener
-            }
-            if (tokenField.text.isBlank() || !sessionField.text.toString().trim().matches(Regex("[a-zA-Z0-9_-]{1,128}"))) {
-                statusText.text = "Enter the pairing token and a valid SIA session ID."
-                return@setOnClickListener
-            }
             prefs.edit()
                 .putString("server_url", urlField.text.toString().trim())
                 .putString("pair_token", tokenField.text.toString().trim())

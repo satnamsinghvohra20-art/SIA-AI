@@ -60,7 +60,6 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.match(request.prompt, /The launch date is April 22/);
   assert.match(request.prompt, /What did I say about the launch date/);
   assert.match(request.system, /current request/);
-  assert.match(request.system, /Keep each project's details separate/);
   assert.match(request.system, /Never assume a release date/);
   assert.doesNotMatch(request.system, /Unrelated system context/);
   assert.doesNotMatch(request.prompt, /SIA TASK PLAYBOOK/);
@@ -70,30 +69,6 @@ test("local Ollama fallback sends bounded recent history and reports measured el
   assert.equal(result.answer, "You said April 22.");
   assert.ok(result.routing.latencyMs >= 20);
   assert.doesNotMatch(result.routing.why, /0ms/);
-});
-
-test("offline project follow-ups receive bounded saved context instead of a generic help reply", async () => {
-  let request;
-  const result = await generateLocalFallback({
-    message: "Help me recall the deadline and format for Atlas.",
-    history: [
-      { role: "system", content: "[SIA LONG-TERM KNOWLEDGE GRAPH MEMORY]\nPreferred format: PDF" },
-      { role: "system", content: "Earlier conversation summary: Atlas deadline Friday." + "x".repeat(20000) },
-      { role: "system", content: "[RELEVANT EARLIER CHAT HISTORY — reference]\nuser: Atlas is a photo album" },
-      { role: "system", content: "Excluded system message" },
-      { role: "tool", content: "Excluded tool result" },
-    ],
-  }, {
-    checkOllamaAvailable: async () => true,
-    callOllama: async args => { request = args; return "PDF by Friday."; },
-  });
-  assert.equal(result.answer, "PDF by Friday.");
-  assert.match(request.prompt, /PDF/);
-  assert.match(request.prompt, /Friday/);
-  assert.match(request.prompt, /photo album/);
-  assert.doesNotMatch(request.prompt, /Excluded/);
-  assert.doesNotMatch(request.system, /Atlas|Friday|PDF/);
-  assert.ok(request.prompt.length < 13000);
 });
 
 test("local Ollama fallback reports the installed model when inference returns it", async () => {

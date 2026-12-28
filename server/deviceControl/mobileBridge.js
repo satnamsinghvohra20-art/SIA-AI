@@ -26,7 +26,7 @@ function validSessionId(sessionId) {
 }
 
 function safeTokenMatch(expected, provided) {
-  if (typeof expected !== "string" || !expected.trim() || typeof provided !== "string" || !provided.trim()) return false;
+  if (typeof expected !== "string" || typeof provided !== "string") return false;
   const expectedBytes = Buffer.from(expected);
   const providedBytes = Buffer.from(provided);
   return expectedBytes.length === providedBytes.length && timingSafeEqual(expectedBytes, providedBytes);
@@ -42,16 +42,13 @@ function rejectPendingForSocket(ws, message) {
 }
 
 function attach(server) {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true });
 
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname !== "/ws/mobile") return; // not ours, let other handlers deal with it
 
-    // Older installed apps send the token in the query. An invalid header
-    // must never be silently replaced with credentials from another source.
-    const header = req.headers.authorization;
-    const token = header === undefined ? url.searchParams.get("token") : /^Bearer (.+)$/i.exec(header)?.[1];
+    const token = url.searchParams.get("token");
     const sessionId = url.searchParams.get("sessionId");
     const expected = process.env.ANDROID_PAIR_TOKEN;
 
@@ -77,8 +74,7 @@ function attach(server) {
         if (!waiter || waiter.socket !== ws) return;
         clearTimeout(waiter.timeout);
         pending.delete(msg.id);
-        if (msg.ok === true && msg.result == null) waiter.reject(new Error("Android companion returned no result. Check the phone before retrying."));
-        else if (msg.ok === true) waiter.resolve(msg.result);
+        if (msg.ok === true) waiter.resolve(msg.result);
         else waiter.reject(new Error(typeof msg.error === "string" && msg.error.trim()
           ? msg.error.trim().slice(0, 500)
           : "Android companion reported that the command failed."));

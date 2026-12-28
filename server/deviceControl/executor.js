@@ -43,20 +43,6 @@ function requiresOwnerApproval(name, action, params) {
   return false;
 }
 
-// A successful transport only means the companion replied. Require the
-// action's own result before reporting success or continuing a compound task.
-function companionResult(name, result) {
-  if (result == null || result === false || result.ok === false || result.success === false || result.error) {
-    const error = typeof result?.error === "string" && result.error
-      ? result.error : `The companion did not confirm the ${name.replace(/_/g, " ")} action.`;
-    return { ok: false, error, result };
-  }
-  if (name === "take_screenshot" && (typeof result.screenshot !== "string" || !result.screenshot.trim())) {
-    return { ok: false, error: "SIA could not verify the screenshot. The PC did not return a saved file path.", result };
-  }
-  return { ok: true, result };
-}
-
 function confirmationResponse(name, params) {
   return {
     ok: false,
@@ -190,15 +176,13 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
         action: name,
         params: browserParams,
       });
-      const outcome = companionResult(name, result);
-      if (!outcome.ok) return outcome;
       if (name === "ui_read_screen" && browserReview && result?.url && Array.isArray(result.visibleElements)) {
         browserReview.usedBrowser = true;
         const { cartReviewToken, ...screen } = result;
         browserReview.page = { sessionId, url: screen.url, token: cartReviewToken, rows: JSON.stringify(screen.visibleElements) };
         return { ok: true, result: screen };
       }
-      return outcome;
+      return { ok: true, result };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -231,10 +215,9 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
       const result = ownerId
         ? await desktopBridge.sendCommand(sessionId, name, actionParams, ownerId)
         : await desktopBridge.sendCommand(sessionId, name, actionParams);
-      return companionResult(name, result);
+      return { ok: true, result };
     }
     const result = await action.handler(actionParams, { sessionId, ownerId });
-    if (name === "take_screenshot") return companionResult(name, result);
     if (result && (result.ok === false || result.success === false || result.error)) {
       return {
         ok: false,

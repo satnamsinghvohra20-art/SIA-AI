@@ -1,7 +1,7 @@
 const browserBridge = require("../browserBridge");
 const mobileBridge = require("../mobileBridge");
 const mobile = require("./mobile");
-const { tapLabel, sleep, parseScreen } = require("./mobileUiHelpers");
+const { tapLabel, sleep, hasVisibleNonEditableText } = require("./mobileUiHelpers");
 const screenReader = require("./screenReader");
 
 const { isPhoneLike, toWaMeNumber } = require("../../whatsappNumber");
@@ -14,36 +14,18 @@ async function sendOnAndroid({ to, message, number }, context) {
     await mobile.openApp({ app: "WhatsApp" }, context);
     await tapLabel(context, ["Search", "Search or start new chat"], { attempts: 8, intervalMs: 700 });
     await mobile.typeText({ text: to }, context);
-    await tapLabel(context, [to], { attempts: 12, intervalMs: 700, exact: true });
+    await tapLabel(context, [to], { attempts: 12, intervalMs: 700 });
     await tapLabel(context, ["Message", "Type a message"], { attempts: 8, intervalMs: 700 });
     await mobile.typeText({ text: message }, context);
   }
 
-  // A visible copy could be from an earlier follow-up. Require the exact
-  // draft at tap time and an additional visible copy after the draft clears.
-  const expected = message.trim().replace(/\s+/g, " ");
-  const matches = screen => /^SIA_SCREEN_V2\r?\n/.test(screen)
-    ? parseScreen(screen).filter(el => el.label.replace(/\s+/g, " ") === expected) : [];
-  let previousCopies = null;
-  await tapLabel(context, ["Send"], {
-    attempts: 12, intervalMs: 700, exact: true,
-    checkScreen(screen) {
-      const found = matches(screen);
-      if (found.filter(el => el.editable).length !== 1) {
-        throw new Error("The WhatsApp draft did not match the complete message. SIA did not tap Send.");
-      }
-      previousCopies = found.filter(el => !el.editable).length;
-    },
-  });
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await sleep(450);
-    const { screen = "" } = await mobile.readScreen({}, context);
-    const found = matches(screen);
-    if (previousCopies !== null && found.length > previousCopies && !found.some(el => el.editable)) {
-      return { to, message, status: "sent", verified: true, method: "Android WhatsApp" };
-    }
+  await tapLabel(context, ["Send"], { attempts: 12, intervalMs: 700 });
+  await sleep(900);
+  const { screen = "" } = await mobile.readScreen({}, context);
+  if (!hasVisibleNonEditableText(screen, message)) {
+    throw new Error("The phone did not show the message outside the composer after tapping Send. It may or may not have sent; check the chat before retrying to avoid a duplicate.");
   }
-  throw new Error("The phone did not show a new copy of the message outside the composer after tapping Send. It may or may not have sent; check the chat before retrying to avoid a duplicate.");
+  return { to, message, status: "sent", verified: true, method: "Android WhatsApp" };
 }
 
 async function sendWhatsappMessage({ to, message, number: requestedNumber }, context = {}) {
