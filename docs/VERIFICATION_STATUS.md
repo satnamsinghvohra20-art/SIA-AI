@@ -3,6 +3,14 @@
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 
+## Update for revision 030b2c3
+
+- The full Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions completed successfully for this revision (`test`, `browser-smoke` and `android-companion`).
+- Railway's live `GET /api/health` returned HTTP 200 with `healthy` status, configured persistence and a connected memory database. The reported revision matched `030b2c394e06676820178cda53a6e2d1f6c5b37d`. The signed-out hosted smoke passed all 15 checks.
+- The local browser smoke passed chat draft isolation, synthetic microphone capture and release, media error/history handling, synthetic voice segmentation, device recovery and owner sign-out.
+- SIA Companion 1.5.12 was loaded and is enabled in this Chrome profile from the verified `browser-companion/edge` package. The failed manifest selections were for nested or sibling folders; no files were missing. The SIA Chrome tab remains signed out, so a live authenticated browser-companion handshake and browser action have not yet been verified.
+- The live health response is a point-in-time reading. This pass did not test a natural microphone input, a new Google sign-in, WhatsApp delivery or every external integration.
+
 ## Update for revision 8eb8cfa
 
 - The full Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions completed successfully for this revision. Railway reported this revision healthy, and the signed-out hosted smoke check passed all 15 checks.
