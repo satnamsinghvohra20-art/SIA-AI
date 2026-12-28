@@ -3,6 +3,14 @@
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 
+## Update for revision 8eb8cfa
+
+- The full Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions completed successfully for this revision. Railway reported this revision healthy, and the signed-out hosted smoke check passed all 15 checks.
+- The deployed Device Control screenshot command first remained pending and then exposed a Windows PowerShell timeout. The live trace showed that the outer desktop bridge deadline and the inner PowerShell deadline both needed more time. Direct screenshots and screen-analysis captures now allow up to 130 seconds through the desktop bridge; the Windows PowerShell capture allows 60 seconds. The regression suite checks the handler timeout and saved PNG.
+- After restarting the local desktop companion on this PC, the existing authenticated Edge SIA tab reported both companions connected. A screenshot request completed in that tab and returned success. The resulting local file existed and had a valid PNG signature. This is one PC and one live capture.
+- Current-checkout browser smokes passed for owner access, all five workflows, and owner-PC generated speech. The Windows voice smoke transcribed the synthetic English phrase in SIA Live, chat and Device Control, with one upload per surface. These isolated checks use simulated Google identities and workflow/model responses; generated speech is not a physical-microphone test.
+- A read-only Neon check confirmed the invited co-owner has the owner role and shares the configured Google client. The invitation has no bound Google subject and no active sessions yet, so that account's live Google sign-in remains unverified.
+
 ## Update for revision 35eb5cc
 
 - The full Windows test suite passed: 828 tests, 0 failures, 0 skipped.
@@ -58,7 +66,7 @@ The Windows replacement test once timed out before the new companion saved its p
 | Hosted deployment | The latest live `GET /api/health` check returned HTTP 200, `status: healthy`, `persistence: configured`, and `memoryDatabase: connected` | The health endpoint's `revision` field is authoritative for the current deployment; a healthy service can still have individual feature failures |
 | Local PC companion | The Windows `desktop-companion/agent.js` process was running, its saved reconnect credential existed, and its established TLS connection matched the live SIA host | This does not prove the PC is connected to a particular chat or that a device action completed |
 | Chat timestamps | The live Edge chat showed sender time and reply time beneath messages after a page reload, with the full local date available to assistive technology | This verifies the open Edge session and saved conversation. It does not cover other locales or time-zone changes |
-| Screenshot save location | Local Windows capture saved `screenshot-1798087711026.png` in `data/device/screenshots`. Revision `c2f4612` reports the exact returned path in fast-dispatch and agent replies; route and completion tests pass | The live response was not re-run after this deployment |
+| Screenshot save location | On revision `8eb8cfa`, an existing authenticated Edge SIA tab sent a live screenshot request to the paired Windows PC. SIA returned success, and the resulting local file had a valid PNG signature | One live capture on this PC; the screenshot remains in ignored local `data/device/screenshots` storage and is not part of the GitHub repository |
 | Hosted PC speech and chat | Synthesized English sent through the authenticated PC transcription endpoint returned the expected system information request. Its chat response matched local Windows platform, memory and processor readings. Reloading the temporary chat preserved both messages, then the test deleted it | The Windows recognizer and paired desktop were real. This test started with generated audio, bypassing the physical microphone and browser capture |
 | Hosted memory | A temporary chat retained its title, pin, message IDs and text across the rollout of `30463a9`. A second streamed reply saved after deployment. The test deleted the temporary conversation | This verified a single deployment with the configured database |
 | Council attachments | Live synthetic document question returned the owner and unagreed meeting date correctly and cited the attached filename | Does not establish accuracy on arbitrary documents |
