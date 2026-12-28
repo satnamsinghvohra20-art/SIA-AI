@@ -444,6 +444,38 @@ test("WhatsApp contact lookup never guesses when a name is ambiguous or unavaila
   assert.equal(unavailable.to, undefined);
 });
 
+test("a missing WhatsApp contact keeps its message for a verified name clarification", async t => {
+  const originalConnected = browserBridge.isConnected;
+  const originalCommand = browserBridge.sendCommand;
+  const calls = [];
+  browserBridge.isConnected = () => true;
+  browserBridge.sendCommand = async (_session, action, params) => {
+    calls.push({action, params});
+    return params.candidates[0] === "Jaan Singh"
+      ? {contact:"Jaan Singh", ambiguous:false, matches:["Jaan Singh"]}
+      : {contact:"", ambiguous:false, matches:[]};
+  };
+  t.after(() => {
+    browserBridge.isConnected = originalConnected;
+    browserBridge.sendCommand = originalCommand;
+  });
+
+  const pending = await resolveWhatsAppMessageRequest(
+    "Send a WhatsApp message to my Jaan. I need one BHK urgently in Jai Nam.",
+    "missing-contact-followup",
+  );
+  assert.match(pending.error, /holding the message for five minutes/i);
+  assert.match(pending.error, /No message was sent/);
+  const clarified = await resolveWhatsAppMessageRequest("Jaan Singh", "missing-contact-followup");
+  assert.deepEqual(clarified, {
+    recognized:true,
+    to:"Jaan Singh",
+    message:"I need one BHK urgently in Jai Nam.",
+  });
+  assert.deepEqual(calls.map(call => call.params.candidates[0]), ["my Jaan", "Jaan Singh"]);
+  assert.equal(calls.some(call => call.action === "send_whatsapp"), false);
+});
+
 test("WhatsApp contact ambiguity keeps the message for a phone-number choice and still requires send approval", async (t) => {
   const originalBrowserConnected = browserBridge.isConnected;
   const originalSendCommand = browserBridge.sendCommand;

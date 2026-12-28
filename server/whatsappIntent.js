@@ -424,9 +424,12 @@ async function resolveWhatsAppMessageRequest(instruction, sessionId, chatScope =
       };
     }
     if (!result?.contact) {
+      if (sessionId && parsed.to && parsed.message) {
+        rememberContactClarification(key, { to: parsed.to, message: parsed.message });
+      }
       return {
         recognized: true,
-        error: `I couldn't find “${parsed.contactResolutionRequired ? "that recipient" : parsed.to}” in your WhatsApp contacts. Check the displayed name, or tell me the exact contact. No message was sent.`,
+        error: `I couldn't find “${parsed.contactResolutionRequired ? "that recipient" : parsed.to}” in your WhatsApp contacts. Check the displayed name, or tell me the exact contact. ${sessionId && parsed.to && parsed.message ? "I’m holding the message for five minutes while you clarify. " : ""}No message was sent.`,
       };
     }
 
