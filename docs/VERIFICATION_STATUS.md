@@ -3,6 +3,14 @@
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 
+## Update for revision 19beefb (Dec 28, 2026)
+
+- The full local Windows suite passed: 835 tests, 0 failures, 0 skipped. GitHub Actions run `52298927278` passed `test`, `browser-smoke` and `android-companion`. The general local browser smoke passed its chat, device recovery, Media Studio, sign-in and synthetic voice checks. The 15-check signed-out hosted smoke passed against Railway revision `19beefb08ea907fbe5e4cb1278bf0fe5f1f6db6b`.
+- A deterministic spreadsheet dashboard now handles explicit dashboard, overview and summary requests over CSV/TSV/XLSX attachments. It computes supported sales totals and top product/city/salesperson rankings, flags blank calculated columns and duplicate IDs, and leaves unrelated spreadsheet questions on normal model routing. A synthetic XLSX passed the authenticated HTTP integration check; the test confirms the dashboard answer is saved in chat without calling an AI provider.
+- The previously attached sales workbook was parsed locally through SIA's actual XLSX processor. The 15-row sheet produced finite totals and rankings, identified that its calculated amount columns were blank, and disclosed that the workbook did not state a currency. The workbook and its rows were not added to Git.
+- In the existing signed-in Chrome SIA tab, the read-only accessibility state reported SIA Companion access, a connected browser companion and a paired PC. No device action or message was sent during this check. This is a point-in-time status for one Chrome session and one PC.
+- The browser smoke uses generated microphone input. No natural speech was recorded in this pass, and the authenticated dashboard route was not exercised through the deployed UI; the route was covered by the local authenticated HTTP regression and the deployed check covered signed-out service behavior.
+
 ## Update for revision 76e81ee (Chrome live checks on parent revision a441b67)
 
 - The full local Windows test suite passed: 829 tests, 0 failures, 0 skipped. GitHub Actions run `52293712932` completed successfully for `test`, `browser-smoke` and `android-companion`. Railway health returned `healthy` at revision `76e81ee9a45b3d5996f6effeac58d05558864b3f`, and the signed-out hosted smoke passed all 15 checks for that revision.
