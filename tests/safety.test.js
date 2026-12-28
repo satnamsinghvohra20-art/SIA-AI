@@ -238,6 +238,14 @@ test("hosted fast dispatch routes deterministic PC commands to the paired compan
     assert.equal(calculator.ok, true);
     assert.equal(calculator.steps[0].action, "open_app");
     assert.deepEqual(sent[1], ["paired-fast-session", "open_app", { app: "calculator", query: undefined }]);
+    const qualifiedCalculator = await tryFastDispatch(
+      "Open Calculator on this PC and confirm only after verifying it opened.",
+      { sessionId: "paired-fast-session" },
+    );
+    assert.equal(qualifiedCalculator.matched, true);
+    assert.equal(qualifiedCalculator.ok, true);
+    assert.equal(qualifiedCalculator.steps[0].action, "open_app");
+    assert.deepEqual(sent[2], ["paired-fast-session", "open_app", { app: "calculator", query: undefined }]);
   } finally {
     desktopBridge.isConnected = originalIsConnected;
     desktopBridge.sendCommand = originalSendCommand;

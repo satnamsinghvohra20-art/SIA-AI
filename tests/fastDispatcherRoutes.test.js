@@ -285,6 +285,7 @@ test("deterministic safe PC tasks route to the requested action with truthful re
   try {
     const cases = [
       ["open calculator", "open_app"],
+      ["Open Calculator on this PC and confirm only after verifying it opened.", "open_app"],
       ["Would you mind opening Calculator?", "open_app"],
       ["open Genshin Impact", "open_app"],
       ["launch Krita", "open_app"],

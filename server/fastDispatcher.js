@@ -31,6 +31,16 @@ function cleanCommand(text) {
   return cleanCommandRaw(text).toLowerCase();
 }
 
+function cleanOpenTarget(value) {
+  let target = String(value || "").trim();
+  // Verification wording describes the requested outcome; it is not part of
+  // the app's name. The desktop handler still verifies a visible window.
+  target = target.replace(/\s+(?:and\s+)?(?:confirm|verify)\b[\s\S]*$/i, "");
+  target = target.replace(/\s+(?:on|in)\s+(?:(?:my|this|the)\s+)?(?:pc|computer|laptop|device)\s*$/i, "");
+  target = target.replace(/\s+(?:for\s+me(?:\s+please)?|please)$/i, "");
+  return target.trim();
+}
+
 function stepSucceeded(result) {
   return actionResultSucceeded(result);
 }
@@ -53,7 +63,7 @@ function phoneLaunchIntent(value) {
 
 function nativeAppLaunchIntent(value) {
   const match = String(value || "").trim().match(/^(?:open|launch|switch to|start|bring up)\s+([a-zA-Z0-9.\s_-]+)$/i);
-  const app = match?.[1] ? system.normalizeLaunchTarget(match[1]) : null;
+  const app = match?.[1] ? system.normalizeLaunchTarget(cleanOpenTarget(match[1])) : null;
   if (!app || splitCompoundClauses(value).length !== 1) return null;
   return system.resolveApp(app, { isDesktopCompanion: true }) ? app : null;
 }
@@ -173,7 +183,7 @@ function isSafeDeterministicFastIntent(rawText) {
 
   const openMatch = text.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]*)$/iu);
   if (openMatch) {
-    const app = system.normalizeLaunchTarget(openMatch[1]);
+    const app = system.normalizeLaunchTarget(cleanOpenTarget(openMatch[1]));
     if (/^(?:my|your)\s+/i.test(app)) return false;
     if (system.resolveApp(app, { isDesktopCompanion: true }) || system.WEB_SERVICES[app]) return true;
   }
@@ -475,7 +485,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   // 9. Universal App & Website Launcher
   const openMatch = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
   if (openMatch && !text.startsWith("open file") && !windowInventoryCommand.test(text)) {
-    const rawApp = system.normalizeLaunchTarget(openMatch[1]);
+    const rawApp = system.normalizeLaunchTarget(cleanOpenTarget(openMatch[1]));
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
 
     if (/^https?:\/\//i.test(rawApp)) {
