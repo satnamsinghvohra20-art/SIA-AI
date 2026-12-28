@@ -209,7 +209,12 @@ const signupLimiter = rateLimit({
 });
 const accountsRouter = localAccounts
   ? createAccountsRouter({ loginLimiter, signupLimiter, chatLimiter, answer: callOpenRouter })
-  : createOwnerRouter({ loginLimiter, chatLimiter, answer: callOpenRouter });
+  : createOwnerRouter({ loginLimiter, chatLimiter, answer: async options => {
+      // An invited browser does not call the owner's model-health endpoint.
+      // Refresh the cached free quota here so it can recover after a reset.
+      await refreshAccountTier(false, { waitForRefresh:true });
+      return callOpenRouter(options);
+    } });
 const requireWorkspace = localAccounts ? auth.requireAuth : accountsRouter.requireOwner;
 app.use("/api/accounts", accountsRouter);
 
@@ -224,6 +229,7 @@ app.get(["/", "/index.html", "/login.html", "/google.html", "/member.html", "/ac
     if (req.path !== "/" && req.path !== "/index.html") return res.redirect("/");
     try {
       if (await accountsRouter.signedIn(req)) return send("index.html");
+      if (await accountsRouter.hasInvite(req)) return send("member.html");
       return send("owner-login.html");
     }
     catch { return res.status(503).send("SIA could not verify access. Please reload in a moment."); }
@@ -722,7 +728,10 @@ function chatContext(req, memorySessionId, message) {
 }
 
 function chatMessageInfo(req) {
-  return { userMessageId: req.userMessageId, userMessageAt: req.userMessageAt, assistantMessageAt: req.assistantMessageAt };
+  return {
+    userMessageId: req.userMessageId, userMessageAt: req.userMessageAt,
+    assistantMessageId: req.assistantMessageId, assistantMessageAt: req.assistantMessageAt,
+  };
 }
 
 async function appendConversationMessage(req, conversationId, memorySessionId, role, content, mediaIntent) {
@@ -731,7 +740,7 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   // Some routes save both sides only after inference. Keep the receipt time
   // of the prompt separate from the time the answer actually finished.
   const state = await brain.appendMessage(memorySessionId, role, content, {
-    mediaIntent,
+    mediaIntent, clientTurnId: req.body?.clientTurnId,
     knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
   });
   const saved = state.recent_messages.at(-1);
@@ -739,14 +748,19 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   if (role === "user") {
     req.userMessageId = saved.id;
     req.userMessageAt = saved.at;
-  } else if (role === "assistant") req.assistantMessageAt = saved.at;
+  } else if (role === "assistant") {
+    req.assistantMessageId = saved.id;
+    req.assistantMessageAt = saved.at;
+  }
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
 async function persistDeviceTaskMessage(task, role, content) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
   if (!conversations.list(task.sessionId).some((conversation) => conversation.id === task.conversationId)) return;
-  const state = await brain.appendMessage(task.chatScope, role, content, { knowledgeSessionId: task.sessionId });
+  const state = await brain.appendMessage(task.chatScope, role, content, {
+    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId,
+  });
   if (role === "user") task.userMessageId = state.recent_messages.at(-1)?.id || null;
   conversations.touch(task.sessionId, task.conversationId, role, content);
   await memoryPersistence.flush();
@@ -1107,7 +1121,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
 
   const sendEvent = (event, data) => {
     if (res.destroyed || res.writableEnded) return;
-    if (event === "done" && req.userMessageId) data = { ...data, ...chatMessageInfo(req) };
+    if ((event === "done" || event === "error") && req.userMessageId) data = { ...data, ...chatMessageInfo(req) };
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const streamController = new AbortController();
@@ -2018,6 +2032,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         const chatScope = conversationScope;
         const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
         task.requestId = req.requestId;
+        task.clientTurnId = req.body.clientTurnId;
         task.chatScope = chatScope;
         task.conversationId = conversationId || null;
         scheduleDeviceWork(req, async () => {
@@ -2065,6 +2080,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       }
       const task = deviceTasks.createTask(req.sessionId, instruction, req.ownerId);
       task.requestId = req.requestId;
+      task.clientTurnId = req.body.clientTurnId;
       task.chatScope = chatScope;
       task.conversationId = conversationId || null;
       scheduleDeviceWork(req, async () => {

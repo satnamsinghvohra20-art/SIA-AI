@@ -16,7 +16,7 @@ async function verifyGoogle(credential, clientId) {
 function installGoogleSignIn(router, { loginLimiter, route, read, verify = verifyGoogle, signedIn, accept }) {
   const challenges = new Map();
   router.post("/challenge", loginLimiter, route(async (req, res) => {
-    if (await signedIn(req)) throw issue(409, "Sign out of the owner account before switching users.");
+    if (await signedIn(req)) throw issue(409, "Sign out before switching accounts.");
     const { clientId, autoApprove } = await read();
     if (!clientId) throw issue(409, "The owner has not enabled Google sign-in.");
     for (const [key, item] of challenges) if (item.until <= Date.now()) challenges.delete(key);
@@ -32,7 +32,7 @@ function installGoogleSignIn(router, { loginLimiter, route, read, verify = verif
   }));
 
   router.post("/google", loginLimiter, route(async (req, res) => {
-    if (await signedIn(req)) throw issue(409, "Sign out of the owner account before switching users.");
+    if (await signedIn(req)) throw issue(409, "Sign out before switching accounts.");
     const { nonce, credential } = req.body || {};
     const challenge = challenges.get(nonce);
     if (!challenge || req.cookies?.[COOKIE] !== challenge.binding || challenge.until <= Date.now()) {

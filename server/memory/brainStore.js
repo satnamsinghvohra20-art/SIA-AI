@@ -160,6 +160,7 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
   }
 
   const replacement = { ...history[historyIndex], content: String(content), at: new Date().toISOString() };
+  delete replacement.clientTurnId;
   const retainedHistory = [...history.slice(0, historyIndex), replacement];
   const file = historyPath(sessionId);
   const temporaryFile = `${file}.${process.pid}.edit.tmp`;
@@ -440,10 +441,15 @@ const knowledgeGraph = require("./knowledgeGraph");
  * in the background (asynchronously) without blocking the response turn.
  * Also triggers knowledge graph extraction on assistant replies.
  */
-async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent } = {}) {
+async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent, clientTurnId } = {}) {
   const state = readState(sessionId);
   // Only a completed server task can attach a result. Never archive image bytes or provider URLs.
   const message = { role, content, at };
+  // Correlate a dropped response only within the authenticated chat.
+  // This ID never replaces the server message ID or authorizes an action.
+  if (typeof clientTurnId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientTurnId)) {
+    message.clientTurnId = clientTurnId;
+  }
   if (role === "assistant" && mediaIntent?.kind === "image" && mediaIntent.generated === true
       && mediaIntent.ready === true && typeof mediaIntent.taskId === "string"
       && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(mediaIntent.taskId)) {

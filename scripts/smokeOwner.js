@@ -43,14 +43,86 @@ async function checkMessaging(browser, base, check) {
     const result = await enter("Message Test Person Hi bro how you're doing?");
     assert.match(result, /Confirmed the WhatsApp message to Test Person was sent/i);
     assert.doesNotMatch(result, /internal error/i);
+    // The same recovery path runs after a lost Live Voice response. It
+    // must merge history without duplicating previously streamed replies.
+    await run("watchChatWork(activeConversationId, historyGeneration, true); true");
+    await check("!chatWorkWatch && !historyLoading && !sendBtn.disabled", "original chat recovered");
+    const compareWithHistory = async (count) => {
+      const rows = await run(`(async () => {
+        const {messages} = await fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r => r.json());
+        return { saved: messages.map(m => m.id),
+          shown: [...chatWindow.querySelectorAll(".msg")].map(m => m.dataset.messageId || "missing") };
+      })()`);
+      assert.equal(rows.saved.length, count, "unexpected number of stored messages");
+      assert.equal(rows.shown.length, count, "recovery added extra chat bubbles");
+      assert.deepEqual(rows.shown, rows.saved, "displayed message order must match saved history");
+    };
+    await compareWithHistory(4);
+    // Let the server save a real response from the loopback companion,
+    // then drop it. Recovery must only read, never submit the task again.
+    await run(`(() => {
+      const original = window.fetch;
+      window.streamAttempts = 0;
+      window.fetch = async (url, ...args) => {
+        if (url !== "/api/chat/stream") return original(url, ...args);
+        window.streamAttempts++;
+        const response = await original(url, ...args);
+        await response.text();
+        throw new Error("Synthetic lost stream");
+      };
+      return true;
+    })()`);
+    const recovered = await enter("Message Test Person: Second check");
+    assert.equal(await run("window.streamAttempts"), 1);
+    assert.doesNotMatch(recovered, /Synthetic lost stream|network connection error|internal error/i);
+    await compareWithHistory(6);
+    // An identical command with no saved reply must not borrow the last
+    // confirmation. Do not forward this request to the local server.
+    await run(`(() => {
+      const original = window.fetch;
+      window.fetch = (url, ...args) => url === "/api/chat/stream"
+        ? Promise.resolve(new Response("")) : original(url, ...args);
+      return true;
+    })()`);
+    const unsaved = await enter("Message Test Person: Second check");
+    assert.match(unsaved, /before SIA confirmed the result/i);
+    assert.equal((unsaved.match(/Confirmed the WhatsApp message to Test Person was sent/ig) || []).length, 2);
+    assert.equal(await run("chatWindow.querySelectorAll('.msg').length"), 8);
     await run("window.beforeSendReload=true; true");
     await browser.send("Page.reload", {ignoreCache:true});
     await check("!window.beforeSendReload && document.getElementById('chat-window')?.innerText.includes('message to Test Person was sent')", "restore WhatsApp result");
+    await compareWithHistory(6);
+    await run(`(() => {
+      if (autoVoiceEnabled) voiceToggleBtn.click();
+      speakDeviceReply = () => {};
+      const original = window.fetch;
+      window.deviceAttempts = 0;
+      window.fetch = async (url, ...args) => {
+        if (url !== "/api/device/command") return original(url, ...args);
+        window.deviceAttempts++;
+        const response = await original(url, ...args);
+        await response.text();
+        throw new Error("Synthetic lost device reply");
+      };
+      document.getElementById("device-control-btn").click();
+      deviceInstruction.value = "Message Test Person: Device test";
+      deviceRunBtn.click();
+      return true;
+    })()`);
+    await check("window.deviceAttempts && !deviceRunBtn.disabled && !chatWorkWatch && !historyLoading", "Device Control recovered");
+    assert.equal(await run("window.deviceAttempts"), 1);
+    assert.match(await run("deviceLog.innerText"), /Recovered the saved reply[\s\S]*Confirmed the WhatsApp message to Test Person was sent/i);
+    await compareWithHistory(8);
+    await run("document.getElementById('device-close-btn').click(); true");
     assert.deepEqual(commands, [
       ["resolve_whatsapp_contact", {candidates:["Test Person"]}],
       ["send_whatsapp", {to:"Test Person",message:"Hi bro how you're doing?"}],
+      ["resolve_whatsapp_contact", {candidates:["Test Person"]}],
+      ["send_whatsapp", {to:"Test Person",message:"Second check"}],
+      ["resolve_whatsapp_contact", {candidates:["Test Person"]}],
+      ["send_whatsapp", {to:"Test Person",message:"Device test"}],
     ]);
-    console.log("Chat identified a missing companion, then sent once to a simulated contact and restored the result on reload.");
+    console.log("Recovered chat and device replies without replay. Each of three simulated actions ran once. All eight messages matched saved history.");
   } finally { socket.terminate(); }
 }
 
@@ -92,7 +164,7 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
   };
   const run = expr => browser.evaluate(expr);
   await browser.send("Page.navigate", {url:base + "/member.html"});
-  await check("document.querySelector('#choose') && location.pathname === '/'", "owner-only Google landing page");
+  await check("document.querySelector('#choose') && location.pathname === '/'", "private Google landing page");
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && window.renderWidth>200"), true);
   assert.equal(await run("!!document.querySelector('input[type=password], #member-form, #signup-mode, #member, #app-root')"), false);
   assert.match(await run("document.querySelector('main .subtitle').textContent"), /authorized for this private Sia workspace/i);
@@ -102,7 +174,21 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
   assert.equal(await run("location.pathname==='/' && !document.querySelector('#app-root')"), true);
 
   await run("document.querySelector('#retry').click();true");
-  await check("document.querySelector('#choose')", "fresh owner sign-in prompt");
+  await check("document.querySelector('#choose')", "fresh sign-in prompt");
+  if (!checkWorkspace) {
+    await run("window.testAccount='invited';document.querySelector('#remember').click();document.querySelector('#choose').click();true");
+    await check("document.querySelector('#workspace')?.hidden===false", "private invited chat");
+    assert.equal(await run("location.pathname==='/' && !document.getElementById('app-root') && !document.querySelector('#device-control-btn')"), true);
+    assert.equal(await run("document.documentElement.scrollWidth<=innerWidth && document.getElementById('member-support').hidden"), true);
+    await run("document.querySelector('#message').value='Private fixture'; document.querySelector('#send').click();true");
+    await check("document.querySelector('.turn.assistant')?.innerText.includes('Fixture reply to Private fixture')", "private chat reply");
+    await run("window.oldInvitePage=true; true");
+    await browser.send("Page.reload", {ignoreCache:true});
+    await check("!window.oldInvitePage && document.querySelector('.turn.assistant')?.innerText.includes('Fixture reply to Private fixture')", "private chat after reload");
+    await run("document.getElementById('profile').click(); document.getElementById('signout').click(); true");
+    await check("document.querySelector('#choose')", "invited sign-out");
+    console.log("The invited test account signed in, saved one private chat, recovered it on reload and signed out.");
+  }
   await run("window.testAccount='selected';document.querySelector('#remember').click();document.querySelector('#choose').click();true");
   await check("document.getElementById('owner-signout')?.hidden===false && document.querySelector('#message-input')", "main Sia owner workspace");
   assert.equal(await run("document.getElementById('accounts-btn').hidden && !document.getElementById('member')"), true);
@@ -131,5 +217,5 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
   else await checkMessaging(browser, base, check);
   await run("document.querySelector('#owner-signout').click();true");
   await check("document.querySelector('#choose') && !document.getElementById('app-root')", "owner sign-out");
-  console.log("Passed owner-only Google denial, mobile layout, owner workspace, refresh and logout.");
+  console.log("Passed unlisted Google denial, mobile layout, owner workspace, refresh and logout.");
 };

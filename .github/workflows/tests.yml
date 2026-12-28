@@ -93,7 +93,7 @@ jobs:
         run: npm run smoke:browser
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-      - name: Verify owner-only sign-in, refresh and sign-out with test identities
+      - name: Verify owner and invited Google sign-in, isolation, refresh and sign-out with test identities
         run: npm run smoke:owner
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}

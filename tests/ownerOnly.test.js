@@ -7,6 +7,7 @@ const os = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createAccountStore } = require("../server/accounts/store");
 const { configureOwner } = require("../scripts/configureGoogleOwner");
+const { configureInvite } = require("../scripts/configureGoogleInvite");
 const WebSocket = require("ws");
 const { randomUUID } = require("node:crypto");
 
@@ -33,7 +34,28 @@ test("enrollment requires a unique verified Google record and cannot replace an 
   assert.equal(record.subject, "selected");
 });
 
-test("default Google-only workspace rejects every non-owner and obsolete entry point", { timeout: 100000 }, async t => {
+test("one invitation can be revoked without changing the owner or repurposing a guest history", async () => {
+  const record = { clientId, subject: owner.subject, sessions: [{key:"existing"}] };
+  const store = { update: async (name, fn) => { assert.equal(name, "owner"); return fn(record); } };
+  const email = randomUUID().replaceAll("-", "") + "@gmail.com";
+  await assert.rejects(configureInvite(store, "not an email"));
+  await assert.rejects(configureInvite(store, "guest@example.test"));
+  await configureInvite(store, email.toUpperCase());
+  assert.equal(record.invite.email, email);
+  const key = record.invite.chatId;
+  await configureInvite(store, email);
+  assert.equal(record.invite.chatId, key);
+  await assert.rejects(configureInvite(store, "b" + email));
+  await assert.rejects(configureInvite(store, "b" + email, {revoke:true}));
+  await configureInvite(store, email, {revoke:true});
+  assert.equal(record.invite, undefined);
+  await configureInvite(store, email);
+  assert.notEqual(record.invite.chatId, key);
+  assert.deepEqual(record.sessions, [{key:"existing"}]);
+  assert.equal(record.subject, owner.subject);
+});
+
+async function privateServer(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-private-workspace-"));
   const password = "isolated-test-only";
   const store = createAccountStore({ directory: path.join(dir, "accounts"), connectionString: "" });
@@ -80,6 +102,17 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
     }
     return res.headers.get("content-type")?.includes("application/json") ? res.json() : res.text();
   };
+  const login = async (sub, expected, variant = "", rememberDevice = false) => {
+    const { nonce } = await call("/api/accounts/challenge", 200, {});
+    const data = { nonce, credential: ["test-identity", nonce, sub, variant].join("|"), rememberDevice };
+    await call("/api/accounts/google", expected, data);
+    return data;
+  };
+  return {call, jar, login, password, port, store};
+}
+
+test("the default Google workspace rejects every non-owner and obsolete entry point", { timeout:100000 }, async t => {
+  const {call, jar, login, password, port, store} = await privateServer(t);
   const page = await call("/", 200);
   assert.match(page, /id="google-button"/);
   assert.doesNotMatch(page, /password|member-form|owner-mode|app-root|workspace\/|fixture@example/);
@@ -91,12 +124,6 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
   for (const route of ["register", "sign-in", "admin/setup"]) await call("/api/accounts/" + route, 401, { password });
   await store.update("directory", data => Object.assign(data, { accounts: [owner], clientId }));
   await configureOwner(store, owner.email);
-  const login = async (sub, expected, variant = "", rememberDevice = false) => {
-    const { nonce } = await call("/api/accounts/challenge", 200, {});
-    const data = { nonce, credential: ["test-identity", nonce, sub, variant].join("|"), rememberDevice };
-    await call("/api/accounts/google", expected, data);
-    return data;
-  };
   await login("fixture", 403, "", true);
   await login("another-verified-google-account", 403);
   assert.equal((await call("/api/accounts/current", 200)).role, "visitor");
@@ -143,7 +170,7 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
     });
     await require("node:events").once(companion, "open");
     const {conversation} = await call("/api/conversations", 201, {});
-    const submit = {message:first, conversationId:conversation.id, whatsAppSendId:randomUUID()};
+    const submit = {message:first, conversationId:conversation.id, whatsAppSendId:randomUUID(), clientTurnId:randomUUID()};
     const answer = await call("/api/chat/stream", 200, submit);
     assert.match(answer, /Confirmed the WhatsApp message to anuj was sent/i);
     assert.doesNotMatch(answer, /event: error|internal error|approval required/i);
@@ -151,10 +178,14 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
     assert.equal(sends.length, 1);
     const saved = await call("/api/history?conversationId=" + conversation.id, 200);
     assert.deepEqual(saved.messages.map(m => m.role), ["user","assistant"]);
+    assert.deepEqual(saved.messages.map(m => m.clientTurnId), [submit.clientTurnId, submit.clientTurnId]);
+    assert.ok(saved.messages.every(m => m.id && m.id !== submit.clientTurnId));
+    assert.ok(answer.includes(saved.messages[1].id));
     assert.equal(saved.messages[0].content, first);
     assert.match(saved.messages[1].content, /confirmed.*sent/i);
     const spoken = await call("/api/chat", 200, {message:"Message anuj hi bro how you're doing?"});
     assert.equal(spoken.routing.model, "direct-whatsapp");
+    assert.ok(spoken.assistantMessageId && spoken.assistantMessageId !== spoken.userMessageId);
     const device = await call("/api/device/command", 200, {instruction:"Message Priya Kaur: I'll arrive at 6:30."});
     assert.equal(device.status, "done");
     const phone = await call("/api/chat", 200, {message:"Message +1 202 555 0149: 2 seats please."});
@@ -182,4 +213,59 @@ test("default Google-only workspace rejects every non-owner and obsolete entry p
   await store.update("owner", data => { data.sessions[0].expiresAt = Date.now() - 1000; });
   await call("/api/conversations", 401);
   assert.match(await call("/", 200), /id="google-button"/);
+});
+
+test("only the invited verified identity can reach its own saved chat and no owner tools", {timeout:100000}, async t => {
+  const {call, jar, login, store} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, { accounts: [owner], clientId }));
+  await configureOwner(store, owner.email);
+  await login("invited", 403);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID() };
+  });
+  await login("invited", 401, "unverified");
+  await login("invited", 401, "wrong-client");
+  await login("unlisted", 403);
+  assert.equal((await store.read("owner")).invite.subject, null);
+  await login("invited", 200, "", true);
+  const self = await call("/api/accounts/current", 200);
+  assert.equal(self.role, "member");
+  assert.equal(self.profile.email, "invited@example.test");
+  const guest = jar.get("sia_auth");
+  const headers = { "X-SIA-Member-Session":self.sessionId };
+  assert.match(guest, /^sia_auth=guest-/);
+  const home = await call("/", 200);
+  assert.match(home, /id="member"/);
+  assert.doesNotMatch(home, /id="app-root"|device-control-btn/);
+  for (const path of ["conversations","history","memory/export","accounts/admin","desktop-companion/status","browser-companion/status"]) {
+    await call("/api/" + path, 401, null, headers);
+  }
+  for (const path of ["chat","chat/stream","device/command","desktop-companion/pair","browser-companion/pair","voice-command","accounts/challenge"]) {
+    await call("/api/" + path, path === "accounts/challenge" ? 409 : 401, {}, headers);
+  }
+  await call("/api/accounts/chat", 401, {message:"Hello"});
+  const {chat} = await call("/api/accounts/chat", 200, {message:"My private question"}, headers);
+  assert.match(chat.messages[1].content, /^Fixture reply/);
+  const limit = await call("/api/accounts/chat", 503, {message:"Out of requests"}, headers);
+  assert.match(limit.error, /daily free AI limit/i);
+  const quick = await call("/api/accounts/chat", 200, {message:"What is 23 times 19?"}, headers);
+  assert.equal(quick.chat.messages[1].content, "437");
+  await call("/api/accounts/logout", 200, {}, headers);
+  await call("/api/accounts/history", 401, {}, {...headers,cookie:guest});
+  await login("another", 403, "changed-subject");
+  await login("selected", 200);
+  const ownerCookie = jar.get("sia_auth");
+  await call("/api/accounts/history", 401, {chatId:chat.id}, headers);
+  await call("/api/conversations", 200);
+  jar.delete("sia_auth");
+  await login("invited", 200);
+  const session = await call("/api/accounts/current", 200);
+  await call("/api/accounts/history", 401, {}, headers);
+  headers["X-SIA-Member-Session"] = session.sessionId;
+  assert.deepEqual((await call("/api/accounts/history", 200, {chatId:chat.id}, headers)).chat, chat);
+  await store.update("owner", data => { delete data.invite; });
+  await call("/api/accounts/history", 401, {}, headers);
+  assert.equal((await call("/api/accounts/current", 200)).role,"visitor");
+  await call("/api/conversations", 200, null, {cookie:ownerCookie});
+  await login("invited", 403);
 });

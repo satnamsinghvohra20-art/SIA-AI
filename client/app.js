@@ -212,19 +212,34 @@ let editingConversationId = null;
 let editingMessageElement = null;
 let chatWorkWatch = null;
 
-function stopWatchingChatWork() {
+function stopWatchingChatWork(history) {
   if (!chatWorkWatch) return;
+  const deviceTurnId = chatWorkWatch.deviceTurnId;
   clearTimeout(chatWorkWatch.timer);
   chatWorkWatch.notice.remove();
   chatWorkWatch = null;
   sendBtn.disabled = false;
   setDeviceBusy(false);
+  if (deviceTurnId) {
+    clearDeviceWorkingLine();
+    const replies = history?.messages?.filter(m => m.clientTurnId === deviceTurnId && m.role === "assistant");
+    if (replies?.length === 1) {
+      deviceInstruction.value = "";
+      deviceLogLine("Recovered the saved reply", "info");
+      deviceLogLine(replies[0].content, "info");
+    } else {
+      deviceLogLine("I couldn't confirm the result. Check this chat and the device before repeating the action.", "error");
+    }
+  }
 }
 
 // After a refresh, check the original operation without submitting it again.
 // Only fetch the transcript once the server has finished recording the result.
-function watchChatWork(conversationId, generation, uncertain = false) {
-  if (chatWorkWatch) return;
+function watchChatWork(conversationId, generation, uncertain = false, deviceTurnId = null) {
+  if (chatWorkWatch) {
+    if (deviceTurnId) chatWorkWatch.deviceTurnId = deviceTurnId;
+    return;
+  }
   const notice = document.createElement("div");
   notice.id = "chat-work-notice";
   notice.setAttribute("role", "status");
@@ -234,10 +249,11 @@ function watchChatWork(conversationId, generation, uncertain = false) {
   scrollToBottom();
   sendBtn.disabled = true;
   setDeviceBusy(true);
-  const watch = chatWorkWatch = { notice, timer: null };
+  const watch = chatWorkWatch = { notice, timer: null, deviceTurnId };
   const current = () => chatWorkWatch === watch && generation === historyGeneration && conversationId === activeConversationId;
   const query = new URLSearchParams({ conversationId, activity: "1" });
   let delay = 800;
+  let failures = 0;
   const check = async () => {
     if (!current()) return;
     try {
@@ -254,20 +270,46 @@ function watchChatWork(conversationId, generation, uncertain = false) {
       if (!response.ok) throw new Error();
       const status = await response.json();
       if (!current()) return;
+      failures = 0;
       if (status.inProgress === false && !historyLoading) {
         loadHistory();
-        return;
+        // Another task can start between this poll and the history read.
+        // Keep polling until that read confirms the chat is idle.
       }
       notice.textContent = progress;
       delay = 1000;
     } catch {
       if (!current()) return;
+      if (++failures >= 3) {
+        stopWatchingChatWork();
+        addErrorMessage("I couldn't check the saved result. Reconnect and check this chat before repeating the task.");
+        return;
+      }
       notice.textContent = "Reconnecting to check the result. SIA won’t repeat the task.";
       delay = Math.min(delay * 2, 5000);
     }
     watch.timer = setTimeout(check, delay);
   };
   watch.timer = setTimeout(check, delay);
+}
+
+// Responses can arrive out of order, or be dropped after the server saved
+// them. Match only this browser's pending turn, never a repeated phrase.
+function reconcileChatTurns(messages) {
+  const pending = chatWindow.querySelectorAll(".msg[data-client-turn-id]");
+  for (const el of pending) {
+    const role = el.classList.contains("user") ? "user" : "assistant";
+    const matches = messages.filter(m => m.clientTurnId === el.dataset.clientTurnId && m.role === role);
+    if (matches.length !== 1 || !matches[0].id) continue;
+    if (el.dataset.lostReply) {
+      // Render the confirmed record below using the ordinary history path.
+      el.remove();
+      continue;
+    }
+    el.dataset.messageId = matches[0].id;
+    setMessageTime(el, matches[0].at);
+    delete el.dataset.clientTurnId;
+  }
 }
 
 function loadHistory(before = null) {
@@ -301,7 +343,7 @@ function loadHistory(before = null) {
   };
   const query = new URLSearchParams({ limit: "50", conversationId });
   if (before) query.set("before", before);
-  fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store" })
+  fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(15_000) })
     .then((r) => {
       if (r.status === 401) {
         if (recovering && generation === historyGeneration) stopWatchingChatWork();
@@ -317,7 +359,8 @@ function loadHistory(before = null) {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       document.getElementById("history-load-error")?.remove();
       if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
-      if (recovering) stopWatchingChatWork();
+      if (recovering && !data.inProgress) stopWatchingChatWork(data);
+      if (!before) reconcileChatTurns(data.messages);
       const existingIds = new Set([...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => el.dataset.messageId));
       const messages = data.messages.filter(m => !m.id || !existingIds.has(m.id));
       if (!recovering || !existingIds.size) {
@@ -3066,7 +3109,9 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
   liveAssistantCaption.textContent = "Sending your request…";
 
   // Add to background chat window history
+  const clientTurnId = globalThis.crypto?.randomUUID?.();
   const liveUserElement = addUserMessage(spokenText);
+  if (clientTurnId && liveUserElement?.dataset) liveUserElement.dataset.clientTurnId = clientTurnId;
   const conversationId = activeConversationId;
   let replyReceived = false;
   const progress = setTimeout(() => {
@@ -3092,7 +3137,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       credentials: "same-origin",
       signal: AbortSignal.timeout(90_000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId,
+      body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId, clientTurnId,
         whatsAppSendId: whatsAppSubmissionId(cleanedCommand) }),
     });
     if (generation !== historyGeneration) return;
@@ -3114,8 +3159,11 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     }
 
     if (data.userMessageAt) setMessageTime(liveUserElement, data.userMessageAt);
-    if (data.userMessageId) enableMessageEdit(liveUserElement, data.userMessageId);
-    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
+    if (data.userMessageId) {
+      enableMessageEdit(liveUserElement, data.userMessageId);
+      delete liveUserElement.dataset.clientTurnId;
+    }
+    addAssistantMessage(data.answer, data.routing, false, data.steps, false, data.dag, { id: data.assistantMessageId, at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
     if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
     if (data.pendingConfirmation?.confirmationId && data.taskId) {
       const assistantBubble = chatWindow.lastElementChild?.querySelector(".bubble");
@@ -3146,8 +3194,8 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       // A task may have run even if the response was lost. Only read history.
       // Replace the temporary bubble so the saved request appears just once.
       if (stillListening()) closeLiveMode();
-      liveUserElement?.remove();
-      addErrorMessage("SIA lost the reply to “" + spokenText + "”. Check this chat before retrying. SIA won’t repeat the task.");
+      if (!clientTurnId) liveUserElement?.remove();
+      addErrorMessage("SIA lost the reply to “" + spokenText + "”. Check this chat before retrying. SIA won’t repeat the task.", clientTurnId);
       watchChatWork(conversationId, generation, true);
       return;
     }
@@ -3854,9 +3902,13 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
   }
 }
 
-function addErrorMessage(text) {
+function addErrorMessage(text, lostTurnId) {
   const el = document.createElement("div");
   el.className = "msg assistant error";
+  if (lostTurnId) {
+    el.dataset.clientTurnId = lostTurnId;
+    el.dataset.lostReply = "true";
+  }
   el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
   setMessageTime(el);
   chatWindow.appendChild(el);
@@ -3932,6 +3984,8 @@ composer.addEventListener("submit", async (e) => {
 
   // Clear input and files
   const userElement = editedElement || addUserMessage(message || `[Attached ${attachedFiles.length} file(s)]`);
+  const clientTurnId = globalThis.crypto?.randomUUID?.();
+  if (clientTurnId) userElement.dataset.clientTurnId = clientTurnId;
   detectAndLaunchImmediate(message);
   input.value = "";
   pendingAttachedFiles = [];
@@ -3949,20 +4003,31 @@ composer.addEventListener("submit", async (e) => {
     renderFileChips();
   }
 
+  function recoverMissingReply() {
+    addErrorMessage("The reply was interrupted. Check the chat or device before retrying. SIA won’t repeat the task.", clientTurnId);
+    if (clientTurnId) watchChatWork(conversationId, generation, true);
+  }
+
   // 1. Council of AI Consensus Path
   if (isConsensusModeActive && !submittedWorkflow?.action && !messageCommand) {
     const thinkingEl = addThinking();
+    let responseReceived = false;
     try {
       const res = await fetch("/api/chat/consensus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId }),
+        body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId, clientTurnId }),
       });
       if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
       const data = await res.json();
+      responseReceived = true;
       thinkingEl.remove();
       if (generation !== historyGeneration) return;
       if (data.userMessageAt) setMessageTime(userElement, data.userMessageAt);
+      if (data.userMessageId) {
+        userElement.dataset.messageId = data.userMessageId;
+        delete userElement.dataset.clientTurnId;
+      }
       if (!attachedFiles.length) enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
@@ -3974,7 +4039,7 @@ composer.addEventListener("submit", async (e) => {
       // Render Consensus Master Answer + Perspective Cards
       const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
       const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
-      addAssistantMessage(data.answer, data.routing, true, [], false, null, { at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
+      addAssistantMessage(data.answer, data.routing, true, [], false, null, { id: data.assistantMessageId, at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
       if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
       refreshConversationList().catch(() => {});
 
@@ -3987,7 +4052,9 @@ composer.addEventListener("submit", async (e) => {
       }
     } catch (err) {
       thinkingEl.remove();
-      if (generation === historyGeneration) addErrorMessage("Consensus error: " + err.message);
+      if (generation !== historyGeneration) return;
+      if (!responseReceived) recoverMissingReply();
+      else addErrorMessage("Consensus error: " + err.message);
     } finally {
       if (generation === historyGeneration && !chatWorkWatch) {
         sendBtn.disabled = false;
@@ -4012,6 +4079,7 @@ composer.addEventListener("submit", async (e) => {
   // Create stream placeholder element in chatWindow
   const streamMsgEl = document.createElement("div");
   streamMsgEl.className = "msg assistant streaming-msg";
+  if (clientTurnId) streamMsgEl.dataset.clientTurnId = clientTurnId;
   streamMsgEl.innerHTML = `
     <div class="msg-meta">
       <div class="route-chip stream-route-chip" style="--route-color:var(--accent)">
@@ -4069,6 +4137,7 @@ composer.addEventListener("submit", async (e) => {
         editedMessageId,
         workflow: submittedWorkflow,
         whatsAppSendId,
+        clientTurnId,
       }),
     });
 
@@ -4076,6 +4145,10 @@ composer.addEventListener("submit", async (e) => {
       const errJson = await response.json().catch(() => ({}));
       streamMsgEl.remove();
       if (generation === historyGeneration) {
+        if ([502, 503, 504].includes(response.status) && !errJson.error) {
+          recoverMissingReply();
+          return;
+        }
         restoreBusyDraft(errJson);
         addErrorMessage(errJson.error || "Streaming request failed.");
       }
@@ -4107,6 +4180,16 @@ composer.addEventListener("submit", async (e) => {
           eventData = JSON.parse(dataMatch[1].trim());
         } catch { continue; }
 
+        if (eventName === "done" || eventName === "error") {
+          if (eventData.userMessageId) {
+            userElement.dataset.messageId = eventData.userMessageId;
+            delete userElement.dataset.clientTurnId;
+          }
+          if (eventData.assistantMessageId) {
+            streamMsgEl.dataset.messageId = eventData.assistantMessageId;
+            delete streamMsgEl.dataset.clientTurnId;
+          }
+        }
         if (eventName === "device_wait" && eventData.target === "pc") {
           if (pcWaitTimer != null) continue;
           const since = performance.now();
@@ -4277,6 +4360,10 @@ composer.addEventListener("submit", async (e) => {
     if (generation !== historyGeneration) return;
     if (!streamFinished && !streamFailure) {
       streamFailure = "The connection closed before SIA confirmed the result. Check the chat or device before retrying.";
+      if (clientTurnId) {
+        streamMsgEl.dataset.lostReply = "true";
+        watchChatWork(conversationId, generation, true);
+      }
     }
     if (streamFailure) {
       if (streamSpeechId === currentTtsRequestId && streamedSpeechQueued) stopSpeaking(false);
@@ -4297,10 +4384,16 @@ composer.addEventListener("submit", async (e) => {
     if (cur) cur.remove();
     refreshConversationList().catch(() => {});
   } catch (err) {
-    streamMsgEl.remove();
     if (generation === historyGeneration) {
+      if (streamFinished && accumulatedContent.trim()) {
+        // A broken connection after the final event cannot undo the result.
+        bubbleText.querySelector(".streaming-cursor")?.remove();
+        refreshConversationList().catch(() => {});
+        return;
+      }
+      streamMsgEl.remove();
       if (streamSpeechId === currentTtsRequestId && streamedSpeechQueued) stopSpeaking(false);
-      addErrorMessage("Network connection error: " + err.message + ". Check the chat or device before retrying.");
+      recoverMissingReply();
     }
   } finally {
     stopPcWait();
@@ -4777,6 +4870,7 @@ async function executeDeviceInstruction(instruction) {
   if (!instruction || deviceRunBtn.disabled || chatWorkWatch) return;
   cancelVoiceCapture();
   const generation = historyGeneration;
+  const clientTurnId = globalThis.crypto?.randomUUID?.();
 
   clearDeviceWorkingLine();
   deviceLog.innerHTML = "";
@@ -4791,7 +4885,7 @@ async function executeDeviceInstruction(instruction) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId,
+      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId, clientTurnId,
         whatsAppSendId: whatsAppSubmissionId(instruction) }),
     });
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
@@ -4805,6 +4899,7 @@ async function executeDeviceInstruction(instruction) {
       return;
     }
     if (!res.ok) {
+      if ([502, 503, 504].includes(res.status) && !data.error) throw new Error("Device reply unavailable");
       clearDeviceWorkingLine();
       deviceLogLine(data.error || "Something went wrong.", "error");
       setDeviceBusy(false);
@@ -4831,6 +4926,11 @@ async function executeDeviceInstruction(instruction) {
   } catch (err) {
     if (generation !== historyGeneration) return;
     clearDeviceWorkingLine();
+    if (clientTurnId) {
+      deviceWorkingLine = deviceLogLine("Connection lost. Checking the saved result without repeating the action…", "pending");
+      watchChatWork(activeConversationId, generation, true, clientTurnId);
+      return;
+    }
     deviceLogLine("Connection lost. Check this chat's history before repeating the action.", "error");
     setDeviceBusy(false);
   }

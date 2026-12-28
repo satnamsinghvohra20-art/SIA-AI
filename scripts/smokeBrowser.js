@@ -525,6 +525,8 @@ async function main() {
     await fs.mkdir(path.join(dataDir, "accounts"));
     await fs.writeFile(path.join(dataDir, "accounts", "owner.json"), JSON.stringify({
       clientId: "123456789-fixture.apps.googleusercontent.com", subject: "selected", sessions: [],
+      invite: { email: "invited@example.test", clientId: "123456789-fixture.apps.googleusercontent.com",
+        subject: null, sessions: [], chatId: require("node:crypto").randomUUID() },
     }));
   }
   if (ownerPc) await require("./smokePcVoice").writeSpeechFixture(fakeMicrophonePath, "Show system information");

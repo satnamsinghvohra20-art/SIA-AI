@@ -332,7 +332,7 @@ function createAccountsRouter({ store = createAccountStore(), verify = verifyGoo
 }
 
 // The hosted Google flow and the local account harness share only text chat.
-function installMemberChat(router, { store, running, approved, route, chatLimiter, answer }) {
+function installMemberChat(router, { store, running, approved, route, chatLimiter, answer, quickReply }) {
   router.get("/chats", route(async (req, res) => {
     res.json(await store.read(await approved(req)));
   }));
@@ -394,12 +394,18 @@ function installMemberChat(router, { store, running, approved, route, chatLimite
       if (requestId) user.requestId = requestId;
       let text;
       try {
-        text = await answer({
+        text = quickReply?.(user.content, req.body.timeZone) ?? await answer({
           model: "openrouter/free", strictModel: true, max_tokens: 750,
           messages: [{ role: "system", content: "You are SIA, a helpful text assistant. You cannot control devices, access accounts, or perform external actions in this chat." },
             ...previous.slice(-12).concat(user).map(({ role, content }) => ({ role, content }))],
         });
-      } catch { throw issue(503, "Free chat is unavailable right now. Try again later."); }
+      } catch (error) {
+        if (error?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /free-models-per-day/i.test(error?.message || "")) {
+          throw issue(503, "The daily free AI limit has been reached. Try again after the limit resets.");
+        }
+        if (/\breturned 429\b/i.test(error?.message || "")) throw issue(503, "The free AI service is busy. Wait a moment before sending again.");
+        throw issue(503, "Free chat is unavailable right now. Try again later.");
+      }
       if (typeof text !== "string" || !text.trim()) throw issue(503, "No reply was available. Try again.");
       if (await approved(req) !== key) throw issue(403, "Access changed. Sign in again.");
       const reply = { role: "assistant", content: text.trim().slice(0, 12000), at: Date.now() };

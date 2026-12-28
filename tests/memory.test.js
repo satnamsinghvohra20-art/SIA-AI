@@ -31,6 +31,23 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
+  await t.test("recovery IDs cannot replace record IDs and are cleared on edit", async () => {
+    const session = "recovery-fields";
+    const id = require("node:crypto").randomUUID();
+    await brain.appendMessage(session, "user", "First draft", {clientTurnId:id});
+    await brain.appendMessage(session, "user", "Second", {clientTurnId:"private text"});
+    await brain.appendMessage(session, "user", "Third", {clientTurnId:{id}});
+    const [first, second, third] = brain.readHistory(session).messages;
+    assert.equal(first.clientTurnId, id);
+    assert.notEqual(first.id, id);
+    assert.equal(second.clientTurnId, undefined);
+    assert.equal(third.clientTurnId, undefined);
+    const edited = brain.replaceRecentUserMessage(session, first.id, "Revised").message;
+    assert.equal(edited.id, first.id);
+    assert.equal(edited.clientTurnId, undefined);
+    assert.equal(brain.readHistory(session).messages[0].clientTurnId, undefined);
+  });
+
   await t.test("a locked Markdown snapshot cannot turn a saved message into a failed chat", async locked => {
     const sync = require("node:fs");
     const original = sync.renameSync;

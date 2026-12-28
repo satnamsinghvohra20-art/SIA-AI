@@ -5,7 +5,7 @@
 <!-- portfolio-summary:start -->
 ## Project overview
 **About:** Multi-model AI assistant and orchestration platform with secure access controls and connected automation tools.
-[Open SIA](https://sia-production-b745073e.up.railway.app/). Only the configured owner Google account can sign in.
+[Open SIA](https://sia-production-b745073e.up.railway.app/). Google sign-in is limited to the configured owner and one optional private invitation.
 <!-- portfolio-summary:end -->
 
 One chat box. SIA classifies requests and routes them through configured
@@ -22,13 +22,17 @@ deployment to other people.
 
 ## Sign in to SIA
 
-Choose **Continue with Google**. SIA accepts only the Google identity stored in
-its private owner record. Other verified Google accounts are denied and do not
-receive a member workspace. The owner receives chat, memory and device tools.
+Choose **Continue with Google** on the home page. The owner receives chat,
+memory and device tools. An invited user gets a separate chat history and
+free text replies. The invitation grants no access to owner conversations,
+PC controls, WhatsApp, memory exports or companion pairing.
+Free AI usage is shared. Greetings, simple two-integer calculations and
+date or time queries in invited chat work without a model request. When the
+free limit is reached, other questions may have to wait for the quota reset.
 **Remember this device** keeps a session for up to 30 days. Sign out on shared devices.
 
-The hosted server does not offer password login, a member workspace or a user
-directory. The Google client must allow the owner account to sign in.
+The hosted server does not offer password login, public registration or a
+user directory. The Google client must allow each account to sign in.
 
 ### Private owner configuration
 
@@ -45,11 +49,25 @@ match exactly one approved, previously verified Google member. The command
 refuses to replace an existing owner. Keep all personal identifiers and
 secrets out of version control.
 
-The previous account UI is reserved for the isolated loopback development
+### Optional private invitation
+
+In a trusted server console, set `SIA_INVITE_EMAIL` for one command only.
+Run `node --use-system-ca scripts/configureGoogleInvite.js allow` with the
+same account database as SIA. Use one exact Gmail address. No invitation
+email is sent. The first verified sign-in links the invitation to Google's
+account identifier. Future attempts must match both the address and identifier.
+Each invited session is checked separately from the owner's sessions.
+
+To revoke, supply the same address and run
+`node --use-system-ca scripts/configureGoogleInvite.js revoke`. This ends
+invited access. Revocation preserves the stored chat record. A new invitation
+starts with an empty history. The command refuses to replace an active invite.
+
+The previous password and administration UI is reserved for the isolated loopback development
 harness. It requires both `HOST=127.0.0.1` and the explicit `--local-accounts`
 argument. Do not expose that harness or point it at production data.
-Run `npm run smoke:owner` to test the default sign-in flow using simulated
-identities in a temporary profile.
+Run `npm run smoke:owner` to test owner, invited and denied sign-ins, private
+history and lost replies using simulated identities in a temporary profile.
 
 After a Railway deploy, run `npm run smoke:hosted -- https://YOUR-SIA-HOST`
 from the clean checkout you deployed. Replace the example URL with your

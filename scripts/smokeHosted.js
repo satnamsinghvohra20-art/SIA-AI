@@ -57,6 +57,16 @@ async function checkRelease(url) {
     const html = (await response.text()).replaceAll("\r\n", "\n");
     if (html !== read("owner-login.html")) throw new Error("Expected the private Google sign-in page");
   });
+  for (const name of ["owner-login", "accounts"]) {
+    const file = name === "owner-login" ? "owner-login.html" : "member.html";
+    const version = read(file).match(new RegExp(name + "\\.js\\?v=([\\d.]+)"))?.[1];
+    if (!version) throw new Error("Missing sign-in script version");
+    check("/" + name + ".js?v=" + version, 200, async response => {
+      if ((await response.text()).replaceAll("\r\n", "\n") !== read(name + ".js")) throw new Error("Unexpected sign-in script");
+    });
+  }
+  check("/api/accounts/chats", 401);
+  check("/api/accounts/admin", 401);
   for (const oldLink of ["/member.html", "/accounts.html"]) {
     check(oldLink, 302, response => {
       if (response.headers.get("location") !== "/") throw new Error("Expected redirect to home");

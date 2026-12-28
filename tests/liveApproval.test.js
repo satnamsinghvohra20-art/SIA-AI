@@ -239,7 +239,7 @@ test("reload restores an actionable card once without submitting it", async () =
   });
   ctx.document.getElementById = () => null;
   ctx.document.querySelectorAll = () => bubble.children;
-  vm.runInContext(src.slice(src.indexOf("function loadHistory("), src.indexOf("function renderConversationList")), ctx);
+  vm.runInContext(src.slice(src.indexOf("function reconcileChatTurns("), src.indexOf("function renderConversationList")), ctx);
   for (let i = 0; i < 2; i++) {
     ctx.loadHistory();
     await new Promise(resolve => setImmediate(resolve));

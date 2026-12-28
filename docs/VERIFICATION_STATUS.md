@@ -5,6 +5,10 @@ Results describe the tested revision and observations, not permanent service ava
 
 ## Verified in this audit
 
+In an isolated browser, checking history after two exchanges displayed six bubbles for four saved records. With the fix, the browser matched each existing message to its saved ID. The owner test also dropped a chat response and the initial Device Control response after dispatch, then checked all eight saved messages in order. The simulated companion received exactly one send for each of three commands. A separate request with the same text but no saved response retained its interruption warning.
+
+The isolated Google test accepted the configured owner and a single invited account, rejected an unrelated identity, and restored a separate invited chat after refresh. HTTP checks covered a wrong audience, an unverified email, a different Google identifier using the same address, denial of owner routes, logout and invitation revocation. These checks used simulated Google identities and a simulated free reply.
+
 The owner browser test now delays the first conversation list and chat response to reproduce sending during startup. Before the fix, Edge stayed at “Waiting for SIA…” with Send disabled. After the fix, the same controlled timing passed twice in Edge and once in Chrome. The browser test uses an isolated account and a simulated WhatsApp companion.
 
 On Railway, a temporary conversation created before revision `67860b3` survived the rollout. The saved message IDs, timestamps, text, title, pin and search result matched. The temporary conversation was then deleted and its removal verified.
@@ -17,7 +21,8 @@ The Windows replacement test once timed out before the new companion saved its p
 
 | Area | Evidence | Limits |
 | --- | --- | --- |
-| Automated regression suite | All 822 tests passed with no skips or failures on Windows. Earlier checks also passed for `smoke:browser`, `smoke:owner-pc`, `smoke:pc-voice`, five workflows and the isolated legacy Accounts harness. | Provider and companion results are simulated unless explicitly described as live. The legacy Accounts check does not describe hosted access. Generated audio cannot verify a physical microphone. |
+| Automated regression suite | All 826 tests passed with no skips or failures on Windows. Chrome and Edge both passed the invitation and recovery checks. The five workflow tests and isolated legacy Accounts harness passed. | Provider and companion results are simulated unless explicitly described as live. The legacy Accounts check does not describe hosted access. Generated audio cannot verify a physical microphone. |
+| Invited chat at the free limit | A free provider call returned HTTP 429. The configured local key reported zero remaining free requests. A separate local request for 23 times 19 returned 437, saved both messages and reused the result when the same request ID was submitted again, with zero inference calls. | This does not measure the current Railway provider balance. More complex questions still require an available free AI model. |
 | Short WhatsApp requests | Reproduced an internal error in the chat stream when no companion was connected. The owner browser test in isolated Chrome and Edge sessions checked the offline explanation, an exact multi-word contact, one send and a refresh without replay. Local API tests also covered an international number, duplicate submission, ambiguous contacts and a missing receipt. | The tests used a simulated browser companion and did not contact any real WhatsApp recipient. |
 | WhatsApp recipient coverage | A separate local check passed 120 commands through the parser, submission check and send handler. Each of 25 names and five international numbers was tested with four command forms. All 100 name lookups and 120 outgoing requests matched the expected fields. | A simulated companion checked the requests. This does not verify a real WhatsApp session or delivery. |
 | Private workspace | The owner used Google sign-in in Edge before the rollout. The existing Edge tab showed the owner workspace and saved history after deployment of `957ff39`. Signed-out requests to that revision returned the private Google login, redirected both former member links to the home page, and denied conversation and desktop status access with HTTP 401. | The existing tab alone does not establish a fresh login after deployment. HTTP and browser fixtures verified denial for other Google identities. |
@@ -68,7 +73,7 @@ The Windows replacement test once timed out before the new companion saved its p
 
 ## Pending live verification
 
-- **Google sign-in** still needs a fresh login on the new revision and denial with a second authorized test identity. Automated checks cover both roles with simulated Google accounts.
+- **Google sign-in** still needs a fresh login on the deployed revision with the owner and the invited account. The simulated identities do not verify access through Google's account chooser.
 
 - **Browser and desktop actions** still need testing on other PCs and browsers.
   A connected companion in one session does not verify another session.

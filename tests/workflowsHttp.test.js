@@ -78,6 +78,8 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
       const restored = await history(result.conversationId);
       assert.equal(restored.messages.length, 2);
       assert.equal(restored.messages[1].content, done.answer);
+      assert.equal(done.userMessageId, restored.messages[0].id);
+      assert.equal(done.assistantMessageId, restored.messages[1].id);
       assert.equal(done.userMessageAt, restored.messages[0].at);
       assert.equal(done.assistantMessageAt, restored.messages[1].at);
       assert.ok(Date.parse(done.userMessageAt) <= Date.parse(done.assistantMessageAt));

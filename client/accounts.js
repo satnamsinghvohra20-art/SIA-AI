@@ -671,6 +671,7 @@ async function startMember() {
     try {
       const { chat } = await api("chat", {
         message, chatId, requestId,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         expectedMessageCount: loaded.get(chatId)?.messages.length || 0,
       });
       if (!spoken) drafts.delete(chatId);
