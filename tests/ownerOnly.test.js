@@ -40,6 +40,7 @@ test("one invitation can be revoked without changing the owner or repurposing a 
   const email = randomUUID().replaceAll("-", "") + "@gmail.com";
   await assert.rejects(configureInvite(store, "not an email"));
   await assert.rejects(configureInvite(store, "guest@example.test"));
+  await assert.rejects(configureInvite(store, email, {promote:true}));
   await configureInvite(store, email.toUpperCase());
   assert.equal(record.invite.email, email);
   const key = record.invite.chatId;
@@ -47,6 +48,15 @@ test("one invitation can be revoked without changing the owner or repurposing a 
   assert.equal(record.invite.chatId, key);
   await assert.rejects(configureInvite(store, "b" + email));
   await assert.rejects(configureInvite(store, "b" + email, {revoke:true}));
+  await assert.rejects(configureInvite(store, "b" + email, {promote:true}));
+  record.invite.sessions.push({ key: "guest login" });
+  await configureInvite(store, email, {promote:true});
+  assert.equal(record.invite.role, "owner");
+  assert.deepEqual(record.invite.sessions, []);
+  assert.equal(record.invite.chatId, key);
+  record.invite.sessions.push({ key: "co-owner login" });
+  await configureInvite(store, email, {promote:true});
+  assert.equal(record.invite.sessions.length, 1);
   await configureInvite(store, email, {revoke:true});
   assert.equal(record.invite, undefined);
   await configureInvite(store, email);
@@ -215,6 +225,54 @@ test("the default Google workspace rejects every non-owner and obsolete entry po
   assert.match(await call("/", 200), /id="google-button"/);
 });
 
+test("two verified owners can use the same tools with independent sign-ins and revocation", {timeout:100000}, async t => {
+  const {call, jar, login, store} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+  const identity = () => [...jar.values()].join("; ");
+  const expectOwner = async cookie => {
+    const headers = {cookie};
+    assert.equal((await call("/api/accounts/current", 200, null, headers)).role, "owner");
+    assert.match(await call("/", 200, null, headers), /id="app-root"/);
+    await call("/api/conversations", 200, null, headers);
+    await call("/api/memory/knowledge", 200, null, headers);
+    await call("/api/desktop-companion/status", 200, null, headers);
+    await call("/api/browser-companion/status", 200, null, headers);
+    await call("/api/accounts/chats", 401, null, headers);
+  };
+  await login("selected", 200);
+  const first = identity();
+  const desktopOne = await call("/api/desktop-companion/pair", 200, {});
+  jar.clear();
+  await login("unlisted", 403);
+  await login("invited", 401, "unverified");
+  await login("invited", 401, "wrong-client");
+  assert.equal((await store.read("owner")).invite.subject, null);
+  await login("invited", 200, "", true);
+  const second = identity();
+  assert.equal((await store.read("owner")).invite.subject, "invited");
+  const desktopTwo = await call("/api/desktop-companion/pair", 200, {});
+  assert.notEqual(desktopOne.sessionId, desktopTwo.sessionId);
+  assert.equal(desktopOne.command.split(" ").at(-1), desktopTwo.command.split(" ").at(-1));
+  await expectOwner(first);
+  await expectOwner(second);
+  await call("/api/accounts/logout", 200, {});
+  await call("/api/conversations", 401, null, {cookie:second});
+  await expectOwner(first);
+  await login("different", 403, "changed-subject");
+  await login("invited", 200);
+  const current = identity();
+  await call("/api/accounts/logout", 200, {}, {cookie:first});
+  await expectOwner(current);
+  await call("/api/conversations", 401, null, {cookie:first});
+  await store.update("owner", data => { delete data.invite; });
+  await call("/api/conversations", 401, null, {cookie:current});
+  await login("invited", 403);
+});
+
 test("only the invited verified identity can reach its own saved chat and no owner tools", {timeout:100000}, async t => {
   const {call, jar, login, store} = await privateServer(t);
   await store.update("directory", data => Object.assign(data, { accounts: [owner], clientId }));
@@ -263,6 +321,13 @@ test("only the invited verified identity can reach its own saved chat and no own
   await call("/api/accounts/history", 401, {}, headers);
   headers["X-SIA-Member-Session"] = session.sessionId;
   assert.deepEqual((await call("/api/accounts/history", 200, {chatId:chat.id}, headers)).chat, chat);
+  // An existing guest cookie must never inherit a newly granted role.
+  await store.update("owner", data => { data.invite.role = "owner"; });
+  await call("/api/conversations", 401);
+  await call("/api/accounts/history", 401, {}, headers);
+  assert.equal((await call("/api/accounts/current", 200)).role, "visitor");
+  await login("invited", 200);
+  assert.equal((await call("/api/accounts/current", 200)).role, "owner");
   await store.update("owner", data => { delete data.invite; });
   await call("/api/accounts/history", 401, {}, headers);
   assert.equal((await call("/api/accounts/current", 200)).role,"visitor");

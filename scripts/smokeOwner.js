@@ -127,7 +127,7 @@ async function checkMessaging(browser, base, check) {
 }
 
 // The identity provider and server verification fixture run on loopback only.
-module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) {
+module.exports = async function smokeOwner(browser, base, wait, checkWorkspace, promoteFixture) {
   if (new URL(base).hostname !== "127.0.0.1") throw new Error("Use the isolated browser server.");
   const js = `
     let options;
@@ -189,7 +189,20 @@ module.exports = async function smokeOwner(browser, base, wait, checkWorkspace) 
     await check("document.querySelector('#choose')", "invited sign-out");
     console.log("The invited test account signed in, saved one private chat, recovered it on reload and signed out.");
   }
-  await run("window.testAccount='selected';document.querySelector('#remember').click();document.querySelector('#choose').click();true");
+  await promoteFixture();
+  if (!checkWorkspace) {
+    await run("window.testAccount='invited';document.querySelector('#choose').click();true");
+    await check("document.getElementById('owner-signout')?.hidden===false && document.getElementById('device-control-btn') && !document.getElementById('member')", "second owner workspace");
+    assert.equal(await run("fetch('/api/accounts/current').then(r=>r.json()).then(r=>r.role)"), "owner");
+    await run("window.oldOwnerPage=true;true");
+    await browser.send("Page.reload", {ignoreCache:true});
+    await check("!window.oldOwnerPage && document.getElementById('owner-signout')?.hidden===false", "second owner after reload");
+    await run("document.querySelector('#owner-signout').click();true");
+    await check("document.querySelector('#choose') && !document.getElementById('app-root')", "second owner sign-out");
+    console.log("The promoted test account opened the owner workspace, refreshed and signed out.");
+  }
+  const identity = checkWorkspace ? "invited" : "selected";
+  await run("window.testAccount=" + JSON.stringify(identity) + ";document.querySelector('#remember').click();document.querySelector('#choose').click();true");
   await check("document.getElementById('owner-signout')?.hidden===false && document.querySelector('#message-input')", "main Sia owner workspace");
   assert.equal(await run("document.getElementById('accounts-btn').hidden && !document.getElementById('member')"), true);
   assert.equal(await run("document.documentElement.scrollWidth<=innerWidth"), true);

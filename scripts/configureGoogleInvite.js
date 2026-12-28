@@ -4,7 +4,7 @@
 const { randomUUID } = require("node:crypto");
 const { createAccountStore } = require("../server/accounts/store");
 
-async function configureInvite(store, email, { revoke = false } = {}) {
+async function configureInvite(store, email, { revoke = false, promote = false } = {}) {
   const target = email?.trim().toLowerCase();
   if (!/^[a-z0-9.]+@gmail\.com$/.test(target || "") || target.length > 254) {
     throw new Error("Set SIA_INVITE_EMAIL to one Gmail address.");
@@ -15,6 +15,16 @@ async function configureInvite(store, email, { revoke = false } = {}) {
     }
     if (owner.invite && (owner.invite.email !== target || owner.invite.clientId !== owner.clientId)) {
       throw new Error("A different invitation already exists.");
+    }
+    if (revoke && promote) throw new Error("Choose one invitation action.");
+    if (promote) {
+      if (!owner.invite?.chatId || owner.invite.subject === owner.subject || !Array.isArray(owner.invite.sessions)) {
+        throw new Error("Configure a separate matching invitation first.");
+      }
+      if (owner.invite.role === "owner") return "Second owner already configured.";
+      owner.invite.role = "owner";
+      owner.invite.sessions = [];
+      return "Second owner configured. Sign in through Google.";
     }
     if (revoke) {
       if (!owner.invite) throw new Error("No invitation is configured.");
@@ -30,11 +40,11 @@ async function configureInvite(store, email, { revoke = false } = {}) {
 if (require.main === module) {
   require("dotenv").config({ quiet: true });
   const mode = process.argv[2];
-  if (mode !== "allow" && mode !== "revoke") {
-    console.error("Choose allow or revoke.");
+  if (!["allow", "promote", "revoke"].includes(mode)) {
+    console.error("Choose allow, promote or revoke.");
     process.exitCode = 1;
   } else {
-    configureInvite(createAccountStore(), process.env.SIA_INVITE_EMAIL, { revoke: mode === "revoke" })
+    configureInvite(createAccountStore(), process.env.SIA_INVITE_EMAIL, { revoke: mode === "revoke", promote: mode === "promote" })
       .then(message => console.log(message))
       .catch(() => {
         console.error("Could not update access. Check the owner, invited account and private storage configuration.");

@@ -22,9 +22,9 @@ deployment to other people.
 
 ## Sign in to SIA
 
-Choose **Continue with Google** on the home page. The owner receives chat,
-memory and device tools. An invited user gets a separate chat history and
-free text replies. The invitation grants no access to owner conversations,
+Choose **Continue with Google** on the home page. Owners receive chat,
+memory and device tools. An invitation starts with separate chat history and
+free text replies. This default chat-only role grants no access to owner conversations,
 PC controls, WhatsApp, memory exports or companion pairing.
 Free AI usage is shared. Greetings, simple two-integer calculations and
 date or time queries in invited chat work without a model request. When the
@@ -58,9 +58,17 @@ email is sent. The first verified sign-in links the invitation to Google's
 account identifier. Future attempts must match both the address and identifier.
 Each invited session is checked separately from the owner's sessions.
 
+To give this exact account full SIA owner access, supply the same address and run
+`node --use-system-ca scripts/configureGoogleInvite.js promote`. This closes
+existing chat-only sessions. A fresh verified Google sign-in opens the main
+workspace. Both owners can control the same paired desktop and change its
+pairing. Browser sessions keep their own chat history, memory and browser
+companion connections. Signing out of one session leaves the others active.
+
 To revoke, supply the same address and run
 `node --use-system-ca scripts/configureGoogleInvite.js revoke`. This ends
-invited access. Revocation preserves the stored chat record. A new invitation
+the invited account's access, including any owner role. Revocation preserves
+the stored chat record. A new invitation
 starts with an empty history. The command refuses to replace an active invite.
 
 The previous password and administration UI is reserved for the isolated loopback development

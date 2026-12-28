@@ -649,9 +649,17 @@ async function main() {
       devtools.send("Log.enable"),
     ]);
     if (ownerSmoke) {
+      const promoteFixture = async () => {
+        const file = path.join(dataDir, "accounts", "owner.json");
+        const record = JSON.parse(await fs.readFile(file, "utf8"));
+        if (record.invite.email !== "invited@example.test") throw new Error("Missing test invitation.");
+        record.invite.role = "owner";
+        record.invite.sessions = [];
+        await fs.writeFile(file, JSON.stringify(record));
+      };
       await require("./smokeOwner")(devtools, baseUrl, waitForPageValue, ownerPc
         ? () => require("./smokeOwnerPc")(devtools, baseUrl, dataDir, waitForPageValue, stopProcess)
-        : undefined);
+        : undefined, promoteFixture);
       if (browserErrors.exceptions.length) throw new Error("Browser exception in owner flow.");
       return;
     }

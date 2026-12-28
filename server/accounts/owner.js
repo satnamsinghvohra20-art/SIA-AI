@@ -22,6 +22,12 @@ function requireConfig(config) {
   return config;
 }
 
+function activeInvite(owner) {
+  const invite = owner.invite;
+  return invite?.subject && invite.subject !== owner.subject && invite.clientId === owner.clientId &&
+    invite.chatId && Array.isArray(invite.sessions) ? invite : null;
+}
+
 function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify, chatLimiter, answer }) {
   const router = Router();
   const read = async () => requireConfig(await store.read("owner"));
@@ -37,7 +43,13 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     const key = keyFor(req);
     if (!key) return false;
     const owner = await read();
-    return owner.sessions.some(row => row.key === key && row.expiresAt > Date.now());
+    const current = row => row.key === key && row.expiresAt > Date.now();
+    if (owner.sessions.some(current)) return true;
+    const invite = activeInvite(owner);
+    // A previous chat-only login cannot become an owner session. A fresh
+    // verified Google login must have issued this cookie for this role.
+    return invite?.role === "owner" && invite.sessions.some(row =>
+      current(row) && row.role === "owner" && row.subject === invite.subject && row.email === invite.email);
   };
   router.signedIn = signedIn;
   // Only a private, preconfigured invitation can issue a guest cookie.
@@ -45,8 +57,8 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   async function invited(req) {
     const key = keyFor(req, true);
     if (!key) return null;
-    const { invite, clientId, subject } = await read();
-    if (!invite?.subject || invite.subject === subject || invite.clientId !== clientId || !invite.chatId) return null;
+    const invite = activeInvite(await read());
+    if (!invite || invite.role === "owner") return null;
     const session = invite.sessions.find(row => row.key === key && row.expiresAt > Date.now());
     return session ? { invite, session } : null;
   }
@@ -81,11 +93,13 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
       if (config.clientId !== clientId) throw issue(403, "Google sign-in settings changed. Reload the page.");
       if (config.subject !== claims.sub) {
         const email = claims.email.toLowerCase();
+        const ownerAccess = config.invite?.role === "owner";
         const allowed = owner => owner.clientId === clientId && owner.subject !== claims.sub &&
           owner.invite?.clientId === clientId && owner.invite.email === email &&
+          owner.invite.role === config.invite.role &&
           (owner.invite.subject === null || owner.invite.subject === claims.sub);
         if (!allowed(config)) throw issue(403, "This Google account does not have access to SIA.");
-        const cookie = "guest-" + randomBytes(32).toString("hex");
+        const cookie = (ownerAccess ? "google-" : "guest-") + randomBytes(32).toString("hex");
         const remembered = req.body.rememberDevice === true;
         await store.update("owner", owner => {
           requireConfig(owner);
@@ -99,10 +113,11 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
           invite.name = typeof claims.name === "string" ? claims.name.trim().slice(0, 100) : "";
           const now = Date.now();
           invite.sessions = invite.sessions.filter(row => row.expiresAt > now).slice(0, 19);
-          invite.sessions.unshift({ key: digest(cookie), id: randomUUID(), remembered, expiresAt: now + auth.AUTH_MAX_AGE_MS });
+          invite.sessions.unshift({ key: digest(cookie), id: randomUUID(), remembered, expiresAt: now + auth.AUTH_MAX_AGE_MS,
+            ...(ownerAccess ? { role: "owner", subject: claims.sub, email } : {}) });
         });
         auth.setSignInCookie(res, cookie, remembered);
-        return res.json({ ok: true, role: "member" });
+        return res.json({ ok: true, role: ownerAccess ? "owner" : "member" });
       }
       const cookie = "google-" + randomBytes(32).toString("hex");
       await store.update("owner", owner => {
@@ -133,8 +148,9 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     const guest = keyFor(req, true);
     if (key || guest) await store.update("owner", owner => {
       requireConfig(owner);
-      const record = guest ? owner.invite : owner;
-      if (record) record.sessions = record.sessions.filter(row => row.key !== (key || guest) && row.expiresAt > Date.now());
+      const keep = row => row.key !== (key || guest) && row.expiresAt > Date.now();
+      if (key) owner.sessions = owner.sessions.filter(keep);
+      if (owner.invite) owner.invite.sessions = owner.invite.sessions.filter(keep);
     });
     auth.clearAuthCookie(res);
     res.json({ ok: true });
