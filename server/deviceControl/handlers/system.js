@@ -477,6 +477,16 @@ function webSearchUrl(platform, query) {
   return buildDeepServiceUrl(name, query);
 }
 
+// When a source and target are supplied, do not ask the website to guess
+// the language of a short word. Preserve automatic detection otherwise.
+const translationLanguages = new Map(Object.entries({
+  english: "en", hindi: "hi", punjabi: "pa", marathi: "mr", gujarati: "gu",
+  bengali: "bn", urdu: "ur", tamil: "ta", telugu: "te", kannada: "kn",
+  malayalam: "ml", french: "fr", spanish: "es", german: "de", japanese: "ja",
+  portuguese: "pt", italian: "it", arabic: "ar", korean: "ko", dutch: "nl",
+  russian: "ru", turkish: "tr", chinese: "zh-CN",
+}));
+
 function buildDeepServiceUrl(serviceName, query) {
   const s = String(serviceName || "").toLowerCase().trim();
   const rawQ = String(query || "").trim();
@@ -599,7 +609,13 @@ function buildDeepServiceUrl(serviceName, query) {
     return q ? `https://news.google.com/search?q=${q}` : "https://news.google.com";
   }
   if (s.includes("translate") || s.includes("google translate")) {
-    return q ? `https://translate.google.com/?sl=auto&tl=en&text=${q}` : "https://translate.google.com";
+    if (!rawQ) return "https://translate.google.com";
+    const pair = rawQ.match(/^(.+)\s+from\s+([a-z]+)\s+(?:in)?to\s+([a-z]+)$/i);
+    const source = pair ? translationLanguages.get(pair[2].toLowerCase()) : "auto";
+    const target = pair ? translationLanguages.get(pair[3].toLowerCase()) : "en";
+    if (!source || !target) throw new Error("I couldn't match those language names. Check them in Google Translate.");
+    const phrase = pair ? pair[1].replace(/^"(.+)"$/, "$1") : rawQ;
+    return "https://translate.google.com/?sl=" + source + "&tl=" + target + "&text=" + encodeURIComponent(phrase) + "&op=translate";
   }
   if (s.includes("scholar") || s.includes("google scholar")) {
     return q ? `https://scholar.google.com/scholar?q=${q}` : "https://scholar.google.com";

@@ -32,6 +32,9 @@ test("web searches preserve the query and use the intended site, never Start app
     ["Find fastapi on PyPI", "https://pypi.org/project/fastapi/"],
     ["Find web frameworks on PyPI", "https://pypi.org/search/?q=web%20frameworks"],
     ["Find Flask on pypi.org", "https://pypi.org/project/Flask/"],
+    ["Translate bonjour from French to English on Google Translate", "https://translate.google.com/?sl=fr&tl=en&text=bonjour&op=translate"],
+    ["Open Google Translate with query Hello from English to Punjabi", "https://translate.google.com/?sl=en&tl=pa&text=Hello&op=translate"],
+    ["Search for buenos dias on Google Translate", "https://translate.google.com/?sl=auto&tl=en&text=buenos%20dias&op=translate"],
     ["Search for Goa in winter on Google Maps", "https://www.google.com/maps/search/Goa%20in%20winter"],
     ["Open MDN and search for Array.map", "https://developer.mozilla.org/en-US/search?q=Array.map"],
     ["Look up tea & coffee on DuckDuckGo", "https://duckduckgo.com/?q=tea%20%26%20coffee"],
@@ -54,12 +57,14 @@ test("web searches preserve the query and use the intended site, never Start app
 test("unknown services, protected actions and browser failures cannot produce a false success", async t => {
   const seen = hosted(t);
   for (const task of ["Find report in private notes", "Search for item on notgoogle.example", "Find test on WhatsApp",
-    "Open https://user:password@example.org/"]) {
+    "Translate hello from English to Unknown on Google Translate",
+    "Open notgoogle.example with query private", "Open https://user:password@example.org/"]) {
     const result = await tryFastDispatch(task, ctx);
     assert.equal(result.ok, false, task);
     assert.deepEqual(seen, []);
   }
   assert.equal((await tryFastDispatch("Find the cheapest monitor on Amazon and add it to my cart", ctx)).deferredForApproval, true);
+  assert.equal((await tryFastDispatch("Translate bonjour from French to English", ctx)).matched, false);
   const failure = await tryFastDispatch("Find FastAPI on PyPI", { sessionId: "offline" });
   assert.equal(failure.ok, false);
   assert.match(failure.answer, /browser companion is not connected/i);

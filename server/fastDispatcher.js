@@ -214,12 +214,12 @@ function isSafeDeterministicFastIntent(rawText) {
 }
 
 async function searchWebsite(platform, query, context) {
-  const url = system.webSearchUrl(platform, query);
-  if (!url) {
-    return appLaunchExecutionFailure(platform, "browser",
-      new Error("I don't know how to search " + platform + " directly. Give me its search page URL or choose another website."));
-  }
   try {
+    const url = system.webSearchUrl(platform, query);
+    if (!url) {
+      return appLaunchExecutionFailure(platform, "browser",
+        new Error("I don't know how to search " + platform + " directly. Give me its search page URL or choose another website."));
+    }
     const result = await system.openUrl({ url }, { sessionId: context.sessionId, ownerId: context.ownerId });
     return { action: "open_url", params: { query, platform },
       summary: 'Opened ' + platform + ' for "' + query + '"', result };
@@ -482,11 +482,15 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 7. "search for <query> on <engine/site>" or "search <query>" or "google <query>"
+  // A general translation request belongs in chat. Only navigate to this
+  // external service when the user actually names it.
+  const translate = raw.match(/^translate\s+(.+?)\s+(?:on|using|with)\s+google translate$/i);
+  if (translate) return searchWebsite("Google Translate", translate[1], context);
   const searchMatch = raw.match(/^(?:search(?:\s+for)?|google|look up|find)\s+(.+)$/i);
   if (searchMatch && !text.startsWith("search web for news")) {
     const terms = searchMatch[1].trim();
     const first = terms.match(/^([a-z0-9][a-z0-9.\s-]*?)\s+for\s+(.+)$/i);
-    if (first && system.webSearchUrl(first[1], first[2])) return searchWebsite(first[1], first[2], context);
+    if (first && system.webSearchUrl(first[1], "query")) return searchWebsite(first[1], first[2], context);
     const target = terms.match(/^(.+)\s+(?:on|in)\s+([a-z0-9][a-z0-9.\s-]*)$/i);
     if (target) return searchWebsite(target[2].trim(), target[1].trim(), context);
     return searchWebsite("google", terms, context);
@@ -521,6 +525,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (openMatch && !text.startsWith("open file") && !windowInventoryCommand.test(text)) {
     const rawApp = system.normalizeLaunchTarget(cleanOpenTarget(openMatch[1]));
     const query = openMatch[2] ? openMatch[2].trim() : undefined;
+    if (query && /\b(?:with|and)\s+(?:query|search)\s+/i.test(raw)) return searchWebsite(rawApp, query, context);
 
     if (/^https?:\/\//i.test(rawApp)) {
       const target = explicitUrlLaunch(rawApp) || { url: rawApp, reuseOnly: false };
