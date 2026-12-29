@@ -213,6 +213,21 @@ function isSafeDeterministicFastIntent(rawText) {
   ].some((pattern) => pattern.test(text));
 }
 
+async function searchWebsite(platform, query, context) {
+  const url = system.webSearchUrl(platform, query);
+  if (!url) {
+    return appLaunchExecutionFailure(platform, "browser",
+      new Error("I don't know how to search " + platform + " directly. Give me its search page URL or choose another website."));
+  }
+  try {
+    const result = await system.openUrl({ url }, { sessionId: context.sessionId, ownerId: context.ownerId });
+    return { action: "open_url", params: { query, platform },
+      summary: 'Opened ' + platform + ' for "' + query + '"', result };
+  } catch (error) {
+    return appLaunchExecutionFailure(platform, "browser", error);
+  }
+}
+
 async function executeSingleIntent(rawInput, context = {}) {
   const raw = (rawInput || "").trim();
   const text = raw.toLowerCase();
@@ -252,7 +267,9 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (video) return playYouTube(video, context.sessionId);
 
   // 1B. "open <app> and (place order for|order|buy|purchase|search|find|play) <item>"
-  const openAndActionMatch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s]+?)\s+and\s+(?:place\s+order\s+for|order|buy|purchase|shop\s+for|search(?:\s+for)?|find|look\s+up|play)\s+(.+)$/i);
+  const openSearch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s-]+?)\s+and\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$/i);
+  if (openSearch) return searchWebsite(openSearch[1].trim(), openSearch[2].trim(), context);
+  const openAndActionMatch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s]+?)\s+and\s+(?:place\s+order\s+for|order|buy|purchase|shop\s+for|play)\s+(.+)$/i);
   if (openAndActionMatch) {
     const platform = openAndActionMatch[1].trim().toLowerCase();
     const item = openAndActionMatch[2].trim();
@@ -465,24 +482,14 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 7. "search for <query> on <engine/site>" or "search <query>" or "google <query>"
-  const searchMatch = raw.match(/^(?:search(?:\s+for)?|google|look up|find)\s+(.+?)(?:\s+(?:on|in)\s+([a-zA-Z0-9\s]+))?$/i);
+  const searchMatch = raw.match(/^(?:search(?:\s+for)?|google|look up|find)\s+(.+)$/i);
   if (searchMatch && !text.startsWith("search web for news")) {
-    const query = searchMatch[1].trim();
-    const platform = (searchMatch[2] || "google").toLowerCase().trim();
-    let res;
-    let actionName = "open_app";
-    if (platform === "google") {
-      res = await system.openUrl({ url: `https://www.google.com/search?q=${encodeURIComponent(query)}` }, { sessionId: context.sessionId });
-      actionName = "open_url";
-    } else {
-      res = await system.openApp({ app: platform, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
-    }
-    return {
-      action: actionName,
-      params: { query, platform },
-      summary: `Searched for "${query}" on ${platform}`,
-      result: res,
-    };
+    const terms = searchMatch[1].trim();
+    const first = terms.match(/^([a-z0-9][a-z0-9.\s-]*?)\s+for\s+(.+)$/i);
+    if (first && system.webSearchUrl(first[1], first[2])) return searchWebsite(first[1], first[2], context);
+    const target = terms.match(/^(.+)\s+(?:on|in)\s+([a-z0-9][a-z0-9.\s-]*)$/i);
+    if (target) return searchWebsite(target[2].trim(), target[1].trim(), context);
+    return searchWebsite("google", terms, context);
   }
 
   // 8. Close / Quit Application
@@ -498,6 +505,18 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 9. Universal App & Website Launcher
+  // Keep paths, queries and fragments case-sensitive. normalizeLaunchTarget
+  // lowercases app names and the app grammar excludes URL punctuation.
+  const link = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+((?:https?:\/\/|(?:[a-z0-9-]+\.)+[a-z]{2,}\/)[^\s<>"']+)$/i);
+  if (link) {
+    const target = { url: link[1], reuseOnly: false };
+    try {
+      const result = await system.openUrl(target, { sessionId: context.sessionId, ownerId: context.ownerId });
+      return { action: "open_url", params: target, summary: "Opened " + target.url, result };
+    } catch (error) {
+      return appLaunchExecutionFailure("the requested page", "browser", error);
+    }
+  }
   const openMatch = raw.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+([a-zA-Z0-9.:/_\-\s]+?)(?:\s+(?:and|with)\s+(?:search|query|play|order|buy)\s+(.+))?$/i);
   if (openMatch && !text.startsWith("open file") && !windowInventoryCommand.test(text)) {
     const rawApp = system.normalizeLaunchTarget(cleanOpenTarget(openMatch[1]));

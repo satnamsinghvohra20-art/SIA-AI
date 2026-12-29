@@ -233,6 +233,20 @@ const WEB_SERVICES = {
   imdb: "https://www.imdb.com",
   news: "https://news.google.com",
   "google news": "https://news.google.com",
+  "google translate": "https://translate.google.com",
+  "google scholar": "https://scholar.google.com",
+  "stack overflow": "https://stackoverflow.com",
+  pypi: "https://pypi.org",
+  npm: "https://www.npmjs.com",
+  mdn: "https://developer.mozilla.org",
+  duckduckgo: "https://duckduckgo.com",
+  "open library": "https://openlibrary.org",
+  openstreetmap: "https://www.openstreetmap.org",
+  "wikimedia commons": "https://commons.wikimedia.org",
+  "python docs": "https://docs.python.org",
+  "internet archive": "https://archive.org",
+  unsplash: "https://unsplash.com",
+  wiktionary: "https://en.wiktionary.org",
   weather: "https://www.google.com/search?q=weather+today",
 };
 
@@ -439,10 +453,50 @@ async function searchWeb({ query, engine = "google" }, { sessionId = null, owner
   return openUrl({ url: searchUrl, browser: "edge" }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
 }
 
+// Resolve explicit web searches before the app launcher. An unrecognised
+// platform must not start a native program or receive a query meant for a
+// different site merely because its name contains a known brand.
+const searchAliases = new Map([
+  ["wiki", "wikipedia"], ["duck duck go", "duckduckgo"], ["openlibrary", "open library"],
+  ["open street map", "openstreetmap"], ["python documentation", "python docs"],
+  ["en.wikipedia.org", "wikipedia"], ["maps.google.com", "google maps"],
+  ["translate", "google translate"], ["scholar", "google scholar"],
+  ["web", "google"], ["the web", "google"],
+]);
+for (const [name, home] of Object.entries(WEB_SERVICES)) {
+  const host = new URL(home).hostname.replace(/^www\./, "");
+  if (!searchAliases.has(host)) searchAliases.set(host, name);
+}
+
+function webSearchUrl(platform, query) {
+  const key = String(platform).trim().toLowerCase().replace(/^www\./, "").replace(/\s+/g, " ");
+  const name = searchAliases.get(key) || key;
+  if (!Object.hasOwn(WEB_SERVICES, name) &&
+      !["ebay", "soundcloud", "perplexity", "prime video", "amazon video", "yahoo finance", "coinmarketcap", "cricket"].includes(name)) return null;
+  if (!query || /^(?:whatsapp|whatsapp web|telegram|discord|calendar|gcal|google calendar|outlook calendar)$/.test(name)) return null;
+  return buildDeepServiceUrl(name, query);
+}
+
 function buildDeepServiceUrl(serviceName, query) {
   const s = String(serviceName || "").toLowerCase().trim();
   const rawQ = String(query || "").trim();
   const q = encodeURIComponent(rawQ);
+
+  // Use the site's own query format. A single Python package name has a
+  // canonical project page, so avoid the interactive package search for it.
+  if (s === "pypi" && /^[a-z0-9](?:[\w.-]*[a-z0-9])?$/i.test(rawQ)) {
+    return "https://pypi.org/project/" + q + "/";
+  }
+  const searches = {
+    pypi: "/search/?q=", mdn: "/en-US/search?q=", "python docs": "/3/search.html?q=",
+    "open library": "/search?q=", openstreetmap: "/search?query=",
+    "wikimedia commons": "/wiki/Special:MediaSearch?type=image&search=",
+    "internet archive": "/search?query=", wiktionary: "/wiki/Special:Search?search=",
+    unsplash: "/s/photos/",
+  };
+  if (Object.hasOwn(searches, s)) {
+    return WEB_SERVICES[s] + (q ? searches[s] + q : "");
+  }
 
   // Video & Music Streaming
   if (s.includes("youtube") || s === "yt") {
@@ -712,7 +766,7 @@ async function openApp({ app, query }, {
   let explicitQuery = query ? String(query).trim() : "";
 
   // Auto-detect embedded queries like "youtube AC/DC", "spotify daft punk", "google weather"
-  if (!explicitQuery) {
+  if (!explicitQuery && !Object.hasOwn(WEB_SERVICES, name)) {
     for (const prefix of QUERY_SERVICES) {
       if (name.startsWith(`${prefix} `) || name.startsWith(`${prefix}:`)) {
         explicitQuery = name.slice(prefix.length + 1).replace(/^(search|play|find|for)\s+/i, "").trim();
@@ -1647,6 +1701,7 @@ module.exports = {
   normalizeAppName,
   normalizeLaunchTarget,
   normalizeUrl,
+  webSearchUrl,
   WEB_SERVICES,
   KNOWN_APPS: [...Object.keys(APP_MAP[PLATFORM] || {}), ...Object.keys(WEB_SERVICES)],
 };
