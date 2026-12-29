@@ -7,6 +7,7 @@ const { resolveWhatsAppMessageRequest } = require("../whatsappIntent");
 const { prepareWhatsAppSubmission } = require("../whatsappSubmission");
 const { route } = require("../router");
 const { classify } = require("../classifier");
+const { instantAnswer } = require("../instantAnswers");
 const brain = require("../memory/brainStore");
 const memoryPersistence = require("../memoryPersistence");
 const { logStructuredEvent } = require("../structuredLogger");
@@ -89,6 +90,15 @@ function createVoiceCommandHandler({
       if (submission?.duplicate) {
         await saveTurn(rawText, submission.duplicate.error);
         await safeSpeak(submission.duplicate.error);
+        return;
+      }
+      const direct = !submission && instantAnswer(cleanedText, {
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        history: () => brainStore.readHistory?.(sessionId, { limit: 2 })?.messages,
+      });
+      if (direct) {
+        await saveTurn(rawText, direct.answer);
+        await safeSpeak(direct.answer);
         return;
       }
       const classification = submission ? { category: "device_control" } : await classifyText(cleanedText);

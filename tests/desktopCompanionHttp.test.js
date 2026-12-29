@@ -1074,6 +1074,47 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }
   }
   assert.deepEqual(commands, ["list_running_apps", "get_system_info", "list_running_apps", "get_system_info"]);
+  await t.test("a quick background action can finish in the original response with a single execution", async () => {
+    const before = commands.length;
+    const response = await fetch(base + "/api/device/command", {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: "Show system info", background: true, waitForResult: true }),
+    });
+    const snapshot = await response.json();
+    assert.equal(snapshot.status, "done");
+    assert.match(snapshot.finalAnswer, /test-pc/);
+    const stored = await (await fetch(base + "/api/device/task/" + snapshot.taskId, { headers: { Cookie: cookie } })).json();
+    assert.equal(stored.finalAnswer, snapshot.finalAnswer);
+    assert.deepEqual(commands.slice(before), ["get_system_info"]);
+  });
+  await t.test("a status read waits for the existing PC action and never starts it again", async () => {
+    const before = commands.length;
+    ws.off("message", handleInfo);
+    const reply = raw => {
+      if (JSON.parse(raw.toString()).action === "get_system_info") setTimeout(() => handleInfo(raw), 200);
+    };
+    ws.on("message", reply);
+    try {
+      const response = await fetch(base + "/api/device/command", {
+        method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction: "Show system info", background: true }),
+      });
+      const initial = await response.json();
+      assert.equal(initial.status, "running");
+      const status = await fetch(base + "/api/device/task/" + initial.taskId, {
+        headers: { Cookie: cookie, "X-SIA-Wait-For-Update": "1" },
+      });
+      assert.equal(status.headers.get("X-SIA-Waited"), "1");
+      const result = await status.json();
+      assert.equal(result.taskId, initial.taskId);
+      assert.equal(result.status, "done");
+      assert.match(result.finalAnswer, /test-pc/);
+      assert.deepEqual(commands.slice(before), ["get_system_info"]);
+    } finally {
+      ws.off("message", reply);
+      ws.on("message", handleInfo);
+    }
+  });
   for (const [path, key, instruction] of [
     ["chat/stream", "message", "Which apps are running right now?"],
     ["chat", "message", "What apps are open on my laptop?"],

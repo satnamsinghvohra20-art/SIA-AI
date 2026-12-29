@@ -3138,6 +3138,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       signal: AbortSignal.timeout(90_000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: cleanedCommand, forceCategory, forceModel, conversationId, clientTurnId,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         whatsAppSendId: whatsAppSubmissionId(cleanedCommand) }),
     });
     if (generation !== historyGeneration) return;
@@ -4136,6 +4137,7 @@ composer.addEventListener("submit", async (e) => {
         conversationId,
         editedMessageId,
         workflow: submittedWorkflow,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         whatsAppSendId,
         clientTurnId,
       }),
@@ -4168,6 +4170,9 @@ composer.addEventListener("submit", async (e) => {
       const lines = buffer.split("\n\n");
       buffer = lines.pop() || "";
 
+      // A single network read often contains many tokens. Format the
+      // accumulated text once per read without delaying spoken sentences.
+      let renderPending = false;
       for (const block of lines) {
         if (!block.trim()) continue;
         const eventMatch = block.match(/event:\s*([^\n]+)/);
@@ -4266,13 +4271,11 @@ composer.addEventListener("submit", async (e) => {
           const progressText = eventData.content.trim();
           if (progressText) {
             accumulatedContent += `${progressText}\n\n`;
-            bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
-            scrollToBottom();
+            renderPending = true;
           }
         } else if (eventName === "token") {
           accumulatedContent += eventData.content || "";
-          bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
-          scrollToBottom();
+          renderPending = true;
 
           // Incremental Streaming Sentence Speech Synthesis
           if (streamSpeechId === currentTtsRequestId && (autoVoiceEnabled || isLiveModeActive)) {
@@ -4334,6 +4337,7 @@ composer.addEventListener("submit", async (e) => {
           if (!attachedFiles.length) enableMessageEdit(userElement, eventData.userMessageId);
           accumulatedContent = eventData.answer || accumulatedContent;
           bubbleText.innerHTML = formatMarkdown(accumulatedContent);
+          scrollToBottom();
           speakBtn.style.display = "inline-flex";
           copyResponseBtn.style.display = "inline-flex";
           speakBtn.addEventListener("click", () => {
@@ -4353,6 +4357,10 @@ composer.addEventListener("submit", async (e) => {
         } else if (eventName === "error") {
           streamFailure = eventData.error || "SIA could not finish this request.";
         }
+      }
+      if (renderPending && !streamFinished && !streamFailure) {
+        bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
+        scrollToBottom();
       }
     }
 
@@ -4761,18 +4769,23 @@ async function pollDeviceTask(taskId, {
   onWait = text => deviceLogLine(text, "info"),
   reviewChat = null,
 } = {}) {
+  // New servers wait for the next result on the status read itself. Keep
+  // local pacing for older servers, review requests and network errors.
   let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
+  let delayBeforeRead = false;
   let waitingNoticeShown = false;
   const query = reviewChat ? "?review=1&conversationId=" + encodeURIComponent(reviewChat) : "";
 
   while (isCurrent()) {
-    await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    if (delayBeforeRead) await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    delayBeforeRead = true;
     if (!isCurrent()) return;
     let snapshot;
     try {
       const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}` + query, {
         credentials: "same-origin",
         cache: "no-store",
+        headers: reviewChat ? {} : { "X-SIA-Wait-For-Update": "1" },
         signal: globalThis.AbortSignal?.timeout?.(15000),
       });
       if (!isCurrent()) return;
@@ -4797,6 +4810,7 @@ async function pollDeviceTask(taskId, {
         if (!matches || !validTaskStatus(snapshot)) {
           throw new Error("Invalid task status.");
         }
+        delayBeforeRead = response.headers?.get?.("X-SIA-Waited") !== "1";
       }
       retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
       waitingNoticeShown = false;
@@ -4885,7 +4899,7 @@ async function executeDeviceInstruction(instruction) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, background: true, conversationId: activeConversationId, clientTurnId,
+      body: JSON.stringify({ instruction, background: true, waitForResult: true, conversationId: activeConversationId, clientTurnId,
         whatsAppSendId: whatsAppSubmissionId(instruction) }),
     });
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");

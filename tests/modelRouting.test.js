@@ -368,6 +368,26 @@ test("a reasoning-only response cannot become the chat answer", async (t) => {
   assert.equal(await request(), "Final reply.");
 });
 
+test("failed streaming requests try each local inference endpoint at most once", async () => {
+  const provider = mockProvider({ failAll: true });
+  const localBrain = require("../server/localBrain");
+  const original = localBrain.generateLocalFallback;
+  const calls = [];
+  process.env.SIA_FREE_ONLY = "true";
+  localBrain.generateLocalFallback = async () => { calls.push("server"); throw new Error("server offline"); };
+  try {
+    await assert.rejects(streamOpenRouterCompletion({
+      model: primaryModel,
+      messages: [{ role: "user", content: "Write a short story" }],
+      localFallback: async () => { calls.push("pc"); throw new Error("PC offline"); },
+    }), /server offline/);
+    assert.deepEqual(calls, ["pc", "server"]);
+  } finally {
+    localBrain.generateLocalFallback = original;
+    provider.restore();
+  }
+});
+
 test("chat streams a response from the paired local model after free providers fail", async () => {
   const provider = mockProvider({ failAll: true, providerStatus: 429, providerError: "rate limited" });
   process.env.SIA_FREE_ONLY = "true";

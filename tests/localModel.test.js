@@ -87,6 +87,32 @@ test("local inference reports Ollama unavailable after the discovery retry fails
   assert.equal(tagAttempts, 2);
 });
 
+test("repeated and concurrent requests share model discovery but never replies or tool actions", async () => {
+  let lookups = 0, calls = 0;
+  const infer = createLocalOllamaInference({
+    fetchImpl: async (url, options) => {
+      if (url.endsWith("/api/tags")) {
+        lookups++;
+        return jsonResponse({ models: [{ name: lookups === 1 ? "first" : "replacement" }] });
+      }
+      ++calls;
+      const body = JSON.parse(options.body);
+      if (calls === 4) return { ok: false, status: 404 };
+      return jsonResponse({ message: { content: body.messages.at(-1).content } });
+    },
+  });
+  const ask = content => infer({ messages: [{ role: "user", content }] });
+  const pair = await Promise.all([ask("one"), ask("two")]);
+  assert.deepEqual(pair.map(reply => reply.content), ["one", "two"]);
+  assert.equal((await ask("three")).content, "three");
+  assert.equal(lookups, 1);
+  await assert.rejects(ask("four"), /unavailable/);
+  assert.equal(calls, 4);
+  assert.equal((await ask("five")).model, "ollama/replacement");
+  assert.equal(lookups, 2);
+  assert.equal(calls, 5);
+});
+
 test("local inference prefers instruction-tuned Qwen3 for free local responses and tool use", async () => {
   let requestBody;
   const infer = createLocalOllamaInference({

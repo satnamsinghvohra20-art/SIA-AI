@@ -611,6 +611,7 @@ async function streamOpenRouterCompletion({
   localFallback = null,
 }) {
   const requestStartedAt = Date.now();
+  let lastLocalError;
   const completeLocally = async () => {
     if (strictModel) return null;
     const fallbackProviders = [];
@@ -620,24 +621,27 @@ async function streamOpenRouterCompletion({
     fallbackProviders.push(() => generateLocalFallbackFromMessages(messages));
 
     for (const runFallback of fallbackProviders) {
+      let localResult;
       try {
-        const localResult = normalizeLocalFallbackResult(await runFallback());
-        if (!localResult) continue;
-        if (onChunk) {
-          onChunk({ type: "token", content: localResult.content, model: localResult.model });
-          onChunk({ type: "done", content: localResult.content, reasoning: "", model: localResult.model, done: true });
-        }
-        return {
-          answer: localResult.content,
-          reasoning: "",
-          model: localResult.model,
-          modelLabel: localResult.modelLabel,
-          latencyMs: Date.now() - requestStartedAt,
-          usage: localResult.usage,
-        };
+        localResult = normalizeLocalFallbackResult(await runFallback());
       } catch (localError) {
+        lastLocalError = localError;
         logStructuredEvent("openrouter.local_model", { action: "fallback", status: "failed", code: localError?.code || "LOCAL_MODEL_UNAVAILABLE" });
+        continue;
       }
+      if (!localResult) continue;
+      if (onChunk) {
+        onChunk({ type: "token", content: localResult.content, model: localResult.model });
+        onChunk({ type: "done", content: localResult.content, reasoning: "", model: localResult.model, done: true });
+      }
+      return {
+        answer: localResult.content,
+        reasoning: "",
+        model: localResult.model,
+        modelLabel: localResult.modelLabel,
+        latencyMs: Date.now() - requestStartedAt,
+        usage: localResult.usage,
+      };
     }
     return null;
   };
@@ -843,6 +847,8 @@ async function streamOpenRouterCompletion({
     const localResult = await completeLocally();
     if (localResult) return localResult;
     if (lastError?.code === "FREE_DAILY_QUOTA_EXHAUSTED" || /\breturned\s+429\b/i.test(lastError?.message || "")) throw lastError;
+    // Both the PC and server fallback already ran. Don't repeat inference.
+    throw lastLocalError || lastError || new Error("No local model could answer this request.");
   }
 
   // Offline fallback is available only for automatic routing, never a manual model override.
