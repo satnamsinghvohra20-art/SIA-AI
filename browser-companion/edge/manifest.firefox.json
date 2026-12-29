@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SIA Companion",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "description": "Connects SIA to your browser and WhatsApp Web. Choose access for individual websites or all HTTP and HTTPS websites.",
   "permissions": ["tabs", "scripting"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

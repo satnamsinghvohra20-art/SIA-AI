@@ -62,6 +62,19 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
       });
     },
     clickCount: () => clickCount,
+    tables: data => {
+      const makeCell = (text, flag) => Object.assign(new Element(text), {
+        closest: () => null, querySelector: () => flag === "editable" ? {} : null,
+        contains: () => flag !== "occluded",
+      });
+      const tables = data.map(rows => Object.assign(new Element("table"), {
+        caption: new Element("Properties"),
+        rows: rows.map(([name, value, flag]) => Object.assign(new Element(name), {
+          cells: [makeCell(name), makeCell(value, flag)],
+        })),
+      }));
+      document.querySelectorAll = selector => selector === "table" ? tables : [];
+    },
     changeUrl: url => { context.location.href = url; },
     changePrice: text => {
       const query = document.querySelectorAll;
@@ -70,6 +83,25 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
     },
     doubleClickCount: () => doubleClickCount,
   };
+}
+
+for (const [browser, source] of [["Chromium", script], ["Firefox", firefoxScript]]) {
+  test(browser + " reads only requested visible fields from a single matching table", async () => {
+    const page = createPage("Inspect", source);
+    const read = (tableName = "Properties") => page.send("ui_read_screen", { tableFields: ["Author", "Price"], tableName });
+    const rows = [["Price:", "12"], ["Unused", "private"], ["Author", "A. Test"]];
+    page.tables([rows]);
+    assert.deepEqual(JSON.parse(JSON.stringify(await read())), { ok: true, fields: [
+      { name: "Author", value: "A. Test" }, { name: "Price", value: "12" },
+    ] });
+    assert.equal((await read("Details")).ok, false);
+    assert.deepEqual(JSON.parse(JSON.stringify(await page.send("ui_read_screen", { titleOnly: true }))), { ok: true, title: "Product page" });
+    for (const tables of [[rows, rows], [rows.slice(0, 2), rows.slice(2)], [[...rows, rows[0]]],
+      [[rows[0], ["Author", "A", "editable"]]], [[rows[0], ["Author", "A", "occluded"]]]]) {
+      page.tables(tables);
+      assert.equal((await read()).ok, false);
+    }
+  });
 }
 
 test("browser companion clicks only an exactly labeled Add to Cart control", async () => {

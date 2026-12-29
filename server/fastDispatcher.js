@@ -189,6 +189,7 @@ function isSafeDeterministicFastIntent(rawText) {
 
   if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) return true;
   if (explicitUrlLaunch(text)) return true;
+  if (pageReadRequest(text)) return true;
   const query = videoRequest(text);
   if (query) return !containsAnotherTask(query);
 
@@ -228,10 +229,43 @@ async function searchWebsite(platform, query, context) {
   }
 }
 
+function pageReadRequest(text) {
+  if (/^(?:read|get|show)\s+(?:the\s+)?title of (?:the )?(?:current|active) browser (?:page|tab)$/i.test(text)) {
+    return { target: "browser", titleOnly: true };
+  }
+  const table = text.match(/^(?:read|get|extract|show)\s+(?:the\s+)?(.{1,300}?)\s+(?:fields?\s+)?(?:from|in)\s+(?:the\s+)?(?:visible\s+)?(?:([\p{L}\p{N} -]{1,64})\s+)?table on (?:the )?(?:current|active) browser page(?:\.\s*return all (?:\w+ )?values)?$/iu);
+  if (!table) return null;
+  const tableFields = table[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(x => x.trim());
+  if (tableFields.length > 10 || tableFields.some(name => !/^[\p{L}\p{N}][\p{L}\p{N} .()/-]{0,63}$/u.test(name))) return null;
+  return { target: "browser", tableFields, ...(table[2] ? { tableName: table[2].trim() } : {}) };
+}
+
+async function readBrowserPage(params, context) {
+  const reply = await dispatchDeviceAction("ui_read_screen", params, context);
+  const step = { action: "ui_read_screen", params };
+  const fail = error => ({ ...step, summary: error, result: { ok: false, error } });
+  if (!reply?.ok) return fail(reply?.error || "The browser did not confirm the page read.");
+  if (params.titleOnly) {
+    const title = typeof reply.result?.title === "string" && reply.result.title.trim();
+    if (!title) return fail("The current browser page has no readable title.");
+    return { ...step, summary: title, result: { ok: true, title } };
+  }
+  const fields = reply.result?.fields;
+  if (!Array.isArray(fields) || fields.length !== params.tableFields.length ||
+      fields.some((field, i) => field?.name !== params.tableFields[i] ||
+        typeof field.value !== "string" || !field.value.trim() || field.value.length > 2200)) {
+    return fail("I couldn't verify all the table fields. Check that SIA Companion 1.5.15 or later is loaded.");
+  }
+  return { ...step, summary: fields.map(field => field.name + ": " + field.value).join("\n"), result: { ok: true, fields } };
+}
+
 async function executeSingleIntent(rawInput, context = {}) {
   const raw = (rawInput || "").trim();
   const text = raw.toLowerCase();
   if (!text) return null;
+
+  const pageRead = pageReadRequest(raw);
+  if (pageRead) return readBrowserPage(pageRead, context);
 
   // 1A. "open <app> and type <text>"
   const openAndTypeMatch = raw.match(/^(?:open|launch|switch to|start)\s+([a-zA-Z0-9.\s_-]+?)\s+and\s+type\s+(.+)$/i);
@@ -861,7 +895,7 @@ async function tryFastDispatch(rawText, context = {}) {
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     const answer = ok
-      ? (directMatch.action === "list_running_apps" || directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
+      ? (["list_running_apps", "ui_read_screen"].includes(directMatch.action) || directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
         ? directMatch.summary
         : `${directMatch.summary}, sir.`)
       : failureText(directMatch.result, directMatch.summary);

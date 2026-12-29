@@ -26,6 +26,53 @@ function hosted(t) {
 }
 const ctx = { sessionId: "site-test", ownerId: "owner" };
 
+test("browser page reads require complete matching fields and stop subsequent steps on failure", async t => {
+  const { GoalPlanner } = require("../server/goalPlanner");
+  t.mock.method(browser, "isConnected", () => true);
+  let response = { title: "Visible title", visibleElements: ["not requested"] };
+  let sent;
+  t.mock.method(browser, "sendCommand", async (id, type, data) => {
+    assert.equal(type, "SIA_DEVICE_ACTION");
+    assert.equal(data.action, "ui_read_screen");
+    sent = data.params;
+    return response;
+  });
+  const title = await tryFastDispatch("Read the title of the current browser page", ctx);
+  assert.deepEqual(sent, { titleOnly: true });
+  assert.equal(title.answer, "Visible title");
+  assert.doesNotMatch(JSON.stringify(title), /not requested/);
+  const read = "Read the Credits and Reading Level fields from the visible table on the current browser page";
+  assert.equal((await tryFastDispatch(read, ctx)).ok, false);
+  assert.deepEqual(sent, { tableFields: ["Credits", "Reading Level"] });
+  response = { fields: [{ name: "Credits", value: "Editor" }] };
+  const planner = new GoalPlanner();
+  const plan = await planner.executeDAG(planner.decompose(read + " then open Wikipedia"), ctx);
+  assert.equal(plan.completed, false);
+  assert.equal(plan.steps[1].status, "pending");
+  response.fields.push({ name: "Reading Level", value: "42" });
+  const success = await tryFastDispatch(read, ctx);
+  assert.equal(success.answer, "Credits: Editor\nReading Level: 42");
+  response.fields.reverse();
+  assert.equal((await tryFastDispatch(read, ctx)).ok, false);
+  await tryFastDispatch("Read the title, author and language in the About this eBook table on the current browser page. Return all three values.", ctx);
+  assert.deepEqual(sent, { tableFields: ["title", "author", "language"], tableName: "About this eBook" });
+});
+
+test("a successful browser read with a missing-data response is not a completed extraction", async () => {
+  const { stepLoop } = require("../server/deviceControl/agentLoop");
+  const store = require("../server/deviceControl/taskStore");
+  const task = store.createTask("missing-table", "Read the missing rows of this browser page");
+  let read = false;
+  const result = await stepLoop(task, {
+    invokeModel: async () => read
+      ? { content: "The fields are not present in the visible table." }
+      : { tool_calls: [{ id: "screen", type: "function", function: { name: "ui_read_screen", arguments: "{}" } }] },
+    executeActionImpl: async () => { read = true; return { ok: true, result: { visibleElements: [] } }; },
+  });
+  assert.equal(read, true);
+  assert.equal(result.status, "error");
+});
+
 test("web searches preserve the query and use the intended site, never Start apps", async t => {
   const seen = hosted(t);
   for (const [task, url] of [

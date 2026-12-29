@@ -1,5 +1,9 @@
 # SIA Companion
 
+## Visible table reads in 1.5.15
+
+After you reload the extension, try “Open https://www.gutenberg.org/ebooks/11 then scroll down 2 then read Credits and Reading Level from the visible table on the current browser page”. The layout depends on your window size. SIA needs to see both columns of each requested row. You can name up to ten labels from one two-column table. The companion returns the requested values only and stops on missing or ambiguous matches. “Read the title of the current browser page” reads only the tab title.
+
 ## Website access in 1.5.14
 
 Open **SIA Companion** from the browser's Extensions menu. Under **Website access**, select **Allow all websites** and accept the browser prompt. Reopen the popup to verify **All websites enabled (HTTP and HTTPS)**. This applies to that browser profile. Internal browser pages, local files and browser-restricted websites remain outside this permission.

@@ -198,8 +198,56 @@
     return { clicked: true, buttonText: actualLabel, x: Number(params.x), y: Number(params.y), double: params.double === true };
   }
 
+  // Only the requested fields, together in one visible table. Do not
+  // concatenate unrelated rows or collect form fields and hidden text.
+  function readTable(fields, tableName) {
+    if (!Array.isArray(fields) || !fields.length || fields.length > 10 ||
+        fields.some(field => typeof field !== "string" || !field.trim() || field.length > 64)) {
+      throw new Error("Specify up to ten table field names.");
+    }
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const key = text => clean(text).replace(/:$/, "").toLowerCase();
+    const wanted = fields.map(key);
+    if (new Set(wanted).size !== fields.length) throw new Error("Use distinct table field names.");
+    function shown(cell) {
+      if (!visible(cell) || cell.closest('[hidden],[aria-hidden="true"],[inert],form,[contenteditable]') ||
+          cell.querySelector('input,select,textarea,[contenteditable],table,[hidden],[aria-hidden="true"]')) return false;
+      const { x, y } = point(cell);
+      return cell.contains(document.elementFromPoint(x, y));
+    }
+    const candidates = [];
+    for (const table of document.querySelectorAll("table")) {
+      if (!visible(table)) continue;
+      if (tableName) {
+        const before = table.previousElementSibling;
+        const heading = before?.matches("h1,h2,h3,h4,h5,h6") ? before : null;
+        const names = [table.caption?.innerText, table.getAttribute("aria-label"), heading?.innerText];
+        if (!names.some(name => key(name) === key(tableName))) continue;
+      }
+      const found = new Map();
+      for (const row of table.rows) {
+        if (row.cells.length !== 2 || !visible(row)) continue;
+        const [labelCell, valueCell] = row.cells;
+        if (!shown(labelCell) || !shown(valueCell)) continue;
+        const name = key(labelCell.innerText);
+        if (!wanted.includes(name)) continue;
+        const value = clean(valueCell.innerText);
+        if (found.has(name)) throw new Error("A requested label occurs twice. Show a single matching row.");
+        if (value && value.length <= MAX_ROW_TEXT) found.set(name, value);
+      }
+      if (wanted.every(name => found.has(name))) candidates.push(found);
+    }
+    if (candidates.length > 1) throw new Error("More than one table matches. Specify its heading.");
+    if (!candidates.length) throw new Error("I couldn't verify every requested field in one visible table. Scroll the rows into view and retry.");
+    return { fields: fields.map((name, i) => ({ name, value: candidates[0].get(wanted[i]) })) };
+  }
+
   async function run(action, params = {}) {
     if (action === "ui_read_screen") {
+      if (params.titleOnly || params.tableFields) {
+        cartReview = null;
+        return params.titleOnly ? { title: document.title } : readTable(params.tableFields, params.tableName);
+      }
       const screen = readScreen();
       const token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       cartReview = { token, screen: JSON.stringify(screen) };

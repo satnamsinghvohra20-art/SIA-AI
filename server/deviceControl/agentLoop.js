@@ -1291,9 +1291,13 @@ async function stepLoop(task, {
     }
 
     if (calls.length === 0) {
-      const succeeded = task.hasExecutedAction === true && task.lastToolBatchSucceeded === true;
-      task.status = succeeded ? "done" : "error";
       const modelReply = typeof message.content === "string" ? message.content.trim() : "";
+      // A successful screen capture doesn't mean the requested data was found.
+      const missingRead = /^(?:read|extract|get|show)\b/i.test(task.instruction) &&
+        /\b(?:page|browser|table|screen|website|tab)\b/i.test(task.instruction) &&
+        (!modelReply || /\b(?:cannot be read|could not be read|(?:is|are|was|were) not (?:present|visible|available|found)|(?:I |we )(?:cannot|can't|could not|couldn't|was unable to) (?:find|read|verify|locate|see|extract))\b/i.test(modelReply));
+      const succeeded = task.hasExecutedAction === true && task.lastToolBatchSucceeded === true && !missingRead;
+      task.status = succeeded ? "done" : "error";
       const unverifiedCompletionClaim = isUnverifiedCompletionClaim(modelReply);
       if (task.cartVerificationPendingItem) {
         task.status = "error";
