@@ -96,6 +96,11 @@ async function checkBrowserPlan(page, wait, pages, opened) {
       })`, "completed browser plan");
     const saved = await page.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json())`);
     assert.deepEqual(saved.messages.slice(-2).map(m => m.content), [instruction, result.answer]);
+    const displayed = await page.evaluate(`[...chatWindow.querySelectorAll(".msg[data-message-id]")]
+      .map(el => [el.dataset.messageId, el.querySelector("time")?.dateTime])`);
+    const expected = saved.messages.slice(-2).map(m => [m.id, m.at]);
+    assert.deepEqual(displayed.slice(-2), expected, "Device Control should show the saved turn in chat without a reload");
+    for (const [id] of expected) assert.equal(displayed.filter(row => row[0] === id).length, 1);
     return result;
   };
   await page.evaluate('document.getElementById("device-control-btn").click(); true');
@@ -368,4 +373,15 @@ module.exports = async function smokeWorkflows(page, wait, base) {
     await page.evaluate("window.testShop.close(); true");
     if (failure) throw failure;
   }
+  const saved = await page.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId))
+    .then(r => r.json()).then(data => data.messages.map(m => [m.id, m.at]))`);
+  const visible = `[...chatWindow.querySelectorAll(".msg[data-message-id]")]
+    .map(el => [el.dataset.messageId, el.querySelector("time")?.dateTime])`;
+  assert.deepEqual(await page.evaluate(visible), saved, "All saved rows must appear once in order before reload");
+  await page.evaluate("window.beforeDeviceReload = true; true");
+  await page.send("Page.reload");
+  await wait(page, `!window.beforeDeviceReload && typeof historyLoadToken !== "undefined"
+    && historyLoadToken > 0 && !historyLoading`, "the restored device transcript");
+  assert.deepEqual(await page.evaluate(visible), saved, "Reload must preserve device rows, order and timestamps");
+  console.log("Device replies matched history before and after reload.");
 };

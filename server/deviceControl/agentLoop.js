@@ -805,7 +805,7 @@ function snapshot(task) {
     status: task.status,
     log: task.log,
     finalAnswer: task.finalAnswer || null,
-    ...(task.conversationId ? { conversationId: task.conversationId } : {}),
+    ...(task.conversationId ? { conversationId: task.conversationId, ...task.chatMessageInfo } : {}),
     pendingConfirmation: task.pendingConfirmation
       ? {
         confirmationId: task.pendingConfirmation.confirmationId,

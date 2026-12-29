@@ -852,10 +852,16 @@ async function directChatAnswer(req, conversationId, memorySessionId, text) {
 async function persistDeviceTaskMessage(task, role, content, { extractKnowledge = true } = {}) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
   if (!conversations.hasConversation(task.sessionId, task.conversationId)) return;
+  // A failed storage flush can reach the error handler after the record was
+  // appended locally. Never append the same side of this task a second time.
+  if (task.chatMessageInfo?.[role + "MessageId"]) return;
   const state = await brain.appendMessage(task.chatScope, role, content, {
     knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId, extractKnowledge,
   });
-  if (role === "user") task.userMessageId = state.recent_messages.at(-1)?.id || null;
+  const saved = state.recent_messages.at(-1);
+  task.chatMessageInfo ??= {};
+  task.chatMessageInfo[role + "MessageId"] = saved.id;
+  task.chatMessageInfo[role + "MessageAt"] = saved.at;
   conversations.touch(task.sessionId, task.conversationId, role, content);
   await memoryPersistence.flush();
 }
@@ -2222,7 +2228,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       scheduleDeviceWork(req, task, async () => {
         try {
           const dispatch = () => tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId,
-            playbackHistory: playbackHistory(chatScope, () => task.userMessageId) });
+            playbackHistory: playbackHistory(chatScope, () => task.chatMessageInfo?.userMessageId) });
           const parallelRead = conversationId && !compound && isPcStatusRequest(instruction);
           let fastResult;
           if (parallelRead) {
@@ -2489,6 +2495,9 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
     }
     if (chatId && result.status !== "awaiting_confirmation") {
       await appendConversationMessage(req, chatId, memorySessionId, "assistant", result.finalAnswer || "The task ended without a confirmed result.");
+      const saved = { assistantMessageId: req.assistantMessageId, assistantMessageAt: req.assistantMessageAt };
+      if (task) task.chatMessageInfo = { ...task.chatMessageInfo, ...saved };
+      Object.assign(result, saved, { conversationId: chatId });
     }
     res.json(result);
   } catch (err) {

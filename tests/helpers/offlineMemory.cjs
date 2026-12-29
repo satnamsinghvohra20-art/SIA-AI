@@ -22,7 +22,10 @@ Module._load = function(request, parent, isMain) {
       if (/INSERT INTO sia_memory_files/.test(query)) {
         for (let index = 0; index < values.length; index += 2) {
           if (!values[index].endsWith("/chat-history.jsonl")) continue;
-          if (fs.existsSync(path.join(root, "pause-sync"))) throw new Error("Test outage");
+          if (fs.existsSync(path.join(root, "pause-sync")) ||
+              (fs.existsSync(path.join(root, "pause-reply-sync")) && values[index + 1].includes('"role":"assistant"'))) {
+            throw new Error("Test outage");
+          }
           fs.appendFileSync(path.join(root, "synced-transcripts"), JSON.stringify(values.slice(index, index + 2)) + "\n");
         }
       }

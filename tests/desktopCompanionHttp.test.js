@@ -281,6 +281,9 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   });
   const backgroundWhatsAppHistory = await backgroundWhatsAppHistoryResponse.json();
   assert.deepEqual(backgroundWhatsAppHistory.messages.map((message) => message.role), ["user"]);
+  assert.equal(backgroundWhatsAppPending.userMessageId, backgroundWhatsAppHistory.messages[0].id);
+  assert.equal(backgroundWhatsAppPending.userMessageAt, backgroundWhatsAppHistory.messages[0].at);
+  assert.equal(backgroundWhatsAppPending.assistantMessageId, undefined);
   assert.match(backgroundWhatsAppHistory.messages[0].content, /WhatsApp message to anuj/i);
   const backgroundWhatsAppDecline = await fetch(`${base}/api/device/confirm`, {
     method: "POST",
@@ -293,13 +296,21 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     }),
   });
   assert.equal(backgroundWhatsAppDecline.status, 200);
-  assert.equal((await backgroundWhatsAppDecline.json()).status, "error");
+  const declined = await backgroundWhatsAppDecline.json();
+  assert.equal(declined.status, "error");
   assert.equal(browserActions.length, 0, "background WhatsApp work must remain behind explicit approval");
   const finishedWhatsAppHistory = await (await fetch(`${base}/api/history?conversationId=${encodeURIComponent(backgroundWhatsAppChat.id)}`, {
     headers: { Cookie: cookie },
     cache: "no-store",
   })).json();
   assert.deepEqual(finishedWhatsAppHistory.messages.map((message) => message.role), ["user", "assistant"]);
+  const storedDecision = await (await fetch(`${base}/api/device/task/${backgroundWhatsAppTask.taskId}`, {
+    headers: { Cookie: cookie },
+  })).json();
+  for (const receipt of [declined, storedDecision]) {
+    assert.equal(receipt.assistantMessageId, finishedWhatsAppHistory.messages[1].id);
+    assert.equal(receipt.assistantMessageAt, finishedWhatsAppHistory.messages[1].at);
+  }
   assert.match(finishedWhatsAppHistory.messages[1].content, /did not send|declined/i);
 
   const voiceWhatsAppResponse = await fetch(`${base}/api/voice-command`, {

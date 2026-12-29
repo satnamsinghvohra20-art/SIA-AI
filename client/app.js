@@ -796,7 +796,8 @@ function renderChatApprovalCard(bubble, taskId, pending, review = null) {
 
         const answer = result.finalAnswer || "The task ended without a confirmed result.";
         card.remove();
-        addAssistantMessage(answer, { category: "device_control", modelLabel: "Device Control" }, false);
+        addAssistantMessage(answer, { category: "device_control", modelLabel: "Device Control" }, false, [], false, null,
+          { id: result.assistantMessageId, at: result.assistantMessageAt });
         refreshConversationList().catch(() => {});
         if (review && review === liveApproval) {
           dismissLiveApproval();
@@ -4708,8 +4709,25 @@ function resetDevicePanel() {
   setDeviceBusy(false);
 }
 
-function applyTaskSnapshot(snapshot) {
-  deviceCurrentTask = snapshot;
+// Use the same IDs as history. A poll can repeat the prompt or arrive
+// after the initial history page, and the panel already speaks the reply.
+function showSavedDeviceTurn(snapshot, instruction) {
+  if (!snapshot.conversationId || snapshot.conversationId !== activeConversationId) return;
+  if (!snapshot.userMessageId && !snapshot.assistantMessageId) return;
+  const shown = new Set([...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => el.dataset.messageId));
+  if (instruction && snapshot.userMessageId && !shown.has(snapshot.userMessageId)) {
+    addUserMessage(instruction, { id: snapshot.userMessageId, at: snapshot.userMessageAt, editable: true });
+  }
+  if (snapshot.finalAnswer && snapshot.assistantMessageId && !shown.has(snapshot.assistantMessageId)) {
+    addAssistantMessage(snapshot.finalAnswer, { category: "device_control", modelLabel: "Device Control" }, false,
+      [], false, null, { id: snapshot.assistantMessageId, at: snapshot.assistantMessageAt, mediaIntent: snapshot.mediaIntent });
+    refreshConversationList().catch(error => console.warn("Could not refresh the chat list:", error.message));
+  }
+}
+
+function applyTaskSnapshot(snapshot, instruction = deviceCurrentTask?.submittedInstruction) {
+  deviceCurrentTask = { ...snapshot, submittedInstruction: instruction };
+  showSavedDeviceTurn(snapshot, instruction);
   if (snapshot.statusLost) deviceLog.dataset.shown = "0";
   renderNewLogEntries(snapshot.log || []);
   const stillRunning = snapshot.status === "running";
@@ -4948,6 +4966,7 @@ async function executeDeviceInstruction(instruction) {
 
     if (data.mediaIntent) {
       clearDeviceWorkingLine();
+      showSavedDeviceTurn(data, instruction);
       const logKind = data.status === "error" ? "error" : "final";
       deviceLogLine(data.finalAnswer || "I routed this request to SIA Media Studio.", logKind);
       deviceInstruction.value = "";
@@ -4956,7 +4975,7 @@ async function executeDeviceInstruction(instruction) {
       return;
     }
 
-    applyTaskSnapshot(data);
+    applyTaskSnapshot(data, instruction);
     if (data.status === "running" && data.taskId) {
       await pollDeviceTask(data.taskId);
     }

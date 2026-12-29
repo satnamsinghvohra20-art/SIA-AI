@@ -119,6 +119,31 @@ test("a failed transcript sync preserves the reply, warns the client and recover
     const remote = row[1].trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(remote.map(m => [m.id, m.content]), history.messages.map(m => [m.id, m.content]));
   }
+
+  await t.test("a failed device reply upload retries the file without appending a second reply", async () => {
+    const { conversation: chat } = await (await post("conversations", {})).json();
+    const pause = path.join(dataDir, "pause-reply-sync");
+    await fs.writeFile(pause, "");
+    const response = await post("device/command", {
+      instruction: message, conversationId: chat.id, background: true, waitForResult: true,
+    });
+    const result = await response.json();
+    assert.equal(result.status, "done");
+    assert.match(result.finalAnswer, /Google Calendar/);
+    assert.equal(response.headers.get("x-sia-memory"), "pending");
+    const original = await (await fetch(base + "/api/history?conversationId=" + chat.id, { headers })).json();
+    assert.deepEqual(original.messages.map(m => m.id), [result.userMessageId, result.assistantMessageId]);
+    await fs.unlink(pause);
+    const deadline = Date.now() + 12000;
+    while (await health() !== "connected" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(await health(), "connected");
+    const synced = await fs.readFile(path.join(dataDir, "synced-transcripts"), "utf8");
+    const rows = synced.trim().split("\n").map(line => JSON.parse(line))
+      .filter(([key]) => key.endsWith("_" + chat.id.replace(/-/g, "") + "/chat-history.jsonl"));
+    assert.equal(rows.length, 2, "one initial prompt and one restored transcript");
+    const restored = rows[1][1].trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(restored.map(m => [m.id, m.content]), original.messages.map(m => [m.id, m.content]));
+  });
 });
 
 test("temporary Neon outage leaves login available and retries memory restoration", async (t) => {
