@@ -55,7 +55,7 @@ const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAp
 const { prepareWhatsAppSubmission, whatsAppRouting } = require("./whatsappSubmission");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { isAutomaticRoutingRequest, shouldAttemptFastDispatch } = require("./routingPolicy");
-const { transcribeAudio, summarizeTranscriptionFailures } = require("./voice/transcription");
+const { transcribeAudio, summarizeTranscriptionFailures, needsPcTranscriptReview } = require("./voice/transcription");
 const { MAX_DICTATION_BYTES, PC_DICTATION_ACTION } = require("./deviceControl/companionProtocol");
 const { synthesizeSpeech } = require("./voice/speechSynthesis");
 const { createMediaProvider, MediaProviderError } = require("./mediaProvider");
@@ -1074,8 +1074,7 @@ app.post("/api/voice/transcribe/pc", chatLimiter, express.raw({
     }
     const text = result.text.trim();
     if (!text) return res.status(422).json({ error: "Windows didn’t catch any English speech. Please repeat the full request." });
-    // Confidence is a recognizer score, not a calibrated probability.
-    return res.json({ text, needsReview: result.review || result.confidence < 0.55, provider: "windows" });
+    return res.json({ text, needsReview: needsPcTranscriptReview(result), provider: "windows" });
   } catch (error) {
     // Send only known, fixed diagnostics. A PC error can contain private data.
     const fail = (status, code, message) => res.status(status).json({

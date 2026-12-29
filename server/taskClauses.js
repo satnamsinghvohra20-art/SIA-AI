@@ -5,6 +5,21 @@ const startsQuestion = /^(?:tell me|what|who|how|why|when|where|which|explain|ca
 const protectedText = /^(?:type|copy|write|say|dictate|search|find|run command|execute|powershell|cmd|(?:open|launch|switch to|start|go to)\s+.+?\s+and\s+(?:type|search|find|play))\s+/i;
 const shopping = /\b(?:cart|basket|checkout|purchase|buy|order|lowest price|cheapest|compare prices)\b/i;
 
+// A search immediately after opening a known site belongs on that site.
+// Keep an explicitly named second destination as its own instruction.
+function linkedSiteSearch(text) {
+  const match = text.match(/^(?:open|launch|go to)\s+([a-z0-9.-][a-z0-9.\s-]{0,95}?)(?:,\s*|\s+)(and(?:\s+then)?|then)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$/i);
+  if (!match) return null;
+  const site = match[1].trim(), query = match[3].trim();
+  const { webSearchUrl } = require("./deviceControl/handlers/system");
+  if (match[2].toLowerCase() !== "and") {
+    const target = query.match(/\s+(?:on|in)\s+([a-z0-9. -]{1,64})$/i)?.[1];
+    const engine = query.match(/^([a-z0-9. -]{1,64}?)\s+for\s+/i)?.[1];
+    if (!webSearchUrl(site, "query") || [target, engine].some(name => name && webSearchUrl(name, "query"))) return null;
+  }
+  return { site, query };
+}
+
 function splitCompoundClauses(input) {
   const text = String(input || "").trim();
   const prefix = /^(?:(?:hey |hi |ok )?sia[,\s:]+)?(?:(?:can|could|would) you )?(?:please )?/i;
@@ -20,6 +35,7 @@ function splitCompoundClauses(input) {
     const bare = left.replace(prefix, "");
     if (protectedText.test(bare)) break;
     if (!left || !(startsAction.test(right) || startsQuestion.test(right))) continue;
+    if (/^(?:search|find)\s+/i.test(right) && linkedSiteSearch(text.slice(start).trim().replace(prefix, ""))) break;
     if (/^and$/i.test(match[0].trim()) && /^(?:open|launch|start|switch to|go to)\s+/i.test(bare)
         && /^(?:type|search|find|play)\s+/i.test(right)) break;
     parts.push(left);
@@ -29,4 +45,4 @@ function splitCompoundClauses(input) {
   return parts;
 }
 
-module.exports = { splitCompoundClauses, startsQuestion };
+module.exports = { splitCompoundClauses, startsQuestion, linkedSiteSearch };

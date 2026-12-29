@@ -152,6 +152,41 @@ test("web searches preserve the query and use the intended site, never Start app
   }
 });
 
+test("spoken then-search stays on the named site with one navigation and no PC", async t => {
+  const seen = hosted(t);
+  t.mock.method(desktop, "isConnected", () => false);
+  const { isSafeDeterministicFastIntent } = require("../server/fastDispatcher");
+  const { splitCompoundClauses } = require("../server/taskClauses");
+  for (const [task, url] of [
+    ["Open YouTube then search for classical music", "https://www.youtube.com/results?search_query=classical%20music"],
+    ["Open YouTube and then search for live piano", "https://www.youtube.com/results?search_query=live%20piano"],
+    ["Open Google Maps, then search for restaurants", "https://www.google.com/maps/search/restaurants"],
+    ["Sia, please open Wikipedia then find Apollo 11", "https://en.wikipedia.org/wiki/Special:Search?search=Apollo%2011"],
+  ]) {
+    assert.deepEqual(splitCompoundClauses(task), [task]);
+    assert.equal(isSafeDeterministicFastIntent(task), true, task);
+    const result = await tryFastDispatch(task, ctx);
+    assert.equal(result.ok, true, result.answer);
+    assert.deepEqual(seen.splice(0), [url]);
+  }
+  for (const task of ["Open Wikipedia then scroll down", "Open YouTube then search for reviews on Wikipedia",
+    "Open Calculator then search for recipes", "Open Wikipedia then search Google for reviews"]) {
+    assert.equal(splitCompoundClauses(task).length, 2, task);
+  }
+  const withPayload = "Open YouTube then search for piano then close the window";
+  assert.deepEqual(splitCompoundClauses(withPayload), [withPayload]);
+  const ambiguous = await tryFastDispatch(withPayload, ctx);
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.answer, /No search was sent/);
+  assert.deepEqual(seen, []);
+  assert.equal((await tryFastDispatch('Open YouTube then search for "piano then close the window"', ctx)).ok, true);
+  assert.deepEqual(seen.splice(0), ["https://www.youtube.com/results?search_query=%22piano%20then%20close%20the%20window%22"]);
+  assert.equal(isSafeDeterministicFastIntent("Open WhatsApp and search for names"), false);
+  assert.equal(isSafeDeterministicFastIntent("Open Amazon then search for phones and add to cart"), false);
+  assert.equal((await tryFastDispatch("Open Amazon then search for phones and add to cart", ctx)).deferredForApproval, true);
+  assert.deepEqual(seen, []);
+});
+
 test("unknown services, protected actions and browser failures cannot produce a false success", async t => {
   const seen = hosted(t);
   for (const task of ["Find report in private notes", "Search for item on notgoogle.example", "Find test on WhatsApp",

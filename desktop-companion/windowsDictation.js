@@ -11,6 +11,45 @@ $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecog
 $english = $installed | Where-Object { $_.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1
 if (-not $english) { exit 3 }
 
+# Add a small set of compound commands alongside unrestricted dictation.
+# Only the search terms are dictated inside a rule. No transcripts or
+# incoming app data are substituted into the grammar.
+function Add-SiaSpeechRules($engine) {
+  try {
+    $status = [System.Speech.Recognition.Choices]::new([string[]]@(
+      'show system information','show system info','list running apps',
+      'show open windows','what programs are currently running','what apps are running'
+    ))
+    $join = [System.Speech.Recognition.Choices]::new([string[]]@('then','and then','and'))
+    $sites = [System.Speech.Recognition.Choices]::new([string[]]@(
+      'Wikipedia','Google','YouTube','DuckDuckGo','Google Maps','Google News',
+      'Open Library','GitHub','Amazon','Flipkart'
+    ))
+    $navigate = [System.Speech.Recognition.Choices]::new([string[]]@('scroll down','scroll up'))
+    foreach ($kind in 'status','navigate','search') {
+      $rule = [System.Speech.Recognition.GrammarBuilder]::new()
+      $rule.Culture = $english.Culture
+      if ($kind -eq 'status') {
+        $rule.Append($status)
+        $rule.Append($join)
+        $rule.Append($status)
+      } else {
+        $rule.Append('open')
+        $rule.Append($sites)
+        $rule.Append($join)
+        if ($kind -eq 'navigate') { $rule.Append($navigate) }
+        else { $rule.Append('search for'); $rule.AppendDictation() }
+      }
+      $g = [System.Speech.Recognition.Grammar]::new($rule)
+      $g.Name = 'sia_' + $kind
+      $engine.LoadGrammar($g)
+    }
+  } catch {
+    # Some installed language packs support only ordinary dictation.
+    $script:basicOnly = $true
+  }
+}
+
 # Each recording has a fresh engine and stream. Clear its events before the next one.
 function Read-SiaRecording($engine, [byte[]]$samples, [int]$sequence) {
   $stream = [IO.MemoryStream]::new($samples, $false)
@@ -38,6 +77,14 @@ function Read-SiaRecording($engine, [byte[]]$samples, [int]$sequence) {
       if ($item.SourceIdentifier -eq 'unclear') { $review = $true; continue }
       $phrase = $item.SourceEventArgs.Result
       if (-not $phrase.Text -or $parts.Count -ge 64) { exit 4 }
+      # A strong overall score can hide a very weak match on a site name.
+      if ($phrase.Grammar.Name -like 'sia_*') {
+        if ($phrase.Confidence -lt 0.70) { $review = $true }
+        foreach ($word in $phrase.Words) {
+          if ($word.Confidence -lt 0.10) { $review = $true; break }
+          if ($word.Text -eq 'search') { break }
+        }
+      }
       $parts.Add($phrase.Text.Trim())
       $confidence = [Math]::Min($confidence, [double]$phrase.Confidence)
     }
@@ -58,8 +105,10 @@ while ($true) {
   try {
     # Load the grammar while idle, before announcing readiness or reading audio.
     $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    if (-not $basicOnly) { Add-SiaSpeechRules $engine }
     if ($sequence -eq 0) {
-      [Console]::Out.WriteLine('ready')
+      if ($basicOnly) { [Console]::Out.WriteLine('ready-basic') }
+      else { [Console]::Out.WriteLine('ready') }
       [Console]::Out.Flush()
     }
     try { $length = $reader.ReadInt32() } catch [IO.EndOfStreamException] { break }
@@ -131,7 +180,8 @@ function createDictationWorker({
     const line = state.buffer.trim();
     state.buffer = "";
     if (!state.ready) {
-      if (line !== "ready") return retire(state);
+      if (line === "ready-basic") console.warn("Windows speech is using ordinary dictation. Extra voice commands could not load.");
+      else if (line !== "ready") return retire(state);
       state.ready = true;
       clearTimeout(state.startup);
       for (const waiter of state.readyWaiters) {

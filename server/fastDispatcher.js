@@ -8,7 +8,7 @@ const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { normalizeDeviceRequest, deviceSpecsCommand, windowInventoryCommand } = require("./classifier");
-const { splitCompoundClauses } = require("./taskClauses");
+const { splitCompoundClauses, linkedSiteSearch } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const { videoRequest, playYouTube, containsAnotherTask } = require("./browserPlayback");
 const systemStatusCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
@@ -161,7 +161,7 @@ const APPROVAL_GATED_FAST_INTENTS = [
   // a search page; final payment is handled by the approval-gated submit_order tool.
   /\b(?:place\s+(?:an?\s+)?order|checkout|check\s+out)\b/i,
   /\b(?:buy|purchase|order|shop\s+for)\s+.+/i,
-  /\badd\s+.+?\s+to\s+(?:(?:my|the)\s+)?(?:cart|basket|bag)\b/i,
+  /\badd\s+(?:.+?\s+)?to\s+(?:(?:my|the)\s+)?(?:cart|basket|bag)\b/i,
   /\b(?:find|search|compare|check)\b.+\b(?:cheapest|(?:least|less|lowest|best)\s+price|price\s+comparison|cheaper)\b/i,
   /\b(?:least|less|lowest|cheapest|best)\s+(?:priced\s+)?(?:price|deal|offer)\b/i,
   /\b(?:search|look)\s+(?:everywhere|all\s+(?:the\s+)?(?:stores|shops|retailers))\b/i,
@@ -197,6 +197,8 @@ function isSafeDeterministicFastIntent(rawText) {
   if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) return true;
   if (explicitUrlLaunch(text)) return true;
   if (pageReadRequest(text)) return true;
+  const search = linkedSiteSearch(text);
+  if (search) return Boolean(system.webSearchUrl(search.site, "query")) && !containsAnotherTask(search.query);
   const query = videoRequest(text);
   if (query) return !containsAnotherTask(query);
 
@@ -308,8 +310,12 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (video) return playYouTube(video, context.sessionId);
 
   // 1B. "open <app> and (place order for|order|buy|purchase|search|find|play) <item>"
-  const openSearch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s-]+?)\s+and\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$/i);
-  if (openSearch) return searchWebsite(openSearch[1].trim(), openSearch[2].trim(), context);
+  const openSearch = linkedSiteSearch(raw);
+  if (openSearch && containsAnotherTask(openSearch.query)) {
+    return appLaunchExecutionFailure(openSearch.site, "browser",
+      new Error("The search appears to contain another task. Quote the exact search terms or give the tasks separately. No search was sent."));
+  }
+  if (openSearch) return searchWebsite(openSearch.site, openSearch.query, context);
   const openAndActionMatch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s]+?)\s+and\s+(?:place\s+order\s+for|order|buy|purchase|shop\s+for|play)\s+(.+)$/i);
   if (openAndActionMatch) {
     const platform = openAndActionMatch[1].trim().toLowerCase();

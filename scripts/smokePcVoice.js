@@ -5,7 +5,10 @@ const WebSocket = require("ws");
 const { PC_DICTATION_ACTION, PC_DICTATION_PREPARE } = require("../server/deviceControl/companionProtocol");
 const { transcribePcm, warmDictation, prepareDictation, closeDictation } = require("../desktop-companion/windowsDictation");
 
-const phrase = "What programs are currently running";
+const siteSearch = process.argv.includes("--site-search");
+const phrase = siteSearch ? "Open YouTube then search for classical music" : "What programs are currently running";
+const expectedReply = siteSearch ? "classical music" : "Voice test editor";
+const expectedAction = siteSearch ? "SIA_OPEN_URL" : "list_running_apps";
 
 async function writeSpeechFixture(destination, words = phrase) {
   if (process.platform !== "win32") throw new Error("This smoke test needs Windows with English speech installed.");
@@ -37,6 +40,7 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   const preparationMs = [];
   const actions = [], transcripts = [], uploads = [];
   const processingMs = [], failures = [];
+  let browser;
   pc.on("message", async raw => {
     const { id, action, params } = JSON.parse(raw.toString());
     if (!id) return;
@@ -53,7 +57,7 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
         try { result = await transcribePcm(params.pcm); }
         finally { processingMs.push(Date.now() - start); }
         transcripts.push(result);
-      } else if (action === "list_running_apps") {
+      } else if (!siteSearch && action === "list_running_apps") {
         result = { success: true, scope: "desktop_windows", windows: [{ title: "Voice test editor", name: "editor" }] };
       } else {
         throw new Error("Unexpected desktop action");
@@ -66,6 +70,25 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   });
   try {
     await new Promise((resolve, reject) => { pc.once("open", resolve); pc.once("error", reject); });
+    if (siteSearch) {
+      // Inspect the destination without navigating any real tab. A home
+      // page or a search on the default engine is a failed site request.
+      const pair = await devtools.evaluate(`fetch("/api/browser-companion/pair", {method:"POST",
+        headers:{"Content-Type":"application/json"},body:"{}"}).then(r=>r.json())`);
+      const url = new URL("/ws/browser", baseUrl.replace(/^http/, "ws"));
+      url.searchParams.set("sessionId", pair.sessionId);
+      url.searchParams.set("pairToken", pair.pairToken);
+      browser = new WebSocket(url);
+      browser.on("message", raw => {
+        const {id, type, params} = JSON.parse(raw.toString());
+        if (!id) return;
+        actions.push(type);
+        const ok = type === expectedAction && params?.url === "https://www.youtube.com/results?search_query=classical%20music";
+        if (!ok) failures.push("Unexpected browser request: " + type + " " + params?.url);
+        browser.send(JSON.stringify({id, ok, result: ok ? {openedUrl: params.url, reusedTab: true} : undefined}));
+      });
+      await new Promise((resolve, reject) => { browser.once("open", resolve); browser.once("error", reject); });
+    }
     // Begin recording right after connection, without waiting for Windows.
     warmDictation();
     devtools.on("Network.requestWillBeSent", ({ request }) => {
@@ -89,33 +112,37 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     assert.equal(outcome, "complete", "Windows did not return a confident result");
     const replies = await devtools.evaluate(`document.getElementById("live-end-btn").click(); window.voiceTestReplies`);
     assert.equal(replies.length, 1);
-    assert.match(replies[0], /Voice test editor/);
+    assert.ok(replies[0].includes(expectedReply), replies[0]);
     assert.deepEqual(uploads, ["/api/voice/transcribe/pc"]);
-    const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION, "list_running_apps"];
+    const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION, expectedAction];
     assert.deepEqual(actions, turn);
-    assert.equal(transcripts[0].text.toLowerCase(), phrase.toLowerCase());
+    const checkTranscript = text => siteSearch
+      ? assert.match(text, /^open youtube (?:and|then|and then) search for classical music$/i)
+      : assert.equal(text.toLowerCase(), phrase.toLowerCase());
+    checkTranscript(transcripts[0].text);
     const conversationId = await devtools.evaluate("activeConversationId");
     const getHistory = () => devtools.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(${JSON.stringify(conversationId)})).then(r=>r.json()).then(x=>x.messages)`);
     const history = await getHistory();
-    assert.equal(history.at(-2).content.toLowerCase(), phrase.toLowerCase());
+    checkTranscript(history.at(-2).content);
     assert.equal(history.at(-1).content, replies[0]);
 
     // Each new stream starts at the beginning of the same synthetic WAV.
     // Require exactly one request per surface and no use of cloud dictation.
     await devtools.evaluate(`document.getElementById("mic-btn").click(); true`);
     await waitForPageValue(devtools, `!activeVoiceCapture && !sendBtn.disabled &&
-      (document.getElementById("chat-window").innerText.match(/Voice test editor/g) || []).length === 2`,
+      [...chatWindow.querySelectorAll(".msg.assistant .bubble")].filter(el =>
+        el.innerText.includes(${JSON.stringify(expectedReply)})).length === 2`,
       "chat microphone dispatch");
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `!deviceOverlay.hidden && !deviceMicBtn.disabled`, "the Device Control mic");
     await devtools.evaluate(`deviceMicBtn.click(); true`);
-    await waitForPageValue(devtools, `deviceCurrentTask?.status === "done" && document.getElementById("device-log").innerText.includes("Voice test editor")`,
+    await waitForPageValue(devtools, `deviceCurrentTask?.status === "done" && document.getElementById("device-log").innerText.includes(${JSON.stringify(expectedReply)})`,
       "device microphone dispatch");
     const turns = await getHistory();
     assert.equal(turns.length, 6);
     for (let i = 0; i < turns.length; i += 2) {
-      assert.equal(turns[i].content.toLowerCase(), phrase.toLowerCase());
-      assert.match(turns[i + 1].content, /Voice test editor/);
+      checkTranscript(turns[i].content);
+      assert.ok(turns[i + 1].content.includes(expectedReply));
     }
     const saved = turns.map(m => [m.id, m.at]);
     const visible = () => devtools.evaluate(`[...chatWindow.querySelectorAll(".msg[data-message-id]")]
@@ -131,13 +158,16 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     console.log("Live, chat and Device Control voice turns matched history before and after reload.");
     assert.deepEqual(uploads, Array(3).fill("/api/voice/transcribe/pc"));
     assert.deepEqual(actions, Array(3).fill(turn).flat());
-    assert.deepEqual(transcripts.map(result => result.text.toLowerCase()), Array(3).fill(phrase.toLowerCase()));
+    assert.deepEqual(failures, []);
+    assert.equal(transcripts.length, 3);
+    transcripts.forEach(result => checkTranscript(result.text));
     console.log("Windows dictation passed", { transcript: transcripts[0].text, actions, uploads, preparationMs, processingMs });
   } catch (error) {
     const status = await devtools.evaluate(`[liveState,liveAssistantCaption.textContent,liveMicStatus.textContent,
       document.getElementById("device-log").innerText,deviceMicBtn.title,activeVoiceCapture?.recorder?.state,input.placeholder]`);
     throw new Error(error.message + " " + JSON.stringify({ actions, uploads, transcripts, status, processingMs, failures }));
   } finally {
+    browser?.terminate();
     pc.close();
     closeDictation();
   }

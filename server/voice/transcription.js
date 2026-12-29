@@ -3,6 +3,14 @@ const OPENROUTER_TRANSCRIPTION_URL = "https://openrouter.ai/api/v1/audio/transcr
 const OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+function needsPcTranscriptReview({ text, confidence, review }) {
+  // Longer commands can lose the site name or second action even with a
+  // moderate overall score. A recognizer score is not a probability.
+  const longerCommand = /\b(?:open|show|list|search|find|scroll|send|message|launch|play)\b/i.test(text)
+    && text.trim().split(/\s+/, 5).length === 5;
+  return review || confidence < (longerCommand ? 0.70 : 0.55);
+}
+
 function transcriptFrom(value) {
   return typeof value?.text === "string" ? value.text.trim() : "";
 }
@@ -117,6 +125,7 @@ async function transcribeAudio({
 }
 
 module.exports = {
+  needsPcTranscriptReview,
   transcribeAudio,
   summarizeTranscriptionFailures,
   OPENROUTER_TRANSCRIPTION_URL,

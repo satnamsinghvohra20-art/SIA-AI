@@ -53,6 +53,19 @@ test("Windows dictation starts silently, sends only length-prefixed samples and 
   assert.equal(child.kills, 1);
 });
 
+test("Windows language packs without command rules can still use ordinary dictation", async t => {
+  const pc = setup(t);
+  const warning = t.mock.method(console, "warn", () => {});
+  const prepared = pc.prepareDictation();
+  const [child] = pc.children;
+  child.stdout.write("ready-basic\r\n");
+  assert.deepEqual(await prepared, { ready: true });
+  assert.equal(warning.mock.callCount(), 1);
+  const transcript = pc.transcribePcm("AAE=");
+  child.reply(1, "ordinary speech");
+  assert.equal((await transcript).text, "ordinary speech");
+});
+
 test("companion prewarming can be confirmed before the user records speech", async t => {
   const { children, warmDictation, waitForWarm, transcribePcm } = setup(t);
   warmDictation();

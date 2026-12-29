@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
+  needsPcTranscriptReview,
   transcribeAudio,
   summarizeTranscriptionFailures,
   OPENROUTER_TRANSCRIPTION_MODEL,
@@ -8,6 +9,21 @@ const {
 } = require("../server/voice/transcription");
 
 const audioBuffer = Buffer.from("synthetic audio payload");
+
+test("uncertain longer PC commands require review before automatic execution", () => {
+  for (const [text, confidence, review, expected] of [
+    ["Show system information", 0.60, false, false],
+    ["Tell me a short joke", 0.65, false, false],
+    ["Show system information that was running apps", 0.66, false, true],
+    ["Open you too vain search for music", 0.64, false, true],
+    ["Open Wikipedia then scroll down", 0.69, false, true],
+    ["Open Wikipedia then scroll down", 0.70, false, false],
+    ["Open YouTube then search for music", 0.82, false, false],
+    ["Open YouTube then search for music", 0.82, true, true],
+  ]) {
+    assert.equal(needsPcTranscriptReview({ text, confidence, review }), expected, text);
+  }
+});
 
 test("a cancelled recording does not start a provider or retry it elsewhere", async () => {
   for (const alreadyCancelled of [true, false]) {
