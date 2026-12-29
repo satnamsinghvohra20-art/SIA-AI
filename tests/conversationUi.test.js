@@ -16,12 +16,13 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(loginHandler.includes("await initializeConversations();"));
   assert.ok(!loginHandler.includes("loadHistory();"), "login should not restore a possibly stale local conversation id directly");
 
-  const refreshStart = appSource.indexOf("async function refreshConversationList()");
+  const refreshStart = appSource.indexOf("async function refreshConversationList(");
   const refreshEnd = appSource.indexOf("async function initializeConversations()", refreshStart);
   const refreshHandler = appSource.slice(refreshStart, refreshEnd);
   assert.ok(refreshHandler.includes("conversationItems.some((item) => item.id === activeConversationId)"));
   assert.ok(refreshHandler.includes('localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId)'));
-  const historyStart = appSource.indexOf("function loadHistory(before = null)");
+  const historyStart = appSource.indexOf("function loadHistory(before = null,");
+  assert.ok(historyStart > 0 && refreshStart > 0);
   const historyEnd = appSource.indexOf("function renderConversationList", historyStart);
   const historyLoader = appSource.slice(historyStart, historyEnd);
   assert.ok(historyLoader.includes("if (!r.ok) throw new Error"), "failed history requests should not look like empty chats");
@@ -31,7 +32,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.92'), "load the current chat and voice script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.93'), "load the current chat and voice script");
   assert.ok(htmlSource.includes('workflows.js?v=1.0.2'), "load the current meeting workflow");
   assert.ok(htmlSource.includes('style.css?v=2.6.28'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");

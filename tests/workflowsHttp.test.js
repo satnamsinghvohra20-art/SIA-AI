@@ -231,6 +231,28 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
     assert.equal(recent.messages.at(-1).content, "63");
     const voice = await send("voice-command", { text: "Sia, what is 23 times 19?" });
     assert.equal(voice.reply, "437");
+    const percent = await send("chat/stream", { conversationId, message: "What is 17.5 percent of 240?" });
+    assert.equal(percent.model, "sia-direct");
+    assert.equal(percent.answer, "42");
+    const previous = await send("chat", { conversationId, message: "Repeat the previous result" });
+    assert.equal(previous.answer, "42");
+    assert.equal(previous.routing.classifiedBy, "instant_answer");
+    const decimal = await send("voice-command", { text: "Sia, what is 0.1 plus 0.2?" });
+    assert.equal(decimal.reply, "0.3");
     assert.equal(actions.length, before);
+    const selected = { "X-SIA-Restore-Chat": conversationId };
+    const unauthorized = await fetch(base + "/api/conversations", { headers: selected });
+    assert.equal(unauthorized.status, 401);
+    const restore = async id => (await fetch(base + "/api/conversations", {
+      headers: { Cookie: cookie, "X-SIA-Restore-Chat": id },
+    })).json();
+    const bundled = await restore(conversationId);
+    assert.equal(bundled.restored.id, conversationId);
+    assert.deepEqual(bundled.restored.page, await history(conversationId));
+    const stale = await restore("deleted-or-unknown");
+    assert.equal(stale.restored.id, stale.conversations[0].id);
+    assert.deepEqual(stale.restored.page, await history(stale.restored.id));
+    const listOnly = await (await request("/api/conversations", null, "GET")).json();
+    assert.equal(listOnly.restored, undefined);
   });
 });

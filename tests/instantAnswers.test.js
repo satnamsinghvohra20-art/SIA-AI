@@ -21,6 +21,23 @@ test("short calculations and spoken phrasing do not need a model or history scan
   assert.match(instantAnswer("Today's date", { timeZone: "invalid" }).answer, /UTC/);
 });
 
+test("bounded decimal and percentage questions return exact results without a model", () => {
+  for (const [input, expected] of [
+    ["What is 17.5 percent of 240?", "42"], ["Sia, calculate 5% of 29.99", "1.4995"],
+    ["Tell me what 0.1 plus 0.2 equals", "0.3"], ["1.00 - 1.5", "-0.5"],
+    ["0.125 x -8", "-1"], ["0.00000001 × 0.00000001", "0.0000000000000001"],
+    ["19.95 divided by 5", "3.99"], ["10 ÷ 0.0", "Division by zero is undefined."],
+    ["What is 0.3 minus 0.30?", "0"], ["111111111111.1 times 9", "999999999999.9"],
+  ]) assert.equal(instantAnswer(input)?.answer, expected, input);
+  const prior = turns("What is 17.5 percent of 240?", "42");
+  assert.equal(instantAnswer("Repeat the previous result", prior).answer, "42");
+  assert.equal(instantAnswer("What was the result of the percentage?", prior).answer, "42");
+  for (const text of ["Explain 12% of 500", "Send 25.5% of 240", "Open 2.5 + 2",
+    "1.1 / 3", "5% of 7 + 30", "1.000000001 + 2", "1.2+3 and delete it", "15% off 200"]) {
+    assert.equal(instantAnswer(text), null, text);
+  }
+});
+
 test("recall checks the recorded result in the immediately preceding completed turn", () => {
   const request = "Get system info then calculate 217 minus 83";
   const answer = "1. Test PC\n\n2. 134\n\nCompleted 2 of 2 steps.";

@@ -18,6 +18,7 @@ const ALLOWED_SESSION_FILES = new Set([
 ]);
 const syncQueue = new Map();
 const scheduled = new Map();
+const saveGroups = new WeakMap();
 const failedKeys = new Set();
 const writeScope = new AsyncLocalStorage();
 let recoveryTimer = null;
@@ -94,7 +95,7 @@ async function retry(operation, attempts = 3) {
   throw lastError;
 }
 
-async function persistFileKey(key, snapshot) {
+async function readSnapshot(key, snapshot) {
   const absolutePath = path.resolve(DATA_DIR, ...key.split("/"));
   // Windows cannot always replace a file during an asynchronous read. For
   // append-only transcripts and retries, close the handle before yielding.
@@ -102,10 +103,57 @@ async function persistFileKey(key, snapshot) {
     ? fs.readFileSync(absolutePath, "utf8")
     : await fs.promises.readFile(absolutePath, "utf8"));
   if (key.endsWith("/conversations.json")) parseConversationIndex(content);
+  return content;
+}
+
+async function persistFileKey(key, snapshot) {
+  const content = await readSnapshot(key, snapshot);
   await retry(() => sql.query(
     "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (file_key) DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()",
     [key, content],
   ));
+}
+
+// The transcript, state and chat list usually change together. Write them
+// in one round trip without joining different HTTP requests or waiting for
+// a different file's in-flight upload. On failure each key retains its own
+// retries, warning and recovery status.
+function scheduleUpload(scope, key, batch) {
+  const previous = syncQueue.get(key);
+  if (!scope || previous) {
+    return (previous || Promise.resolve()).catch(() => {}).then(() => new Promise(resolve => setImmediate(resolve))).then(() => {
+      scheduled.delete(key);
+      return persistFileKey(key, batch.snapshot);
+    });
+  }
+  let group = saveGroups.get(scope);
+  if (!group) {
+    const files = new Map();
+    const upload = new Promise(resolve => setImmediate(resolve)).then(async () => {
+      if (saveGroups.get(scope)?.files === files) saveGroups.delete(scope);
+      for (const name of files.keys()) scheduled.delete(name);
+      if (files.size === 1) return false;
+      const rows = await Promise.all([...files].map(async ([name, item]) =>
+        [name, await readSnapshot(name, item.snapshot)]));
+      // Large transcripts still get the full size allowance of one request.
+      if (rows.reduce((n, row) => n + Buffer.byteLength(row[1]), 0) > 1024 * 1024) return false;
+      const slots = rows.map((_, i) => "($" + (i * 2 + 1) + ", $" + (i * 2 + 2) + ", NOW())");
+      await sql.query(
+        "INSERT INTO sia_memory_files (file_key, content, updated_at) VALUES " + slots.join(", ") +
+        " ON CONFLICT (file_key) DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()",
+        rows.flat(),
+      );
+      return true;
+    }).catch(error => {
+      logStructuredEvent("memory.persistence", { action: "batch_retry", status: "failed", code: error?.code || "MEMORY_BATCH_FAILED" });
+      return false;
+    });
+    group = { files, upload };
+    saveGroups.set(scope, group);
+  }
+  group.files.set(key, batch);
+  if (group.files.size >= 4) saveGroups.delete(scope);
+  return group.upload.then(saved => saved ? undefined : persistFileKey(key, batch.snapshot));
 }
 
 function localFilesMissingFromRemote(remoteRows, localFiles) {
@@ -244,11 +292,7 @@ function trackFile(filePath, snapshot) {
   }
   const batch = { snapshot };
   scheduled.set(key, batch);
-  const previous = syncQueue.get(key) || Promise.resolve();
-  const pending = previous.catch(() => {}).then(() => new Promise(resolve => setImmediate(resolve))).then(() => {
-    scheduled.delete(key);
-    return persistFileKey(key, batch.snapshot);
-  });
+  const pending = scheduleUpload(writeScope.getStore(), key, batch);
   syncQueue.set(key, pending);
   pending.then(() => {
     failedKeys.delete(key);

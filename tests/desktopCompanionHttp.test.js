@@ -1115,6 +1115,25 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       ws.on("message", handleInfo);
     }
   });
+  await t.test("a paired PC reply after 350 ms still completes in the first opted-in response", async () => {
+    const before = commands.length;
+    ws.off("message", handleInfo);
+    const reply = raw => setTimeout(() => handleInfo(raw), 455);
+    ws.on("message", reply);
+    try {
+      const response = await fetch(base + "/api/device/command", {
+        method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction: "Show system info", background: true, waitForResult: true }),
+      });
+      const result = await response.json();
+      assert.equal(result.status, "done");
+      assert.match(result.finalAnswer, /test-pc/);
+      assert.deepEqual(commands.slice(before), ["get_system_info"]);
+    } finally {
+      ws.off("message", reply);
+      ws.on("message", handleInfo);
+    }
+  });
   for (const [path, key, instruction] of [
     ["chat/stream", "message", "Which apps are running right now?"],
     ["chat", "message", "What apps are open on my laptop?"],

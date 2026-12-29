@@ -171,12 +171,14 @@ function showLogin() {
 // The server has already checked the page cookie. Recheck the role before
 // restoring saved conversations and when returning from another tab.
 async function verifyWorkspace() {
-  const status = await fetch("/api/auth-status", { cache: "no-store" });
+  const [status, response] = await Promise.all([
+    fetch("/api/auth-status", { cache: "no-store" }),
+    fetch("/api/accounts/current", { cache: "no-store" }).catch(() => null),
+  ]);
   if (!status.ok) throw new Error("Could not check sign-in.");
   const { authRequired } = await status.json();
   if (authRequired === false) return true; // password-free local development
-  const response = await fetch("/api/accounts/current", { cache: "no-store" });
-  if (!response.ok) throw new Error("Account status unavailable");
+  if (!response?.ok) throw new Error("Account status unavailable");
   const current = await response.json();
   if (current.role !== "owner") {
     showLogin();
@@ -195,8 +197,8 @@ async function startWorkspace() {
     document.getElementById("auth-retry").hidden = false;
     return;
   }
-  await initializeConversations();
   loadModels();
+  await initializeConversations();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) verifyWorkspace().catch(() => { /* Keep the current view during a temporary outage. */ });
   });
@@ -312,7 +314,7 @@ function reconcileChatTurns(messages) {
   }
 }
 
-function loadHistory(before = null) {
+function loadHistory(before = null, restored = null) {
   if (historyLoading) return;
   historyLoading = true;
   const loadToken = ++historyLoadToken;
@@ -343,7 +345,9 @@ function loadHistory(before = null) {
   };
   const query = new URLSearchParams({ limit: "50", conversationId });
   if (before) query.set("before", before);
-  fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(15_000) })
+  const page = !before && !recovering && restored?.id === conversationId && restored.page
+    ? Promise.resolve(restored.page)
+    : fetch(`/api/history?${query}`, { credentials: "same-origin", cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(15_000) })
     .then((r) => {
       if (r.status === 401) {
         if (recovering && generation === historyGeneration) stopWatchingChatWork();
@@ -354,8 +358,8 @@ function loadHistory(before = null) {
         if (!r.ok) throw new Error(data.error || `Could not load saved chat (HTTP ${r.status}).`);
         return data;
       });
-    })
-    .then((data) => {
+    });
+  page.then((data) => {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       document.getElementById("history-load-error")?.remove();
       if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
@@ -598,9 +602,10 @@ async function searchConversations(query) {
   }
 }
 
-async function refreshConversationList() {
+async function refreshConversationList(restore = false) {
   const request = ++conversationListRequest;
-  const response = await fetch("/api/conversations", { credentials: "same-origin", cache: "no-store" });
+  const headers = restore ? { "X-SIA-Restore-Chat": /^[a-z0-9-]{1,64}$/i.test(activeConversationId) ? activeConversationId : "default" } : {};
+  const response = await fetch("/api/conversations", { credentials: "same-origin", cache: "no-store", headers });
   if (request !== conversationListRequest) return;
   if (response.status === 401) { showLogin(); return; }
   if (!response.ok) throw new Error("Could not load previous chats.");
@@ -621,20 +626,21 @@ async function refreshConversationList() {
       activeConversationId = replacement;
       localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
       restoreConversationDraft();
-      loadHistory();
+      loadHistory(null, data.restored);
     }
   }
   renderConversationList();
+  return data.restored;
 }
 
 async function initializeConversations() {
   const generation = historyGeneration;
   try {
-    await refreshConversationList();
+    const restored = await refreshConversationList(true);
     if (generation !== historyGeneration) return;
     // Restoring the same conversation must not invalidate an early send.
     // A real conversation change already advances this in resetConversationView.
-    loadHistory();
+    loadHistory(null, restored);
   } catch (error) {
     console.warn("SIA chat history could not be loaded:", error.message);
     if (generation === historyGeneration) loadHistory();
@@ -4115,6 +4121,16 @@ composer.addEventListener("submit", async (e) => {
   const streamSpeechId = currentTtsRequestId;
   let streamFailure = "";
   let streamFinished = false;
+  let renderFrame = null;
+  function queueStreamRender() {
+    if (renderFrame !== null) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = null;
+      if (streamFinished || streamFailure || generation !== historyGeneration || !streamMsgEl.isConnected) return;
+      bubbleText.innerHTML = formatMarkdown(accumulatedContent) + '<span class="streaming-cursor"></span>';
+      scrollToBottom();
+    });
+  }
   let currentRouting = { modelLabel: "Sia", category: "general" };
   let pcWaitTimer;
   function stopPcWait() {
@@ -4358,10 +4374,7 @@ composer.addEventListener("submit", async (e) => {
           streamFailure = eventData.error || "SIA could not finish this request.";
         }
       }
-      if (renderPending && !streamFinished && !streamFailure) {
-        bubbleText.innerHTML = `${formatMarkdown(accumulatedContent)}<span class="streaming-cursor"></span>`;
-        scrollToBottom();
-      }
+      if (renderPending && !streamFinished && !streamFailure) queueStreamRender();
     }
 
     stopPcWait();
@@ -4384,7 +4397,7 @@ composer.addEventListener("submit", async (e) => {
       streamMsgEl.remove();
       addErrorMessage("SIA finished without returning a response. Please try again.");
     } else {
-      bubbleText.innerHTML = formatMarkdown(accumulatedContent);
+      // The done event rendered the final answer before the memory flush.
       streamMsgEl.dataset.downloadText = accumulatedContent;
       downloadResponseBtn.style.display = "inline-flex";
     }
@@ -4404,6 +4417,7 @@ composer.addEventListener("submit", async (e) => {
       recoverMissingReply();
     }
   } finally {
+    if (renderFrame !== null) cancelAnimationFrame(renderFrame);
     stopPcWait();
     if (generation === historyGeneration && !chatWorkWatch) {
       sendBtn.disabled = false;

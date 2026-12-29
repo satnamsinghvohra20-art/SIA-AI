@@ -466,7 +466,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     }
     const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
     if (fastResult.matched) {
-      await brain.appendTurn(sid, text, fastResult.answer);
+      await brain.appendTurn(sid, text, fastResult.answer, { extractKnowledge: false });
       return res.json({
         ok: fastResult.ok !== false,
         reply: fastResult.answer,
@@ -719,7 +719,10 @@ async function initialDeviceSnapshot(req, task) {
     try {
       await Promise.race([
         req.backgroundWork,
-        new Promise(resolve => { timer = setTimeout(resolve, 350); }),
+        // A paired PC round trip and the two durable history saves often
+        // outlast 350 ms. Return immediately on completion, keeping a short
+        // upper bound for longer work that needs a progress panel.
+        new Promise(resolve => { timer = setTimeout(resolve, 1200); }),
       ]);
     } finally {
       clearTimeout(timer);
@@ -836,11 +839,11 @@ async function directChatAnswer(req, conversationId, memorySessionId, text) {
   return direct;
 }
 
-async function persistDeviceTaskMessage(task, role, content) {
+async function persistDeviceTaskMessage(task, role, content, { extractKnowledge = true } = {}) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
   if (!conversations.list(task.sessionId).some((conversation) => conversation.id === task.conversationId)) return;
   const state = await brain.appendMessage(task.chatScope, role, content, {
-    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId,
+    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId, extractKnowledge,
   });
   if (role === "user") task.userMessageId = state.recent_messages.at(-1)?.id || null;
   conversations.touch(task.sessionId, task.conversationId, role, content);
@@ -895,7 +898,15 @@ function markBackgroundTaskFailure(task, message) {
 app.get("/api/conversations", (req, res) => {
   try {
     res.set("Cache-Control", "no-store, private");
-    res.json({ conversations: conversations.list(req.sessionId) });
+    const list = conversations.list(req.sessionId);
+    const requested = req.get("X-SIA-Restore-Chat");
+    if (!requested) return res.json({ conversations: list });
+    // Resolve only IDs in this owner's list. A deleted chat falls back to
+    // the same selection as the client, never to an arbitrary file path.
+    const id = list.find(item => item.id === requested)?.id || list[0]?.id || "default";
+    const scope = getConversationScope(req, res, id);
+    if (!scope) return;
+    res.json({ conversations: list, restored: { id, page: historyPage(req.sessionId, scope) } });
   } catch (error) {
     if (chatIndexUnavailable(res, error)) return;
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_list", status: "failed", code: error?.code || "CONVERSATION_LIST_FAILED" });
@@ -1340,7 +1351,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         onPcWait: () => sendEvent("device_wait", { target: "pc" }),
       });
       if (fastResult.matched) {
-        await appendConversationTurn(req, conversationId, memorySessionId, userText, fastResult.answer);
+        // One-off controls and status reports belong in the transcript.
+        // Avoid a second model request to infer personal facts from them.
+        await appendConversationTurn(req, conversationId, memorySessionId, userText, fastResult.answer, { extractKnowledge: false });
 
         sendEvent("routing", {
           category: "device_control",
@@ -1911,7 +1924,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     if (shouldAttemptFastDispatch({ forceModel, forceCategory })) {
       const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
-        await appendConversationTurn(req, conversationId, memorySessionId, message, fastResult.answer);
+        await appendConversationTurn(req, conversationId, memorySessionId, message, fastResult.answer, { extractKnowledge: false });
         return res.json({
           ...chatMessageInfo(req),
           ok: fastResult.ok !== false,
@@ -2011,20 +2024,23 @@ app.get("/api/history", (req, res) => {
   res.set("Cache-Control", "no-store, private");
   const memorySessionId = getConversationScope(req, res, req.query.conversationId);
   if (!memorySessionId) return;
-  const inProgress = writingChats.has(memorySessionId);
-  if (req.query.activity === "1") return res.json({ inProgress });
+  if (req.query.activity === "1") return res.json({ inProgress: writingChats.has(memorySessionId) });
+  res.json(historyPage(req.sessionId, memorySessionId, req.query));
+});
+
+function historyPage(sessionId, memorySessionId, { before, limit } = {}) {
   const state = brain.readState(memorySessionId);
-  const page = brain.readHistory(memorySessionId, { before: req.query.before, limit: req.query.limit });
+  const page = brain.readHistory(memorySessionId, { before, limit });
   const editableMessageIds = new Set(state.recent_messages.filter((message) => message.role === "user").map((message) => message.id));
-  res.json({
+  return {
     ...page,
-    inProgress,
-    pendingApprovals: req.query.before ? [] : deviceTasks.pendingForChat(req.sessionId, memorySessionId),
+    inProgress: writingChats.has(memorySessionId),
+    pendingApprovals: before ? [] : deviceTasks.pendingForChat(sessionId, memorySessionId),
     messages: page.messages.map((message) => ({ ...message, editable: editableMessageIds.has(message.id) })),
     summary: state.chat_summary,
     current_task: state.current_task,
-  });
-});
+  };
+}
 
 app.post("/api/conversations/:conversationId/edit", withChatWork(async (req, res) => {
   const memorySessionId = getConversationScope(req, res, req.params.conversationId);
@@ -2104,12 +2120,14 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
 
     // Foreground callers need the same history and approval scope as the
     // background panel. Legacy commands without a chat stay ephemeral.
-    const finishCommand = async (snapshot) => {
+    const finishCommand = async (snapshot, { extractKnowledge = true } = {}) => {
       if (conversationScope) {
         const task = deviceTasks.getTask(snapshot.taskId, req.sessionId);
         if (task) task.conversationId = conversationId;
         if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
-          await appendConversationTurn(req, conversationId, conversationScope, instruction, snapshot.finalAnswer, { mediaIntent: snapshot.mediaIntent });
+          await appendConversationTurn(req, conversationId, conversationScope, instruction, snapshot.finalAnswer, {
+            mediaIntent: snapshot.mediaIntent, extractKnowledge,
+          });
         } else {
           await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
         }
@@ -2230,7 +2248,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
             task.status = overallOk ? "done" : "error";
             task.finalAnswer = fastResult.answer || (overallOk ? "Command executed successfully, sir." : "Command encountered an error.");
             task.log.push({ type: overallOk ? "final" : "error", content: task.finalAnswer });
-            await persistDeviceTaskMessage(task, "assistant", task.finalAnswer);
+            await persistDeviceTaskMessage(task, "assistant", task.finalAnswer, { extractKnowledge: false });
             return;
           }
 
@@ -2280,7 +2298,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         ],
         pendingConfirmation: null,
       };
-      return await finishCommand(snapshot);
+      return await finishCommand(snapshot, { extractKnowledge: false });
     }
 
     // 2. Autonomous Multi-Action Goal Planner (Auto-DAG)

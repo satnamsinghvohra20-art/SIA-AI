@@ -17,6 +17,7 @@ delete process.env.DATABASE_URL;
 
 let failSchemaCreation = false;
 let failMemoryWrites = false;
+let rejectGroupedSave = false;
 let remoteRows = [];
 const memoryWrites = [];
 
@@ -39,6 +40,7 @@ function createFakeNeonSql() {
     }
     if (/^\s*INSERT INTO sia_memory_files/i.test(query)) {
       if (failMemoryWrites) throw Object.assign(new Error("database temporarily unavailable"), { code: "ECONNRESET" });
+      if (rejectGroupedSave && params.length > 2) throw new Error("Simulated grouped write rejection");
       memoryWrites.push({ query, params });
       return [];
     }
@@ -88,6 +90,33 @@ test("memory persistence initializes, restores remote files, and recovers after 
   );
   assert.ok(memoryWrites.some((write) => write.params[0] === "knowledge.json"));
   assert.ok(memoryWrites.some((write) => write.params[0] === "sessions/local_session/chat-history.jsonl"));
+
+  const state = path.join(testDataDirectory, "sessions", "local_session", "brain-state.json");
+  const runTurn = () => persistence.withWriteScope(async () => {
+    persistence.trackFile(localConversation);
+    persistence.trackFile(state, "earlier state");
+    persistence.trackFile(state, "current state");
+    await persistence.flush();
+  });
+  let start = memoryWrites.length;
+  await Promise.all([runTurn(), persistence.withWriteScope(async () => {
+    persistence.trackFile(localKnowledge, "unrelated knowledge");
+    await persistence.flush();
+  })]);
+  const group = memoryWrites.slice(start);
+  assert.equal(group.length, 2);
+  const paired = group.find(row => row.params.length === 4);
+  assert.deepEqual(paired.params, ["sessions/local_session/chat-history.jsonl", "local transcript",
+    "sessions/local_session/brain-state.json", "current state"]);
+  assert.match(paired.query, /VALUES \(\$1, \$2, NOW\(\)\), \(\$3, \$4, NOW\(\)\) ON CONFLICT/);
+  assert.doesNotMatch(paired.query, /local_session|current state/);
+  assert.ok(group.some(row => row.params[0] === "knowledge.json" && row.params.length === 2));
+  start = memoryWrites.length;
+  rejectGroupedSave = true;
+  await runTurn();
+  rejectGroupedSave = false;
+  assert.deepEqual(memoryWrites.slice(start).map(row => row.params[1]).sort(), ["current state", "local transcript"]);
+  assert.equal(persistence.getStatus(), "connected");
 
   failMemoryWrites = true;
   await fs.promises.writeFile(localConversation, "newest transcript");

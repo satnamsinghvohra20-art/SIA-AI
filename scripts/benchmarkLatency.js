@@ -17,6 +17,7 @@ const WebSocket = require("ws");
 
 const samples = 7;
 const simulatedActionMs = 455;
+const saved = process.argv.includes("--saved");
 const median = values => Math.round([...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]);
 
 async function serverAddress(child) {
@@ -43,13 +44,16 @@ async function main() {
   const password = randomUUID();
   let child, pc;
   try {
-    child = spawn(process.execPath, ["server/index.js", "--local-accounts"], {
+    const preload = saved ? ["--require", require.resolve("../tests/helpers/offlineMemory.cjs")] : [];
+    child = spawn(process.execPath, [...preload, "server/index.js", "--local-accounts"], {
       cwd: path.join(__dirname, ".."), windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
       env: {
         ...process.env, NODE_ENV: "production", PORT: "0", HOST: "127.0.0.1",
         SIA_DATA_DIR: dir, RAILWAY_VOLUME_MOUNT_PATH: dir, RAILWAY_SERVICE_ID: "latency-test",
         SIA_PASSWORD: password, SESSION_SECRET: randomUUID(), SIA_FREE_ONLY: "true",
-        SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART: "1", NEON_DATABASE_URL: "", DATABASE_URL: "",
+        SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART: "1", DATABASE_URL: "",
+        NEON_DATABASE_URL: saved ? "postgres://test.invalid/isolated-memory" : "",
+        SIA_LATENCY_FIXTURE: saved ? "1" : "",
         OPENROUTER_API_KEY: "", ELEVENLABS_API_KEY: "", RUNWAYML_API_SECRET: "", ANDROID_PAIR_TOKEN: "",
       },
     });
@@ -91,16 +95,17 @@ async function main() {
       const { conversation } = await (await request("conversations", {})).json();
       chats.push({ id: conversation.id, messages: 0 });
     }
+    const deviceChat = saved ? (await (await request("conversations", {})).json()).conversation : null;
     const times = { previousPoll: [], waitingPoll: [], calculation: [], recall: [] };
     const reads = { previousPoll: 0, waitingPoll: 0 };
     for (let i = 0; i < samples; i++) {
       // Alternate the order so one mode does not always get a warmed server.
-      for (const wait of i % 2 ? [true, false] : [false, true]) {
+      for (const wait of saved ? [true] : i % 2 ? [true, false] : [false, true]) {
         const key = wait ? "waitingPoll" : "previousPoll";
         const before = actions;
         const start = performance.now();
         let result = await (await request("device/command", {
-          instruction: "Show system info", background: true, waitForResult: true,
+          instruction: "Show system info", background: true, waitForResult: true, conversationId: deviceChat?.id,
         })).json();
         const id = result.taskId;
         let pause = false;
@@ -130,7 +135,19 @@ async function main() {
         chat.messages += 2;
       }
     }
-    assert.equal(actions, samples * 2);
+    assert.equal(actions, samples * (saved ? 1 : 2));
+    if (deviceChat) {
+      const history = await (await request("history?conversationId=" + deviceChat.id)).json();
+      assert.equal(history.messages.length, actions * 2);
+      for (let i = 0; i < actions; i++) {
+        assert.equal(history.messages[2 * i].content, "Show system info");
+        assert.match(history.messages[2 * i + 1].content, /fixture-pc/);
+      }
+      const writes = await fs.readFile(path.join(dir, "fixture-writes"), "utf8");
+      assert.doesNotMatch(writes, /K/, "direct commands should not queue AI profile extraction");
+      console.log("Simulated database writes:", writes.length, "with 75 ms per database call, zero profile extraction calls.");
+      delete times.previousPoll;
+    }
     for (const chat of chats) {
       const history = await (await request("history?conversationId=" + encodeURIComponent(chat.id))).json();
       assert.equal(history.messages.length, chat.messages);
