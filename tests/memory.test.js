@@ -31,6 +31,37 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
+  await t.test("a complete turn saves both records in one append and one snapshot per file", async turn => {
+    const session = "complete-turn";
+    const dir = path.join(dataDir, "sessions", session);
+    brain.readState(session);
+    const sync = require("node:fs");
+    const append = turn.mock.method(sync, "appendFileSync");
+    const rename = turn.mock.method(sync, "renameSync");
+    const clientTurnId = require("node:crypto").randomUUID();
+    const taskId = require("node:crypto").randomUUID();
+    const at = "2026-04-01T00:00:00.000Z";
+    const state = await brain.appendTurn(session, "Image request", "Image ready", {
+      at, clientTurnId, extractKnowledge: false,
+      mediaIntent: { kind: "image", generated: true, ready: true, taskId },
+    });
+    assert.equal(append.mock.callCount(), 1);
+    assert.deepEqual(rename.mock.calls.map(call => path.basename(call.arguments[1])), ["brain-state.json", "brain.md"]);
+    const archive = (await fs.readFile(path.join(dir, "chat-history.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(archive, state.recent_messages);
+    assert.deepEqual(brain.readHistory(session).messages, archive);
+    assert.deepEqual(brain.readState(session).recent_messages, archive);
+    assert.deepEqual(archive.map(m => m.role), ["user", "assistant"]);
+    assert.ok(archive.every(m => m.clientTurnId === clientTurnId));
+    assert.notEqual(archive[0].id, archive[1].id);
+    assert.equal(archive[0].at, at);
+    assert.notEqual(archive[1].at, at);
+    assert.equal(archive[0].mediaTaskId, undefined);
+    assert.equal(archive[1].mediaTaskId, taskId);
+    assert.deepEqual(brain.searchHistory(session, "request").map(m => m.id), [archive[0].id]);
+    assert.deepEqual(brain.searchHistory(session, "ready").map(m => m.id), [archive[1].id]);
+  });
+
   await t.test("recovery IDs cannot replace record IDs and are cleared on edit", async () => {
     const session = "recovery-fields";
     const id = require("node:crypto").randomUUID();

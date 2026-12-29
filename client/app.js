@@ -4769,22 +4769,23 @@ async function pollDeviceTask(taskId, {
   onWait = text => deviceLogLine(text, "info"),
   reviewChat = null,
 } = {}) {
-  // The initial command already waited briefly. Check its status right
-  // away, then retain the normal polling interval and network backoff.
+  // New servers wait for the next result on the status read itself. Keep
+  // local pacing for older servers, review requests and network errors.
   let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
-  let firstCheck = true;
+  let delayBeforeRead = false;
   let waitingNoticeShown = false;
   const query = reviewChat ? "?review=1&conversationId=" + encodeURIComponent(reviewChat) : "";
 
   while (isCurrent()) {
-    if (!firstCheck) await new Promise((resolve) => setTimeout(resolve, retryDelay));
-    firstCheck = false;
+    if (delayBeforeRead) await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    delayBeforeRead = true;
     if (!isCurrent()) return;
     let snapshot;
     try {
       const response = await fetch(`/api/device/task/${encodeURIComponent(taskId)}` + query, {
         credentials: "same-origin",
         cache: "no-store",
+        headers: reviewChat ? {} : { "X-SIA-Wait-For-Update": "1" },
         signal: globalThis.AbortSignal?.timeout?.(15000),
       });
       if (!isCurrent()) return;
@@ -4809,6 +4810,7 @@ async function pollDeviceTask(taskId, {
         if (!matches || !validTaskStatus(snapshot)) {
           throw new Error("Invalid task status.");
         }
+        delayBeforeRead = response.headers?.get?.("X-SIA-Waited") !== "1";
       }
       retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
       waitingNoticeShown = false;

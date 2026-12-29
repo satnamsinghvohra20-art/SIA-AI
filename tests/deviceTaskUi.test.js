@@ -24,6 +24,7 @@ function createPollContext(responses) {
       return {
         status: next.status ?? 200,
         ok: next.ok ?? (next.status === undefined || (next.status >= 200 && next.status < 300)),
+        headers: { get: name => name === "X-SIA-Waited" && next.waited ? "1" : null },
         json: async () => next.snapshot || {},
       };
     },
@@ -68,6 +69,21 @@ test("device panel polls session task state and renders intermediate and final s
   assert.ok(requests.every(({ options }) => options.cache === "no-store"));
   assert.deepEqual(applied.map((snapshot) => snapshot.status), ["running", "done"]);
   assert.equal(context.deviceCurrentTask.finalAnswer, "Calculator opened.");
+});
+
+test("only the server or the panel waits between reads, with network backoff still in effect", async () => {
+  const running = { taskId: "task-ui-1", status: "running" };
+  const { context, requests } = createPollContext([
+    { snapshot: running, waited: true },
+    new Error("network lost"),
+    { snapshot: running },
+    { snapshot: { ...running, status: "done" } },
+  ]);
+  const sleeps = [];
+  context.setTimeout = (callback, delay) => { sleeps.push([requests.length, delay]); callback(); };
+  await vm.runInNewContext(`${pollFunction}\npollDeviceTask("task-ui-1")`, context);
+  assert.deepEqual(sleeps, [[2, 1105], [3, 650]]);
+  assert.ok(requests.every(({options}) => options.headers["X-SIA-Wait-For-Update"] === "1"));
 });
 
 test("a missing task record reports uncertainty instead of inviting a duplicate action", async () => {

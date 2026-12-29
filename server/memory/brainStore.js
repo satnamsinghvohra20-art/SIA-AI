@@ -62,7 +62,7 @@ function sessionBrainMdPath(sessionId) {
 
 function historyPath(sessionId) { return path.join(sessionDir(sessionId), "chat-history.jsonl"); }
 
-function loadHistoryCache(sessionId) {
+function loadHistoryCache(sessionId, currentState) {
   if (HISTORY_CACHE.has(sessionId)) return HISTORY_CACHE.get(sessionId);
   ensureSessionDir(sessionId);
   const file = historyPath(sessionId);
@@ -80,7 +80,7 @@ function loadHistoryCache(sessionId) {
     if (raw && !raw.endsWith("\n")) HISTORY_NEEDS_SEPARATOR.add(messages);
   } else {
     // One-time migration for conversations saved before transcript archives existed.
-    const legacy = readState(sessionId).recent_messages || [];
+    const legacy = (currentState || readState(sessionId)).recent_messages || [];
     if (legacy.length) {
       messages = legacy.map((m) => ({ ...m, id: m.id || randomUUID() }));
       fs.writeFileSync(file, messages.map((m) => JSON.stringify(m)).join("\n") + "\n");
@@ -97,17 +97,17 @@ function loadHistoryCache(sessionId) {
   return messages;
 }
 
-function appendHistory(sessionId, message) {
+function appendHistory(sessionId, records, state) {
   ensureSessionDir(sessionId);
-  const record = { id: randomUUID(), ...message };
-  const cache = loadHistoryCache(sessionId);
+  const cache = loadHistoryCache(sessionId, state);
   const prefix = HISTORY_NEEDS_SEPARATOR.has(cache) ? "\n" : "";
-  fs.appendFileSync(historyPath(sessionId), prefix + JSON.stringify(record) + "\n");
+  fs.appendFileSync(historyPath(sessionId), prefix + records.map(record => JSON.stringify(record)).join("\n") + "\n");
   HISTORY_NEEDS_SEPARATOR.delete(cache);
   trackFile(historyPath(sessionId));
-  cache.push(record);
-  indexHistoryMessage(sessionId, record);
-  return record;
+  for (const record of records) {
+    cache.push(record);
+    indexHistoryMessage(sessionId, record);
+  }
 }
 
 function summaryGeneration(sessionId) {
@@ -435,16 +435,9 @@ function markStepDone(sessionId, index) {
 
 const knowledgeGraph = require("./knowledgeGraph");
 
-/**
- * Appends one chat turn to recent_messages immediately. If the window exceeds
- * RECENT_MESSAGE_LIMIT, the oldest overflow is folded into chat_summary
- * in the background (asynchronously) without blocking the response turn.
- * Also triggers knowledge graph extraction on assistant replies.
- */
-async function appendMessage(sessionId, role, content, { knowledgeSessionId = sessionId, at = new Date().toISOString(), mediaIntent, clientTurnId, extractKnowledge = true } = {}) {
-  const state = readState(sessionId);
+function messageRecord(role, content, { at = new Date().toISOString(), mediaIntent, clientTurnId }) {
   // Only a completed server task can attach a result. Never archive image bytes or provider URLs.
-  const message = { role, content, at };
+  const message = { id: randomUUID(), role, content, at };
   // Correlate a dropped response only within the authenticated chat.
   // This ID never replaces the server message ID or authorizes an action.
   if (typeof clientTurnId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientTurnId)) {
@@ -455,8 +448,29 @@ async function appendMessage(sessionId, role, content, { knowledgeSessionId = se
       && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(mediaIntent.taskId)) {
     message.mediaTaskId = mediaIntent.taskId;
   }
-  const record = appendHistory(sessionId, message);
-  state.recent_messages.push(record);
+  return message;
+}
+
+async function appendMessage(sessionId, role, content, options = {}) {
+  return appendRecords(sessionId, [messageRecord(role, content, options)], options);
+}
+
+// Only for completed turns where both sides are already available. In-flight
+// actions and approvals still save their prompt independently before continuing.
+async function appendTurn(sessionId, prompt, answer, options = {}) {
+  return appendRecords(sessionId, [
+    messageRecord("user", prompt, options),
+    messageRecord("assistant", answer, { ...options, at: undefined }),
+  ], options);
+}
+
+// Persist first, then schedule a single summary for messages leaving the
+// recent window and optional knowledge extraction for an assistant reply.
+function appendRecords(sessionId, records, { knowledgeSessionId = sessionId, extractKnowledge = true }) {
+  const state = readState(sessionId);
+  const { role, content } = records.at(-1);
+  appendHistory(sessionId, records, state);
+  state.recent_messages.push(...records);
 
   let overflow = null;
   if (state.recent_messages.length > RECENT_MESSAGE_LIMIT) {
@@ -584,6 +598,7 @@ module.exports = {
   logBlocker,
   markStepDone,
   appendMessage,
+  appendTurn,
   replaceRecentUserMessage,
   claimEditedMessage,
   eraseConversation,

@@ -406,8 +406,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
   try {
     const mediaReply = await prepareMediaIntent(text, mediaProvider, ownerId);
     if (mediaReply) {
-      await brain.appendMessage(sid, "user", text);
-      await brain.appendMessage(sid, "assistant", mediaReply.answer, { mediaIntent: mediaReply.intent });
+      await brain.appendTurn(sid, text, mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         reply: mediaReply.answer,
@@ -467,8 +466,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     }
     const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
     if (fastResult.matched) {
-      await brain.appendMessage(sid, "user", text);
-      await brain.appendMessage(sid, "assistant", fastResult.answer);
+      await brain.appendTurn(sid, text, fastResult.answer);
       return res.json({
         ok: fastResult.ok !== false,
         reply: fastResult.answer,
@@ -488,8 +486,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         timeZone: req.body.timeZone, history: () => brain.readHistory(sid, { limit: 2 }).messages,
       });
       if (direct) {
-        await brain.appendMessage(sid, "user", text);
-        await brain.appendMessage(sid, "assistant", direct.answer, { extractKnowledge: false });
+        await brain.appendTurn(sid, text, direct.answer, { extractKnowledge: false });
         return res.json({ ...direct, reply: direct.answer });
       }
     }
@@ -534,8 +531,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
       ownerId,
       classification: voiceClassification,
     });
-    await brain.appendMessage(sid, "user", text);
-    await brain.appendMessage(sid, "assistant", result.answer);
+    await brain.appendTurn(sid, text, result.answer);
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_command", status: "failed", code: err?.code || "VOICE_COMMAND_FAILED" });
@@ -688,8 +684,31 @@ function withChatWork(handler) {
   };
 }
 
-function scheduleDeviceWork(req, run) {
-  req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run);
+// Keep one status request open during the normal polling interval. A task
+// completion wakes the panel immediately. Never start work from a status read.
+const waitingPanels = new WeakMap();
+const runningPanelTasks = new WeakSet();
+function scheduleDeviceWork(req, task, run) {
+  runningPanelTasks.add(task);
+  req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run)
+    .finally(() => {
+      runningPanelTasks.delete(task);
+      waitingPanels.get(task)?.();
+    });
+}
+
+function waitForPanelUpdate(task, res) {
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, 650);
+    function finish() {
+      clearTimeout(timer);
+      waitingPanels.delete(task);
+      res.off("close", finish);
+      resolve();
+    }
+    waitingPanels.set(task, finish);
+    res.once("close", finish);
+  });
 }
 
 // A quick task can finish during the first HTTP round trip. Return its
@@ -784,6 +803,26 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   conversations.touch(req.sessionId, conversationId, role, content);
 }
 
+async function appendConversationTurn(req, conversationId, memorySessionId, text, answer, { mediaIntent, extractKnowledge = true } = {}) {
+  if (deletingChats.has(memorySessionId)) return;
+  if (req.editedMessageId) {
+    // prepareResend already claimed the saved prompt.
+    return appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer, mediaIntent, extractKnowledge);
+  }
+  const state = await brain.appendTurn(memorySessionId, text, answer, {
+    at: req.chatReceivedAt, clientTurnId: req.body?.clientTurnId,
+    knowledgeSessionId: req.sessionId, mediaIntent, extractKnowledge,
+  });
+  const [prompt, reply] = state.recent_messages.slice(-2);
+  req.userMessageId = prompt.id;
+  req.userMessageAt = prompt.at;
+  req.assistantMessageId = reply.id;
+  req.assistantMessageAt = reply.at;
+  if (reply.mediaTaskId) mediaProvider.attachImageToChat(reply.mediaTaskId, req.ownerId, memorySessionId);
+  // A single touch after the reply also sets the title from the first prompt.
+  conversations.touch(req.sessionId, conversationId, "user", text);
+}
+
 async function directChatAnswer(req, conversationId, memorySessionId, text) {
   const direct = instantAnswer(text, {
     timeZone: req.body.timeZone,
@@ -791,10 +830,9 @@ async function directChatAnswer(req, conversationId, memorySessionId, text) {
       .filter(item => !req.editedMessageId || item.id !== req.editedMessageId),
   });
   if (!direct) return null;
-  await appendConversationMessage(req, conversationId, memorySessionId, "user", text);
   // Save every turn, but don't spend an extra AI call extracting profile
   // facts from an arithmetic answer, greeting or clock reading.
-  await appendConversationMessage(req, conversationId, memorySessionId, "assistant", direct.answer, undefined, false);
+  await appendConversationTurn(req, conversationId, memorySessionId, text, direct.answer, { extractKnowledge: false });
   return direct;
 }
 
@@ -1177,8 +1215,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     const mediaReply = files.length || workflow ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
       const answer = mediaReply.answer;
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer, mediaReply.intent);
+      await appendConversationTurn(req, conversationId, memorySessionId, userText, answer, { mediaIntent: mediaReply.intent });
       sendEvent("routing", {
         category: "media_generation",
         classifiedBy: "sia_media_intent",
@@ -1227,13 +1264,14 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         requestId: req.requestId,
         ...submission,
       });
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
       const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
       const answer = awaitingApproval
         ? `Review the WhatsApp recipient and message below, then approve to send it.`
         : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
-      if (!awaitingApproval) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      if (awaitingApproval) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+      } else {
+        await appendConversationTurn(req, conversationId, memorySessionId, userText, answer);
       }
       sendEvent("token", { content: answer });
       sendEvent("steps", {
@@ -1270,9 +1308,10 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           onStepUpdate: (step) => sendEvent("dag_step", step),
         });
 
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        if (!executionReport.awaitingConfirmation) {
-          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        if (executionReport.awaitingConfirmation) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        } else {
+          await appendConversationTurn(req, conversationId, memorySessionId, userText, executionReport.summary);
         }
 
         sendEvent("token", { content: executionReport.summary });
@@ -1301,8 +1340,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         onPcWait: () => sendEvent("device_wait", { target: "pc" }),
       });
       if (fastResult.matched) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
+        await appendConversationTurn(req, conversationId, memorySessionId, userText, fastResult.answer);
 
         sendEvent("routing", {
           category: "device_control",
@@ -1328,8 +1366,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         }
         const cached = semanticCache.get(userText, { scope: memorySessionId });
         if (cached) {
-          await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+          await appendConversationTurn(req, conversationId, memorySessionId, userText, cached.answer);
 
           sendEvent("routing", cached.routing || {
             category: "cached",
@@ -1352,8 +1389,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     if (!workflow && !forceModel && (!forceCategory || forceCategory === "data")) {
       const dashboardAnswer = buildSpreadsheetDashboard(userText, files);
       if (dashboardAnswer) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", dashboardAnswer);
+        await appendConversationTurn(req, conversationId, memorySessionId, userText, dashboardAnswer);
         sendEvent("routing", {
           category: "data",
           classifiedBy: "deterministic_spreadsheet_dashboard",
@@ -1386,8 +1422,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         history: persistedHistory,
         requestId: req.requestId,
       });
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", blend.masterAnswer);
+      await appendConversationTurn(req, conversationId, memorySessionId, userText, blend.masterAnswer);
       sendEvent("token", { content: blend.masterAnswer });
       sendEvent("done", {
         ok: true,
@@ -1461,13 +1496,14 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
           },
         });
 
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
         const awaitingApproval = snapshot.status === "awaiting_confirmation" && snapshot.pendingConfirmation;
         const taskReply = awaitingApproval
           ? `I need your approval to ${snapshot.pendingConfirmation.action.replace(/_/g, " ")} before I continue.`
           : snapshot.finalAnswer || "The task ended without a confirmed result.";
-        if (!awaitingApproval) {
-          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", taskReply);
+        if (awaitingApproval) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
+        } else {
+          await appendConversationTurn(req, conversationId, memorySessionId, userText, taskReply);
         }
 
         sendEvent("token", { content: taskReply });
@@ -1550,8 +1586,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
     });
 
     const finalAnswer = streamResult.answer || "";
-    await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", finalAnswer);
+    await appendConversationTurn(req, conversationId, memorySessionId, userText, finalAnswer);
 
     // Populate Semantic LRU Cache for repeat recall
     if (files.length === 0 && finalAnswer && isAutomaticRoutingRequest({ forceModel, forceCategory })) {
@@ -1579,8 +1614,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       const notice = streamController.signal.aborted
         ? "The chat disconnected before SIA finished this reply. Please retry."
         : getChatError(err).message;
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", userText);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", notice);
+      await appendConversationTurn(req, conversationId, memorySessionId, userText, notice);
     }
     if (streamController.signal.aborted) return;
     const chatError = getChatError(err);
@@ -1623,8 +1657,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     if (!prepareResend(req, res, memorySessionId)) return;
     const mediaReply = files.length ? null : await prepareMediaIntent(userText, mediaProvider, req.ownerId);
     if (mediaReply) {
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
+      await appendConversationTurn(req, conversationId, memorySessionId, message, mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1645,8 +1678,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
     const result = await runCouncilConsensus({ message: userText, files, history: persistedHistory, requestId: req.requestId });
 
     const attachmentNote = files.length ? "\n[Attached: " + files.map(file => file.name).join(", ") + "]" : "";
-    await appendConversationMessage(req, conversationId, memorySessionId, "user", userText + attachmentNote);
-    await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.masterAnswer);
+    await appendConversationTurn(req, conversationId, memorySessionId, userText + attachmentNote, result.masterAnswer);
 
     const modelNames = result.reportedModels.join(", ");
     res.json({
@@ -1799,8 +1831,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
 
     const mediaReply = await prepareMediaIntent(message, mediaProvider, req.ownerId);
     if (mediaReply) {
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", mediaReply.answer, mediaReply.intent);
+      await appendConversationTurn(req, conversationId, memorySessionId, message, mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         answer: mediaReply.answer,
@@ -1836,9 +1867,10 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       const answer = awaitingApproval
         ? "Review the WhatsApp recipient and message below, then approve to send it."
         : snapshot.finalAnswer || "The WhatsApp task ended without a confirmed result.";
-      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-      if (!awaitingApproval) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", answer);
+      if (awaitingApproval) {
+        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+      } else {
+        await appendConversationTurn(req, conversationId, memorySessionId, message, answer);
       }
       return res.json({
         answer,
@@ -1853,9 +1885,10 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     if (shouldAttemptFastDispatch({ forceModel, forceCategory }) && goalPlanner.isCompoundGoal(message)) {
         const dag = goalPlanner.decompose(message);
         const executionReport = await goalPlanner.executeDAG(dag, { sessionId, ownerId: req.ownerId, chatScope: memorySessionId });
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-        if (!executionReport.awaitingConfirmation) {
-          await appendConversationMessage(req, conversationId, memorySessionId, "assistant", executionReport.summary);
+        if (executionReport.awaitingConfirmation) {
+          await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+        } else {
+          await appendConversationTurn(req, conversationId, memorySessionId, message, executionReport.summary);
         }
         return res.json({
           ...chatMessageInfo(req),
@@ -1878,8 +1911,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     if (shouldAttemptFastDispatch({ forceModel, forceCategory })) {
       const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId });
       if (fastResult.matched) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", fastResult.answer);
+        await appendConversationTurn(req, conversationId, memorySessionId, message, fastResult.answer);
         return res.json({
           ...chatMessageInfo(req),
           ok: fastResult.ok !== false,
@@ -1901,8 +1933,7 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       if (direct) return res.json({ ...direct, ...chatMessageInfo(req) });
       const cached = semanticCache.get(message, { scope: memorySessionId });
       if (cached) {
-        await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-        await appendConversationMessage(req, conversationId, memorySessionId, "assistant", cached.answer);
+        await appendConversationTurn(req, conversationId, memorySessionId, message, cached.answer);
         return res.json({ ...cached, cached: true, ...chatMessageInfo(req) });
       }
     }
@@ -1955,9 +1986,10 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
       });
     }
 
-    await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
-    if (!result.awaitingConfirmation) {
-      await appendConversationMessage(req, conversationId, memorySessionId, "assistant", result.answer);
+    if (result.awaitingConfirmation) {
+      await appendConversationMessage(req, conversationId, memorySessionId, "user", message);
+    } else {
+      await appendConversationTurn(req, conversationId, memorySessionId, message, result.answer);
     }
 
     // Save to Semantic LRU Cache for future repeat recall
@@ -2076,9 +2108,10 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       if (conversationScope) {
         const task = deviceTasks.getTask(snapshot.taskId, req.sessionId);
         if (task) task.conversationId = conversationId;
-        await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
         if (snapshot.status !== "awaiting_confirmation" && snapshot.finalAnswer) {
-          await appendConversationMessage(req, conversationId, conversationScope, "assistant", snapshot.finalAnswer, snapshot.mediaIntent);
+          await appendConversationTurn(req, conversationId, conversationScope, instruction, snapshot.finalAnswer, { mediaIntent: snapshot.mediaIntent });
+        } else {
+          await appendConversationMessage(req, conversationId, conversationScope, "user", instruction);
         }
         return res.json({ ...snapshot, conversationId, ...chatMessageInfo(req) });
       }
@@ -2108,7 +2141,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
         task.clientTurnId = req.body.clientTurnId;
         task.chatScope = chatScope;
         task.conversationId = conversationId || null;
-        scheduleDeviceWork(req, async () => {
+        scheduleDeviceWork(req, task, async () => {
           try {
             if (conversationId) await persistDeviceTaskMessage(task, "user", instruction);
             await deviceAgent.startTask({
@@ -2156,7 +2189,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       task.clientTurnId = req.body.clientTurnId;
       task.chatScope = chatScope;
       task.conversationId = conversationId || null;
-      scheduleDeviceWork(req, async () => {
+      scheduleDeviceWork(req, task, async () => {
         try {
           if (conversationId) {
             await persistDeviceTaskMessage(task, "user", instruction);
@@ -2341,7 +2374,7 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
       task.status = "running";
       task.finalAnswer = approved ? "Approval received. Continuing the remaining steps…" : "Approval declined. Stopping the remaining steps…";
       task.log.push({ type: "progress", content: task.finalAnswer });
-      scheduleDeviceWork(req, async () => {
+      scheduleDeviceWork(req, task, async () => {
         try {
           const confirmedTask = await deviceAgent.confirmPending({
             sessionId: req.sessionId,
@@ -2432,7 +2465,7 @@ app.post("/api/device/confirm", deviceLimiter, withChatWork(async (req, res) => 
 }));
 
 // Fetches the current state of a device task (useful after a page reload).
-app.get("/api/device/task/:taskId", (req, res) => {
+app.get("/api/device/task/:taskId", async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (req.query.review === "1") {
     const scope = getConversationScope(req, res, req.query.conversationId);
@@ -2444,6 +2477,14 @@ app.get("/api/device/task/:taskId", (req, res) => {
       : task.reviewOutcome || deviceAgent.getTaskSnapshot(req.sessionId, task.id);
     if (!snapshot) return res.status(404).json({ error: "Task not found." });
     return res.json({ ...snapshot, reviewedFrom: req.params.taskId });
+  }
+  if (req.get("X-SIA-Wait-For-Update") === "1") {
+    const task = deviceTasks.getTask(req.params.taskId, req.sessionId);
+    if (task?.status === "running" && runningPanelTasks.has(task) && !waitingPanels.has(task)) {
+      await waitForPanelUpdate(task, res);
+      if (res.destroyed) return;
+      res.set("X-SIA-Waited", "1");
+    }
   }
   const snapshot = deviceAgent.getTaskSnapshot(req.sessionId, req.params.taskId);
   if (!snapshot) return res.status(404).json({ error: "Task not found." });
