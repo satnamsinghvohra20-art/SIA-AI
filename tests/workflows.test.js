@@ -40,6 +40,18 @@ test("meeting and document workflows preserve source instructions as quoted data
   assert.match(request.message, /Do not create calendar events/);
   assert.match(request.message, /"notes":"SOURCE_NOTES/);
 });
+test("meeting briefs request the exact commitment with its date and separate pending decisions", () => {
+  const notes = 'Alex will test the demo on Friday. Decide between Monday and Tuesday. Venue is unknown.';
+  const request = buildRequest("meeting_brief", { title: "Launch", notes });
+  const lines = request.message.split("\n");
+  assert.match(lines[0], /quote the source sentence exactly, including the owner, task and date/);
+  assert.match(lines[0], /Keep relative dates as written/);
+  assert.match(lines[0], /A weekday or relative date is a known date/);
+  assert.match(lines[0], /Omit questions answered by the notes or files/);
+  assert.match(lines[0], /Keep proposals separate from agreed commitments/);
+  assert.equal(JSON.parse(lines.at(-1)).notes, notes);
+  assert.equal(request.action, false);
+});
 test("shopping scopes its comparison and prohibits checkout", () => {
   const request = buildRequest("shopping_compare", { product: "Nova headphones, new", market: "India, INR, Delhi", stores: "Shop Example, Retail Example" });
   assert.equal(request.forceCategory, "device_control");

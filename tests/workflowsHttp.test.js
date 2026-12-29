@@ -66,7 +66,7 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
   assert.equal(notes.file.kind, "document");
   assert.equal(sales.file.kind, "tabular");
   for (const [id, values, files, marker] of [
-    ["meeting_brief", { title: "Delivery review", notes: "SOURCE_MEETING: Discuss delivery. No date agreed." }, [notes.file], /SOURCE_MEETING/],
+    ["meeting_brief", { title: "Delivery review", notes: "SOURCE_MEETING: Alex will review the plan next Tuesday. Decide on a venue." }, [notes.file], /Meera will send the delivery estimate on Friday\./],
     ["document_review", { question: "Extract the delivery commitment." }, [notes.file], /SOURCE_MEETING/],
     ["spreadsheet_review", { question: "Total units times amount in INR." }, [sales.file], /INR 325/],
   ]) {
@@ -78,6 +78,11 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
       const restored = await history(result.conversationId);
       assert.equal(restored.messages.length, 2);
       assert.equal(restored.messages[1].content, done.answer);
+      if (id === "meeting_brief") {
+        assert.match(done.answer, /Alex will review the plan next Tuesday\./);
+        assert.match(restored.messages[0].content, /Keep relative dates as written/);
+        assert.match(restored.messages[0].content, /Decide on a venue\./);
+      }
       assert.equal(done.userMessageId, restored.messages[0].id);
       assert.equal(done.assistantMessageId, restored.messages[1].id);
       assert.equal(done.userMessageAt, restored.messages[0].at);
