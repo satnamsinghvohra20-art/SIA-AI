@@ -66,6 +66,7 @@ async function checkOllamaAvailable() {
         timeout: 800,
       },
       (res) => {
+        res.resume();
         resolve(res.statusCode === 200);
       }
     );
@@ -158,14 +159,14 @@ async function generateLocalFallback({ message, history = [] } = {}, dependencie
     };
   }
 
-  const checkAvailable = dependencies.checkOllamaAvailable || checkOllamaAvailable;
+  // The model client already discovers installed models, retries transient
+  // failures and caches the selection. Only run an explicit caller's check.
+  const checkAvailable = dependencies.checkOllamaAvailable;
   const generate = dependencies.callOllama || callOllama;
   const recordFailure = dependencies.logFailure || ((err) => logStructuredEvent("local_brain.provider", {
     action: "ollama", status: "failed", code: err?.code || "LOCAL_MODEL_FAILED",
   }));
-  const isOllamaUp = await checkAvailable();
-
-  if (isOllamaUp) {
+  if (!checkAvailable || await checkAvailable()) {
     try {
       const playbook = Array.isArray(history) && history.find(isPlaybookMessage);
       const generated = await generate({

@@ -46,6 +46,8 @@ test("meeting briefs request the exact commitment with its date and separate pen
   const lines = request.message.split("\n");
   assert.match(lines[0], /quote the source sentence exactly, including the owner, task and date/);
   assert.match(lines[0], /Keep relative dates as written/);
+  assert.match(lines[0], /A weekday or relative date is a known date/);
+  assert.match(lines[0], /Omit questions answered by the notes or files/);
   assert.match(lines[0], /Keep proposals separate from agreed commitments/);
   assert.equal(JSON.parse(lines.at(-1)).notes, notes);
   assert.equal(request.action, false);

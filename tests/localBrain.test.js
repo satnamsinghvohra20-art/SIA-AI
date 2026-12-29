@@ -2,6 +2,45 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildLocalPrompt, generateLocalFallback } = require("../server/localBrain");
 
+test("local fallback tolerates slow discovery and reuses only the model selection", async (t) => {
+  const paths = [];
+  const server = require("node:http").createServer((req, res) => {
+    paths.push(req.url);
+    req.resume();
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/tags") {
+      // A busy model server can exceed the old 800 ms preflight timeout.
+      setTimeout(() => res.end(JSON.stringify({ models: [{ name: "test-model" }] })), 950);
+    } else if (req.url === "/api/chat") {
+      res.end(JSON.stringify({ message: { content: "Reply " + paths.length } }));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const modulePath = require.resolve("../server/localBrain");
+  const original = require.cache[modulePath];
+  const { OLLAMA_HOST, OLLAMA_PORT } = process.env;
+  try {
+    process.env.OLLAMA_HOST = "127.0.0.1";
+    process.env.OLLAMA_PORT = String(server.address().port);
+    delete require.cache[modulePath];
+    const local = require(modulePath);
+    const first = await local.generateLocalFallback({ message: "Summarize the meeting." });
+    const second = await local.generateLocalFallback({ message: "List the decisions." });
+    assert.deepEqual(paths, ["/api/tags", "/api/chat", "/api/chat"]);
+    assert.equal(first.answer, "Reply 2");
+    assert.equal(second.answer, "Reply 3");
+  } finally {
+    require.cache[modulePath] = original;
+    for (const [key, value] of Object.entries({ OLLAMA_HOST, OLLAMA_PORT })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("deterministic offline answers skip Ollama availability and inference", async () => {
   let availabilityChecks = 0;
   let inferenceCalls = 0;

@@ -15,10 +15,10 @@ async function checkRelease(url) {
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const read = file => readFileSync(path.join(root, "client", file), "utf8").replaceAll("\r\n", "\n");
   const client = read("index.html");
-  const assets = [...client.matchAll(/<script src="(app|voiceActivity)\.js\?v=([\d.]+)"/g)];
+  const assets = [...client.matchAll(/<script src="(app|voiceActivity|workflows)\.js\?v=([\d.]+)"/g)];
   const version = assets.find(match => match[1] === "app")?.[2];
-  if (!version || !assets.some(match => match[1] === "voiceActivity")) {
-    throw new Error("Could not identify the local chat and voice scripts.");
+  if (!version || !assets.some(match => match[1] === "voiceActivity") || !assets.some(match => match[1] === "workflows")) {
+    throw new Error("Could not identify the local chat, voice and workflow scripts.");
   }
   const checks = [];
   function check(route, expected, inspect, method = "GET") {

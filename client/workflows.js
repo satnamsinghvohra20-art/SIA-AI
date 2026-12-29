@@ -69,11 +69,12 @@
         "Verify the cart contents afterward. Do not place an order, check out or pay.";
     } else {
       const tasks = {
-        meeting_brief: "Prepare a short meeting brief in Markdown. Start with the action checklist. " +
+        meeting_brief: "Prepare a short meeting brief in Markdown. Start with an Action checklist containing ONLY agreed commitments. " +
           "For each agreed commitment, quote the source sentence exactly, including the owner, task and date. " +
-          "Keep relative dates as written. Only mark missing owners or dates as unassigned or unknown. " +
-          "Then give the purpose, proposed agenda, decisions needed and open questions. Keep proposals separate from agreed commitments. " +
-          "Do not ask for facts already supplied. Do not create calendar events or send invitations.",
+          "Keep relative dates as written. A weekday or relative date is a known date. Never label it unknown or unassigned, convert it to a calendar date, or ask when the task is due. " +
+          "Then give the purpose and proposed agenda. Under Decisions needed list only choices still to be made. Keep proposals separate from agreed commitments. " +
+          "Include Open questions only for genuinely missing information. Omit questions answered by the notes or files. " +
+          "Do not invent missing details. Do not create calendar events or send invitations.",
         document_review: "Review the supplied documents for the requested question. Give a concise summary, findings with filename and section or page when available, open questions, and next actions. Mark anything the sources do not establish as unknown. Do not invent quotations or page numbers.",
         spreadsheet_review: "Analyze the supplied spreadsheet data for the requested question. Show the files and sheets used, data-quality issues, calculations with formulas or row references, units and totals, and recommendations. Check totals independently. Do not silently treat blanks as zero or combine different currencies. State truncation or missing data. Return a report in Markdown and include a CSV table when useful. Do not claim to have changed the original workbook.",
       };
