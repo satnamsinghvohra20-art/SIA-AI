@@ -250,6 +250,45 @@ test("steady noise alone never triggers upload and the threshold recovers in a q
   assert.equal(capture.speechStarted, true);
 });
 
+test("early Windows preparation sends no audio, reuses one connection and respects cancellation and sign-in", async () => {
+  for (const scenario of ["ready", "auth", "cancel"]) {
+    const requests = [];
+    const waiting = Promise.withResolvers();
+    const window = {
+      setTimeout, clearTimeout,
+      fetch(url, opts) { requests.push([url, opts.method, opts.body, opts.signal]); return waiting.promise; },
+      OfflineAudioContext: class {
+        async decodeAudioData() {
+          return { sampleRate: 16000, numberOfChannels: 1, length: 2, getChannelData: () => [0.5, -1] };
+        }
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve("../client/voiceActivity"), "utf8"), { window, Blob, AbortController });
+    const { startPcPreparation, preparePcRecording } = window.SiaVoiceActivity;
+    startPcPreparation({ pc: false });
+    assert.equal(requests.length, 0);
+    const capture = { pc: true };
+    startPcPreparation(capture);
+    startPcPreparation(capture);
+    assert.deepEqual(requests, [["/api/voice/prepare-pc", "POST", undefined, capture.transcription.signal]]);
+    if (scenario === "cancel") capture.transcription.abort();
+    waiting.resolve({ ok: scenario !== "auth", status: scenario === "auth" ? 401 : 200,
+      json: async () => ({ connectionId: "paired-at-speech-start" }) });
+    await capture.pcReady;
+    const prepared = preparePcRecording(new Blob(["test"]), capture.transcription, false, capture.pcReady);
+    if (scenario === "ready") {
+      const result = await prepared;
+      assert.equal(result.connectionId, "paired-at-speech-start");
+      assert.equal(result.pcm.size, 4);
+    } else if (scenario === "auth") {
+      await assert.rejects(prepared, { authRequired: true });
+    } else {
+      await assert.rejects(prepared, /aborted/i);
+    }
+    assert.equal(requests.length, 1);
+  }
+});
+
 test("Windows preparation checks readiness without uploading and fails closed on a late response", async () => {
   for (const scenario of ["ready", "error", "timeout", "cancel"]) {
     const waiting = Promise.withResolvers();
@@ -350,7 +389,7 @@ test("voice activity threshold stays bounded and available before the main app s
   assert.equal(typeof context.SiaVoiceActivity?.isVoiceActive, "function");
 
   const html = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
-  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.20"[\s\S]*src="app\.js\?v=/);
+  assert.match(html, /src="voiceActivity\.js\?v=1\.0\.21"[\s\S]*src="app\.js\?v=/);
 });
 
 test("chat microphone explains automatic submission after speech", () => {

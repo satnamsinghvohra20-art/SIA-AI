@@ -158,24 +158,42 @@
     return pcm.slice(Math.max(0, first - 500) * 32, (last + 525) * 32, pcm.type);
   }
 
-  async function preparePcRecording(audio, controller, recoverMissedSpeech = false) {
+  async function checkPcSpeech(signal) {
+    const response = await root.fetch("/api/voice/prepare-pc", {
+      method: "POST", credentials: "same-origin", signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    signal.throwIfAborted();
+    if (response.status === 401) {
+      throw Object.assign(new Error("Sign in to SIA before using voice input."), { authRequired: true });
+    }
+    if (!response.ok || typeof data.connectionId !== "string" || !data.connectionId) {
+      throw new Error(data.error || "Could not check Windows speech. Check your PC connection and try again.");
+    }
+    return data.connectionId;
+  }
+
+  // One empty readiness check per recording, only after speech begins.
+  // An early rejection is observed immediately and reported at transcription.
+  function startPcPreparation(capture) {
+    if (!capture.pc || capture.pcReady) return;
+    capture.transcription = new AbortController();
+    capture.pcReady = checkPcSpeech(capture.transcription.signal)
+      .then(connectionId => ({ connectionId }), error => ({ error }));
+  }
+
+  async function preparePcRecording(audio, controller, recoverMissedSpeech = false, pcReady = null) {
     const { signal } = controller;
+    signal.throwIfAborted();
     const timeout = root.setTimeout(() => controller.abort(new Error(
       "Windows speech took too long to start. No task was submitted. Check your PC connection and try again."
     )), 105_000);
     try {
       const ready = async () => {
-        const response = await root.fetch("/api/voice/prepare-pc", {
-          method: "POST", credentials: "same-origin", signal,
-        });
-        const data = await response.json().catch(() => ({}));
-        if (response.status === 401) {
-          throw Object.assign(new Error("Sign in to SIA before using voice input."), { authRequired: true });
-        }
-        if (!response.ok || typeof data.connectionId !== "string" || !data.connectionId) {
-          throw new Error(data.error || "Could not check Windows speech. Check your PC connection and try again.");
-        }
-        return data.connectionId;
+        if (!pcReady) return checkPcSpeech(signal);
+        const result = await pcReady;
+        if (result.error) throw result.error;
+        return result.connectionId;
       };
       if (recoverMissedSpeech) {
         const pcm = await recoverPcPhrase(await encodePcAudio(audio, signal), signal);
@@ -288,7 +306,7 @@
     return text;
   }
 
-  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, selectedMicrophone, selectMicrophone, measureVoice, preparePcRecording, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
+  const voiceActivity = Object.freeze({ usesPcDictation, recordingConstraints, selectedMicrophone, selectMicrophone, measureVoice, startPcPreparation, preparePcRecording, encodePcAudio, SPEECH_END_SILENCE_MS, getLiveSilenceEndMs, getThreshold, isVoiceActive, updateNoiseFloor, updateCaptureFrame, parseWakeCommand, stripWakePrefix, canCaptureLiveInput, getTranscriptionLanguageCode, chooseSpeechAlternative, combineTranscriptParts, isLikelySpeechEcho, releaseAudioResource, parseLiveCommand });
   if (typeof module !== "undefined" && module.exports) module.exports = voiceActivity;
   else root.SiaVoiceActivity = voiceActivity;
 })(typeof window !== "undefined" ? window : globalThis);

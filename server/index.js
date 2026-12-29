@@ -50,7 +50,7 @@ const { getChatError } = require("./chatErrors");
 const { goalPlanner } = require("./goalPlanner");
 const { ambientSentinel } = require("./ambientSentinel");
 const { getServerCpuTelemetry } = require("./serverTelemetry");
-const { tryFastDispatch } = require("./fastDispatcher");
+const { tryFastDispatch, isPcStatusRequest } = require("./fastDispatcher");
 const { parseWhatsAppMessageRequest, resolveWhatsAppMessageRequest, clearWhatsAppClarification } = require("./whatsappIntent");
 const { prepareWhatsAppSubmission, whatsAppRouting } = require("./whatsappSubmission");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
@@ -841,7 +841,7 @@ async function directChatAnswer(req, conversationId, memorySessionId, text) {
 
 async function persistDeviceTaskMessage(task, role, content, { extractKnowledge = true } = {}) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
-  if (!conversations.list(task.sessionId).some((conversation) => conversation.id === task.conversationId)) return;
+  if (!conversations.hasConversation(task.sessionId, task.conversationId)) return;
   const state = await brain.appendMessage(task.chatScope, role, content, {
     knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId, extractKnowledge,
   });
@@ -2209,7 +2209,19 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       task.conversationId = conversationId || null;
       scheduleDeviceWork(req, task, async () => {
         try {
-          if (conversationId) {
+          const dispatch = () => tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
+          const parallelRead = conversationId && !compound && isPcStatusRequest(instruction);
+          let fastResult;
+          if (parallelRead) {
+            // Start the PC read before local file I/O. Keep the chat locked
+            // until both complete. A failed save must never replay the read.
+            const [read, save] = await Promise.allSettled([
+              dispatch(), persistDeviceTaskMessage(task, "user", instruction),
+            ]);
+            if (save.status === "rejected") throw save.reason;
+            if (read.status === "rejected") throw read.reason;
+            fastResult = read.value;
+          } else if (conversationId) {
             await persistDeviceTaskMessage(task, "user", instruction);
           }
           if (compound) {
@@ -2227,10 +2239,7 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
             return;
           }
 
-          const fastResult = await tryFastDispatch(instruction, {
-            sessionId: req.sessionId,
-            ownerId: req.ownerId,
-          });
+          if (!parallelRead) fastResult = await dispatch();
           if (fastResult?.matched) {
             const steps = (fastResult.steps || []).map((step) => {
               const rawResult = typeof step.result === "object" && step.result !== null

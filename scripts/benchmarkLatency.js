@@ -77,10 +77,13 @@ async function main() {
     });
     pc = new WebSocket(url);
     let actions = 0;
+    let submittedAt;
+    const dispatchMs = [];
     pc.on("message", raw => {
       const { id, action } = JSON.parse(raw);
       if (!action) return;
       assert.equal(action, "get_system_info");
+      dispatchMs.push(performance.now() - submittedAt);
       actions++;
       const result = { platform: "fixture-pc", architecture: "test", freeMemMB: 128, totalMemMB: 512, cpuCount: 2, uptimeSeconds: 400 };
       setTimeout(() => pc.send(JSON.stringify({ id, ok: true, result })), simulatedActionMs);
@@ -104,6 +107,7 @@ async function main() {
         const key = wait ? "waitingPoll" : "previousPoll";
         const before = actions;
         const start = performance.now();
+        submittedAt = start;
         let result = await (await request("device/command", {
           instruction: "Show system info", background: true, waitForResult: true, conversationId: deviceChat?.id,
         })).json();
@@ -153,6 +157,7 @@ async function main() {
       assert.equal(history.messages.length, chat.messages);
     }
     console.log({ samplesPerPath: samples, simulatedActionMs, actions, reads,
+      medianInputToPcMs: median(dispatchMs),
       medianMs: Object.fromEntries(Object.entries(times).map(([key, values]) => [key, median(values)])) });
   } finally {
     pc?.terminate();

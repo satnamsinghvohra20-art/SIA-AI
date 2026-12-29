@@ -2070,6 +2070,7 @@ function stopVoiceCapture(capture, reason) {
     capture.failure = "Recording reached one minute. Please repeat the task in shorter parts.";
   }
   try { capture.recorder.stop(); } catch {
+    capture.transcription?.abort();
     releaseVoiceCapture(capture);
     if (activeVoiceCapture === capture) {
       activeVoiceCapture = null;
@@ -2110,6 +2111,7 @@ async function startVoiceActivityDetection(capture) {
         capture.noiseFloor = SiaVoiceActivity.updateNoiseFloor(capture.noiseFloor, rms, elapsed);
       }
       const stopReason = SiaVoiceActivity.updateCaptureFrame(capture, rms, elapsed, Date.now());
+      if (capture.speechStarted && capture.pc && !capture.pcReady) SiaVoiceActivity.startPcPreparation(capture);
       if (stopReason) stopVoiceCapture(capture, stopReason);
     }, 25);
     return true;
@@ -2204,12 +2206,13 @@ async function toggleVoiceCapture(button, onTranscript) {
       if (activeVoiceCapture !== capture) return;
       const recovering = Boolean(capture.pc && capture.noSpeech && capture.chunks.length);
       if (capture.failure || (!recovering && (capture.noSpeech || capture.speechStarted === false))) {
+        capture.transcription?.abort();
         activeVoiceCapture = null;
         showVoiceCaptureError(button, new Error(capture.failure || "SIA did not hear speech. Try again closer to your microphone."));
         return;
       }
       setVoiceCaptureStatus(button, "transcribing", "Transcribing…");
-      const transcription = capture.transcription = new AbortController();
+      const transcription = capture.transcription ??= new AbortController();
       let deadline, connectionId, transcript, needsReview = false;
       try {
         let audio = new Blob(capture.chunks, { type: recorder.mimeType || "audio/webm" });
@@ -2218,7 +2221,7 @@ async function toggleVoiceCapture(button, onTranscript) {
           setVoiceCaptureStatus(button, "transcribing", recovering
             ? "Checking for missed speech in this browser…"
             : "Waiting for Windows speech. Your recording is still in this browser.");
-          const prepared = await SiaVoiceActivity.preparePcRecording(audio, transcription, recovering);
+          const prepared = await SiaVoiceActivity.preparePcRecording(audio, transcription, recovering, capture.pcReady);
           if (activeVoiceCapture !== capture || transcription.signal.aborted) return;
           audio = prepared.pcm;
           connectionId = prepared.connectionId;
@@ -2254,6 +2257,7 @@ async function toggleVoiceCapture(button, onTranscript) {
         return;
       } finally {
         window.clearTimeout(deadline);
+        if (!transcript && !transcription.signal.aborted) transcription.abort();
       }
       activeVoiceCapture = null;
       setVoiceCaptureStatus(button, "idle");
@@ -2522,6 +2526,7 @@ function scheduleLiveListening(delayMs = LIVE_POST_SPEECH_GUARD_MS, readyText = 
 
 function stopLiveSpeechSegment(discard = false) {
   if (discard) liveSegmentDiscard = true;
+  if (liveSegmentDiscard) liveSegmentRecorder?.transcription?.abort();
   if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
   if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
   if (liveSegmentRecorder && liveSegmentRecorder.state !== "inactive") {
@@ -2540,6 +2545,7 @@ function startLiveSpeechSegment() {
     const segmentTurn = liveTurn;
     const pc = SiaVoiceActivity.usesPcDictation();
     liveSegmentRecorder = recorder;
+    recorder.pc = pc;
     recorder.speechStartedAt = Date.now();
     liveSegmentChunks = [];
     liveSegmentDiscard = false;
@@ -2573,8 +2579,12 @@ function startLiveSpeechSegment() {
       liveSegmentNativeFinal = false;
       if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
       if (liveSegmentMaxTimer) { clearTimeout(liveSegmentMaxTimer); liveSegmentMaxTimer = null; }
-      if (segmentTurn !== liveTurn || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") return;
+      if (segmentTurn !== liveTurn || !isLiveModeActive || isLiveMuted || liveState !== "LISTENING") {
+        recorder.transcription?.abort();
+        return;
+      }
       if (!hadVoice) {
+        recorder.transcription?.abort();
         // Bound silent recordings locally. No audio is uploaded without speech.
         window.setTimeout(startLiveSpeechSegment, 0);
         return;
@@ -2590,13 +2600,14 @@ function startLiveSpeechSegment() {
 
       let audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       if (discard || !audio.size) {
+        recorder.transcription?.abort();
         const message = "Recording failed. Please repeat your full request.";
         liveAssistantCaption.textContent = message;
         addErrorMessage(message);
         scheduleLiveListening(1000, message);
         return;
       }
-      const transcription = new AbortController();
+      const transcription = recorder.transcription ?? new AbortController();
       liveSegmentTranscribing = transcription;
       let deadline, connectionId;
       const recordingTurn = liveTurn;
@@ -2610,7 +2621,7 @@ function startLiveSpeechSegment() {
         if (pc) {
           liveAssistantCaption.textContent = "Waiting for Windows speech. Your recording is still in this browser.";
           setLiveMicStatus("Preparing your PC. No task has started yet.");
-          const prepared = await SiaVoiceActivity.preparePcRecording(audio, transcription);
+          const prepared = await SiaVoiceActivity.preparePcRecording(audio, transcription, false, recorder.pcReady);
           if (recordingTurn !== liveTurn || liveSegmentTranscribing !== transcription ||
               !isLiveModeActive || isLiveMuted || liveState !== "THINKING" || transcription.signal.aborted) return;
           audio = prepared.pcm;
@@ -2904,6 +2915,7 @@ async function startMicVisualizer() {
             liveSegmentLastVoiceAt = Date.now();
             if (liveSegmentRecorder && !liveSegmentHadVoice) {
               liveSegmentHadVoice = true;
+              if (liveSegmentRecorder.pc) SiaVoiceActivity.startPcPreparation(liveSegmentRecorder);
               liveSegmentRecorder.speechStartedAt = Date.now();
               if (liveSegmentSilenceTimer) { clearTimeout(liveSegmentSilenceTimer); liveSegmentSilenceTimer = null; }
               liveSegmentMaxTimer = window.setTimeout(() => {

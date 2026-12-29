@@ -65,6 +65,13 @@ function list(sessionId) {
     || String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
+// Device saves only need membership. Avoid sorting the full chat list or
+// scanning a legacy transcript when checking a named conversation.
+function hasConversation(sessionId, conversationId) {
+  const entries = conversationId === LEGACY_CONVERSATION_ID ? list(sessionId) : readIndex(sessionId);
+  return entries.some(item => item.id === conversationId);
+}
+
 function create(sessionId) {
   const conversations = readIndex(sessionId);
   const at = new Date().toISOString();
@@ -149,4 +156,4 @@ function remove(sessionId, conversationId) {
   writeIndex(sessionId, remaining);
 }
 
-module.exports = { list, create, rename, setPinned, resolveSessionId, touch, remove, LEGACY_CONVERSATION_ID };
+module.exports = { list, hasConversation, create, rename, setPinned, resolveSessionId, touch, remove, LEGACY_CONVERSATION_ID };

@@ -6,7 +6,18 @@ const scripts = require("../server/deviceControl/handlers/scripts");
 const system = require("../server/deviceControl/handlers/system");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
-const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, tryFastDispatch } = require("../server/fastDispatcher");
+const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, isPcStatusRequest, tryFastDispatch } = require("../server/fastDispatcher");
+
+test("only complete PC status questions can start during a prompt save", () => {
+  for (const prompt of ["Show system info", "Show system information", "What are my PC specs?", "Which apps are running right now?"]) {
+    assert.equal(isPcStatusRequest(prompt), true, prompt);
+  }
+  for (const prompt of [
+    "Show system info then open Calculator", "Lock the screen", "Close all windows",
+    "How much memory does my pc have and then type hello", "open calculator",
+    "Send WhatsApp message to Test: Show system info", "Take a screenshot", "How do I list open windows?",
+  ]) assert.equal(isPcStatusRequest(prompt), false, prompt);
+});
 
 test("PC launch wording is separated from app names, including aliases and compound steps", async t => {
   const saved = process.env.RAILWAY_SERVICE_ID;

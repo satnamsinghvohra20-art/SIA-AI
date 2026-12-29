@@ -34,7 +34,15 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
       if (route === "/api/voice/transcribe/pc") transcriptionId = requestId;
       if (route.startsWith("/api/voice/") || route === "/api/chat/stream") requests.push(route);
     });
-    await run("window.micClickedAt=Date.now(); micBtn.click(); window.captureTest=activeVoiceCapture; true");
+    await run(`const originalFetch = window.fetch;
+      window.fetch = function(url, opts) {
+        if (url === "/api/voice/prepare-pc") {
+          window.readinessProbe = { state: activeVoiceCapture?.recorder?.state, empty: opts?.body == null, at: Date.now() };
+        }
+        if (url === "/api/voice/transcribe/pc") window.pcmSentAt = Date.now();
+        return originalFetch.apply(this, arguments);
+      };
+      window.micClickedAt=Date.now(); micBtn.click(); window.captureTest=activeVoiceCapture; true`);
     await wait(browser, "Boolean(activeVoiceCapture || micBtn.disabled)", "owner microphone");
     await wait(browser, "!activeVoiceCapture && !sendBtn.disabled", "Windows speech and owner task", 180000);
     const history = `fetch("/api/history?conversationId="+encodeURIComponent(${JSON.stringify(id)})).then(r=>r.json()).then(x=>x.messages)`;
@@ -45,6 +53,12 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
       assert.equal(result.text?.toLowerCase(), "show system information");
       assert.equal(typeof result.needsReview, "boolean");
       const recovered = await run("chatWindow.innerText.includes('I recovered speech the meter missed')");
+      const probe = await run("window.readinessProbe");
+      assert.equal(probe.empty, true);
+      if (!recovered) {
+        assert.equal(probe.state, "recording");
+        console.log("Empty Windows readiness check started", await run("window.pcmSentAt") - probe.at, "ms before audio upload.");
+      }
       if (result.needsReview || recovered) {
         // Exercise the actual review flow only for this exact read-only
         // fixture, with no prior submission. Never retry a dispatched task.

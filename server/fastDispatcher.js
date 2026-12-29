@@ -9,7 +9,8 @@ const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { normalizeDeviceRequest, deviceSpecsCommand, windowInventoryCommand } = require("./classifier");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
-const systemInfoCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$|^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
+const systemStatusCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
+const systemCapacityQuestion = /^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
 
 /**
  * FAST-PATH DETERMINISTIC TASK DISPATCHER
@@ -29,6 +30,13 @@ function cleanCommandRaw(text) {
 
 function cleanCommand(text) {
   return cleanCommandRaw(text).toLowerCase();
+}
+
+// Only complete, read-only questions can overlap the prompt save. The more
+// permissive capacity pattern accepts extra words, so keep it sequential.
+function isPcStatusRequest(rawText) {
+  const text = cleanCommandRaw(rawText);
+  return systemStatusCommand.test(text) || deviceSpecsCommand.test(text) || windowInventoryCommand.test(text);
 }
 
 function cleanOpenTarget(value) {
@@ -123,7 +131,7 @@ function hostedDeviceTaskError(text) {
     /^(?:show\s+desktop|minimi[sz]e|maximi[sz]e|restore|close\s+active\s+window|lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation))/i,
     /^(?:read|get|check|view|clear|empty)\s+clipboard|^copy\s+.+\s+to\s+clipboard$/i,
     windowInventoryCommand,
-    systemInfoCommand, deviceSpecsCommand,
+    systemStatusCommand, systemCapacityQuestion, deviceSpecsCommand,
     /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
     /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
     /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
@@ -192,7 +200,7 @@ function isSafeDeterministicFastIntent(rawText) {
     /^(?:type\s+.+|press\s+(?:the\s+)?[a-z0-9+_-]+(?:\s+key)?|scroll\s+(?:up|down)(?:\s+\d+)?)$/i,
     /^(?:mute(?:\s+(?:the\s+)?(?:volume|sound))?|unmute(?:\s+(?:the\s+)?(?:volume|sound))?|set\s+(?:the\s+)?volume\s+(?:to\s+)?\d+%?|volume\s+(?:to\s+)?\d+%?|volume\s+(?:up|down)|turn\s+(?:the\s+)?volume\s+(?:up|down)|(?:increase|raise|decrease|lower)\s+(?:the\s+)?volume(?:\s+by\s+\d+%?)?)$/i,
     /^(?:take\s+(?:a\s+)?screenshot|capture\s+screen|screenshot)$/i,
-    systemInfoCommand, deviceSpecsCommand,
+    systemStatusCommand, systemCapacityQuestion, deviceSpecsCommand,
     /^(?:show\s+desktop|minimi[sz]e(?:\s+(?:(?:the|my)\s+)?(?:this|that|active|current)\s+(?:window|app|application))?|minimi[sz]e\s+(?:(?:the|my)\s+)?window|maximi[sz]e\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|restore\s+(?:this\s+|the\s+|active\s+|current\s+)?(?:window|app|application)|minimi[sz]e|maximi[sz]e|restore)$/i,
     /^(?:minimi[sz]e|maximi[sz]e|restore)\s+(?:(?:the|my)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s._-]*(?:\s+(?:window|app|application))?$/iu,
     /^(?:lock\s+(?:(?:my|the|this)\s+)?(?:screen|pc|computer|workstation)|lock\s+(?:my|the|this)\s+machine)$/i,
@@ -593,7 +601,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
 
   // 14. System Info & Diagnostics
-  if (systemInfoCommand.test(text) || deviceSpecsCommand.test(text)) {
+  if (systemStatusCommand.test(text) || systemCapacityQuestion.test(text) || deviceSpecsCommand.test(text)) {
     const res = await dispatchDeviceAction("get_system_info", {}, context);
     if (!stepSucceeded(res)) return { action: "get_system_info", params: {}, summary: "Could not read system information", result: res };
     const info = actionPayload(res);
@@ -875,4 +883,4 @@ async function tryFastDispatch(rawText, context = {}) {
   };
 }
 
-module.exports = { tryFastDispatch, needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent };
+module.exports = { tryFastDispatch, needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, isPcStatusRequest };

@@ -29,6 +29,11 @@ test("new chats keep transcripts separate and can be restored by id", async (t) 
 
   const first = store.create("owner-session-a");
   const second = store.create("owner-session-a");
+  assert.equal(store.hasConversation("owner-session-a", first.id), true);
+  assert.equal(store.hasConversation("owner-session-b", first.id), false);
+  const discarded = store.create("owner-session-a");
+  store.remove("owner-session-a", discarded.id);
+  assert.equal(store.hasConversation("owner-session-a", discarded.id), false);
   const firstScope = store.resolveSessionId("owner-session-a", first.id);
   const secondScope = store.resolveSessionId("owner-session-a", second.id);
   await brain.appendMessage(firstScope, "user", "Remember the blue orchid project.");
@@ -52,6 +57,7 @@ test("new chats keep transcripts separate and can be restored by id", async (t) 
   assert.ok(store.list("owner-session-a").some(item => item.id === "default"));
   brain.eraseConversation("owner-session-a");
   store.remove("owner-session-a", "default");
+  assert.equal(store.hasConversation("owner-session-a", "default"), false);
   assert.equal(store.list("owner-session-a").some(item => item.id === "default"), false);
   assert.deepEqual(brain.readHistory("owner-session-a").messages, []);
   assert.equal(brain.readHistory(firstScope).messages.length, 1);
