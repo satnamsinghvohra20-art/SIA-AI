@@ -1,10 +1,16 @@
 # SIA Companion
 
+## Website access in 1.5.14
+
+Open **SIA Companion** from the browser's Extensions menu. Under **Website access**, select **Allow all websites** and accept the browser prompt. Reopen the popup to verify **All websites enabled (HTTP and HTTPS)**. This applies to that browser profile. Internal browser pages, local files and browser-restricted websites remain outside this permission.
+
+This lets SIA use controls and read visible content on websites where you're signed in. Page text used in a task can reach your SIA server. The extension continues to request page actions only for the active tab or a specific task and keeps its existing action checks. To switch back, select **Turn off all-site access** and check the site-specific status. The required SIA and WhatsApp integrations remain in place.
+
 ## YouTube playback in 1.5.13
 
 Reload the unpacked companion after updating. On www.youtube.com, open the SIA Companion popup and choose **Allow this site for SIA**. You can revoke it from the same popup. Ask SIA to play a specific video on YouTube. SIA reuses a matching tab, checks titles and channels, and verifies that the selected video advances outside an ad. If the title doesn't match, playback is blocked, or you change the active search, check the tab before retrying. A more specific title ending in “video”, “song” or “track” can refine a recent request in the same chat.
 
-This browser extension connects the signed-in SIA page to the browser companion. Before a browser task, it searches for an already-open tab for the requested site and focuses/reuses it; if that site is not open, it creates a new tab. WhatsApp tasks reuse an existing WhatsApp Web tab, or open one when none exists. Other tabs are left alone. It can also read visible page listings and interact with visible browser controls after you approve access to that specific site in the extension popup.
+This extension connects the signed-in SIA page to the browser companion. For website tasks, including WhatsApp Web, it reuses the requested site's tab or opens one if needed. Other tabs stay open.
 
 SIA can search WhatsApp Web for a spoken contact name. Only a match or ambiguity result goes back to SIA. In Customer follow-up, **Send WhatsApp** is the final send action. Explicit typed WhatsApp commands can also send directly. Voice requests still require review. For a phone number, the companion verifies the full number in the active chat title or in the saved contact's **Contact info** panel. A name alone, a partial number, the URL, and messages in the chat cannot establish a match. SIA checks the recipient again before Send and looks for the complete outgoing message and sent status afterward.
 
@@ -19,7 +25,7 @@ The Chromium package uses a Manifest V3 service worker and is intended for Googl
 3. Enable Developer mode, choose Load unpacked, and select this folder.
 4. Open the SIA Railway site in that browser and sign in. Reload SIA after installing.
 5. Keep the SIA page open and sign in to WhatsApp Web once in the same browser profile.
-6. For page-reading or browser-control tasks, open the SIA Companion popup while the target site is active and choose **Allow this site for SIA**. Access is optional and granted separately for each site. The companion sends visible page text needed for the task to your SIA hosted service; it does not collect values typed into form fields.
+6. For browser tasks, choose **Allow this site for SIA** on the target website or use **Allow all websites** in the popup.
 
 ## Update an existing installation
 
@@ -31,11 +37,11 @@ Download or pull the latest repository files into the same permanent folder sele
 2. Open `about:debugging#/runtime/this-firefox`.
 3. Choose **Load Temporary Add-on** and select `browser-companion/firefox/manifest.json`.
 4. Open SIA and WhatsApp Web in the same Firefox profile and sign in to both.
-5. For page-reading or browser-control tasks, open the companion popup on the target site and approve access for that site. Visible page text needed for the task is sent to SIA's hosted service; form-field values are not collected.
+5. For browser tasks, choose **Allow this site for SIA** on the target website or use **Allow all websites** in the popup.
 
 The Firefox package contains its own background worker and content scripts. Firefox removes temporary add-ons when it restarts; a signed Firefox Add-ons release is needed for permanent installation. Safari requires a separately signed Safari Web Extension package and is not included.
 
-The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. It accesses retailer pages only after you approve the active site in the popup; it sends visible page text needed for the task to SIA's hosted service.
+The companion gets a short-lived pairing code from the authenticated SIA page. It does not store the SIA password or a long-lived pairing token. Retailer pages require website access. SIA sends visible page text needed for the task to its hosted service.
 
 The **service worker (Inactive)** label alone does not confirm whether the companion is connected. Check the status in the companion popup. The SIA page checks its paired session every 10 seconds. If the extension loses the connection, the page and popup can reconnect inside the existing tab.
 

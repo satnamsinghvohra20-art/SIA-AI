@@ -5,6 +5,11 @@ const copy = document.getElementById("copy");
 const reconnect = document.getElementById("reconnect");
 const siteLabel = document.getElementById("site");
 const siteAccess = document.getElementById("site-access");
+const allStatus = document.getElementById("all-status");
+const allowAll = document.getElementById("allow-all");
+const removeAll = document.getElementById("remove-all");
+const accessMessage = document.getElementById("access-message");
+const webOrigins = ["http://*/*", "https://*/*"];
 const versionLabel = document.getElementById("version");
 if (versionLabel) {
   const version = api.runtime.getManifest?.().version || "unknown";
@@ -103,36 +108,71 @@ async function showStatus({ autoReconnect = true } = {}) {
     copy.hidden = true;
   }
 
+}
+
+async function showAccess() {
   const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
   let page;
   try { page = new URL(String(tab?.url || "")); } catch (_) { page = null; }
   setupWhatsAppCheck(page?.origin === "https://web.whatsapp.com" ? tab : null);
+  siteAccess.hidden = allowAll.hidden = removeAll.hidden = true;
+  let granted;
+  try {
+    const flags = await Promise.all(webOrigins.map(origin => api.permissions.contains({ origins: [origin] })));
+    granted = webOrigins.filter((_, index) => flags[index]);
+  } catch {
+    allStatus.textContent = "Could not verify browser permissions. Reopen SIA Companion.";
+    siteLabel.textContent = "";
+    return;
+  }
+  const all = granted.length === webOrigins.length;
+  allStatus.textContent = all ? "All websites enabled (HTTP and HTTPS)"
+    : granted.length ? "All " + granted[0].split(":")[0].toUpperCase() + " websites enabled only"
+    : "All-site access is off";
+  allowAll.hidden = all;
+  removeAll.hidden = !granted.length;
+  allowAll.onclick = () => changeAccess(webOrigins, true);
+  removeAll.onclick = () => changeAccess(granted, false);
   if (!page || !["http:", "https:"].includes(page.protocol)) {
-    siteLabel.textContent = "Open a regular website to manage per-site SIA access.";
-    siteAccess.hidden = true;
+    siteLabel.textContent = "Browser pages and local files are excluded.";
     return;
   }
   const pattern = `${page.origin}/*`;
-  const allowed = await api.permissions.contains({ origins: [pattern] }).catch(() => false);
-  siteLabel.textContent = `Current site: ${page.hostname}. ${allowed ? "SIA access is enabled." : "SIA access is off."}`;
-  siteLabel.className = "site";
+  const allowed = await api.permissions.contains({ origins: [pattern] }).catch(() => null);
+  if (allowed === null) {
+    siteLabel.textContent = "Could not check access to " + page.hostname + ".";
+    return;
+  }
+  siteLabel.textContent = page.hostname + (allowed ? " · Allowed" : " · Access off");
+  if (granted.includes(page.protocol + "//*/*")) {
+    if (!allowed) siteLabel.textContent += " · Check this site's browser restrictions.";
+    return;
+  }
+  if (allowed && api.runtime.getManifest().host_permissions?.includes(pattern)) {
+    siteLabel.textContent += " · Required for this integration.";
+    return;
+  }
   siteAccess.hidden = false;
   siteAccess.textContent = allowed ? "Revoke access to this site" : "Allow this site for SIA";
-  siteAccess.className = allowed ? "secondary" : "";
-  siteAccess.onclick = async () => {
-    try {
-      const changed = await (allowed
-        ? api.permissions.remove({ origins: [pattern] })
-        : api.permissions.request({ origins: [pattern] }));
-      if (changed) {
-        await showStatus();
-      } else {
-        siteLabel.textContent = `SIA access to ${page.hostname} was not changed.`;
-      }
-    } catch (_) {
-      siteLabel.textContent = `The browser did not change SIA's access to ${page.hostname}.`;
-    }
-  };
+  siteAccess.onclick = () => changeAccess([pattern], !allowed);
+}
+
+async function changeAccess(origins, enable) {
+  if (allowAll.disabled) return;
+  allowAll.disabled = removeAll.disabled = siteAccess.disabled = true;
+  accessMessage.textContent = "";
+  try {
+    // Keep the browser permission request inside the user's click. Never
+    // request access on connection, on page load or via a server message.
+    const changed = await (enable ? api.permissions.request({ origins }) : api.permissions.remove({ origins }));
+    if (!changed) accessMessage.textContent = "The browser declined the change.";
+  } catch {
+    accessMessage.textContent = "The browser could not change access. Check your extension settings.";
+  } finally {
+    // Report the actual grants, including partial grants and a cancelled prompt.
+    await showAccess();
+    allowAll.disabled = removeAll.disabled = siteAccess.disabled = false;
+  }
 }
 
 reconnect.addEventListener("click", async () => {
@@ -150,4 +190,5 @@ reconnect.addEventListener("click", async () => {
   reconnect.hidden = Boolean(result?.connected);
 });
 
+showAccess();
 showStatus();
