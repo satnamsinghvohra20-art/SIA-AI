@@ -163,8 +163,17 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
   t.after(() => { if (browserWs.readyState === WebSocket.OPEN) browserWs.close(); });
 
   const browserActions = [];
+  const videoActions = [];
   browserWs.on("message", (raw) => {
     const message = JSON.parse(raw.toString());
+    if (message.type === "SIA_OPEN_URL" && message.params.playVideo) {
+      const query = new URL(message.params.url).searchParams.get("search_query");
+      videoActions.push(query);
+      const result = videoActions.length === 1 ? { opened: true } :
+        { opened: true, playing: true, videoId: "fixture1234", advancedSeconds: 0.25, reusedTab: true };
+      browserWs.send(JSON.stringify({ id: message.id, ok: true, result }));
+      return;
+    }
     if (message.type === "resolve_whatsapp_contact") {
       const contact = message.params?.candidates?.includes("Anuj Singh") ? "Anuj Singh" : "Anuj";
       browserWs.send(JSON.stringify({
@@ -181,6 +190,33 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
       ok: true,
       result: { sent: true, verified: true, reusedTab: true },
     }));
+  });
+
+  await t.test("YouTube needs playback evidence and a same-chat title refinement uses the connected browser once", async () => {
+    const send = (route, data) => fetch(base + "/api/" + route, {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(data),
+    });
+    const chat = (await (await send("conversations", {})).json()).conversation.id;
+    const initial = await (await send("chat/stream", { message: "Open YouTube and play 295 song", conversationId: chat })).text();
+    assert.match(initial, /couldn't verify YouTube playback/);
+    assert.doesNotMatch(initial, /ready on screen|YouTube playback verified/);
+    const refined = await (await send("chat/stream", { message: "Sindhu Munshi Vaala 295 song.", conversationId: chat })).text();
+    assert.match(refined, /YouTube playback verified/);
+    const panel = await (await send("device/command", { instruction: "Play a silent mountain video on YouTube",
+      conversationId: chat, background: true, waitForResult: true })).json();
+    assert.equal(panel.status, "done", JSON.stringify(panel));
+    const updated = await (await send("device/command", { instruction: "I meant a silent waterfall video",
+      conversationId: chat, background: true, waitForResult: true })).json();
+    assert.equal(updated.status, "done", JSON.stringify(updated));
+    const ordinary = await (await send("chat", { message: "Sia, please play space documentary on YouTube.", conversationId: chat })).json();
+    assert.equal(ordinary.ok, true);
+    const voice = await (await fetch(base + "/api/voice-command", {
+      method: "POST", headers: { "X-Sia-Password": "desktop-test-password", "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Play a planet video on YouTube", sessionId: browserPair.sessionId }),
+    })).json();
+    assert.equal(voice.ok, true);
+    assert.deepEqual(videoActions, ["295 song", "Sindhu Munshi Vaala 295 song", "a silent mountain video",
+      "a silent waterfall video", "space documentary", "a planet video"]);
   });
 
   const deviceWhatsAppResponse = await fetch(`${base}/api/device/command`, {

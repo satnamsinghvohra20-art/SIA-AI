@@ -98,7 +98,7 @@ function createBackgroundHarness({ tabs, browser = "edge", timeoutMs = 10000, au
   };
 }
 
-function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.12", whatsappDraft = false, checkResult } = {}) {
+function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.12", whatsappDraft = false, checkResult, pageScript, siteAllowed = true } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
   const sockets = [];
   const websocketMessages = [];
@@ -208,6 +208,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
     scripting: {
       async executeScript(details) {
         scriptInjections.push(details);
+        if (pageScript && details.func) return [{ result: await pageScript(details, tabs) }];
         if (details.func) return [{ result: whatsappDraft }];
         if (details.files?.includes("whatsapp-content.js")) {
           whatsappContentReady = true;
@@ -215,7 +216,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         }
       },
     },
-    permissions: { async contains() { return true; } },
+    permissions: { async contains() { return siteAllowed; } },
   };
 
   const script = fs.readFileSync(path.join(root, browserName, "background.js"), "utf8");
@@ -262,6 +263,58 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
       return response;
     },
   };
+}
+
+for (const browser of ["edge", "firefox"]) {
+  test(browser + " reuses YouTube, rejects ads, and requires measurable playback of the requested video", async () => {
+    const url = "https://www.youtube.com/results?search_query=mountain%20demo%2042";
+    const command = { id: "play", type: "SIA_OPEN_URL", params: { url, playVideo: true } };
+    for (const scenario of ["playing", "new", "wrong", "ad", "stalled", "blocked", "changed", "denied"]) {
+      let elapsed = 0, starts = 0;
+      const tab = { id: 8, active: true, status: "complete", url: "https://www.youtube.com/" };
+      const harness = createBrowserActionHarness(browser, scenario === "new" ? [] : [tab], {
+        siteAllowed: scenario !== "denied",
+        async pageScript({ func, args, target }, tabs) {
+          const current = tabs.find(item => item.id === target.tabId);
+          const link = (id, title) => ({
+            href: "https://www.youtube.com/watch?v=" + id, textContent: title, getClientRects: () => [1],
+            closest: selector => selector === "ytd-video-renderer" ? { querySelector: () => ({ textContent: "Demo" }) } : null,
+          });
+          const video = {
+            paused: true, readyState: 4, get currentTime() { return scenario === "stalled" ? 0 : elapsed / 1000; },
+            async play() {
+              starts++;
+              if (scenario === "blocked") throw new Error("Autoplay blocked");
+              this.paused = false;
+            },
+          };
+          const document = {
+            querySelectorAll: () => [link("wrong123456", "Mountain 420"), link("fixture1234", scenario === "wrong" ? "River 42" : "Mountain 42")],
+            getElementById: () => ({ matches: () => scenario === "ad", querySelector: () => video }),
+          };
+          const result = await vm.runInNewContext("(" + func.toString() + ")(...args)", {
+            args, URL, document, location: { href: current.url }, Date: { now: () => elapsed },
+            setTimeout(fn, delay) { elapsed += delay; fn(); },
+          });
+          if (scenario === "changed") current.url = "https://example.com/";
+          return result;
+        },
+      });
+      await harness.connect();
+      const reply = await harness.command(command);
+      assert.equal(reply.ok, ["playing", "new"].includes(scenario), scenario + " " + JSON.stringify(reply));
+      assert.equal(harness.createdUrls.length, Number(scenario === "new"));
+      assert.equal(harness.reloaded.length, 0);
+      assert.ok(starts <= 1);
+      if (reply.ok) {
+        assert.equal(reply.result.videoId, "fixture1234");
+        assert.equal(reply.result.advancedSeconds, 0.25);
+        assert.equal(starts, 1);
+      }
+      if (scenario === "denied") assert.equal(harness.scriptInjections.length, 0);
+      if (["denied", "ad", "wrong", "changed"].includes(scenario)) assert.equal(starts, 0);
+    }
+  });
 }
 
 test("browser companion popup can reconnect through an existing SIA tab without opening or navigating tabs", async () => {

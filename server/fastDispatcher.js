@@ -9,6 +9,7 @@ const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { normalizeDeviceRequest, deviceSpecsCommand, windowInventoryCommand } = require("./classifier");
 const { splitCompoundClauses } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
+const { videoRequest, playYouTube, containsAnotherTask } = require("./browserPlayback");
 const systemStatusCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
 const systemCapacityQuestion = /^how\s+much\s+(?:ram|memory|storage|disk\s+space)\s+(?:does\s+)?(?:this|my|the)\s+(?:pc|computer|laptop|device|machine)\b.*$/i;
 
@@ -188,6 +189,8 @@ function isSafeDeterministicFastIntent(rawText) {
 
   if (/^(?:open|launch|start)\s+(?:my|your)\s+calendar$/i.test(text)) return true;
   if (explicitUrlLaunch(text)) return true;
+  const query = videoRequest(text);
+  if (query) return !containsAnotherTask(query);
 
   const openMatch = text.match(/^(?:open|launch|switch to|start|bring up|go to|visit)\s+(?:the\s+)?([\p{L}\p{N}][\p{L}\p{N}\s&'()._+-]*)$/iu);
   if (openMatch) {
@@ -244,6 +247,10 @@ async function executeSingleIntent(rawInput, context = {}) {
     };
   }
 
+  // A navigation receipt alone cannot establish playback.
+  const video = videoRequest(raw, context.playbackHistory);
+  if (video) return playYouTube(video, context.sessionId);
+
   // 1B. "open <app> and (place order for|order|buy|purchase|search|find|play) <item>"
   const openAndActionMatch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s]+?)\s+and\s+(?:place\s+order\s+for|order|buy|purchase|shop\s+for|search(?:\s+for)?|find|look\s+up|play)\s+(.+)$/i);
   if (openAndActionMatch) {
@@ -251,6 +258,7 @@ async function executeSingleIntent(rawInput, context = {}) {
     const item = openAndActionMatch[2].trim();
     const res = await system.openApp({ app: platform, query: item }, { sessionId: context.sessionId, ownerId: context.ownerId });
     const prettyPlatform = platform.charAt(0).toUpperCase() + platform.slice(1);
+    if (/\band\s+play\s+/i.test(raw)) return unverifiedPlayback(platform, item, res);
     return {
       action: "open_app",
       params: { app: platform, query: item },
@@ -433,13 +441,12 @@ async function executeSingleIntent(rawInput, context = {}) {
   if (playMatch && !/^(?:play\/pause|play or pause)$/i.test(text)) {
     const query = playMatch[1].trim();
     const targetApp = (playMatch[2] || (query.toLowerCase().includes("song") || query.toLowerCase().includes("track") ? "spotify" : "youtube")).toLowerCase();
-    const res = await system.openApp({ app: targetApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
-    return {
-      action: "open_app",
-      params: { app: targetApp, query },
-      summary: `Playing ${query} on ${targetApp === "spotify" ? "Spotify" : "YouTube"}`,
-      result: res,
-    };
+    try {
+      const res = await system.openApp({ app: targetApp, query }, { sessionId: context.sessionId, ownerId: context.ownerId });
+      return unverifiedPlayback(targetApp, query, res);
+    } catch (error) {
+      return appLaunchExecutionFailure(targetApp, "browser", error);
+    }
   }
 
   // 6. "order/buy/purchase/place order for <item> on flipkart/amazon" or "order/buy <item>"
@@ -766,6 +773,12 @@ async function executeSingleIntent(rawInput, context = {}) {
   return null;
 }
 
+function unverifiedPlayback(app, query, response) {
+  const error = response?.error || "I couldn't verify playback in " + app + ". Check the player before retrying.";
+  return { action: "open_app", params: { app, query }, summary: error,
+    result: { ...response, ok: false, error } };
+}
+
 async function tryFastDispatch(rawText, context = {}) {
   const text = cleanCommandRaw(rawText);
   if (!text) return { matched: false };
@@ -792,6 +805,7 @@ async function tryFastDispatch(rawText, context = {}) {
   // phone qualifier as part of a Windows Start menu label.
   const clauses = splitCompoundClauses(text);
   if (clauses.some(phoneLaunchIntent)) return { matched: false };
+  if (clauses.length !== 1 || /\?\s*$/.test(rawText)) context = { ...context, playbackHistory: undefined };
 
   const isPairedOpenAndType =
     /^(?:open|launch|switch to|start)\s+.+?\s+and\s+type\s+.+$/i.test(text) &&

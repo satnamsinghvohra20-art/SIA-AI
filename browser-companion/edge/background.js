@@ -2,6 +2,7 @@ const api = globalThis.browser || globalThis.chrome;
 const connections = new Map();
 const connecting = new Map();
 let whatsappBusy = false;
+let videoBusy = false;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const companionTabPatterns = [
   "https://sia-production-b745073e.up.railway.app/*",
@@ -145,7 +146,14 @@ function openConnection(data) {
       try {
         let result;
         if (command.type === "SIA_OPEN_URL") {
-          result = await openOrReuseSiteTab(command.params || {});
+          if (command.params?.playVideo === true) {
+            if (videoBusy) throw new Error("A video request is still running. Check the YouTube tab.");
+            videoBusy = true;
+            try { result = await playYouTubeResult(command.params.url); }
+            finally { videoBusy = false; }
+          } else {
+            result = await openOrReuseSiteTab(command.params || {});
+          }
         } else if (command.type === "send_whatsapp" || command.type === "resolve_whatsapp_contact") {
           // Guard tab discovery too, before the page script can reject a second action.
           if (whatsappBusy) throw new Error("WhatsApp is handling another request. Wait for its result before retrying.");
@@ -319,6 +327,85 @@ async function openOrReuseSiteTab(params) {
   return { opened: true, reusedTab: false, url: destination.href, tabId: created.id };
 }
 
+// Both page functions run in the browser's isolated extension context. Only
+// an ID and playback evidence leave the page. No cookies, media or page text.
+async function findYouTubeVideo(query) {
+  const words = text => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) || [];
+  const required = words(query).filter(word => !/^(?:the|a|an|by|song|track|official|video|music|please)$/.test(word));
+  if (!required.length) return { error: "Give me a more specific YouTube title or channel." };
+  const deadline = Date.now() + 6500;
+  while (Date.now() < deadline) {
+    const url = new URL(location.href);
+    if (url.origin !== "https://www.youtube.com" || url.pathname !== "/results" ||
+        url.searchParams.get("search_query") !== query) return { error: "The YouTube search changed. I stopped." };
+    const results = document.querySelectorAll("ytd-video-renderer a#video-title[href]");
+    for (const link of Array.from(results).slice(0, 12)) {
+      if (!link.getClientRects().length || link.closest("ytd-ad-slot-renderer, ytd-promoted-video-renderer, [hidden]")) continue;
+      const target = new URL(link.href);
+      const id = target.searchParams.get("v");
+      if (target.origin !== url.origin || target.pathname !== "/watch" || !/^[\w-]{11}$/.test(id || "")) continue;
+      const title = words(link.textContent || link.title || "");
+      const channel = words(link.closest("ytd-video-renderer")?.querySelector("ytd-channel-name")?.textContent || "");
+      if (required.some(word => title.includes(word)) &&
+          required.every(word => title.includes(word) || channel.includes(word))) return { videoId: id };
+    }
+    await new Promise(resolve => setTimeout(resolve, 180));
+  }
+  return { error: "I couldn't match the YouTube title and channel. Check the search results or give me a more precise title." };
+}
+
+async function verifyYouTubePlayer(videoId) {
+  const deadline = Date.now() + 12000;
+  let previous, player, attempted = false;
+  while (Date.now() < deadline) {
+    const url = new URL(location.href);
+    if (url.origin !== "https://www.youtube.com" || url.pathname !== "/watch" ||
+        url.searchParams.get("v") !== videoId) return { error: "The selected video changed. I stopped." };
+    const movie = document.getElementById("movie_player");
+    const video = movie?.querySelector("video.html5-main-video");
+    if (!video || movie.matches(".ad-showing, .ad-interrupting") || video.seeking || video.ended) {
+      previous = undefined;
+    } else if (video.paused) {
+      previous = undefined;
+      if (!attempted && video.readyState >= 1) {
+        attempted = true;
+        video.play().catch(() => {}); // Check the player itself, even if play() resolves.
+      }
+    } else if (video.readyState >= 2) {
+      const delta = video.currentTime - previous;
+      if (player === video && delta > 0 && delta < 2) return { playing: true, videoId, advancedSeconds: delta };
+      previous = video.currentTime;
+      player = video;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  return { error: "I opened the video but couldn't verify playback. Check YouTube for a prompt, ad or blocked playback." };
+}
+
+async function playYouTubeResult(url) {
+  const page = new URL(url);
+  const query = page.searchParams.get("search_query");
+  if (page.origin !== "https://www.youtube.com" || page.pathname !== "/results" ||
+      !query?.trim() || query.length > 200 || page.username || page.password) throw new Error("Invalid YouTube request.");
+  const opened = await openOrReuseSiteTab({ url: page.href });
+  const tabId = opened.tabId;
+  if (!await api.permissions.contains({ origins: ["https://www.youtube.com/*"] })) {
+    throw new Error("YouTube search opened. On that tab, open SIA Companion and choose “Allow this site for SIA”, then repeat the request.");
+  }
+  async function run(func, value) {
+    const [frame] = await api.scripting.executeScript({ target: { tabId }, func, args: [value] });
+    if (!frame?.result || frame.result.error) throw new Error(frame?.result?.error || "YouTube did not confirm the request.");
+    return frame.result;
+  }
+  const { videoId } = await run(findYouTubeVideo, query);
+  if (!/^[\w-]{11}$/.test(videoId || "")) throw new Error("No valid YouTube result.");
+  const current = await api.tabs.get(tabId);
+  if (current.url !== page.href || current.pendingUrl || !current.active) throw new Error("The active YouTube search changed. I stopped.");
+  await updateTabAndWait(tabId, { url: "https://www.youtube.com/watch?v=" + videoId });
+  const evidence = await run(verifyYouTubePlayer, videoId);
+  return { ...opened, ...evidence };
+}
+
 function preferLoadedTab(tabs) {
   return tabs.find(tab => tab.active && !tab.discarded) ||
     tabs.find(tab => !tab.discarded && tab.status === "complete") ||
@@ -426,7 +513,7 @@ function updateTabAndWait(tabId, update) {
   return new Promise(async (resolve, reject) => {
     const timer = setTimeout(() => {
       api.tabs.onUpdated.removeListener(listener);
-      reject(new Error("WhatsApp tab navigation timed out."));
+      reject(new Error("Browser tab navigation timed out. Check the tab before retrying."));
     }, 30000);
     const listener = (id, info) => {
       if (id === tabId && info.status === "complete") {

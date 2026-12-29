@@ -464,7 +464,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         routing: { category: "autonomous_dag", classifiedBy: "goal_planner", modelLabel: "SIA task planner" },
       });
     }
-    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId });
+    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId, playbackHistory: playbackHistory(sid) });
     if (fastResult.matched) {
       await brain.appendTurn(sid, text, fastResult.answer, { extractKnowledge: false });
       return res.json({
@@ -824,6 +824,16 @@ async function appendConversationTurn(req, conversationId, memorySessionId, text
   if (reply.mediaTaskId) mediaProvider.attachImageToChat(reply.mediaTaskId, req.ownerId, memorySessionId);
   // A single touch after the reply also sets the title from the first prompt.
   conversations.touch(req.sessionId, conversationId, "user", text);
+}
+
+function playbackHistory(scope, currentPrompt = () => null) {
+  if (!scope) return undefined;
+  return () => {
+    const id = currentPrompt();
+    const messages = brain.readHistory(scope, { limit: 3 }).messages;
+    if (id && messages.at(-1)?.id === id) messages.pop();
+    return messages.slice(-2);
+  };
 }
 
 async function directChatAnswer(req, conversationId, memorySessionId, text) {
@@ -1348,6 +1358,7 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
       // 1B. Direct dispatch for supported safe actions
       const fastResult = await tryFastDispatch(userText, {
         sessionId, ownerId: req.ownerId,
+        playbackHistory: !workflow && !req.editedMessageId && playbackHistory(memorySessionId),
         onPcWait: () => sendEvent("device_wait", { target: "pc" }),
       });
       if (fastResult.matched) {
@@ -1922,7 +1933,8 @@ app.post("/api/chat", chatLimiter, express.json({ limit: LARGE_JSON_BODY_LIMIT }
     }
 
     if (shouldAttemptFastDispatch({ forceModel, forceCategory })) {
-      const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId });
+      const fastResult = await tryFastDispatch(message, { sessionId, ownerId: req.ownerId,
+        playbackHistory: !req.editedMessageId && playbackHistory(memorySessionId) });
       if (fastResult.matched) {
         await appendConversationTurn(req, conversationId, memorySessionId, message, fastResult.answer, { extractKnowledge: false });
         return res.json({
@@ -2209,7 +2221,8 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       task.conversationId = conversationId || null;
       scheduleDeviceWork(req, task, async () => {
         try {
-          const dispatch = () => tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
+          const dispatch = () => tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId,
+            playbackHistory: playbackHistory(chatScope, () => task.userMessageId) });
           const parallelRead = conversationId && !compound && isPcStatusRequest(instruction);
           let fastResult;
           if (parallelRead) {
@@ -2283,7 +2296,8 @@ app.post("/api/device/command", deviceLimiter, withChatWork(async (req, res) => 
       return res.json(await initialDeviceSnapshot(req, task));
     }
 
-    const fastResult = !compound && await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId });
+    const fastResult = !compound && await tryFastDispatch(instruction, { sessionId: req.sessionId, ownerId: req.ownerId,
+      playbackHistory: playbackHistory(conversationScope) });
     if (fastResult && fastResult.matched) {
       logStructuredEvent("device_command.dispatch", { requestId: req.requestId, action: "fast_dispatch", status: "matched" });
       const steps = (fastResult.steps || []).map((s) => {

@@ -7,6 +7,28 @@ const system = require("../server/deviceControl/handlers/system");
 const desktopBridge = require("../server/deviceControl/desktopBridge");
 const { HOSTED_ENVIRONMENT_MARKERS } = require("../server/deviceControl/runtimeEnvironment");
 const { needsApprovalBeforeFastDispatch, isSafeDeterministicFastIntent, isPcStatusRequest, tryFastDispatch } = require("../server/fastDispatcher");
+const { videoRequest } = require("../server/browserPlayback");
+
+test("media follow-ups are limited to the last matching request and never search a private correction", () => {
+  const previous = (age = 0) => [{ role: "user", content: "Open YouTube and play mountain video" },
+    { role: "assistant", content: "YouTube playback verified", at: new Date(Date.now() - age).toISOString() }];
+  assert.equal(videoRequest("Snowy mountain video", previous), "Snowy mountain video");
+  assert.equal(videoRequest("Snowy mountain video", () => previous(31 * 60_000)), null);
+  assert.equal(videoRequest("Snowy mountain video", () => []), null);
+  for (const prompt of ["I meant my email is test@example.org", "I meant my password", "what is a mountain video",
+    "I meant my car", "Snowy mountain video?", "river song", "don't play the mountain video", "send a mountain video"]) {
+    assert.equal(videoRequest(prompt, previous), null, prompt);
+  }
+  assert.equal(isSafeDeterministicFastIntent("Open YouTube and play mountain video"), true);
+  assert.equal(isSafeDeterministicFastIntent("Open YouTube and play mountain video then delete file secret"), false);
+  assert.equal(isSafeDeterministicFastIntent('Open YouTube and play "Mountain then open river"'), true);
+});
+
+test("a command inside an unquoted YouTube title cannot leak into a search or run another task", async () => {
+  const result = await tryFastDispatch("Open YouTube and play mountain video then delete file secret");
+  assert.equal(result.ok, false);
+  assert.match(result.answer, /next task separately/);
+});
 
 test("only complete PC status questions can start during a prompt save", () => {
   for (const prompt of ["Show system info", "Show system information", "What are my PC specs?", "Which apps are running right now?"]) {
@@ -302,7 +324,6 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       ["launch Krita", "open_app"],
       ["open https://example.com", "open_url"],
       ["search for blue orchid on google", "open_url"],
-      ["play jazz on spotify", "open_app"],
       ["open notepad and type hello", "open_and_type"],
       ["type hello there", "ui_type"],
       ["press escape", "ui_press_key"],
@@ -351,6 +372,11 @@ test("deterministic safe PC tasks route to the requested action with truthful re
       ["window_control", { action: "restore", title: "calculator" }],
     ]);
 
+    const searchOnly = await tryFastDispatch("play jazz on spotify");
+    assert.equal(searchOnly.matched, true);
+    assert.equal(searchOnly.steps[0].action, "open_app");
+    assert.equal(searchOnly.ok, false, "a search-only result cannot prove Spotify playback");
+    assert.match(searchOnly.answer, /couldn't verify playback/);
     const reuseUrl = await tryFastDispatch(
       "open https://example.com using only the already open matching browser tab. Do not create a new tab or reload the page.",
     );
