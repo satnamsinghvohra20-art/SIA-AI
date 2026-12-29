@@ -4,7 +4,7 @@ const { tryFastDispatch } = require("../server/fastDispatcher");
 const browser = require("../server/deviceControl/browserBridge");
 const desktop = require("../server/deviceControl/desktopBridge");
 
-function hosted(t) {
+function hostedRuntime(t) {
   const old = process.env.RAILWAY_SERVICE_ID;
   process.env.RAILWAY_SERVICE_ID = "test";
   t.after(() => {
@@ -12,6 +12,10 @@ function hosted(t) {
     else process.env.RAILWAY_SERVICE_ID = old;
   });
   t.mock.method(browser, "isConnected", id => id === "site-test");
+}
+
+function hosted(t) {
+  hostedRuntime(t);
   t.mock.method(desktop, "isConnected", () => true);
   const pc = t.mock.method(desktop, "sendCommand", () => { throw new Error("Unexpected PC command"); });
   t.after(() => assert.equal(pc.mock.callCount(), 0));
@@ -25,6 +29,53 @@ function hosted(t) {
   return seen;
 }
 const ctx = { sessionId: "site-test", ownerId: "owner" };
+
+test("a browser-only session scrolls without waiting for a PC, but PC actions still need one", async t => {
+  hostedRuntime(t);
+  t.mock.method(desktop, "isConnected", () => false);
+  const wait = t.mock.method(desktop, "waitForReconnect", async () => false);
+  const scroll = t.mock.method(browser, "sendCommand", async (id, type, data) => {
+    assert.equal(id, ctx.sessionId);
+    assert.equal(type, "SIA_DEVICE_ACTION");
+    assert.equal(data.action, "ui_scroll");
+    assert.deepEqual(data.params, { direction: "down", amount: 2 });
+    return { scrolled: data.params };
+  });
+  const task = await tryFastDispatch("scroll down 2", ctx);
+  assert.equal(task.ok, true, task.answer);
+  assert.equal(wait.mock.callCount(), 0);
+  assert.equal(scroll.mock.callCount(), 1);
+  const offline = await tryFastDispatch("scroll up", { sessionId: "other" });
+  assert.equal(offline.ok, false);
+  assert.match(offline.answer, /browser companion is not connected/i);
+  const pc = await tryFastDispatch("take screenshot", ctx);
+  assert.equal(pc.ok, false);
+  assert.equal(wait.mock.callCount(), 1);
+  assert.equal(scroll.mock.callCount(), 1);
+});
+
+test("browser navigation keys retain DOM casing and never imply a form submission", async t => {
+  hostedRuntime(t);
+  t.mock.method(desktop, "isConnected", () => false);
+  const wait = t.mock.method(desktop, "waitForReconnect", async () => false);
+  const sent = [];
+  t.mock.method(browser, "sendCommand", async (id, type, data) => {
+    assert.equal(data.action, "ui_press_key");
+    sent.push(data.params.key);
+    return { pressed: data.params.key, synthetic: true };
+  });
+  for (const key of ["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) {
+    const result = await tryFastDispatch("press " + key.toLowerCase(), ctx);
+    assert.equal(result.ok, true, result.answer);
+    assert.equal(sent.at(-1), key);
+    assert.match(result.answer, /page|browser/i);
+  }
+  for (const key of ["enter", "return"]) {
+    assert.equal((await tryFastDispatch("press " + key, ctx)).deferredForApproval, true);
+  }
+  assert.equal(sent.length, 6);
+  assert.equal(wait.mock.callCount(), 0);
+});
 
 test("browser page reads require complete matching fields and stop subsequent steps on failure", async t => {
   const { GoalPlanner } = require("../server/goalPlanner");

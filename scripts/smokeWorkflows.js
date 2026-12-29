@@ -17,12 +17,26 @@ async function loadTestShop(page) {
     const location = { href: "https://search.example/" };
     let listener;
     const globalThis = { browser: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } } };
-    ${companion}
+    // Scroll the fixture document, never the chat outside the iframe.
+    ((window) => {
+      ${companion}
+    })(frame.contentWindow);
     document.body.innerHTML = '<article>Shop Example: Nova headphones INR 2,499 MRP INR 3,999 free delivery</article>' +
       '<article>Shop Example: Nova headphones Save INR 1,500 free delivery</article>' +
       '<article>Retail Example: Nova headphones INR 2,999 free delivery</article>';
+    const keys = [];
+    document.addEventListener("keydown", e => keys.push(e.key));
     window.testShop = {
+      keys,
       clicks: 0,
+      showTable(rows) {
+        document.body.innerHTML = '<div style="height:720px"></div><h2>About this eBook</h2><table></table><div style="height:500px"></div>';
+        for (const values of rows) {
+          const row = document.querySelector("table").insertRow();
+          for (const text of values) row.insertCell().textContent = text;
+        }
+        frame.contentWindow.scrollTo(0, 0);
+      },
       open() {
         location.href = "https://shop.example/nova";
         document.body.innerHTML = '<h1 style="margin-top:100px">Nova headphones</h1>' +
@@ -47,6 +61,75 @@ async function loadTestShop(page) {
   })()`);
 }
 
+// Optional network check. Render only plain text from the public tables,
+// never remote HTML or scripts in the signed-in test frame.
+async function publicBookTables() {
+  const pages = {};
+  for (const id of [11, 1342]) {
+    const url = "https://www.gutenberg.org/ebooks/" + id;
+    const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    assert.ok(response.ok, "Book " + id + " returned " + response.status);
+    const html = await response.text();
+    const table = html.match(/<table\b[^>]*id="about_book_table"[^>]*>([\s\S]*?)<\/table>/i);
+    assert.ok(table, "Missing book table " + id);
+    const rows = [];
+    for (const [, label, value] of table[1].matchAll(/<th>(Author|Title|Credits|Reading Level|Language)<\/th>\s*<td\b[^>]*>([\s\S]*?)<\/td>/gi)) {
+      rows.push([label, value.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()]);
+    }
+    assert.deepEqual(rows.map(row => row[0]), ["Author", "Title", "Credits", "Reading Level", "Language"]);
+    assert.ok(rows.every(row => row[1]));
+    pages[url] = rows;
+  }
+  return pages;
+}
+
+// No PC or AI provider should be necessary for explicit browser reads.
+async function checkBrowserPlan(page, wait, pages, opened) {
+  const [first, second] = Object.keys(pages);
+  const read = "scroll down 2 then read the Credits and Reading Level fields from the visible table on the current browser page";
+  const submit = async instruction => {
+    const previous = await page.evaluate("deviceCurrentTask?.taskId || null");
+    await page.evaluate(`deviceInstruction.value = ${JSON.stringify(instruction)}; deviceRunBtn.click(); true`);
+    const result = await wait(page, `deviceCurrentTask?.taskId && deviceCurrentTask.taskId !== ${JSON.stringify(previous)}
+      && !deviceRunBtn.disabled && deviceCurrentTask.finalAnswer && ({
+        status: deviceCurrentTask.status, answer: deviceCurrentTask.finalAnswer, log: deviceLog.innerText
+      })`, "completed browser plan");
+    const saved = await page.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json())`);
+    assert.deepEqual(saved.messages.slice(-2).map(m => m.content), [instruction, result.answer]);
+    return result;
+  };
+  await page.evaluate('document.getElementById("device-control-btn").click(); true');
+  const success = await submit(`Open ${first} then ${read} then open ${second} then ${read}`);
+  assert.equal(success.status, "done", success.answer);
+  assert.match(success.answer, /Completed 6 of 6 steps/);
+  assert.deepEqual(opened, [first, second]);
+  for (const rows of Object.values(pages)) {
+    for (const [label, value] of rows) {
+      if (!["Credits", "Reading Level"].includes(label)) continue;
+      assert.ok(success.answer.includes(label + ": " + value), success.answer);
+      assert.ok(success.log.includes(value), success.log);
+    }
+  }
+  const failed = await submit(`Open ${first} then ${read.replace("Reading Level", "Moon Count")} then open ${second}`);
+  assert.equal(failed.status, "error", failed.answer);
+  assert.match(failed.answer, /Completed 2\/4 steps \(1 failed, 1 not run\)/);
+  assert.deepEqual(opened, [first, second, first]);
+  const escape = await submit("press escape");
+  assert.equal(escape.status, "done", escape.answer);
+  assert.match(escape.answer, /unverified/);
+  assert.deepEqual(await page.evaluate("window.testShop.keys"), ["Escape"]);
+  if (process.argv.includes("--public-books")) {
+    const named = await submit("read the title, author and language in the About this eBook table on the current browser page. Return all three values.");
+    assert.equal(named.status, "done", named.answer);
+    for (const [name, value] of pages[first]) {
+      if (["Author", "Title", "Language"].includes(name)) assert.ok(named.answer.includes(value), named.answer);
+    }
+    console.log("Public book metadata matched both saved reads and the named table.");
+  }
+  await page.evaluate('document.getElementById("device-close-btn").click(); true');
+  console.log("Browser-only plan preserved both tables in history and stopped on the missing field.");
+}
+
 module.exports = async function smokeWorkflows(page, wait, base) {
   const values = {
     customer_followup: { recipient: "98765 43210", message: 'Hello, ask "Meera".\nThanks!' },
@@ -59,12 +142,17 @@ module.exports = async function smokeWorkflows(page, wait, base) {
     document_review: { name: "brief.txt", type: "text/plain", content: "SOURCE_DOCUMENT: Meera will send the delivery estimate on Friday." },
     spreadsheet_review: { name: "sales.csv", type: "text/csv", content: "item,units,amount\nWidget,2,125\nGadget,1,75" },
   };
+  const pages = process.argv.includes("--public-books") ? await publicBookTables() : {
+    "https://books.example/first": [["Credits", "Editor One"], ["Reading Level", "87.5"]],
+    "https://library.example/second": [["Credits", "Editor Two"], ["Reading Level", "64.4"]],
+  };
   const pair = await page.evaluate(`fetch("/api/browser-companion/pair", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(r=>r.json())`);
   const url = new URL("/ws/browser", base.replace("http:", "ws:"));
   url.searchParams.set("sessionId", pair.sessionId); url.searchParams.set("pairToken", pair.pairToken);
   const socket = new WebSocket(url);
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
   await loadTestShop(page);
+  const opened = [];
   let sent = 0, cart = 0;
   let failure;
   const handleCommand = async command => {
@@ -82,14 +170,22 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       assert.equal(command.params.message, values.customer_followup.message);
       sent++; result = { sent: true, verified: true, reusedTab: true };
     } else if (command.type === "SIA_OPEN_URL") {
+      if (Object.hasOwn(pages, command.params.url)) {
+        opened.push(command.params.url);
+        await page.evaluate(`window.testShop.showTable(${JSON.stringify(pages[command.params.url])}); true`);
+      }
       if (command.params.url === "https://shop.example/nova") await page.evaluate("window.testShop.open(); true");
       result = { openedUrl: command.params.url, reusedTab: true };
-    } else if (["add_to_cart", "ui_read_screen"].includes(command.params?.action)) {
+    } else if (["add_to_cart", "ui_read_screen", "ui_scroll", "ui_press_key"].includes(command.params?.action)) {
       const { action, params } = command.params;
       result = await page.evaluate(`window.testShop.send(${JSON.stringify(action)},${JSON.stringify(params)})`);
+      if (opened.length && !result.ok) {
+        socket.send(JSON.stringify({ id: command.id, ok: false, error: result.error }));
+        return;
+      }
       assert.equal(result.ok, true, result.error);
       cart = await page.evaluate("window.testShop.clicks");
-      if (cart && action === "ui_read_screen") {
+      if (!opened.length && cart && action === "ui_read_screen") {
         assert.ok(result.visibleElements.some(row => row.role === "Cart item" && /Nova headphones.*Quantity: 1/i.test(row.name)),
           "SIA Companion did not capture the cart item and quantity together");
         assert.equal(await page.evaluate("Boolean(window.testShop.checkout)"), false);
@@ -266,6 +362,7 @@ module.exports = async function smokeWorkflows(page, wait, base) {
     // Closing an upload and changing chat must discard its sources.
     await page.evaluate(`document.getElementById("workflows-btn").click(); document.getElementById("workflow-close").click(); true`);
     assert.equal(await page.evaluate(`document.getElementById("workflow-dialog").open`), false);
+    await checkBrowserPlan(page, wait, pages, opened);
   } finally {
     socket.terminate();
     await page.evaluate("window.testShop.close(); true");

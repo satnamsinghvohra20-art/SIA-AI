@@ -3,6 +3,7 @@ const system = require("./deviceControl/handlers/system");
 const files = require("./deviceControl/handlers/files");
 const scripts = require("./deviceControl/handlers/scripts");
 const desktopBridge = require("./deviceControl/desktopBridge");
+const browserBridge = require("./deviceControl/browserBridge");
 const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
@@ -124,6 +125,12 @@ function actionPayload(response) {
   return response?.result ?? response;
 }
 
+const browserNavigationKeys = ["Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+function browserNavigationKey(command) {
+  const key = command.match(/^press\s+(?:the\s+)?([a-z]+)(?:\s+key)?$/i)?.[1]?.toLowerCase();
+  return key && browserNavigationKeys.find(name => name.toLowerCase() === key);
+}
+
 function hostedDeviceTaskError(text) {
   const patterns = [
     /^(?:mute|unmute|set\s+volume|turn\s+(?:the\s+)?volume|volume\s+(?:up|down|to)|increase\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume|raise\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume)/i,
@@ -135,14 +142,14 @@ function hostedDeviceTaskError(text) {
     systemStatusCommand, systemCapacityQuestion, deviceSpecsCommand,
     /^(?:set|adjust|change)\s+brightness|^(?:dim|brighten)\s+(?:the\s+)?(?:screen|display)|^brightness\s+\d/i,
     /^(?:shut\s+down|shutdown|restart|reboot|put\s+.+\s+to\s+sleep)$/i,
-    /^(?:type\s+.+|press\s+.+|scroll\s+(?:up|down))/i,
+    /^(?:type\s+.+|press\s+.+)/i,
     /^(?:run\s+command|run\s+terminal|execute\s+command|execute|exec|run\s+shell|powershell|cmd)\s+/i,
   ];
   const clauses = splitCompoundClauses(text);
-  const needsPc = clauses.some((clause) =>
-    patterns.some((pattern) => pattern.test(clause)) || Boolean(nativeAppLaunchIntent(clause))
-  );
-  return needsPc;
+  // The hosted executor checks the browser connection for scroll and
+  // navigation keys. Requiring a PC first would block browser-only sessions.
+  return clauses.some(clause => !browserNavigationKey(clause) &&
+    (patterns.some(pattern => pattern.test(clause)) || Boolean(nativeAppLaunchIntent(clause))));
 }
 
 // Keep irreversible/external actions on the device-agent path, where the
@@ -595,9 +602,12 @@ async function executeSingleIntent(rawInput, context = {}) {
   }
   const pressMatch = raw.match(/^press\s+(?:the\s+)?([a-zA-Z0-9+_-]+)(?:\s+key)?$/i);
   if (pressMatch) {
-    const key = pressMatch[1].trim().toLowerCase();
+    const key = (browserBridge.isConnected(context.sessionId) && browserNavigationKey(raw)) || pressMatch[1].toLowerCase();
     const res = await dispatchDeviceAction("ui_press_key", { key }, context);
-    return { action: "ui_press_key", params: { key }, summary: `Pressed ${key}`, result: res };
+    const summary = res?.result?.synthetic
+      ? "Sent the " + key + " key event to the browser page. The page's response is unverified."
+      : "Pressed " + key;
+    return { action: "ui_press_key", params: { key }, summary, result: res };
   }
   const scrollMatch = raw.match(/^scroll\s+(up|down)(?:\s+(\d+))?$/i);
   if (scrollMatch) {
@@ -895,7 +905,8 @@ async function tryFastDispatch(rawText, context = {}) {
   if (directMatch) {
     const ok = stepSucceeded(directMatch.result);
     const answer = ok
-      ? (["list_running_apps", "ui_read_screen"].includes(directMatch.action) || directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
+      ? (["list_running_apps", "ui_read_screen"].includes(directMatch.action) || directMatch.result?.result?.synthetic
+        || directMatch.summary.endsWith("sir.") || directMatch.summary.includes("\n```")
         ? directMatch.summary
         : `${directMatch.summary}, sir.`)
       : failureText(directMatch.result, directMatch.summary);
