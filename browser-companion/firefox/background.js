@@ -400,7 +400,12 @@ async function playYouTubeResult(url) {
   const { videoId } = await run(findYouTubeVideo, query);
   if (!/^[\w-]{11}$/.test(videoId || "")) throw new Error("No valid YouTube result.");
   const current = await api.tabs.get(tabId);
-  if (current.url !== page.href || current.pendingUrl || !current.active) throw new Error("The active YouTube search changed. I stopped.");
+  // YouTube replaces %20 with + in the address bar during hydration.
+  const location = new URL(current.url);
+  if (location.origin !== page.origin || location.pathname !== page.pathname ||
+      location.searchParams.get("search_query") !== query || current.pendingUrl || !current.active) {
+    throw new Error("The active YouTube search changed. I stopped.");
+  }
   await updateTabAndWait(tabId, { url: "https://www.youtube.com/watch?v=" + videoId });
   const evidence = await run(verifyYouTubePlayer, videoId);
   return { ...opened, ...evidence };

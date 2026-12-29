@@ -269,13 +269,14 @@ for (const browser of ["edge", "firefox"]) {
   test(browser + " reuses YouTube, rejects ads, and requires measurable playback of the requested video", async () => {
     const url = "https://www.youtube.com/results?search_query=mountain%20demo%2042";
     const command = { id: "play", type: "SIA_OPEN_URL", params: { url, playVideo: true } };
-    for (const scenario of ["playing", "new", "wrong", "ad", "stalled", "blocked", "changed", "denied"]) {
+    for (const scenario of ["playing", "new", "wrong", "ad", "stalled", "blocked", "changed", "changedQuery", "inactive", "denied"]) {
       let elapsed = 0, starts = 0;
       const tab = { id: 8, active: true, status: "complete", url: "https://www.youtube.com/" };
       const harness = createBrowserActionHarness(browser, scenario === "new" ? [] : [tab], {
         siteAllowed: scenario !== "denied",
         async pageScript({ func, args, target }, tabs) {
           const current = tabs.find(item => item.id === target.tabId);
+          if (current.url === url) current.url = url.replaceAll("%20", "+");
           const link = (id, title) => ({
             href: "https://www.youtube.com/watch?v=" + id, textContent: title, getClientRects: () => [1],
             closest: selector => selector === "ytd-video-renderer" ? { querySelector: () => ({ textContent: "Demo" }) } : null,
@@ -297,6 +298,8 @@ for (const browser of ["edge", "firefox"]) {
             setTimeout(fn, delay) { elapsed += delay; fn(); },
           });
           if (scenario === "changed") current.url = "https://example.com/";
+          if (scenario === "changedQuery") current.url = url.replace("42", "43");
+          if (scenario === "inactive") current.active = false;
           return result;
         },
       });
@@ -312,7 +315,7 @@ for (const browser of ["edge", "firefox"]) {
         assert.equal(starts, 1);
       }
       if (scenario === "denied") assert.equal(harness.scriptInjections.length, 0);
-      if (["denied", "ad", "wrong", "changed"].includes(scenario)) assert.equal(starts, 0);
+      if (["denied", "ad", "wrong", "changed", "changedQuery", "inactive"].includes(scenario)) assert.equal(starts, 0);
     }
   });
 }
