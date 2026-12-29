@@ -94,7 +94,9 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION, "list_running_apps"];
     assert.deepEqual(actions, turn);
     assert.equal(transcripts[0].text.toLowerCase(), phrase.toLowerCase());
-    const history = await devtools.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(x=>x.messages)`);
+    const conversationId = await devtools.evaluate("activeConversationId");
+    const getHistory = () => devtools.evaluate(`fetch("/api/history?conversationId="+encodeURIComponent(${JSON.stringify(conversationId)})).then(r=>r.json()).then(x=>x.messages)`);
+    const history = await getHistory();
     assert.equal(history.at(-2).content.toLowerCase(), phrase.toLowerCase());
     assert.equal(history.at(-1).content, replies[0]);
 
@@ -107,8 +109,26 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `!deviceOverlay.hidden && !deviceMicBtn.disabled`, "the Device Control mic");
     await devtools.evaluate(`deviceMicBtn.click(); true`);
-    await waitForPageValue(devtools, `document.getElementById("device-log").innerText.includes("Voice test editor")`,
+    await waitForPageValue(devtools, `deviceCurrentTask?.status === "done" && document.getElementById("device-log").innerText.includes("Voice test editor")`,
       "device microphone dispatch");
+    const turns = await getHistory();
+    assert.equal(turns.length, 6);
+    for (let i = 0; i < turns.length; i += 2) {
+      assert.equal(turns[i].content.toLowerCase(), phrase.toLowerCase());
+      assert.match(turns[i + 1].content, /Voice test editor/);
+    }
+    const saved = turns.map(m => [m.id, m.at]);
+    const visible = () => devtools.evaluate(`[...chatWindow.querySelectorAll(".msg[data-message-id]")]
+      .map(el => [el.dataset.messageId, el.querySelector("time")?.dateTime])`);
+    assert.deepEqual(await visible(), saved, "All three voice turns should be visible before reload");
+    await devtools.evaluate("window.beforeVoiceReload = true; true");
+    await devtools.send("Page.reload");
+    await waitForPageValue(devtools, `!window.beforeVoiceReload && typeof historyLoadToken !== "undefined"
+      && historyLoadToken > 0 && !historyLoading`, "saved voice transcript");
+    assert.equal(await devtools.evaluate("activeConversationId"), conversationId);
+    assert.deepEqual(await visible(), saved, "Reload must restore the three turns in order with their timestamps");
+    assert.deepEqual(await getHistory(), turns);
+    console.log("Live, chat and Device Control voice turns matched history before and after reload.");
     assert.deepEqual(uploads, Array(3).fill("/api/voice/transcribe/pc"));
     assert.deepEqual(actions, Array(3).fill(turn).flat());
     assert.deepEqual(transcripts.map(result => result.text.toLowerCase()), Array(3).fill(phrase.toLowerCase()));

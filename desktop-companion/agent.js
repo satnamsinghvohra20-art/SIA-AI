@@ -5,7 +5,7 @@ const path = require("path");
 const { setImmediate: nextTurn, setTimeout: delay } = require("node:timers/promises");
 const WebSocket = require("ws");
 const { SCREEN_CAPTURE_FOR_ANALYSIS_ACTION, PC_DICTATION_ACTION, PC_DICTATION_PREPARE } = require("../server/deviceControl/companionProtocol");
-const { transcribePcm, warmDictation, prepareDictation, closeDictation } = require("./windowsDictation");
+const { transcribePcm, warmDictation, prepareDictation, disconnectDictation, closeDictation } = require("./windowsDictation");
 const { captureScreenForAnalysis } = require("./screenCapture");
 const { installStartupAfterPairing } = require("./installStartupAfterPairing");
 const { warm: warmWindowsControls, close: closeWindowsControls } = require("../server/deviceControl/powershellRunner");
@@ -205,7 +205,7 @@ function connect() {
       stopAgent();
       return;
     }
-    closeDictation();
+    disconnectDictation();
     console.error(`SIA desktop companion disconnected (${code}); reconnecting.`);
     scheduleReconnect();
   });

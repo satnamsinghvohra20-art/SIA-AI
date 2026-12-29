@@ -86,10 +86,12 @@ function createDictationWorker({
     if (!state || worker !== state) return;
     worker = null;
     clearTimeout(state.startup);
+    clearTimeout(state.disconnectTimer);
     const request = state.request;
     state.request = null;
     if (request) {
       clearTimeout(request.timer);
+      request.samples?.fill(0);
       if (unavailable) request.resolve({ unavailable: true });
       else request.reject(new Error(reason));
     }
@@ -153,7 +155,11 @@ function createDictationWorker({
   }
 
   function start() {
-    if (worker) return worker;
+    if (worker) {
+      clearTimeout(worker.disconnectTimer);
+      worker.disconnectTimer = null;
+      return worker;
+    }
     const child = spawnImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
       windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
     });
@@ -198,6 +204,17 @@ function createDictationWorker({
     });
   }
 
+  function disconnectDictation() {
+    const state = worker;
+    if (!state || state.disconnectTimer) return;
+    // Never carry a recording or a readiness check over to a new socket.
+    // An idle helper has no microphone access and can avoid a cold Windows
+    // startup if this same agent reconnects during a short network outage.
+    if (state.request || state.readyWaiters.size || state.buffer) return retire(state);
+    state.disconnectTimer = setTimeout(() => retire(state), 30_000);
+    state.disconnectTimer.unref();
+  }
+
   function warmDictation() {
     if (platform !== "win32") return;
     // Startup is optional. A later request can start a fresh process.
@@ -228,7 +245,7 @@ function createDictationWorker({
     return await waitForWarm() ? { ready: true } : { unavailable: true };
   }
 
-  return { transcribePcm, warmDictation, waitForWarm, prepareDictation, closeDictation: () => retire(worker) };
+  return { transcribePcm, warmDictation, waitForWarm, prepareDictation, disconnectDictation, closeDictation: () => retire(worker) };
 }
 
 module.exports = { createDictationWorker, ...createDictationWorker() };

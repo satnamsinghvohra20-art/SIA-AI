@@ -1,4 +1,4 @@
-// Instrument the real child process for the replacement test, without
+// Instrument the real child process for reconnect and replacement tests, without
 // printing the one-time code, saved contents or identifiers.
 const fs = require("node:fs");
 const registry = require.resolve("../../server/deviceControl/actionRegistry");
@@ -16,6 +16,9 @@ function observe(target, key, name) {
 }
 observe(require("../../desktop-companion/windowsDictation"), "warmDictation", "speech");
 observe(require("../../server/deviceControl/powershellRunner"), "warm", "controls");
+const speech = require("../../desktop-companion/windowsDictation");
+const disconnect = speech.disconnectDictation;
+speech.disconnectDictation = () => { disconnect(); console.log("speech reconnect grace"); };
 for (const [target, key, name] of [
   [require("../../desktop-companion/windowsDictation"), "closeDictation", "speech"],
   [require("../../server/deviceControl/powershellRunner"), "close", "controls"],

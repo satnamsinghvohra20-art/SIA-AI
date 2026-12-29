@@ -58,6 +58,7 @@ test("desktop companion stays alive and reconnects after its server restarts", a
   const sessionId = `reconnect-test-${Date.now()}`;
   const pairToken = desktopBridge.createPairing(sessionId);
   const child = spawn(process.execPath, [
+    "--require", require.resolve("./helpers/observeCompanionStartup.cjs"),
     path.join(__dirname, "..", "desktop-companion", "agent.js"),
     `http://127.0.0.1:${port}`,
     sessionId,
@@ -91,7 +92,8 @@ test("desktop companion stays alive and reconnects after its server restarts", a
 
   const samePort = serverInstance.server.address().port;
   await stopServer(serverInstance);
-  await waitFor(() => output.includes("disconnected"), 10_000, "companion did not detect the server disconnect");
+  await waitFor(() => output.includes("disconnected") && output.includes("speech reconnect grace"),
+    10_000, "companion did not handle the server disconnect");
   await new Promise((resolve) => setTimeout(resolve, 1200));
   assert.equal(child.exitCode, null, "companion process should stay alive while waiting to reconnect");
 
@@ -105,6 +107,7 @@ test("desktop companion stays alive and reconnects after its server restarts", a
   serverInstance = createServer();
   await listen(serverInstance.server, samePort);
   await waitFor(() => desktopBridge.isConnected(sessionId) && output.match(/Companion connected\./g)?.length >= 2, 15_000, "companion did not reconnect after the server restarted");
+  assert.doesNotMatch(output, /speech closed/, "a temporary outage must use the bounded speech reconnect path");
   assert.equal(child.exitCode, null);
   const info = await desktopBridge.sendCommand(sessionId, "get_system_info");
   assert.equal(info.architecture, os.arch());

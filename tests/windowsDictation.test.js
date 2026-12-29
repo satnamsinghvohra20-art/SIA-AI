@@ -65,6 +65,50 @@ test("companion prewarming can be confirmed before the user records speech", asy
   assert.equal((await request).text, "ready before recording");
 });
 
+test("a short disconnect reuses only an idle recognizer and a long outage releases it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pc = setup(t);
+  pc.warmDictation();
+  const [child] = pc.children;
+  child.stdout.write("ready\n");
+  pc.disconnectDictation();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(await pc.prepareDictation(), { ready: true });
+  t.mock.timers.tick(30_000);
+  assert.equal(pc.children.length, 1);
+  assert.equal(child.kills, 0);
+  assert.equal(child.stdin.read(), null);
+  pc.disconnectDictation();
+  t.mock.timers.tick(20_000);
+  pc.disconnectDictation(); // A failed retry must not extend the deadline.
+  t.mock.timers.tick(10_000);
+  assert.equal(child.kills, 1);
+  pc.warmDictation();
+  assert.equal(pc.children.length, 2);
+});
+
+test("disconnect cancels any readiness check or recording and ignores late results", async t => {
+  const pc = setup(t);
+  const preparing = pc.prepareDictation();
+  pc.disconnectDictation();
+  await assert.rejects(preparing, /did not start/);
+  const queued = pc.transcribePcm("AAE=");
+  pc.disconnectDictation();
+  await assert.rejects(queued, /could not transcribe/);
+  pc.children[1].stdout.write("ready\n");
+  assert.equal(pc.children[1].stdin.read(), null);
+  const recording = pc.transcribePcm("AgM=");
+  pc.children[2].stdout.write("ready\n");
+  pc.disconnectDictation();
+  await assert.rejects(recording, /could not transcribe/);
+  assert.deepEqual(pc.children.map(child => child.kills), [1, 1, 1]);
+  const next = pc.transcribePcm("BAU=");
+  pc.children[2].reply(1, "previous socket");
+  pc.children[3].stdout.write("ready\n");
+  pc.children[3].reply(1, "new socket");
+  assert.equal((await next).text, "new socket");
+});
+
 test("slow Windows preparation never spends the recording deadline or sends audio", async t => {
   const pc = setup(t, { timeoutMs: 10 });
   const ready = pc.prepareDictation();
