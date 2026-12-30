@@ -653,6 +653,27 @@ for (const browserName of ["edge", "firefox"]) {
     }
   });
 
+  test(`${browserName} reuses a YouTube search after spaces are normalized but preserves real query changes`, async () => {
+    const base = "https://www.youtube.com/results?search_query=";
+    const current = base + "classical+music";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 2, active: false, status: "complete", url: current },
+    ]);
+    await harness.connect();
+    const open = query => harness.command({ id: "search", type: "SIA_OPEN_URL", params: { url: base + query } });
+    const same = await open("classical%20music");
+    assert.equal(same.ok, true, same.error);
+    assert.equal(same.result.reusedTab, true);
+    assert.equal(harness.updatedTabs.filter(update => update.changes.url).length, 0);
+    assert.equal(harness.tabs[0].url, current);
+    for (const query of ["classical%2Bmusic", "classical+music&sp=abc", "jazz"]) {
+      assert.equal((await open(query)).ok, true);
+      assert.equal(harness.updatedTabs.at(-1).changes.url, base + query);
+    }
+    assert.deepEqual(harness.createdUrls, []);
+    assert.deepEqual(harness.reloaded, []);
+  });
+
   test(`${browserName} reuses a tab without waiting for unrelated assets or accepting the previous page`, async () => {
     const oldUrl = "https://example.org/first";
     const url = "https://example.org/second";

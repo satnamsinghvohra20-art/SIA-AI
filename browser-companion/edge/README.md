@@ -1,5 +1,9 @@
 # SIA Companion
 
+## Repeated searches in 1.5.18
+
+Reload the extension once. Repeating a YouTube search reuses its results even when YouTube rewrites spaces in the URL. A different query or filter still navigates to the new results. No new permissions are needed.
+
 ## Page checks in 1.5.17
 
 Reload the extension once. No site permissions changed. SIA can read a visible title on a permitted page while background resources are still loading. A linked step stops if the browser reports an HTTP error page. To inspect such a page yourself, ask for its title separately.

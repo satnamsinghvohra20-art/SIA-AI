@@ -65,7 +65,7 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
   if (voiceBase) {
     let searchId;
     return require("./smokePcVoice").checkPcVoice(page, wait, voiceBase, async surface => {
-      await wait(page, "document.hidden", "YouTube to take focus");
+      await wait(page, "document.hidden", "YouTube to take focus after " + surface);
       const deadline = Date.now() + 15000;
       let tab;
       while (Date.now() < deadline) {

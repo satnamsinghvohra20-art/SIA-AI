@@ -3806,6 +3806,14 @@ function addGeneratedImageLink(bubble, taskId) {
   bubble.append(details);
 }
 
+function actionLinkLabel(result, safeUrl) {
+  // Companion receipts use opened: true. Only display actual names.
+  for (const name of [result?.opened, result?.to]) {
+    if (typeof name === "string" && name.trim()) return name.trim();
+  }
+  return new URL(safeUrl).hostname.replace(/^www\./i, "");
+}
+
 function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at, mediaTaskId, mediaIntent } = {}) {
   const el = document.createElement("div");
   el.className = "msg assistant";
@@ -3834,7 +3842,7 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
       if (safeUrl) {
         actionUrls.push({
           action: step.action || "open_url",
-          name: String(res.opened || res.to || "Web Application"),
+          name: actionLinkLabel(res, safeUrl),
           url: safeUrl,
         });
       }
@@ -4352,7 +4360,7 @@ composer.addEventListener("submit", async (e) => {
                 link.rel = "noopener noreferrer";
                 link.className = "action-chip-link";
                 link.style.cssText = "display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-size: 12px; font-weight: 600; text-decoration: none; transition: all 0.2s ease;";
-                link.innerHTML = `<span>🚀</span><span>Open ${escapeHtml(res.opened || res.to || "Application")}</span><span style="opacity:0.75;">↗</span>`;
+                link.innerHTML = `<span>🚀</span><span>Open ${escapeHtml(actionLinkLabel(res, safeUrl))}</span><span style="opacity:0.75;">↗</span>`;
                 actionContainer.appendChild(link);
               }
             }

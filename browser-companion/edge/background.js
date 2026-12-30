@@ -357,15 +357,25 @@ async function openOrReuseSiteTab(params, { allowTitle = true } = {}) {
   // Prefer the page that already contains the requested destination. A
   // sleeping tab should not displace a matching, already loaded page.
   const openWhatsApp = destination.href === "https://web.whatsapp.com/";
+  function sameDestination(current) {
+    if (openWhatsApp) return current.origin === destination.origin;
+    if (current.href === destination.href) return true;
+    // YouTube rewrites spaces in a results URL from %20 to +. Reloading it
+    // can leave us waiting for a URL change that will never happen. Compare
+    // every search parameter, including filters, and preserve literal %2B.
+    return destination.origin === "https://www.youtube.com" && destination.pathname === "/results" &&
+      current.origin === destination.origin && current.pathname === destination.pathname &&
+      current.hash === destination.hash && current.username === destination.username &&
+      current.password === destination.password &&
+      current.search.replaceAll("%20", "+") === destination.search.replaceAll("%20", "+");
+  }
   const samePage = matches.filter(tab => {
     const current = new URL(tab.url);
-    return openWhatsApp ? current.origin === destination.origin : current.href === destination.href;
+    return sameDestination(current);
   });
   const existing = preferLoadedTab(samePage) || preferLoadedTab(matches);
   if (existing && Number.isInteger(existing.id)) {
-    const navigate = openWhatsApp
-      ? new URL(existing.url).origin !== destination.origin
-      : !params.reuseOnly && new URL(existing.url).href !== destination.href;
+    const navigate = (openWhatsApp || !params.reuseOnly) && !sameDestination(new URL(existing.url));
     const previousUrl = navigate ? existing.url : undefined;
     if (navigate) {
       await api.tabs.update(existing.id, { url: destination.href, active: true });

@@ -6,6 +6,18 @@ const path = require("node:path");
 const appSource = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
 const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
 
+test("browser receipt booleans do not become action link labels", () => {
+  const start = appSource.indexOf("function actionLinkLabel(");
+  const end = appSource.indexOf("function addAssistantMessage(", start);
+  assert.ok(start >= 0 && end > start);
+  const label = require("node:vm").runInNewContext(appSource.slice(start, end) + "\nactionLinkLabel", { URL });
+  const url = "https://www.youtube.com/results?search_query=private";
+  assert.equal(label({ opened: true }, url), "youtube.com");
+  assert.equal(label({ opened: "YouTube" }, url), "YouTube");
+  assert.equal(label({ opened: true, to: "Help desk" }, url), "Help desk");
+  assert.equal((appSource.match(/actionLinkLabel\(res, safeUrl\)/g) || []).length, 2);
+});
+
 test("login refreshes valid conversations before restoring the saved chat", () => {
   const loginStart = appSource.indexOf("async function startWorkspace()");
   const loginEnd = appSource.indexOf("startWorkspace();", loginStart);
@@ -32,7 +44,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.95'), "load the current chat and voice script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.96'), "load the current chat and voice script");
   assert.ok(htmlSource.includes('workflows.js?v=1.0.2'), "load the current meeting workflow");
   assert.ok(htmlSource.includes('style.css?v=2.6.28'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");

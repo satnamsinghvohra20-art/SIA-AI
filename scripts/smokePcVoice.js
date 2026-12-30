@@ -131,17 +131,23 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl, checkSearchTab)
     // Each new stream starts at the beginning of the same synthetic WAV.
     // Require exactly one request per surface and no use of cloud dictation.
     await devtools.evaluate(`document.getElementById("mic-btn").click(); true`);
+    // Navigation backgrounds SIA. Observe the actual results tab first,
+    // then check the rendered reply when the user returns to SIA.
+    if (checkSearchTab) await checkSearchTab("chat");
     await waitForPageValue(devtools, `!activeVoiceCapture && !sendBtn.disabled &&
       [...chatWindow.querySelectorAll(".msg.assistant .bubble")].filter(el =>
         el.innerText.includes(${JSON.stringify(expectedReply)})).length === 2`,
       "chat microphone dispatch");
-    if (checkSearchTab) await checkSearchTab("chat");
+    if (checkSearchTab) {
+      const labels = await devtools.evaluate('[...chatWindow.querySelectorAll(".action-chip-link")].map(link=>link.textContent)');
+      assert.ok(labels.length && labels.every(label => /Open youtube\.com/i.test(label)), JSON.stringify(labels));
+    }
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `!deviceOverlay.hidden && !deviceMicBtn.disabled`, "the Device Control mic");
     await devtools.evaluate(`deviceMicBtn.click(); true`);
+    if (checkSearchTab) await checkSearchTab("Device Control");
     await waitForPageValue(devtools, `deviceCurrentTask?.status === "done" && document.getElementById("device-log").innerText.includes(${JSON.stringify(expectedReply)})`,
       "device microphone dispatch");
-    if (checkSearchTab) await checkSearchTab("Device Control");
     const turns = await getHistory();
     assert.equal(turns.length, 6);
     for (let i = 0; i < turns.length; i += 2) {
@@ -169,6 +175,16 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl, checkSearchTab)
   } catch (error) {
     const status = await devtools.evaluate(`[liveState,liveAssistantCaption.textContent,liveMicStatus.textContent,
       document.getElementById("device-log").innerText,deviceMicBtn.title,activeVoiceCapture?.recorder?.state,input.placeholder]`);
+    if (checkSearchTab) {
+      // Only the temporary browser with generated speech and test history.
+      const diagnostic = await devtools.evaluate(`(async () => {
+        const history = await fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r=>r.json());
+        return {busy: history.inProgress, count: history.messages?.length, hidden: document.hidden,
+          composerLocked: sendBtn.disabled, bubbles: [...chatWindow.querySelectorAll(".msg .bubble")].map(el=>el.innerText.slice(-220))};
+      })()`);
+      console.log("Voice search diagnostic", diagnostic, (await devtools.send("Target.getTargets")).targetInfos
+        .filter(t => t.type === "page" && t.url.startsWith("https://www.youtube.com/")).map(t => [t.title, t.url.split("&")[0]]));
+    }
     throw new Error(error.message + " " + JSON.stringify({ actions, uploads, transcripts, status, processingMs, failures }));
   } finally {
     browser?.terminate();
