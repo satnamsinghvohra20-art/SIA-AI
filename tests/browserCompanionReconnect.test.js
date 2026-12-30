@@ -100,6 +100,8 @@ function createBackgroundHarness({ tabs, browser = "edge", timeoutMs = 10000, au
 
 function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppScript = false, numberMatches = true, occupied = false, whatsappScriptVersion = "1.5.12", whatsappDraft = false, checkResult, pageScript, siteAllowed = true } = {}) {
   const tabs = initialTabs.map((tab) => ({ ...tab }));
+  let focusedWindow = tabs.find(t => t.active)?.windowId;
+  const focused = [];
   const sockets = [];
   const websocketMessages = [];
   const tabMessages = [];
@@ -147,10 +149,18 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
       onMessage: { addListener(listener) { backgroundListener = listener; } },
       getManifest() { return { version: "1.5.12" }; },
     },
+    windows: {
+      async update(id, update) {
+        assert.equal(update.focused, true);
+        focused.push(id);
+        focusedWindow = id;
+      },
+    },
     tabs: {
       async query(options = {}) {
         let result = tabs;
         if (options.active) result = result.filter((tab) => tab.active);
+        if (options.lastFocusedWindow) result = result.filter(t => t.windowId === focusedWindow);
         if (options.url) {
           const patterns = Array.isArray(options.url) ? options.url : [options.url];
           result = result.filter((tab) => patterns.some((pattern) => {
@@ -165,7 +175,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
         if (!tab) throw new Error(`Unknown tab ${tabId}`);
         Object.assign(tab, changes);
         if (changes.active) {
-          for (const item of tabs) item.active = item.id === tabId;
+          for (const item of tabs) if (item.windowId === tab.windowId) item.active = item.id === tabId;
         }
         updatedTabs.push({ tabId, changes: { ...changes } });
         if (changes.url) {
@@ -196,6 +206,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
           matches: numberMatches, occupied: occupied || whatsappDraft, canNavigate: !numberMatches && message.select === true,
         };
         if (message.type === "SIA_WA_SEND") return { sent: true, verified: true };
+        if (message.type === "SIA_PAGE_ACTION") return { ok: true, title: "Page in " + tabId };
         if (message.type === "SIA_WA_RESOLVE_CONTACT") return { contact: "Anuj Singh", ambiguous: false, matches: ["Anuj Singh"] };
         throw new Error(`Unexpected tab message ${message.type}`);
       },
@@ -236,6 +247,7 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
 
   return {
     tabs,
+    focused,
     tabMessages,
     createdUrls,
     scriptInjections,
@@ -614,6 +626,71 @@ test("Edge and Firefox content scripts re-pair when their session socket disappe
 });
 
 for (const browserName of ["edge", "firefox"]) {
+  test(`${browserName} reuses a page in another window and keeps the next read on it`, async () => {
+    const url = "https://example.org/library";
+    for (const active of [true, false]) {
+      const harness = createBrowserActionHarness(browserName, [
+        { id: 1, windowId: 10, active: true, status: "complete", url: "https://other.example/" },
+        { id: 2, windowId: 20, active, status: "complete", url },
+      ]);
+      await harness.connect();
+      const opened = await harness.command({ id: "open", type: "SIA_OPEN_URL", params: { url } });
+      assert.equal(opened.ok, true, opened.error);
+      const read = await harness.command({ id: "read", type: "SIA_DEVICE_ACTION",
+        params: { action: "ui_read_screen", navigationId: opened.result.navigationId, params: { titleOnly: true } } });
+      assert.equal(read.result?.title, "Page in 2", read.error);
+      assert.equal(harness.tabMessages[0].message.expectedUrl, url);
+      assert.deepEqual(harness.focused, [20]);
+      assert.deepEqual(harness.createdUrls, []);
+      assert.deepEqual(harness.reloaded, []);
+      assert.ok(harness.updatedTabs.every(t => !t.changes.url));
+    }
+  });
+
+  test(`${browserName} waits for a sleeping tab to wake without reloading or creating a tab`, async () => {
+    const url = "https://example.org/paused";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: false, discarded: true, status: "complete", url },
+    ]);
+    await harness.connect();
+    const opening = harness.command({ id: "wake", type: "SIA_OPEN_URL", params: { url } });
+    let finished = false;
+    opening.then(() => { finished = true; });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(harness.tabs[0].active, true);
+    assert.equal(finished, false);
+    harness.tabs[0].discarded = false;
+    assert.equal((await opening).ok, true);
+    assert.equal(harness.updatedTabs.length, 1);
+    assert.equal(harness.updatedTabs[0].changes.url, undefined);
+    assert.deepEqual(harness.reloaded, []);
+    assert.deepEqual(harness.createdUrls, []);
+  });
+
+  test(`${browserName} does not act on a different tab or a different page in the same tab`, async () => {
+    const url = "https://example.org/library";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url },
+      { id: 2, active: false, status: "complete", url: "https://other.example/" },
+    ]);
+    await harness.connect();
+    const opened = await harness.command({ id: "first-page", type: "SIA_OPEN_URL", params: { url } });
+    const read = () => harness.command({ id: "read", type: "SIA_DEVICE_ACTION",
+      params: { action: "ui_read_screen", navigationId: opened.result.navigationId, params: { titleOnly: true } } });
+    harness.tabs[0].active = false;
+    harness.tabs[1].active = true;
+    assert.equal((await read()).ok, false);
+    harness.tabs[1].active = false;
+    harness.tabs[0].active = true;
+    harness.tabs[0].url += "/another";
+    assert.equal((await read()).ok, false);
+    harness.tabs[0].url = url;
+    await harness.command({ id: "another-plan", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal((await read()).ok, false);
+    assert.deepEqual(harness.scriptInjections, []);
+    assert.deepEqual(harness.tabMessages, []);
+  });
+
   test(`${browserName} companion reuses an open tab for the requested website`, async () => {
     const targetUrl = "https://amazon.in/dp/example-item";
     const harness = createBrowserActionHarness(browserName, [

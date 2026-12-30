@@ -105,7 +105,13 @@ function appLaunchExecutionFailure(app, kind, error) {
 
 async function executeIntentWithDeviceError(rawInput, context) {
   try {
-    return await executeSingleIntent(rawInput, context);
+    const step = await executeSingleIntent(rawInput, context);
+    if (step?.action === "open_url" || step?.action === "open_app") {
+      // Keep the page reference in this plan only, outside saved tool results.
+      if (context.browserPlan) context.browserPlan.navigationId = step.result?.navigationId;
+      if (step.result?.navigationId) delete step.result.navigationId;
+    }
+    return step;
   } catch (error) {
     const app = nativeAppLaunchIntent(rawInput);
     if (isHostedRuntime() && app) return appLaunchExecutionFailure(app, "desktop", error);
@@ -118,7 +124,9 @@ async function executeIntentWithDeviceError(rawInput, context) {
 // All OS actions go through the registry. On a hosted deployment this sends
 // them to the paired PC; locally it invokes the same registered handler.
 function dispatchDeviceAction(action, params, context = {}) {
-  return executeAction(action, params, { sessionId: context.sessionId, ownerId: context.ownerId });
+  const navigationId = action.startsWith("ui_") ? context.browserPlan?.navigationId : null;
+  return executeAction(action, navigationId ? { ...params, target: "browser" } : params,
+    { sessionId: context.sessionId, ownerId: context.ownerId, navigationId });
 }
 
 function actionPayload(response) {
@@ -931,6 +939,7 @@ async function tryFastDispatch(rawText, context = {}) {
     return { matched: false };
   }
 
+  context = { ...context, browserPlan: context.browserPlan || {} };
   const executedSteps = [];
   const summaries = [];
   let allOk = true;

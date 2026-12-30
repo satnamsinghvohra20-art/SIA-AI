@@ -288,8 +288,13 @@
       const direction = params.direction === "up" ? -1 : params.direction === "down" ? 1 : 0;
       const amount = Math.max(1, Math.min(8, Math.round(Number(params.amount) || 3)));
       if (!direction) throw new Error("Choose up or down before scrolling.");
+      const before = window.scrollY;
       window.scrollBy({ top: direction * amount * 360, behavior: "instant" });
-      return { scrolled: { direction: direction < 0 ? "up" : "down", amount } };
+      const pixels = (window.scrollY - before) * direction;
+      if (!Number.isFinite(pixels) || pixels <= 0) {
+        throw new Error("The page did not move. It may be at the edge or use a separate scrolling panel.");
+      }
+      return { scrolled: { direction: direction < 0 ? "up" : "down", amount, pixels } };
     }
     if (action === "ui_type") {
       const text = typeof params.text === "string" ? params.text : "";
@@ -320,6 +325,10 @@
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.type !== "SIA_PAGE_ACTION") return false;
+    if (message.expectedUrl && (location.href !== message.expectedUrl || document.hidden)) {
+      sendResponse({ ok: false, error: "The page changed or is no longer visible. No action ran." });
+      return false;
+    }
     Promise.resolve(run(message.action, message.params || {}))
       .then((result) => sendResponse({ ok: true, ...result }))
       .catch((error) => sendResponse({ ok: false, error: error.message || "The browser action failed." }));

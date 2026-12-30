@@ -913,7 +913,9 @@ $result | ConvertTo-Json -Compress
   if (deepUrl || webUrl) {
     const targetUrl = deepUrl || webUrl;
     const result = await openUrl({ url: targetUrl, reuseOnly: !explicitQuery }, { sessionId, ownerId, platform, runImpl, launchImpl, focusImpl, isDesktopCompanion });
-    return { opened: app, mode: "website_opened", url: targetUrl, verified: result?.verified === true || result?.reused === true || result?.reusedTab === true };
+    return { opened: app, mode: "website_opened", url: targetUrl,
+      ...(result?.navigationId ? { navigationId: result.navigationId } : {}),
+      verified: result?.verified === true || result?.reused === true || result?.reusedTab === true };
   }
 
   // Resolve safe, user-facing Windows app names through installed Start apps.

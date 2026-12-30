@@ -58,7 +58,7 @@ function confirmationResponse(name, params) {
  * Execute only registered device actions. Actions with external or destructive
  * effects always pause for a session-bound approval before their handler runs.
  */
-async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null, browserReview = null, requireApproval = false } = {}) {
+async function executeAction(name, params, { confirmed = false, sessionId = null, ownerId = null, browserReview = null, requireApproval = false, navigationId = null } = {}) {
   if (name === "ui_click" && /^add\s+(?:to\s+)?(?:the\s+)?(?:cart|basket|bag|shopping bag)$/i.test(String(params?.buttonText || "").trim())) {
     return { ok: false, error: "Use add_to_cart after inspecting the product page." };
   }
@@ -175,6 +175,7 @@ async function executeAction(name, params, { confirmed = false, sessionId = null
       const result = await browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", {
         action: name,
         params: browserParams,
+        ...(navigationId ? { navigationId } : {}),
       });
       if (name === "ui_read_screen" && browserReview && result?.url && Array.isArray(result.visibleElements)) {
         browserReview.usedBrowser = true;

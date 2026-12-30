@@ -187,6 +187,30 @@ test("spoken then-search stays on the named site with one navigation and no PC",
   assert.deepEqual(seen, []);
 });
 
+test("site plans carry only their own navigation through scroll and read, including named websites", async t => {
+  hostedRuntime(t);
+  const { GoalPlanner } = require("../server/goalPlanner");
+  const planner = new GoalPlanner();
+  const calls = [];
+  let page = 0;
+  t.mock.method(browser, "sendCommand", async (id, type, request) => {
+    if (type === "SIA_OPEN_URL") return { opened: true, navigationId: "nav-" + ++page };
+    calls.push([request.action, request.navigationId]);
+    return request.action === "ui_scroll" ? {scrolled: true} : {title: "example title"};
+  });
+  const read = "read the title of the current browser page";
+  const task = "Open Wikipedia then scroll down then " + read + " then open https://example.org/ then " + read;
+  const report = await planner.executeDAG(planner.decompose(task), ctx);
+  assert.equal(report.completed, true, report.summary);
+  assert.doesNotMatch(JSON.stringify(report), /nav-\d/);
+  assert.equal((await tryFastDispatch(read, ctx)).ok, true);
+  assert.equal((await tryFastDispatch("Open Wikipedia then " + read, ctx)).ok, true);
+  assert.deepEqual(calls, [
+    ["ui_scroll", "nav-1"], ["ui_read_screen", "nav-1"], ["ui_read_screen", "nav-2"],
+    ["ui_read_screen", undefined], ["ui_read_screen", "nav-3"],
+  ]);
+});
+
 test("unknown services, protected actions and browser failures cannot produce a false success", async t => {
   const seen = hosted(t);
   for (const task of ["Find report in private notes", "Search for item on notgoogle.example", "Find test on WhatsApp",

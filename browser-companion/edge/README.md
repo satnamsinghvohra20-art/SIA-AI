@@ -1,5 +1,13 @@
 # SIA Companion
 
+## Multi-window tasks in 1.5.16
+
+Reload the unpacked extension once after updating. You can leave the SIA and WhatsApp tabs open. No additional permission is needed.
+
+Try “Open Wikipedia then scroll down then read the title of the current browser page”. If Wikipedia is open in a different window, SIA brings that window forward. Keep the page active until the task ends. If the active tab or address changes, SIA stops the linked action. A standalone request such as “Read the title of the current browser page” still uses your current tab.
+
+If the page cannot scroll farther, SIA reports that the page did not move. Some websites use a separate scrolling panel.
+
 ## Visible table reads in 1.5.15
 
 After you reload the extension, try “Open https://www.gutenberg.org/ebooks/11 then scroll down 2 then read Credits and Reading Level from the visible table on the current browser page”. The layout depends on your window size. SIA needs to see both columns of each requested row. You can name up to ten labels from one two-column table. The companion returns the requested values only and stops on missing or ambiguous matches. “Read the title of the current browser page” reads only the tab title.

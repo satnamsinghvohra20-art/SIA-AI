@@ -158,6 +158,7 @@ module.exports = async function smokeWorkflows(page, wait, base) {
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
   await loadTestShop(page);
   const opened = [];
+  let bookNavigation;
   let sent = 0, cart = 0;
   let failure;
   const handleCommand = async command => {
@@ -176,13 +177,19 @@ module.exports = async function smokeWorkflows(page, wait, base) {
       sent++; result = { sent: true, verified: true, reusedTab: true };
     } else if (command.type === "SIA_OPEN_URL") {
       if (Object.hasOwn(pages, command.params.url)) {
+        bookNavigation = command.id;
         opened.push(command.params.url);
         await page.evaluate(`window.testShop.showTable(${JSON.stringify(pages[command.params.url])}); true`);
       }
       if (command.params.url === "https://shop.example/nova") await page.evaluate("window.testShop.open(); true");
-      result = { openedUrl: command.params.url, reusedTab: true };
+      result = { openedUrl: command.params.url, reusedTab: true, navigationId: command.id };
     } else if (["add_to_cart", "ui_read_screen", "ui_scroll", "ui_press_key"].includes(command.params?.action)) {
       const { action, params } = command.params;
+      if (bookNavigation && (action === "ui_scroll" || (action === "ui_read_screen" && !params.tableName))) {
+        assert.equal(command.params.navigationId, bookNavigation, "scroll/read should address the requested book");
+      } else if (bookNavigation) {
+        assert.equal(command.params.navigationId, undefined, "a new request must not inherit another task's tab");
+      }
       result = await page.evaluate(`window.testShop.send(${JSON.stringify(action)},${JSON.stringify(params)})`);
       if (opened.length && !result.ok) {
         socket.send(JSON.stringify({ id: command.id, ok: false, error: result.error }));

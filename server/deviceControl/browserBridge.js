@@ -81,6 +81,9 @@ function attach(server) {
         if (!waiter || waiter.socket !== ws) return;
         clearTimeout(waiter.timer);
         pending.delete(msg.id);
+        if (msg.ok && waiter.type === "SIA_OPEN_URL") {
+          ws.navigationId = msg.result?.navigationId === msg.id ? msg.id : null;
+        }
         if (msg.ok) waiter.resolve(msg.result || {});
         else waiter.reject(new Error(msg.error || "Browser companion reported an error."));
       });
@@ -109,6 +112,9 @@ function sendCommand(sessionId, type, params = {}) {
   if (!ws || ws.readyState !== ws.OPEN) {
     return Promise.reject(new Error("SIA's browser companion is not connected to this chat. Open SIA in a browser with the SIA Companion enabled."));
   }
+  if (type === "SIA_DEVICE_ACTION" && params.navigationId && params.navigationId !== ws.navigationId) {
+    return Promise.reject(new Error("The browser connection or page changed. This step did not run."));
+  }
   const id = randomUUID();
   return new Promise((resolve, reject) => {
     const timeoutMs = type === "resolve_whatsapp_contact" ? CONTACT_LOOKUP_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
@@ -116,7 +122,7 @@ function sendCommand(sessionId, type, params = {}) {
       pending.delete(id);
       reject(new Error("SIA Companion timed out while performing the browser action."));
     }, timeoutMs);
-    pending.set(id, { socket: ws, resolve, reject, timer: timeout });
+    pending.set(id, { socket: ws, type, resolve, reject, timer: timeout });
     ws.send(JSON.stringify({ id, type, params }));
   });
 }

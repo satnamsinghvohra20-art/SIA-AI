@@ -121,6 +121,8 @@ function openConnection(data) {
   connections.set(data.sessionId, ws);
   return new Promise((resolve, reject) => {
     let opened = false;
+    // Keep the actual post-redirect URL local to this connection.
+    let lastNavigation = null;
     const current = () => connections.get(data.sessionId) === ws;
     const fail = (message) => {
       if (opened || !current()) return;
@@ -152,7 +154,9 @@ function openConnection(data) {
             try { result = await playYouTubeResult(command.params.url); }
             finally { videoBusy = false; }
           } else {
-            result = await openOrReuseSiteTab(command.params || {});
+            const { currentUrl, ...receipt } = await openOrReuseSiteTab(command.params || {});
+            lastNavigation = { id: command.id, tabId: receipt.tabId, url: currentUrl };
+            result = { ...receipt, navigationId: command.id };
           }
         } else if (command.type === "send_whatsapp" || command.type === "resolve_whatsapp_contact") {
           // Guard tab discovery too, before the page script can reject a second action.
@@ -165,7 +169,7 @@ function openConnection(data) {
             whatsappBusy = false;
           }
         } else if (command.type === "SIA_DEVICE_ACTION") {
-          result = await runPageAction(command.params || {});
+          result = await runPageAction(command.params || {}, lastNavigation);
         } else {
           throw new Error("Unsupported SIA browser command.");
         }
@@ -183,11 +187,15 @@ function openConnection(data) {
   });
 }
 
-async function runPageAction({ action, params = {} }) {
+async function runPageAction({ action, params = {}, navigationId }, lastNavigation) {
   const allowed = new Set(["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "add_to_cart", "submit_order"]);
   if (!allowed.has(action)) throw new Error("This browser action is not supported by SIA Companion.");
   const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab || !Number.isInteger(tab.id)) throw new Error("No active browser tab is available for SIA.");
+  if (navigationId && (navigationId !== lastNavigation?.id || tab.id !== lastNavigation.tabId ||
+      tab.url !== lastNavigation.url || !pageReady(tab))) {
+    throw new Error("The active page changed during this task. I stopped before using a different page.");
+  }
   let page;
   try { page = new URL(String(tab.url || "")); }
   catch (_) { throw new Error("SIA can only inspect a regular http or https page."); }
@@ -200,7 +208,9 @@ async function runPageAction({ action, params = {} }) {
     throw new Error(`SIA does not have access to ${page.hostname} yet. Open the SIA Companion popup on this page and choose “Allow this site for SIA”. The permission is limited to this site.`);
   }
   await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["page-actions.js"] });
-  const response = await api.tabs.sendMessage(tab.id, { type: "SIA_PAGE_ACTION", action, params });
+  const response = await api.tabs.sendMessage(tab.id, {
+    type: "SIA_PAGE_ACTION", action, params, ...(navigationId ? { expectedUrl: tab.url } : {}),
+  });
   if (!response?.ok) throw new Error(response?.error || "The browser page action did not complete.");
   const { ok, ...result } = response;
   return result;
@@ -269,13 +279,16 @@ function siteKey(hostname) {
   return host;
 }
 
+function pageReady(tab) {
+  return tab.status === "complete" && !tab.discarded && !tab.frozen && !tab.pendingUrl;
+}
+
 async function waitForBrowserTab(tabId, timeoutMs = 30000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
-    try {
-      const tab = await api.tabs.get(tabId);
-      if (tab.status === "complete") return tab;
-    } catch (_) {}
+    const tab = await api.tabs.get(tabId);
+    if (!tab.active) throw new Error("The active tab changed while the website was loading.");
+    if (pageReady(tab)) return tab;
     await sleep(250);
   }
   throw new Error("The requested website did not finish loading.");
@@ -315,16 +328,25 @@ async function openOrReuseSiteTab(params) {
       : !params.reuseOnly && new URL(existing.url).href !== destination.href;
     if (navigate) {
       await updateTabAndWait(existing.id, { url: destination.href, active: true });
-    } else if (!existing.active) {
+    } else if (!existing.active || existing.discarded || existing.frozen) {
       await api.tabs.update(existing.id, { active: true });
     }
-    return { opened: true, reusedTab: true, url: navigate ? destination.href : existing.url, tabId: existing.id };
+    // Each window has an active tab. Activating a tab alone does not bring
+    // that window forward for the next browser action.
+    if (Number.isInteger(existing.windowId)) {
+      const [front] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+      if (front?.windowId !== existing.windowId) {
+        await api.windows.update(existing.windowId, { focused: true });
+      }
+    }
+    const ready = await waitForBrowserTab(existing.id);
+    return { opened: true, reusedTab: true, url: navigate ? destination.href : existing.url, tabId: existing.id, currentUrl: ready.url };
   }
 
   const created = await api.tabs.create({ url: destination.href, active: true });
   if (!Number.isInteger(created.id)) throw new Error("The browser did not create the requested tab.");
-  await waitForBrowserTab(created.id);
-  return { opened: true, reusedTab: false, url: destination.href, tabId: created.id };
+  const ready = await waitForBrowserTab(created.id);
+  return { opened: true, reusedTab: false, url: destination.href, tabId: created.id, currentUrl: ready.url };
 }
 
 // Both page functions run in the browser's isolated extension context. Only
@@ -387,7 +409,7 @@ async function playYouTubeResult(url) {
   const query = page.searchParams.get("search_query");
   if (page.origin !== "https://www.youtube.com" || page.pathname !== "/results" ||
       !query?.trim() || query.length > 200 || page.username || page.password) throw new Error("Invalid YouTube request.");
-  const opened = await openOrReuseSiteTab({ url: page.href });
+  const { currentUrl, ...opened } = await openOrReuseSiteTab({ url: page.href });
   const tabId = opened.tabId;
   if (!await api.permissions.contains({ origins: ["https://www.youtube.com/*"] })) {
     throw new Error("YouTube search opened. On that tab, open SIA Companion and choose “Allow this site for SIA”, then repeat the request.");

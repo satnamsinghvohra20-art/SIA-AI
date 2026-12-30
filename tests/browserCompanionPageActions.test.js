@@ -45,7 +45,10 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
     HTMLInputElement: class HTMLInputElement extends Element {},
     HTMLTextAreaElement: class HTMLTextAreaElement extends Element {},
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
-    window: { scrollBy() {} },
+    window: {
+      scrollY: 0,
+      scrollBy({ top }) { this.scrollY = Math.min(450, Math.max(0, this.scrollY + top)); },
+    },
     InputEvent: class InputEvent {},
     Event: class Event {},
     KeyboardEvent: class KeyboardEvent {},
@@ -56,9 +59,9 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
   context.globalThis = context;
   vm.runInNewContext(pageScript, context);
   return {
-    async send(action, params = {}) {
+    async send(action, params = {}, expectedUrl) {
       return new Promise((resolve) => {
-        listener({ type: "SIA_PAGE_ACTION", action, params }, {}, resolve);
+        listener({ type: "SIA_PAGE_ACTION", action, params, expectedUrl }, {}, resolve);
       });
     },
     clickCount: () => clickCount,
@@ -86,6 +89,20 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
 }
 
 for (const [browser, source] of [["Chromium", script], ["Firefox", firefoxScript]]) {
+  test(browser + " checks the final URL and reports movement only when the page actually scrolls", async () => {
+    const page = createPage("Inspect", source);
+    const scroll = { direction: "down", amount: 2 };
+    const wrong = await page.send("ui_scroll", scroll, "https://shop.example/other");
+    assert.equal(wrong.ok, false);
+    assert.match(wrong.error, /page changed/i);
+    const moved = await page.send("ui_scroll", scroll, "https://shop.example/product");
+    assert.equal(moved.scrolled.pixels, 450);
+    const edge = await page.send("ui_scroll", scroll);
+    assert.equal(edge.ok, false);
+    assert.match(edge.error, /did not move/);
+    assert.equal((await page.send("ui_scroll", {direction: "up", amount: 1})).scrolled.pixels, 360);
+  });
+
   test(browser + " reads only requested visible fields from a single matching table", async () => {
     const page = createPage("Inspect", source);
     const read = (tableName = "Properties") => page.send("ui_read_screen", { tableFields: ["Author", "Price"], tableName });

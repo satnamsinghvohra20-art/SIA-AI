@@ -93,7 +93,9 @@ class GoalPlanner {
 
       try {
         // 1. Check the deterministic dispatcher before starting model planning.
-        const fastResult = await this.tryFastDispatch(step.command, { sessionId, ownerId });
+        const fastResult = await this.tryFastDispatch(step.command, {
+          sessionId, ownerId, browserPlan: state.browserPlan ??= {},
+        });
         if (fastResult.matched) {
           const stepOk = fastResult.ok !== false && actionResultSucceeded(fastResult.steps);
           step.status = stepOk ? "completed" : "failed";

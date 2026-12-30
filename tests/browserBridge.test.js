@@ -47,4 +47,25 @@ test("paired browser companion receives and returns tab commands", async (t) => 
     url: "https://example.com/",
   });
   assert.deepEqual(result, { opened: true, reusedTab: true, url: "https://example.com/" });
+
+  // A navigation reference is valid only on the socket that opened the
+  // destination and until its next open. Older clients remain independent.
+  client.removeAllListeners("message");
+  const received = [];
+  client.on("message", raw => {
+    const command = JSON.parse(raw.toString());
+    if (!command.id) return;
+    received.push(command.type);
+    const result = command.type === "SIA_OPEN_URL" ? { navigationId: command.id } : { title: "Page title" };
+    client.send(JSON.stringify({ id: command.id, ok: true, result }));
+  });
+  const open = () => browserBridge.sendCommand(sessionId, "SIA_OPEN_URL", { url: "https://example.org/" });
+  const { navigationId } = await open();
+  const read = () => browserBridge.sendCommand(sessionId, "SIA_DEVICE_ACTION", {
+    navigationId, action: "ui_read_screen", params: { titleOnly: true },
+  });
+  assert.equal((await read()).title, "Page title");
+  await open();
+  await assert.rejects(read(), /connection or page changed/);
+  assert.deepEqual(received, ["SIA_OPEN_URL", "SIA_DEVICE_ACTION", "SIA_OPEN_URL"]);
 });
