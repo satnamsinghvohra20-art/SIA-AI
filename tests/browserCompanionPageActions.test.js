@@ -79,6 +79,10 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
       document.querySelectorAll = selector => selector === "table" ? tables : [];
     },
     changeUrl: url => { context.location.href = url; },
+    setResponse: (responseStatus, title) => {
+      context.performance = { getEntriesByType: () => [{ responseStatus }] };
+      document.title = title;
+    },
     changePrice: text => {
       const query = document.querySelectorAll;
       document.querySelectorAll = selector => selector === "h1" ? [new Element("Nova headphones")]
@@ -89,6 +93,21 @@ function createPage(buttonText = "Add to Cart", pageScript = script, { disabled 
 }
 
 for (const [browser, source] of [["Chromium", script], ["Firefox", firefoxScript]]) {
+  test(browser + " stops linked actions on an HTTP error page and allows inspecting its title separately", async () => {
+    const page = createPage("Inspect", source);
+    const url = "https://shop.example/product";
+    for (const [code, title] of [[403, "Forbidden"], [503, "Unavailable"], [0, "403 Forbidden"]]) {
+      page.setResponse(code, title);
+      const blocked = await page.send("ui_read_screen", { titleOnly: true }, url);
+      assert.equal(blocked.ok, false);
+      assert.match(blocked.error, /403|503/);
+      assert.equal((await page.send("ui_scroll", { direction: "down" }, url)).ok, false);
+      assert.equal((await page.send("ui_read_screen", { titleOnly: true })).title, title);
+    }
+    page.setResponse(200, "How to handle 403 Forbidden");
+    assert.equal((await page.send("ui_read_screen", { titleOnly: true }, url)).ok, true);
+  });
+
   test(browser + " checks the final URL and reports movement only when the page actually scrolls", async () => {
     const page = createPage("Inspect", source);
     const scroll = { direction: "down", amount: 2 };

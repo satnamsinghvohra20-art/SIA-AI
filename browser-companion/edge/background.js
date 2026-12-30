@@ -190,11 +190,19 @@ function openConnection(data) {
 async function runPageAction({ action, params = {}, navigationId }, lastNavigation) {
   const allowed = new Set(["ui_read_screen", "ui_click", "ui_type", "ui_press_key", "ui_scroll", "add_to_cart", "submit_order"]);
   if (!allowed.has(action)) throw new Error("This browser action is not supported by SIA Companion.");
-  const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  let [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab || !Number.isInteger(tab.id)) throw new Error("No active browser tab is available for SIA.");
-  if (navigationId && (navigationId !== lastNavigation?.id || tab.id !== lastNavigation.tabId ||
-      tab.url !== lastNavigation.url || !pageReady(tab))) {
+  const samePage = () => navigationId === lastNavigation?.id && tab?.id === lastNavigation.tabId &&
+    tab.url === lastNavigation.url && committedPage(tab);
+  if (navigationId && !samePage()) {
     throw new Error("The active page changed during this task. I stopped before using a different page.");
+  }
+  if (navigationId && tab.status !== "complete") {
+    await waitForBrowserTab(tab.id, {
+      expectedUrl: tab.url, allowTitle: action === "ui_read_screen" && params.titleOnly === true,
+    });
+    [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!samePage()) throw new Error("The active page changed during this task. I stopped before using a different page.");
   }
   let page;
   try { page = new URL(String(tab.url || "")); }
@@ -207,7 +215,10 @@ async function runPageAction({ action, params = {}, navigationId }, lastNavigati
   if (!allowedForSite) {
     throw new Error(`SIA does not have access to ${page.hostname} yet. Open the SIA Companion popup on this page and choose “Allow this site for SIA”. The permission is limited to this site.`);
   }
-  await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["page-actions.js"] });
+  await api.scripting.executeScript({
+    target: { tabId: tab.id }, files: ["page-actions.js"],
+    ...(navigationId && action === "ui_read_screen" && params.titleOnly ? { injectImmediately: true } : {}),
+  });
   const response = await api.tabs.sendMessage(tab.id, {
     type: "SIA_PAGE_ACTION", action, params, ...(navigationId ? { expectedUrl: tab.url } : {}),
   });
@@ -279,22 +290,51 @@ function siteKey(hostname) {
   return host;
 }
 
-function pageReady(tab) {
-  return tab.status === "complete" && !tab.discarded && !tab.frozen && !tab.pendingUrl;
+function committedPage(tab) {
+  return /^https?:\/\//i.test(tab.url || "") && !tab.discarded && !tab.frozen && !tab.pendingUrl;
 }
 
-async function waitForBrowserTab(tabId, timeoutMs = 30000) {
-  const end = Date.now() + timeoutMs;
+// A slow image or tracker can hold the load event long after a title is
+// readable. Only probe an already permitted page and return a boolean.
+async function visibleTitleReady(tab) {
+  try {
+    if (!await api.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] })) return false;
+    const [frame] = await api.scripting.executeScript({
+      target: { tabId: tab.id }, injectImmediately: true, args: [tab.url],
+      func: expected => location.href === expected && !document.hidden &&
+        document.readyState !== "loading" && Boolean(document.title.trim()),
+    });
+    return frame?.result === true;
+  } catch {
+    // A restricted page or navigation may reject the probe. Keep waiting
+    // for normal completion rather than treating the tab as ready.
+    return false;
+  }
+}
+
+async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, allowTitle = false } = {}) {
+  const end = Date.now() + 30000;
+  let nextProbe = expectedUrl ? 0 : Date.now() + 750;
   while (Date.now() < end) {
     const tab = await api.tabs.get(tabId);
     if (!tab.active) throw new Error("The active tab changed while the website was loading.");
-    if (pageReady(tab)) return tab;
+    if (expectedUrl && (tab.url !== expectedUrl || !committedPage(tab))) {
+      throw new Error("The active page changed while the website was loading.");
+    }
+    // tabs.update can resolve while the old page still reports "complete".
+    if (committedPage(tab) && tab.url !== previousUrl) {
+      if (tab.status === "complete") return tab;
+      if (allowTitle && tab.status === "loading" && Date.now() >= nextProbe) {
+        if (await visibleTitleReady(tab)) return tab;
+        nextProbe = Date.now() + 1000;
+      }
+    }
     await sleep(250);
   }
   throw new Error("The requested website did not finish loading.");
 }
 
-async function openOrReuseSiteTab(params) {
+async function openOrReuseSiteTab(params, { allowTitle = true } = {}) {
   const requestedUrl = String(params.url || "").trim();
   if (!requestedUrl) throw new Error("A website URL is required.");
   let destination;
@@ -326,8 +366,9 @@ async function openOrReuseSiteTab(params) {
     const navigate = openWhatsApp
       ? new URL(existing.url).origin !== destination.origin
       : !params.reuseOnly && new URL(existing.url).href !== destination.href;
+    const previousUrl = navigate ? existing.url : undefined;
     if (navigate) {
-      await updateTabAndWait(existing.id, { url: destination.href, active: true });
+      await api.tabs.update(existing.id, { url: destination.href, active: true });
     } else if (!existing.active || existing.discarded || existing.frozen) {
       await api.tabs.update(existing.id, { active: true });
     }
@@ -339,13 +380,13 @@ async function openOrReuseSiteTab(params) {
         await api.windows.update(existing.windowId, { focused: true });
       }
     }
-    const ready = await waitForBrowserTab(existing.id);
+    const ready = await waitForBrowserTab(existing.id, { allowTitle, previousUrl });
     return { opened: true, reusedTab: true, url: navigate ? destination.href : existing.url, tabId: existing.id, currentUrl: ready.url };
   }
 
   const created = await api.tabs.create({ url: destination.href, active: true });
   if (!Number.isInteger(created.id)) throw new Error("The browser did not create the requested tab.");
-  const ready = await waitForBrowserTab(created.id);
+  const ready = await waitForBrowserTab(created.id, { allowTitle });
   return { opened: true, reusedTab: false, url: destination.href, tabId: created.id, currentUrl: ready.url };
 }
 
@@ -409,7 +450,7 @@ async function playYouTubeResult(url) {
   const query = page.searchParams.get("search_query");
   if (page.origin !== "https://www.youtube.com" || page.pathname !== "/results" ||
       !query?.trim() || query.length > 200 || page.username || page.password) throw new Error("Invalid YouTube request.");
-  const { currentUrl, ...opened } = await openOrReuseSiteTab({ url: page.href });
+  const { currentUrl, ...opened } = await openOrReuseSiteTab({ url: page.href }, { allowTitle: false });
   const tabId = opened.tabId;
   if (!await api.permissions.contains({ origins: ["https://www.youtube.com/*"] })) {
     throw new Error("YouTube search opened. On that tab, open SIA Companion and choose “Allow this site for SIA”, then repeat the request.");

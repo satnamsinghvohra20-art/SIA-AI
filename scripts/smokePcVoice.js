@@ -30,7 +30,7 @@ async function writeSpeechFixture(destination, words = phrase) {
   `], { env: { ...process.env, SIA_TEST_WAV: destination, SIA_TEST_PHRASE: words }, windowsHide: true, timeout: 60000 });
 }
 
-async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
+async function checkPcVoice(devtools, waitForPageValue, baseUrl, checkSearchTab) {
   const pairing = await devtools.evaluate(`fetch("/api/desktop-companion/pair", { method: "POST" }).then(r => r.json())`);
   const endpoint = new URL("/ws/desktop", baseUrl.replace(/^http/, "ws"));
   endpoint.searchParams.set("sessionId", pairing.sessionId);
@@ -70,7 +70,7 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
   });
   try {
     await new Promise((resolve, reject) => { pc.once("open", resolve); pc.once("error", reject); });
-    if (siteSearch) {
+    if (siteSearch && !checkSearchTab) {
       // Inspect the destination without navigating any real tab. A home
       // page or a search on the default engine is a failed site request.
       const pair = await devtools.evaluate(`fetch("/api/browser-companion/pair", {method:"POST",
@@ -114,7 +114,9 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
     assert.equal(replies.length, 1);
     assert.ok(replies[0].includes(expectedReply), replies[0]);
     assert.deepEqual(uploads, ["/api/voice/transcribe/pc"]);
-    const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION, expectedAction];
+    const turn = [PC_DICTATION_PREPARE, PC_DICTATION_ACTION];
+    if (checkSearchTab) await checkSearchTab("Sia Live");
+    else turn.push(expectedAction);
     assert.deepEqual(actions, turn);
     const checkTranscript = text => siteSearch
       ? assert.match(text, /^open youtube (?:and|then|and then) search for classical music$/i)
@@ -133,11 +135,13 @@ async function checkPcVoice(devtools, waitForPageValue, baseUrl) {
       [...chatWindow.querySelectorAll(".msg.assistant .bubble")].filter(el =>
         el.innerText.includes(${JSON.stringify(expectedReply)})).length === 2`,
       "chat microphone dispatch");
+    if (checkSearchTab) await checkSearchTab("chat");
     await devtools.evaluate(`document.getElementById("device-control-btn").click(); true`);
     await waitForPageValue(devtools, `!deviceOverlay.hidden && !deviceMicBtn.disabled`, "the Device Control mic");
     await devtools.evaluate(`deviceMicBtn.click(); true`);
     await waitForPageValue(devtools, `deviceCurrentTask?.status === "done" && document.getElementById("device-log").innerText.includes(${JSON.stringify(expectedReply)})`,
       "device microphone dispatch");
+    if (checkSearchTab) await checkSearchTab("Device Control");
     const turns = await getHistory();
     assert.equal(turns.length, 6);
     for (let i = 0; i < turns.length; i += 2) {

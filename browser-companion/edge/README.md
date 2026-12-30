@@ -1,5 +1,24 @@
 # SIA Companion
 
+## Page checks in 1.5.17
+
+Reload the extension once. No site permissions changed. SIA can read a visible title on a permitted page while background resources are still loading. A linked step stops if the browser reports an HTTP error page. To inspect such a page yourself, ask for its title separately.
+
+### Verify a fresh conversation in an isolated browser
+
+Use a local browser that supports loading unpacked extensions in headless mode. For example, in PowerShell with Edge installed in the usual location, run these lines from the repository root.
+
+```powershell
+$env:CHROME_PATH = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+npm run smoke:browser -- --companion
+```
+
+The test uses a temporary profile and a temporary local SIA server. It adapts the companion's allowed SIA address to that server and limits the test manifest to the sites under test. It opens a real Project Gutenberg page in another window, runs five steps, checks tab reuse and verifies the first chat after reload. It does not use your signed-in account or physical microphone.
+
+Append `--matrix` to include 22 more public websites. The test checks the requested URL and the actual page title against SIA's answer. A site refusal, redirect outside the expected destination, timeout or mismatch fails that check. These optional checks need internet access.
+
+To check generated English speech on Windows, use `npm run smoke:browser -- --companion --pc-voice --site-search`. This opens a public YouTube search in the temporary browser. It checks the query, title, tab reuse and chat restoration for Sia Live, the chat mic and Device Control. It does not play a video.
+
 ## Multi-window tasks in 1.5.16
 
 Reload the unpacked extension once after updating. You can leave the SIA and WhatsApp tabs open. No additional permission is needed.

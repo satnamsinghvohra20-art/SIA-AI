@@ -851,7 +851,11 @@ async function directChatAnswer(req, conversationId, memorySessionId, text) {
 
 async function persistDeviceTaskMessage(task, role, content, { extractKnowledge = true } = {}) {
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
-  if (!conversations.hasConversation(task.sessionId, task.conversationId)) return;
+  // The default chat is indexed by touch() after its first prompt. Only
+  // that prompt may create it. A late reply must never revive a deleted chat.
+  if (!conversations.hasConversation(task.sessionId, task.conversationId) &&
+      !(role === "user" && task.conversationId === conversations.LEGACY_CONVERSATION_ID &&
+        task.chatScope === task.sessionId && writingChats.has(task.chatScope))) return;
   // A failed storage flush can reach the error handler after the record was
   // appended locally. Never append the same side of this task a second time.
   if (task.chatMessageInfo?.[role + "MessageId"]) return;

@@ -329,6 +329,14 @@
       sendResponse({ ok: false, error: "The page changed or is no longer visible. No action ran." });
       return false;
     }
+    if (message.expectedUrl) {
+      const status = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.responseStatus;
+      const code = status || (/^403 forbidden$/i.test(document.title.trim()) ? 403 : 0);
+      if (code >= 400 && code <= 599) {
+        sendResponse({ ok: false, error: `The website returned HTTP ${code}. I stopped before using the error page.` });
+        return false;
+      }
+    }
     Promise.resolve(run(message.action, message.params || {}))
       .then((result) => sendResponse({ ok: true, ...result }))
       .catch((error) => sendResponse({ ok: false, error: error.message || "The browser action failed." }));

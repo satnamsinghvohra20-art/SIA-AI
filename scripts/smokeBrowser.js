@@ -508,11 +508,15 @@ async function removeScratchDirectory(directory) {
 }
 
 async function main() {
+  const companion = process.argv.includes("--companion") ? require("./smokeCompanion") : null;
   const workflowSmoke = process.argv.includes("--workflows");
   const accountSmoke = process.argv.includes("--accounts");
   const ownerPc = process.argv.includes("--owner-pc");
   const ownerSmoke = ownerPc || process.argv.includes("--owner");
   const pcVoice = process.argv.includes("--pc-voice");
+  if (companion && pcVoice && !process.argv.includes("--site-search")) {
+    throw new Error("The voice companion check requires --site-search.");
+  }
   const chromePath = findChrome();
   if (!chromePath) throw new Error("Chrome was not found. Set CHROME_PATH to the browser executable.");
 
@@ -579,9 +583,10 @@ async function main() {
     }
     if (!ready) throw new Error("SIA server did not become healthy in time.");
 
+    const extensionDir = companion && await companion.prepare(scratchRoot, baseUrl);
     chrome = spawn(chromePath, [
       "--headless=new",
-      "--no-sandbox",
+      ...(extensionDir ? [`--load-extension=${extensionDir}`, "--mute-audio"] : ["--no-sandbox"]),
       "--disable-gpu",
       "--disable-dev-shm-usage",
       "--no-first-run",
@@ -690,6 +695,14 @@ async function main() {
     await waitForPageValue(devtools, `document.getElementById("accounts-btn")?.hidden === false &&
         Boolean(document.getElementById("message-input")) && typeof setVoiceEngine === "function"`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
+
+    if (companion) {
+      await companion.check(devtools, waitForPageValue, target.id, pcVoice ? baseUrl : null);
+      if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
+        throw new Error("Companion browser errors: " + JSON.stringify(browserErrors));
+      }
+      return;
+    }
 
     if (accountSmoke) {
       await require("./smokeAccounts")(devtools, baseUrl);

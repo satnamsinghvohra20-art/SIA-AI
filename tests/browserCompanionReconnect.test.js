@@ -173,12 +173,14 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
       async update(tabId, changes) {
         const tab = tabs.find((item) => item.id === tabId);
         if (!tab) throw new Error(`Unknown tab ${tabId}`);
+        const oldUrl = tab.url;
         Object.assign(tab, changes);
+        if (changes.url && tab.slowUpdate) tab.url = oldUrl;
         if (changes.active) {
           for (const item of tabs) if (item.windowId === tab.windowId) item.active = item.id === tabId;
         }
         updatedTabs.push({ tabId, changes: { ...changes } });
-        if (changes.url) {
+        if (changes.url && !tab.slowUpdate) {
           tab.status = "complete";
           for (const listener of [...updatedListeners]) listener(tabId, { status: "complete" }, { ...tab });
         }
@@ -248,6 +250,10 @@ function createBrowserActionHarness(browserName, initialTabs, { missingWhatsAppS
   return {
     tabs,
     focused,
+    completeUpdate(tab) {
+      tab.status = "complete";
+      for (const listener of [...updatedListeners]) listener(tab.id, { status: "complete" }, { ...tab });
+    },
     tabMessages,
     createdUrls,
     scriptInjections,
@@ -645,6 +651,63 @@ for (const browserName of ["edge", "firefox"]) {
       assert.deepEqual(harness.reloaded, []);
       assert.ok(harness.updatedTabs.every(t => !t.changes.url));
     }
+  });
+
+  test(`${browserName} reuses a tab without waiting for unrelated assets or accepting the previous page`, async () => {
+    const oldUrl = "https://example.org/first";
+    const url = "https://example.org/second";
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 5, active: true, status: "complete", url: oldUrl, slowUpdate: true },
+    ], { pageScript: details => details.args?.[0] === url });
+    await harness.connect();
+    const opening = harness.command({ id: "second", type: "SIA_OPEN_URL", params: { url } });
+    await new Promise(resolve => setImmediate(resolve));
+    const tab = harness.tabs[0];
+    assert.equal(harness.updatedTabs[0].changes.url, url);
+    assert.equal(tab.url, oldUrl);
+    Object.assign(tab, { url, status: "loading" });
+    const timer = setTimeout(() => harness.completeUpdate(tab), 3500);
+    try {
+      const opened = await opening;
+      assert.equal(opened.ok, true, opened.error);
+      assert.equal(tab.status, "loading");
+      assert.equal(opened.result.reusedTab, true);
+      const read = await harness.command({ id: "title", type: "SIA_DEVICE_ACTION",
+        params: { action: "ui_read_screen", navigationId: opened.result.navigationId, params: { titleOnly: true } } });
+      assert.equal(read.ok, true, read.error);
+      assert.equal(harness.tabMessages[0].message.expectedUrl, url);
+      assert.deepEqual(harness.createdUrls, []);
+    } finally { clearTimeout(timer); }
+  });
+
+  test(`${browserName} reads an interactive title without waiting for slow page assets`, async () => {
+    const url = "https://example.org/slow";
+    let observed = 0;
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "loading", url },
+    ], { pageScript: details => {
+      observed++;
+      assert.equal(details.injectImmediately, true);
+      const probe = vm.runInNewContext("(" + details.func.toString() + ")", {
+        location: { href: url }, document: { readyState: "interactive", title: "Page in 1", hidden: false },
+      });
+      assert.equal(probe("https://other.example/"), false);
+      return probe(...details.args);
+    } });
+    await harness.connect();
+    const fallback = setTimeout(() => { harness.tabs[0].status = "complete"; }, 3500);
+    try {
+      const opened = await harness.command({ id: "early", type: "SIA_OPEN_URL", params: { url } });
+      assert.equal(opened.ok, true, opened.error);
+      assert.equal(harness.tabs[0].status, "loading", "must not wait for every resource");
+      assert.ok(observed);
+      const read = () => harness.command({ id: "read", type: "SIA_DEVICE_ACTION",
+        params: { action: "ui_read_screen", navigationId: opened.result.navigationId, params: { titleOnly: true } } });
+      assert.equal((await read()).result?.title, "Page in 1");
+      harness.tabs[0].pendingUrl = "https://other.example/";
+      assert.equal((await read()).ok, false);
+      assert.equal(harness.tabMessages.length, 1);
+    } finally { clearTimeout(fallback); }
   });
 
   test(`${browserName} waits for a sleeping tab to wake without reloading or creating a tab`, async () => {

@@ -62,6 +62,44 @@ test("authenticated hosted device commands reach the paired desktop owner", asyn
     .map((value) => value.split(";")[0]).join("; ");
   assert.ok(cookie.includes("sia_session="));
 
+  await t.test("the first background device task creates default history and deletion clears it", async () => {
+    const headers = { Cookie: cookie, "Content-Type": "application/json" };
+    const read = async route => {
+      const response = await fetch(base + route, { headers });
+      assert.equal(response.status, 200, route);
+      return response.json();
+    };
+    const history = () => read("/api/history?conversationId=default");
+    assert.deepEqual((await read("/api/conversations")).conversations, []);
+    const instruction = "Open Wikipedia";
+    const response = await fetch(base + "/api/device/command", {
+      method: "POST", headers,
+      body: JSON.stringify({ instruction, conversationId: "default", background: true, waitForResult: true }),
+    });
+    assert.equal(response.status, 200);
+    const { taskId } = await response.json();
+    const until = Date.now() + 10000;
+    let saved = await history();
+    while (saved.inProgress && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      saved = await history();
+    }
+    assert.equal(saved.inProgress, false);
+    const task = await read("/api/device/task/" + encodeURIComponent(taskId));
+    assert.match(task.finalAnswer, /browser companion.*not connected/i);
+    assert.deepEqual(saved.messages.map(m => [m.role, m.content, m.id, m.at]), [
+      ["user", instruction, task.userMessageId, task.userMessageAt],
+      ["assistant", task.finalAnswer, task.assistantMessageId, task.assistantMessageAt],
+    ]);
+    assert.deepEqual((await read("/api/conversations")).conversations.map(c => [c.id, c.title]), [["default", instruction]]);
+    const removed = await fetch(base + "/api/conversations/default", {
+      method: "DELETE", headers, body: JSON.stringify({ confirm: true }),
+    });
+    assert.equal(removed.status, 200);
+    assert.deepEqual((await history()).messages, []);
+    assert.deepEqual((await read("/api/conversations")).conversations, []);
+  });
+
   const prepare = (signedIn = true) => fetch(base + "/api/voice/prepare-pc", {
     method: "POST", headers: signedIn ? { Cookie: cookie } : {},
   });
