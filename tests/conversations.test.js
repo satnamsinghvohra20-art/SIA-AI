@@ -92,6 +92,50 @@ test("a transcript missing a final newline cannot swallow the next saved message
   }
 });
 
+test("imported history paginates older rows with missing and duplicate IDs without rewriting the source", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-history-pages-"));
+  const previous = process.env.SIA_DATA_DIR;
+  const file = require.resolve("../server/memory/brainStore");
+  const original = require.cache[file];
+  t.after(async () => {
+    delete require.cache[file];
+    if (original) require.cache[file] = original;
+    if (previous === undefined) delete process.env.SIA_DATA_DIR;
+    else process.env.SIA_DATA_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  process.env.SIA_DATA_DIR = dir;
+  const fresh = () => { delete require.cache[file]; return require(file); };
+  const folder = path.join(dir, "sessions", "imported");
+  await fs.mkdir(folder, { recursive: true });
+  const archive = path.join(folder, "chat-history.jsonl");
+  const rows = Array.from({ length: 126 }, (_, i) => ({ id: String(i), role: "user", content: "line " + i }));
+  delete rows[26].id;
+  rows[76].id = rows[3].id;
+  rows[45].id = "archive-26";
+  rows[50].id = 0;
+  const source = rows.map(m => JSON.stringify(m)).join("\n") + "\n";
+  await fs.writeFile(archive, source);
+  const brain = fresh();
+  const first = brain.readHistory("imported");
+  assert.equal(brain.readHistory("imported", {limit: "2.5"}).messages.length, 2);
+  const middle = fresh().readHistory("imported", { before: first.nextBefore });
+  assert.equal(middle.messages.length, 50);
+  assert.ok(middle.nextBefore);
+  const last = brain.readHistory("imported", { before: middle.nextBefore });
+  assert.equal(last.hasMore, false);
+  const all = [...last.messages, ...middle.messages, ...first.messages];
+  assert.deepEqual(all.map(m => m.content), rows.map(m => m.content));
+  assert.equal(new Set(all.map(m => m.id)).size, rows.length);
+  assert.ok(all.every(m => typeof m.id === "string" && m.id.length > 0));
+  assert.equal(all[45].id, "archive-26");
+  assert.deepEqual(fresh().readHistory("imported", {limit: 100}).messages, all.slice(-100));
+  assert.equal(await fs.readFile(archive, "utf8"), source);
+  await brain.appendMessage("imported", "user", "one more");
+  const appended = brain.readHistory("imported", {limit: 1});
+  assert.deepEqual(brain.readHistory("imported", {before: appended.nextBefore, limit: 2}).messages, first.messages.slice(-2));
+});
+
 test("an unreadable chat index cannot be replaced with an empty or default-only list", async t => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "sia-corrupt-index-"));
   const prior = process.env.SIA_DATA_DIR;

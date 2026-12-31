@@ -17,6 +17,7 @@ const RECENT_MESSAGE_LIMIT = 20; // keep this many raw messages before folding i
 const MODEL_CONTEXT_RECENT_LIMIT = 8; // send the latest four turns; retrieve older relevant turns separately
 const DEFAULT_SESSION = "cli"; // used by loop.js when run standalone outside any HTTP session
 const HISTORY_CACHE = new Map();
+const HISTORY_POSITIONS = new WeakMap();
 const HISTORY_NEEDS_SEPARATOR = new WeakSet();
 const HISTORY_CACHE_LIMIT = 24;
 const HISTORY_TERM_INDEX = new Map();
@@ -62,6 +63,24 @@ function sessionBrainMdPath(sessionId) {
 
 function historyPath(sessionId) { return path.join(sessionDir(sessionId), "chat-history.jsonl"); }
 
+// Imported transcripts can omit IDs or reuse the same ID for different
+// messages. Keep unique IDs intact. Give ambiguous rows stable, read-only
+// cursors in memory so paging and reloads agree without rewriting the file.
+function indexHistoryIds(messages) {
+  const positions = new Map();
+  messages.forEach(({ id }, i) => {
+    if (typeof id === "string" && id.trim()) positions.set(id, positions.has(id) ? -1 : i);
+  });
+  messages.forEach((message, i) => {
+    if (positions.get(message.id) === i) return;
+    let key = "archive-" + i;
+    while (positions.has(key)) key += "-";
+    message.id = key;
+    positions.set(key, i);
+  });
+  HISTORY_POSITIONS.set(messages, positions);
+}
+
 function loadHistoryCache(sessionId, currentState) {
   if (HISTORY_CACHE.has(sessionId)) return HISTORY_CACHE.get(sessionId);
   ensureSessionDir(sessionId);
@@ -92,6 +111,7 @@ function loadHistoryCache(sessionId, currentState) {
     HISTORY_CACHE.delete(oldest);
     HISTORY_TERM_INDEX.delete(oldest);
   }
+  indexHistoryIds(messages);
   HISTORY_CACHE.set(sessionId, messages);
   for (const message of messages) indexHistoryMessage(sessionId, message);
   return messages;
@@ -105,6 +125,7 @@ function appendHistory(sessionId, records, state) {
   HISTORY_NEEDS_SEPARATOR.delete(cache);
   trackFile(historyPath(sessionId));
   for (const record of records) {
+    HISTORY_POSITIONS.get(cache).set(record.id, cache.length);
     cache.push(record);
     indexHistoryMessage(sessionId, record);
   }
@@ -135,10 +156,14 @@ function queueSummary(sessionId, overflow, generation = summaryGeneration(sessio
 
 function readHistory(sessionId, { before, limit = 50 } = {}) {
   const all = loadHistoryCache(sessionId);
-  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
-  const end = before ? Math.max(0, all.findIndex((m) => m.id === before)) : all.length;
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(Number(limit) || 50)));
+  const end = before ? Math.max(0, HISTORY_POSITIONS.get(all).get(before) ?? 0) : all.length;
   const start = Math.max(0, end - safeLimit);
   return { messages: all.slice(start, end), hasMore: start > 0, nextBefore: start > 0 ? all[start].id : null, total: all.length };
+}
+
+function exportHistory(sessionId) {
+  return loadHistoryCache(sessionId).slice();
 }
 
 function replaceRecentUserMessage(sessionId, messageId, content) {
@@ -168,6 +193,7 @@ function replaceRecentUserMessage(sessionId, messageId, content) {
   replaceMemoryFile(temporaryFile, file);
   trackFile(file);
 
+  indexHistoryIds(retainedHistory);
   HISTORY_CACHE.set(sessionId, retainedHistory);
   HISTORY_TERM_INDEX.delete(sessionId);
   for (const message of retainedHistory) indexHistoryMessage(sessionId, message);
@@ -604,6 +630,7 @@ module.exports = {
   eraseConversation,
   forgetConversationContext,
   readHistory,
+  exportHistory,
   searchHistory,
   getContextForModel,
   getTaskPlaybook,

@@ -321,8 +321,6 @@ function loadHistory(before = null, restored = null) {
   const generation = historyGeneration;
   const conversationId = activeConversationId;
   const recovering = !before && Boolean(document.getElementById("chat-work-notice"));
-  const previousHeight = chatWindow.scrollHeight;
-  const previousTop = chatWindow.scrollTop;
   const showHistoryError = (message) => {
     if (generation !== historyGeneration || conversationId !== activeConversationId) return;
     if (recovering) stopWatchingChatWork();
@@ -361,6 +359,9 @@ function loadHistory(before = null, restored = null) {
     });
   page.then((data) => {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
+      // The reader may have scrolled while the older page was in flight.
+      const previousHeight = before ? chatWindow.scrollHeight : 0;
+      const previousTop = before ? chatWindow.scrollTop : 0;
       document.getElementById("history-load-error")?.remove();
       if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
       if (recovering && !data.inProgress) stopWatchingChatWork(data);
@@ -385,21 +386,22 @@ function loadHistory(before = null, restored = null) {
       const approvals = !before && !data.inProgress && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
       if (!messages.length && !approvals.length && !data.inProgress) return;
       if (emptyState && emptyState.parentElement) emptyState.remove();
-      const existingCount = chatWindow.querySelectorAll(".msg").length;
-      for (const m of messages) {
-        if (m.role === "user") {
-          addUserMessage(m.content, { id: m.id, editable: m.editable, at: m.at ?? null });
-        } else {
-          addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null,
-            { id: m.id, at: m.at ?? null, mediaTaskId: m.mediaTaskId });
+      if (messages.length) {
+        // Build a whole page off-screen. Scrolling after each message forces
+        // the browser to lay out the growing transcript over and over.
+        const target = document.createDocumentFragment();
+        for (const m of messages) {
+          if (m.role === "user") {
+            addUserMessage(m.content, { id: m.id, editable: m.editable, at: m.at ?? null, target });
+          } else {
+            addAssistantMessage(m.content, { modelLabel: "restored", category: "history" }, false, [], false, null,
+              { id: m.id, at: m.at ?? null, mediaTaskId: m.mediaTaskId, target });
+          }
         }
-      }
-      if (before || (existingCount && !recovering)) {
-        const newlyRendered = [...chatWindow.querySelectorAll(".msg")].slice(existingCount);
-        const fragment = document.createDocumentFragment();
-        newlyRendered.forEach((el) => fragment.appendChild(el));
-        chatWindow.insertBefore(fragment, chatWindow.querySelector(".msg"));
+        const first = before || !recovering ? chatWindow.querySelector(".msg") : null;
+        chatWindow.insertBefore(target, first);
         if (before) chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
+        else scrollToBottom();
       }
       if (!before && data.inProgress) watchChatWork(conversationId, generation);
       if (recovering && !data.inProgress) refreshConversationList().catch(() => {});
@@ -1558,7 +1560,7 @@ function setMessageTime(el, at = Date.now()) {
   time.setAttribute("aria-label", time.title);
 }
 
-function addUserMessage(text, { id = null, editable = false, at } = {}) {
+function addUserMessage(text, { id = null, editable = false, at, target = chatWindow } = {}) {
   if (emptyState && emptyState.parentElement) {
     emptyState.remove();
   }
@@ -1569,8 +1571,8 @@ function addUserMessage(text, { id = null, editable = false, at } = {}) {
   el.querySelector(".bubble").textContent = text;
   setMessageTime(el, at);
   if (id && editable) enableMessageEdit(el, id);
-  chatWindow.appendChild(el);
-  scrollToBottom();
+  target.appendChild(el);
+  if (target === chatWindow) scrollToBottom();
   return el;
 }
 
@@ -3814,7 +3816,7 @@ function actionLinkLabel(result, safeUrl) {
   return new URL(safeUrl).hostname.replace(/^www\./i, "");
 }
 
-function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at, mediaTaskId, mediaIntent } = {}) {
+function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fromCache = false, dag = null, { id, at, mediaTaskId, mediaIntent, target = chatWindow } = {}) {
   const el = document.createElement("div");
   el.className = "msg assistant";
   if (id) el.dataset.messageId = id;
@@ -3922,8 +3924,8 @@ function addAssistantMessage(answer, routing, shouldSpeak = true, steps = [], fr
     }
   });
 
-  chatWindow.appendChild(el);
-  scrollToBottom();
+  target.appendChild(el);
+  if (target === chatWindow) scrollToBottom();
 
   if (shouldSpeak && autoVoiceEnabled && !isLiveModeActive) {
     speakText(answer, speakBtn);

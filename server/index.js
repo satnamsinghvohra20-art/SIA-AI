@@ -1759,17 +1759,10 @@ app.get("/api/memory/export", (req, res) => {
   try {
     const conversationBackups = conversations.list(req.sessionId).map((conversation) => {
       const memorySessionId = conversations.resolveSessionId(req.sessionId, conversation.id);
-      const pages = [];
-      let before = null;
-      do {
-        const page = brain.readHistory(memorySessionId, { before, limit: 100 });
-        pages.unshift(...page.messages);
-        before = page.hasMore ? page.nextBefore : null;
-      } while (before);
       return {
         conversation,
         state: brain.readState(memorySessionId),
-        messages: pages,
+        messages: brain.exportHistory(memorySessionId),
       };
     });
     const backup = {

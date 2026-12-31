@@ -696,6 +696,14 @@ async function main() {
         Boolean(document.getElementById("message-input")) && typeof setVoiceEngine === "function"`, "the authenticated chat screen");
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
 
+    if (process.argv.includes("--long-history")) {
+      await require("./smokeHistory")(devtools, dataDir, waitForPageValue);
+      if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
+        throw new Error("History browser errors: " + JSON.stringify(browserErrors));
+      }
+      return;
+    }
+
     if (companion) {
       await companion.check(devtools, waitForPageValue, target.id, pcVoice ? baseUrl : null);
       if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {

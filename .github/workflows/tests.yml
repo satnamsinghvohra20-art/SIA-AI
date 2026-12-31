@@ -93,6 +93,10 @@ jobs:
         run: npm run smoke:browser
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+      - name: Verify long chat pagination, switching, refresh and backups
+        run: npm run smoke:browser -- --long-history
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
       - name: Verify owner and invited Google sign-in, isolation, refresh and sign-out with test identities
         run: npm run smoke:owner
         env:
