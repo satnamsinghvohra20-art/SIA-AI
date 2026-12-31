@@ -267,6 +267,25 @@ test("a search without a tab reference cannot read an unrelated page in the next
   assert.deepEqual(calls, ["SIA_OPEN_URL"]);
 });
 
+test("an older companion must identify the opened tab before a follow-up scroll or key press", async t => {
+  hostedRuntime(t);
+  const calls = [];
+  t.mock.method(browser, "sendCommand", async (_, type, params) => {
+    calls.push(params.action || type);
+    return type === "SIA_OPEN_URL" ? { opened: true, reusedTab: true } : { ok: true };
+  });
+  for (const instruction of ["Scroll down", "Press PageDown"]) {
+    const plan = { ...ctx, browserPlan: {} };
+    assert.equal((await tryFastDispatch("Open Wikipedia", plan)).ok, true);
+    const result = await tryFastDispatch(instruction, plan);
+    assert.deepEqual(calls.splice(0), ["SIA_OPEN_URL"], instruction);
+    assert.equal(result.ok, false, instruction);
+    assert.match(result.answer, /could not verify.*tab.*reload.*SIA Companion/i);
+    assert.equal((await tryFastDispatch(instruction, ctx)).ok, true);
+    assert.deepEqual(calls.splice(0), [instruction === "Scroll down" ? "ui_scroll" : "ui_press_key"]);
+  }
+});
+
 test("site plans carry only their own navigation through scroll and read, including named websites", async t => {
   hostedRuntime(t);
   const { GoalPlanner } = require("../server/goalPlanner");

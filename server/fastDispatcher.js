@@ -127,7 +127,15 @@ async function executeIntentWithDeviceError(rawInput, context) {
 // All OS actions go through the registry. On a hosted deployment this sends
 // them to the paired PC; locally it invokes the same registered handler.
 function dispatchDeviceAction(action, params, context = {}) {
-  const navigationId = action.startsWith("ui_") ? context.browserPlan?.navigationId : null;
+  const pageAction = action.startsWith("ui_");
+  const navigationId = pageAction ? context.browserPlan?.navigationId : null;
+  // A legacy companion may open a site without identifying the resulting
+  // tab. Never send the next step to whichever tab happens to be active.
+  // Standalone controls and local desktop input do not require a tab ID.
+  if (pageAction && context.browserPlan?.openedSite && !navigationId &&
+      (action === "ui_read_screen" || isHostedRuntime() || browserBridge.isConnected(context.sessionId))) {
+    return { ok: false, error: "I could not verify which tab opened. I stopped before acting on it. Reload SIA Companion in your browser’s extensions, then refresh SIA. If this continues, update the extension." };
+  }
   return executeAction(action, navigationId ? { ...params, target: "browser" } : params,
     { sessionId: context.sessionId, ownerId: context.ownerId, navigationId });
 }
@@ -267,9 +275,6 @@ function pageReadRequest(text) {
 async function readBrowserPage(params, context) {
   const step = { action: "ui_read_screen", params };
   const fail = error => ({ ...step, summary: error, result: { ok: false, error } });
-  if (context.browserPlan?.openedSite && !context.browserPlan.navigationId) {
-    return fail("I could not verify which tab opened. Update SIA Companion before asking me to read the result.");
-  }
   const reply = await dispatchDeviceAction("ui_read_screen", params, context);
   if (!reply?.ok) return fail(reply?.error || "The browser did not confirm the page read.");
   if (params.titleOnly) {
