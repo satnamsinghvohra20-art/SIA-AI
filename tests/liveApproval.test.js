@@ -42,6 +42,7 @@ function start() {
     },
     result: { status: "done", finalAnswer: "Action declined." },
   });
+  vm.runInContext(src.slice(src.indexOf("const pendingChatPosts ="), src.indexOf("function stopWatchingChatWork(")), ctx);
   vm.runInContext(src.slice(src.indexOf("let liveApproval ="), src.indexOf("if (newChatBtn)")), ctx);
   vm.runInContext(src.slice(src.indexOf("const DEVICE_TASK_POLL_INTERVAL_MS ="), src.indexOf("\nif (deviceControlBtn)")), ctx);
   Object.assign(ctx, { setTimeout: fn => fn(), encodeURIComponent });

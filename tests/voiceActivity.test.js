@@ -5,9 +5,14 @@ const path = require("node:path");
 const vm = require("node:vm");
 const voiceActivity = require("../client/voiceActivity");
 
+function liveHandler(source) {
+  return source.slice(source.indexOf("const pendingChatPosts ="), source.indexOf("function stopWatchingChatWork("))
+    + source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()"));
+}
+
 test("Live Voice submits a turn once and ignores late speech callbacks after mute or close", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
-  const handler = source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()"));
+  const handler = liveHandler(source);
   const requests = [];
   const spoken = [];
   const shown = [];
@@ -60,7 +65,7 @@ test("Live Voice submits a turn once and ignores late speech callbacks after mut
 
 test("a lost Live Voice response checks the original chat without replaying a task", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
-  const handler = source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()"));
+  const handler = liveHandler(source);
   const requests = [], errors = [], watches = [];
   let showProgress, failRequest, cleared = false, removed = false;
   const context = vm.createContext({
@@ -113,7 +118,7 @@ function liveReplyProbe(response) {
     closeLiveMode() { ctx.isLiveModeActive = false; },
     fetch: async (url, opts) => { posted.push([url, opts.method]); return response; },
   });
-  vm.runInContext(source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()")), ctx);
+  vm.runInContext(liveHandler(source), ctx);
   return { ctx, posted, shown, spoken, errors, watches, resumed };
 }
 
@@ -131,6 +136,22 @@ test("Live Voice leaves a busy request unsent and checks the earlier result once
   assert.equal(removed, true);
   assert.deepEqual(probe.watches, [["live-chat", 1, false, null, probe.ctx.busyDraftNotice]]);
   assert.deepEqual([...probe.resumed, ...probe.errors, ...probe.spoken, ...probe.shown], []);
+});
+
+test("Live Voice returns a late busy command only to its original chat without speaking or replaying", async () => {
+  let release;
+  const probe = liveReplyProbe(new Promise(resolve => { release = resolve; }));
+  const drafts = [];
+  probe.ctx.keepUnsentDraft = (text, files, workflow, id) => drafts.push({ text, count: files.length, workflow, id });
+  const response = probe.ctx.dispatchLiveConversation("Sia, open calendar");
+  assert.deepEqual(probe.posted, [["/api/chat", "POST"]]);
+  probe.ctx.historyGeneration++;
+  probe.ctx.activeConversationId = "other-chat";
+  release(Response.json({ code: "CHAT_BUSY" }, { status: 409 }));
+  await response;
+  assert.deepEqual(drafts, [{ text: "open calendar", count: 0, workflow: null, id: "live-chat" }]);
+  assert.deepEqual([...probe.resumed, ...probe.errors, ...probe.spoken, ...probe.shown, ...probe.watches], []);
+  assert.equal(probe.posted.length, 1);
 });
 
 test("Live Voice keeps SIA's provider failures visible and resumes listening without retrying", async () => {
@@ -184,7 +205,7 @@ test("a delayed recording ignores playback and name-only input even after the ec
     scheduleLiveListening: (delay, text) => resumed.push(text),
     fetch: assert.fail, playChime: assert.fail,
   });
-  vm.runInContext(source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()")), context);
+  vm.runInContext(liveHandler(source), context);
   await context.dispatchLiveConversation("I opened the browser for you", 0, 500);
   await context.dispatchLiveConversation("Hey Sia!", 0, 10000);
   assert.equal(resumed.length, 2);

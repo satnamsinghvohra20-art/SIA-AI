@@ -214,6 +214,26 @@ let editingConversationId = null;
 let editingMessageElement = null;
 let chatWorkWatch = null;
 
+// Until the server receives a POST it can legitimately report an idle chat.
+// Keep only its chat and view IDs while the browser waits for response headers.
+const pendingChatPosts = new Set();
+async function postInConversation(conversationId, url, options) {
+  const request = { conversationId, generation: historyGeneration };
+  pendingChatPosts.add(request);
+  try {
+    return await fetch(url, options);
+  } finally {
+    pendingChatPosts.delete(request);
+  }
+}
+
+function awaitingEarlierPost(conversationId, generation) {
+  for (const request of pendingChatPosts) {
+    if (request.conversationId === conversationId && request.generation !== generation) return true;
+  }
+  return false;
+}
+
 function stopWatchingChatWork(history) {
   if (!chatWorkWatch) return;
   const deviceTurnId = chatWorkWatch.deviceTurnId;
@@ -254,11 +274,19 @@ function watchChatWork(conversationId, generation, uncertain = false, deviceTurn
   const watch = chatWorkWatch = { notice, timer: null, deviceTurnId };
   const current = () => chatWorkWatch === watch && generation === historyGeneration && conversationId === activeConversationId;
   const query = new URLSearchParams({ conversationId, activity: "1" });
+  const receiptDeadline = Date.now() + 90_000;
   let delay = 800;
   let failures = 0;
   const check = async () => {
     if (!current()) return;
     try {
+      if (awaitingEarlierPost(conversationId, generation)) {
+        // Do not use an idle response from before the request arrived. If
+        // the connection stalls, offer the same read-only retry as below.
+        if (Date.now() >= receiptDeadline) throw new Error("Still waiting for the request receipt.");
+        watch.timer = setTimeout(check, delay);
+        return;
+      }
       const response = await fetch("/api/history?" + query, {
         credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(12_000),
       });
@@ -347,9 +375,15 @@ function loadHistory(before = null, restored = null, recoveryWatch = null) {
   const generation = historyGeneration;
   const conversationId = activeConversationId;
   const recovering = !before && Boolean(recoveryWatch || document.getElementById("chat-work-notice"));
+  const awaitingPost = !before && awaitingEarlierPost(conversationId, generation);
+  if (!recovering && awaitingPost) {
+    // Display the initial page normally, but only a subsequent read after
+    // the receipt can release this chat or confirm the result.
+    watchChatWork(conversationId, generation, true);
+  }
   const showHistoryError = (message) => {
     if (generation !== historyGeneration || conversationId !== activeConversationId) return;
-    if (recovering) stopWatchingChatWork();
+    if (recovering && !awaitingPost) stopWatchingChatWork();
     let notice = document.getElementById("history-load-error");
     if (!notice) {
       notice = document.createElement("div");
@@ -393,7 +427,7 @@ function loadHistory(before = null, restored = null, recoveryWatch = null) {
       const previousTop = before ? chatWindow.scrollTop : 0;
       document.getElementById("history-load-error")?.remove();
       if (!Array.isArray(data.messages)) throw new Error("SIA returned an invalid saved chat response.");
-      if (recovering && !data.inProgress) stopWatchingChatWork(data);
+      if (recovering && !awaitingPost && !data.inProgress) stopWatchingChatWork(data);
       if (!before) reconcileChatTurns(data.messages);
       const existingIds = new Set([...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => el.dataset.messageId));
       const messages = data.messages.filter(m => !m.id || !existingIds.has(m.id));
@@ -412,7 +446,7 @@ function loadHistory(before = null, restored = null, recoveryWatch = null) {
         chatWindow.prepend(olderButton);
       }
       if (olderButton) olderButton.hidden = !historyHasMore;
-      const approvals = !before && !data.inProgress && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
+      const approvals = !before && !awaitingPost && !data.inProgress && Array.isArray(data.pendingApprovals) ? data.pendingApprovals : [];
       if (!messages.length && !approvals.length && !data.inProgress) return;
       if (emptyState && emptyState.parentElement) emptyState.remove();
       if (messages.length) {
@@ -427,7 +461,10 @@ function loadHistory(before = null, restored = null, recoveryWatch = null) {
               { id: m.id, at: m.at ?? null, mediaTaskId: m.mediaTaskId, target });
           }
         }
-        const first = before || !recovering ? chatWindow.querySelector(".msg") : null;
+        // A returning chat can already contain a draft or a pending notice.
+        // Insert its history above those controls so they stay within reach.
+        const first = before || !recovering
+          ? chatWindow.querySelector(".msg, .unsent-draft, #chat-work-notice") : null;
         chatWindow.insertBefore(target, first);
         if (before) chatWindow.scrollTop = previousTop + (chatWindow.scrollHeight - previousHeight);
         else scrollToBottom();
@@ -703,6 +740,9 @@ function restoreConversationDraft() {
   pendingWorkflow = draft.workflow;
   renderFileChips();
   for (const card of draft.cards) chatWindow.appendChild(card);
+  for (const item of draft.rejected || []) {
+    keepUnsentDraft(item.message, item.files, item.workflow, activeConversationId, item.target);
+  }
 }
 
 // Browser confirmation is best effort. Never interrupt sign-out or an
@@ -3222,7 +3262,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       }
     }
 
-    const res = await fetch("/api/chat", {
+    const res = await postInConversation(conversationId, "/api/chat", {
       method: "POST",
       credentials: "same-origin",
       signal: AbortSignal.timeout(90_000),
@@ -3231,7 +3271,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         whatsAppSendId: whatsAppSubmissionId(cleanedCommand) }),
     });
-    if (generation !== historyGeneration) return;
+    if (generation !== historyGeneration && res.status !== 409) return;
     if (res.status === 401) { showLogin(); return; }
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
     const data = await res.json().catch(error => {
@@ -3239,7 +3279,12 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
       throw error;
     });
 
-    if (generation !== historyGeneration) return;
+    if (generation !== historyGeneration) {
+      if (res.status === 409 && data?.code === "CHAT_BUSY") {
+        keepUnsentDraft(cleanedCommand, [], null, conversationId);
+      }
+      return;
+    }
     const detail = typeof data?.error === "string" ? data.error.trim() : "";
     const gatewayFailure = [502, 503, 504].includes(res.status) && !(detail && liveServiceErrors.has(data?.code));
     if (gatewayFailure || (res.ok && (typeof data?.answer !== "string" || !data.answer.trim()))) {
@@ -4055,7 +4100,17 @@ const busyDraftNotice = "The previous task is still running. Your new request is
 
 // Only retain a draft for a definite rejection. An interrupted response may
 // already have caused an action, and is handled by reply recovery instead.
-function keepUnsentDraft(message, files = [], workflow = null) {
+function keepUnsentDraft(message, files = [], workflow = null, conversationId = activeConversationId, target = "chat") {
+  if (document.body.hidden) return;
+  if (conversationId !== activeConversationId) {
+    // A confirmed rejection can arrive after switching away. Keep it in
+    // memory with its original chat and never recreate a deleted chat.
+    if (!conversationItems.some(item => item.id === conversationId)) return;
+    const draft = conversationDrafts.get(conversationId) || { message: "", files: [], cards: [], workflow: null };
+    (draft.rejected ||= []).push({ message, files, workflow, target });
+    conversationDrafts.set(conversationId, draft);
+    return;
+  }
   const restore = () => {
     if (input.value || pendingAttachedFiles.length || matchingWorkflow() || editingMessageId) return false;
     input.value = message;
@@ -4064,7 +4119,8 @@ function keepUnsentDraft(message, files = [], workflow = null) {
     renderFileChips();
     return true;
   };
-  if (restore()) return;
+  const device = target === "device";
+  if (!device && restore()) return;
 
   // The user started another draft while waiting for the server. Keep the
   // rejected request in this view only, outside the saved conversation.
@@ -4072,12 +4128,23 @@ function keepUnsentDraft(message, files = [], workflow = null) {
   card.className = "history-load-error unsent-draft";
   card.setAttribute("role", "status");
   const label = document.createElement("span");
-  label.textContent = "Unsent draft · " + (message.slice(0, 64) || "Attachments") + (message.length > 64 ? "…" : "");
+  label.textContent = (device ? "Device command didn’t start · " : "Unsent draft · ")
+    + (message.slice(0, 64) || "Attachments") + (message.length > 64 ? "…" : "");
   const recover = document.createElement("button");
   recover.type = "button";
-  recover.textContent = "Restore draft";
+  recover.textContent = device ? "Review in Device Control" : "Restore draft";
   recover.addEventListener("click", () => {
-    if (!card.isConnected) return;
+    if (!card.isConnected || conversationId !== activeConversationId) return;
+    if (device) {
+      if (deviceRunBtn.disabled || deviceInstruction.value) {
+        label.textContent = "Finish or clear the current device command before reviewing this one.";
+        return;
+      }
+      deviceInstruction.value = message;
+      card.remove();
+      openDevicePanel();
+      return;
+    }
     if (!restore()) {
       label.textContent = "Send or clear your current draft before restoring this one.";
       return;
@@ -4174,6 +4241,10 @@ composer.addEventListener("submit", async (e) => {
   // Leave a rejected request for review, without resubmitting it automatically.
   function restoreBusyDraft(status, data) {
     if (status !== 409 || data?.code !== "CHAT_BUSY") return false;
+    if (generation !== historyGeneration) {
+      if (!editedElement) keepUnsentDraft(message, attachedFiles, explicitSend ? null : submittedWorkflow, conversationId);
+      return true;
+    }
     if (editedElement) {
       // The separate edit already succeeded. Do not submit it as a new message.
       delete editedElement.dataset.clientTurnId;
@@ -4196,7 +4267,7 @@ composer.addEventListener("submit", async (e) => {
     const thinkingEl = addThinking();
     let responseReceived = false;
     try {
-      const res = await fetch("/api/chat/consensus", {
+      const res = await postInConversation(conversationId, "/api/chat/consensus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId, clientTurnId }),
@@ -4205,6 +4276,7 @@ composer.addEventListener("submit", async (e) => {
       const data = await res.json();
       responseReceived = true;
       thinkingEl.remove();
+      if (!res.ok && restoreBusyDraft(res.status, data)) return;
       if (generation !== historyGeneration) return;
       if (data.userMessageAt) setMessageTime(userElement, data.userMessageAt);
       if (data.userMessageId) {
@@ -4214,7 +4286,7 @@ composer.addEventListener("submit", async (e) => {
       if (!attachedFiles.length) enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
-        if (!restoreBusyDraft(res.status, data)) addErrorMessage(data.error || "Consensus deliberation failed.");
+        addErrorMessage(data.error || "Consensus deliberation failed.");
         return;
       }
 
@@ -4316,7 +4388,7 @@ composer.addEventListener("submit", async (e) => {
   }
 
   try {
-    const response = await fetch("/api/chat/stream", {
+    const response = await postInConversation(conversationId, "/api/chat/stream", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -4337,12 +4409,13 @@ composer.addEventListener("submit", async (e) => {
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
       streamMsgEl.remove();
+      if (restoreBusyDraft(response.status, errJson)) return;
       if (generation === historyGeneration) {
         if ([502, 503, 504].includes(response.status) && !errJson.error) {
           recoverMissingReply();
           return;
         }
-        if (!restoreBusyDraft(response.status, errJson)) addErrorMessage(errJson.error || "Streaming request failed.");
+        addErrorMessage(errJson.error || "Streaming request failed.");
       }
       return;
     }
@@ -4936,7 +5009,7 @@ const DEVICE_TASK_POLL_INTERVAL_MS = 650;
 async function submitApprovalDecision(decision, isCurrent, onWait) {
   let response, result;
   try {
-    response = await fetch("/api/device/confirm", {
+    response = await postInConversation(decision.conversationId, "/api/device/confirm", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -5119,7 +5192,7 @@ async function executeDeviceInstruction(instruction) {
   setDeviceBusy(true);
 
   try {
-    const res = await fetch("/api/device/command", {
+    const res = await postInConversation(conversationId, "/api/device/command", {
       method: "POST",
       credentials: "same-origin",
       signal: globalThis.AbortSignal?.timeout?.(30_000),
@@ -5127,7 +5200,7 @@ async function executeDeviceInstruction(instruction) {
       body: JSON.stringify({ instruction, background: true, waitForResult: true, conversationId, clientTurnId,
         whatsAppSendId: whatsAppSubmissionId(instruction) }),
     });
-    if (generation !== historyGeneration) return;
+    if (generation !== historyGeneration && res.status !== 409) return;
     if (res.status === 401) {
       clearDeviceWorkingLine();
       setDeviceBusy(false);
@@ -5141,7 +5214,12 @@ async function executeDeviceInstruction(instruction) {
       if (res.status >= 400 && res.status < 500) return null;
       throw error;
     });
-    if (generation !== historyGeneration) return;
+    if (generation !== historyGeneration) {
+      if (res.status === 409 && data?.code === "CHAT_BUSY") {
+        keepUnsentDraft(instruction, [], null, conversationId, "device");
+      }
+      return;
+    }
     if (!res.ok) {
       if ([502, 503, 504].includes(res.status) && !data?.error) throw new Error("Device reply unavailable");
       clearDeviceWorkingLine();

@@ -6,6 +6,30 @@ const path = require("node:path");
 const appSource = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
 const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
 
+test("pending actions are isolated by chat and view and settle on success and network failure", async () => {
+  const start = appSource.indexOf("const pendingChatPosts =");
+  const end = appSource.indexOf("function stopWatchingChatWork(", start);
+  const replies = [];
+  const ctx = {
+    historyGeneration: 1,
+    fetch: (url, options) => new Promise((resolve, reject) => replies.push({ url, options, resolve, reject })),
+  };
+  require("node:vm").runInNewContext(appSource.slice(start, end), ctx);
+  const submitted = ctx.postInConversation("first", "/api/device/command", { method: "POST" });
+  const decision = ctx.postInConversation("second", "/api/device/confirm", { method: "POST" });
+  assert.equal(ctx.awaitingEarlierPost("first", 1), false);
+  assert.equal(ctx.awaitingEarlierPost("first", 2), true);
+  assert.equal(ctx.awaitingEarlierPost("unrelated", 2), false);
+  replies[0].resolve("accepted");
+  assert.equal(await submitted, "accepted");
+  assert.equal(ctx.awaitingEarlierPost("first", 2), false);
+  assert.equal(ctx.awaitingEarlierPost("second", 2), true);
+  replies[1].reject(new Error("offline"));
+  await assert.rejects(decision, /offline/);
+  assert.equal(ctx.awaitingEarlierPost("second", 2), false);
+  assert.equal(replies.length, 2);
+});
+
 test("browser receipt booleans do not become action link labels", () => {
   const start = appSource.indexOf("function actionLinkLabel(");
   const end = appSource.indexOf("function addAssistantMessage(", start);
@@ -44,7 +68,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.102'), "load the current chat and voice script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.103'), "load the current chat and voice script");
   assert.ok(htmlSource.includes('workflows.js?v=1.0.2'), "load the current meeting workflow");
   assert.ok(htmlSource.includes('style.css?v=2.6.29'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");

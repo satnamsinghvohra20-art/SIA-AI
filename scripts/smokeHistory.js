@@ -47,6 +47,11 @@ module.exports = async function smokeHistory(page, dataDir, wait) {
   const displayed = () => run(`[...chatWindow.querySelectorAll(".msg")].map(el => ({
     id: el.dataset.messageId, content: el.querySelector(".bubble").textContent.trim(), at: el.querySelector("time")?.dateTime
   }))`);
+  const visibleInChat = selector => run(`(() => {
+    const box = chatWindow.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+    const view = chatWindow.getBoundingClientRect();
+    return Boolean(box?.height && box.bottom > view.top && box.top < view.bottom);
+  })()`);
   const layouts = async () => (await page.send("Performance.getMetrics")).metrics.find(m=>m.name === "LayoutCount").value;
   const older = async () => {
     const start = await layouts();
@@ -202,4 +207,94 @@ module.exports = async function smokeHistory(page, dataDir, wait) {
   assert.deepEqual(latest.map(m => m.content), [question, "63", question, "63"]);
   assert.equal(new Set(latest.map(m => m.id)).size, 4);
   console.log("Kept two identical questions distinct and discarded the late result after a chat switch.");
+
+  // A slow upload may reach the server only after the user has already
+  // returned to its chat and history reported no work in progress.
+  const holdSubmission = async (route, reject = false) => {
+    await run(`(() => {
+      const original = window.fetch;
+      const probe = window.latePost = { original, sends: 0 };
+      window.fetch = async (url, options) => {
+        if (url !== ${JSON.stringify(route)}) return original(url, options);
+        probe.sends++;
+        await new Promise(resolve => { probe.release = resolve; });
+        const response = ${reject} ? Response.json({ code: "CHAT_BUSY", error: "Busy" }, { status: 409 })
+          : await original(url, options);
+        const copy = response.clone();
+        copy.text().then(() => { probe.finished = true; });
+        return response;
+      };
+      return true;
+    })()`);
+  };
+  await holdSubmission("/api/chat/stream");
+  await run('input.value = "What is 37 plus 58?"; sendBtn.click(); true');
+  await wait(page, 'typeof latePost.release === "function"', "the pending message");
+  await choose(other);
+  assert.equal(await run("sendBtn.disabled || deviceRunBtn.disabled || Boolean(chatWorkWatch)"), false);
+  assert.deepEqual(await displayed(), initial);
+  await choose(id);
+  // Keep the upload pending past the first scheduled activity check.
+  await new Promise(resolve => setTimeout(resolve, 1150));
+  const locked = await run("sendBtn.disabled && deviceRunBtn.disabled");
+  const progressVisible = await visibleInChat("#chat-work-notice");
+  await run("latePost.release(); true");
+  await wait(page, "latePost.finished && !historyLoading && !sendBtn.disabled && !deviceRunBtn.disabled", "the late calculation");
+  const result = await run('window.fetch = latePost.original; fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages.slice(-2))');
+  assert.deepEqual(result.map(m=>m.content), ["What is 37 plus 58?", "95"]);
+  assert.deepEqual((await displayed()).slice(-2), result.map(({id,content,at}) => ({id,content,at})),
+    "the visible chat must catch up with the request that arrived after the history read");
+  assert.equal(locked, true, "a returning chat must not allow duplicate sends before the server sees the request");
+  assert.equal(progressVisible, true, "progress must remain visible below the restored history");
+  assert.equal(await run("latePost.sends"), 1);
+  console.log("Recovered a late submission across a round trip between two chats, once, with its saved IDs and times.");
+
+  // Reject the submission only after the user has left the original chat.
+  // The first draft must survive alongside newer work without being replayed.
+  for (const route of ["/api/chat/consensus", "/api/chat/stream"]) {
+    await holdSubmission(route, true);
+    await run(`
+      isConsensusModeActive = ${route.endsWith("/consensus")};
+      input.value = "Review the source";
+      pendingAttachedFiles = [{ kind: "document", name: "review.txt", rawText: "local review" }];
+      sendBtn.click();
+      input.value = "New text";
+      isConsensusModeActive = false;
+      true`);
+    await wait(page, 'typeof latePost.release === "function"', "the pending attachment");
+    await choose(other);
+    await run("latePost.release(); true");
+    await wait(page, "latePost.finished", "the late busy response");
+    assert.equal(await run("input.value"), "Draft for the other chat");
+    assert.equal(await run('!!document.querySelector(".unsent-draft") || sendBtn.disabled || !!pendingAttachedFiles.length'), false);
+    await choose(id);
+    assert.equal(await run("input.value"), "New text");
+    assert.equal(await run('document.querySelectorAll(".unsent-draft").length'), 1, route + " lost the rejected draft");
+    assert.equal(await visibleInChat(".unsent-draft button"), true, "restore must be in view");
+    await run('input.value = ""; document.querySelector(".unsent-draft button").click(); true');
+    assert.deepEqual(await run("[input.value, pendingAttachedFiles[0]?.name, pendingAttachedFiles[0]?.rawText]"),
+      ["Review the source", "review.txt", "local review"]);
+    assert.equal(await run("latePost.sends"), 1);
+    await run('window.fetch = latePost.original; input.value = ""; pendingAttachedFiles = []; renderFileChips(); true');
+  }
+  console.log("Recovered late busy drafts and files for Council and streaming chat without overwriting another draft or sending again.");
+
+  await holdSubmission("/api/device/command", true);
+  await run('deviceInstruction.value = "list running apps"; void executeDeviceInstruction(deviceInstruction.value); true');
+  await wait(page, 'typeof latePost.release === "function"', "the pending device command");
+  await choose(other);
+  await run("latePost.release(); true");
+  await wait(page, "latePost.finished", "the busy device response");
+  assert.equal(await run('deviceInstruction.value || !!document.querySelector(".unsent-draft") || deviceRunBtn.disabled'), false);
+  await choose(id);
+  assert.equal(await run('document.querySelectorAll(".unsent-draft").length'), 1, "lost the rejected device instruction");
+  assert.equal(await visibleInChat(".unsent-draft button"), true, "review must be in view");
+  await run('deviceInstruction.value = "Another command"; document.querySelector(".unsent-draft button").click(); true');
+  assert.equal(await run("deviceInstruction.value"), "Another command");
+  await run('deviceInstruction.value = ""; true');
+  await run('document.querySelector(".unsent-draft button").click(); true');
+  assert.deepEqual(await run('[input.value, deviceInstruction.value, latePost.sends]'), ["", "list running apps", 1]);
+  assert.equal(await run("deviceOverlay.hidden"), false);
+  await run('window.fetch = latePost.original; deviceInstruction.value = ""; closeDevicePanel(); true');
+  console.log("Restored a rejected command only to Device Control in its original chat without running it.");
 };

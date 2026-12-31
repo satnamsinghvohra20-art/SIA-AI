@@ -10,7 +10,33 @@ const pollEnd = appSource.indexOf("\nif (deviceControlBtn)", pollStart);
 assert.notEqual(pollStart, -1, "device task polling must exist");
 assert.notEqual(pollEnd, -1, "device task polling should have a clear boundary");
 const pollFunction = appSource.slice(pollStart, pollEnd);
-const commandFunction = appSource.slice(appSource.indexOf("async function executeDeviceInstruction("), appSource.indexOf("\nif (deviceForm)"));
+const commandFunction = appSource.slice(appSource.indexOf("const pendingChatPosts ="), appSource.indexOf("function stopWatchingChatWork("))
+  + appSource.slice(appSource.indexOf("async function executeDeviceInstruction("), appSource.indexOf("\nif (deviceForm)"));
+
+test("a late device rejection is recoverable in its original chat only for a confirmed busy response", async () => {
+  for (const [status, code] of [[409, "CHAT_BUSY"], [409, "OTHER"], [503, "UNAVAILABLE"], [200, "OK"]]) {
+    const drafts = [];
+    const noop = () => {};
+    let posts = 0;
+    const ctx = {
+      activeConversationId: "original", historyGeneration: 1, chatWorkWatch: null,
+      deviceLog: { dataset: {} }, deviceRunBtn: { disabled: false },
+      cancelVoiceCapture: noop, clearDeviceWorkingLine: noop, hideConfirmCard: noop,
+      whatsAppSubmissionId: noop, setDeviceBusy: noop, deviceLogLine: noop,
+      keepUnsentDraft: (text, files, workflow, id, target) => drafts.push([text, id, target]),
+      fetch: async () => {
+        posts++;
+        ctx.activeConversationId = "other";
+        ctx.historyGeneration++;
+        return Response.json({ code }, { status });
+      },
+    };
+    vm.runInNewContext(commandFunction, ctx);
+    await ctx.executeDeviceInstruction("list running apps");
+    assert.equal(posts, 1);
+    assert.deepEqual(drafts, code === "CHAT_BUSY" ? [["list running apps", "original", "device"]] : []);
+  }
+});
 
 test("command rejections stop immediately and a timed-out receipt checks only the saved reply", async () => {
   for (const [status, expected] of [
