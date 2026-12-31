@@ -339,7 +339,6 @@ function youtubeSearchKey(url) {
 async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, allowTitle = false } = {}) {
   const end = Date.now() + 30000;
   let verificationDeadline;
-  let rewrites = 0;
   let nextProbe = expectedUrl ? 0 : Date.now() + 750;
   while (Date.now() < end) {
     const tab = await api.tabs.get(tabId);
@@ -351,9 +350,9 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, a
     if (committedPage(tab) && tab.url !== previousUrl) {
       if (searchKey) {
         const current = youtubeSearchKey(tab.url);
-        // A temporary theme refresh must finish before we save the URL.
-        // Never use the temporary page or navigate the tab again.
-        if (current === searchKey + "&themeRefresh=1" && ++rewrites <= 30) {
+        // Use the normal page deadline even on slow theme refreshes.
+        // Never act on the temporary page or renavigate the tab.
+        if (current === searchKey + "&themeRefresh=1") {
           await sleep(100);
           continue;
         }
@@ -366,7 +365,7 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, a
         if (result === "changed") {
           // Only during the initial search, get a fresh tab snapshot and
           // recheck the whole query before probing the new address.
-          if (!searchKey || ++rewrites > 30) throw new Error("The active page changed while the website was loading.");
+          if (!searchKey) throw new Error("The active page changed while the website was loading.");
           await sleep(100);
           continue;
         }

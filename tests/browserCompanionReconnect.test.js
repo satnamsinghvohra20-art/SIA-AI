@@ -711,7 +711,9 @@ for (const browserName of ["edge", "firefox"]) {
       return { harness, opened, probes: () => probes };
     };
     const good = await run(url + "&themeRefresh=1");
-    const settle = setTimeout(() => { good.harness.tabs[0].url = final; }, 180);
+    // A theme refresh can last longer than thirty 100 ms polls. It is
+    // still the same search, within the normal page-load deadline.
+    const settle = setTimeout(() => { good.harness.tabs[0].url = final; }, 3900);
     try {
       const response = await good.opened;
       assert.equal(response.ok, true, response.error);

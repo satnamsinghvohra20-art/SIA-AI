@@ -1,8 +1,8 @@
 # SIA Companion
 
-## YouTube search in 1.5.20
+## YouTube search in 1.5.21
 
-When YouTube reformats spaces or refreshes its theme during loading, SIA rechecks the same search in the same tab. It stops if the search, filters or site change. Once the page opens, follow-up commands still require that exact tab and address.
+When YouTube reformats spaces or refreshes its theme during loading, SIA rechecks the same search in the same tab until the normal page deadline. It stops if the search, filters or site change. Once the page opens, follow-up commands still require that exact tab and address.
 
 ## Opening websites in 1.5.19
 
