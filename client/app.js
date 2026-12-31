@@ -237,7 +237,7 @@ function stopWatchingChatWork(history) {
 
 // After a refresh, check the original operation without submitting it again.
 // Only fetch the transcript once the server has finished recording the result.
-function watchChatWork(conversationId, generation, uncertain = false, deviceTurnId = null) {
+function watchChatWork(conversationId, generation, uncertain = false, deviceTurnId = null, waitingText = "") {
   if (chatWorkWatch) {
     if (deviceTurnId) chatWorkWatch.deviceTurnId = deviceTurnId;
     return;
@@ -245,7 +245,7 @@ function watchChatWork(conversationId, generation, uncertain = false, deviceTurn
   const notice = document.createElement("div");
   notice.id = "chat-work-notice";
   notice.setAttribute("role", "status");
-  const progress = "SIA is still working. The result will appear here.";
+  const progress = waitingText || "SIA is still working. The result will appear here.";
   notice.textContent = uncertain ? "Checking the original chat for a result…" : progress;
   chatWindow.appendChild(notice);
   scrollToBottom();
@@ -682,7 +682,7 @@ async function initializeConversations() {
 }
 
 function rememberConversationDraft() {
-  if (input.value.trim() && !editingMessageId && !pendingAttachedFiles.length && !pendingWorkflow) {
+  if (input.value.trim() && !editingMessageId && !pendingAttachedFiles.length && !matchingWorkflow()) {
     conversationDrafts.set(activeConversationId, input.value);
   } else {
     conversationDrafts.delete(activeConversationId);
@@ -3218,6 +3218,13 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     }
     replyReceived = true;
     if (!res.ok) {
+      if (res.status === 409 && data?.code === "CHAT_BUSY") {
+        if (isLiveModeActive && turn === liveTurn) closeLiveMode();
+        liveUserElement?.remove();
+        keepUnsentDraft(cleanedCommand);
+        watchChatWork(conversationId, generation, false, null, busyDraftNotice);
+        return;
+      }
       const err = detail || "Voice request failed (HTTP " + res.status + ").";
       addErrorMessage(err);
       if (stillListening()) {
@@ -4008,6 +4015,55 @@ function addErrorMessage(text, lostTurnId) {
 // Real-Time SSE Streaming Form Submission Handler
 // ============================================================
 let pendingWorkflow = null;
+
+// The server rebuilds workflows from their fields. If the draft was replaced
+// by typing or dictation, only the visible request should be submitted.
+function matchingWorkflow() {
+  return pendingWorkflow?.prompt === input.value ? pendingWorkflow.workflow : null;
+}
+
+const busyDraftNotice = "The previous task is still running. Your new request is an unsent draft.";
+
+// Only retain a draft for a definite rejection. An interrupted response may
+// already have caused an action, and is handled by reply recovery instead.
+function keepUnsentDraft(message, files = [], workflow = null) {
+  const restore = () => {
+    if (input.value || pendingAttachedFiles.length || matchingWorkflow() || editingMessageId) return false;
+    input.value = message;
+    pendingAttachedFiles = files;
+    pendingWorkflow = workflow && { prompt: input.value, workflow };
+    renderFileChips();
+    return true;
+  };
+  if (restore()) return;
+
+  // The user started another draft while waiting for the server. Keep the
+  // rejected request in this view only, outside the saved conversation.
+  const card = document.createElement("div");
+  card.className = "history-load-error unsent-draft";
+  card.setAttribute("role", "status");
+  const label = document.createElement("span");
+  label.textContent = "Unsent draft · " + (message.slice(0, 64) || "Attachments") + (message.length > 64 ? "…" : "");
+  const recover = document.createElement("button");
+  recover.type = "button";
+  recover.textContent = "Restore draft";
+  recover.addEventListener("click", () => {
+    if (!card.isConnected) return;
+    if (!restore()) {
+      label.textContent = "Send or clear your current draft before restoring this one.";
+      return;
+    }
+    card.remove();
+    input.focus();
+  });
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.textContent = "Dismiss";
+  dismiss.addEventListener("click", () => card.remove());
+  card.append(label, recover, dismiss);
+  chatWindow.appendChild(card);
+}
+
 composer.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (sendBtn.disabled) return;
@@ -4018,7 +4074,7 @@ composer.addEventListener("submit", async (e) => {
   const attachedFiles = [...pendingAttachedFiles];
   if (!message && attachedFiles.length === 0) return;
   cancelVoiceCapture();
-  const submittedWorkflow = pendingWorkflow;
+  const submittedWorkflow = matchingWorkflow();
   pendingWorkflow = null;
   // Give each new submission one ID regardless of click, Enter or dictation.
   // Only the server can match the command to a recipient and authorize a send.
@@ -4049,8 +4105,12 @@ composer.addEventListener("submit", async (e) => {
         showLogin();
         throw new Error("Sign in again before editing this message.");
       }
-      if (!response.ok || !data.ok) throw new Error(data.error || "Could not edit this message.");
       if (generation !== historyGeneration) return;
+      if (response.status === 409 && data?.code === "CHAT_BUSY") {
+        watchChatWork(conversationId, generation, false, null, "Your edit is unsent. Waiting for the previous task to finish.");
+        return;
+      }
+      if (!response.ok || !data.ok) throw new Error(data.error || "Could not edit this message.");
       editedElement = editingMessageElement;
       const renderedMessages = [...chatWindow.querySelectorAll(".msg")];
       const editIndex = renderedMessages.indexOf(editedElement);
@@ -4083,13 +4143,18 @@ composer.addEventListener("submit", async (e) => {
 
   // Another tab can start work between our last refresh and this send.
   // Leave a rejected request for review, without resubmitting it automatically.
-  function restoreBusyDraft(data) {
-    if (data.code !== "CHAT_BUSY" || editedElement || input.value || pendingAttachedFiles.length) return;
-    userElement.remove();
-    input.value = message;
-    pendingAttachedFiles = attachedFiles;
-    pendingWorkflow = !explicitSend ? submittedWorkflow : null;
-    renderFileChips();
+  function restoreBusyDraft(status, data) {
+    if (status !== 409 || data?.code !== "CHAT_BUSY") return false;
+    if (editedElement) {
+      // The separate edit already succeeded. Do not submit it as a new message.
+      delete editedElement.dataset.clientTurnId;
+      addErrorMessage("Your edit was saved, but SIA couldn’t run it while another task was in progress.");
+    } else {
+      userElement.remove();
+      keepUnsentDraft(message, attachedFiles, explicitSend ? null : submittedWorkflow);
+    }
+    watchChatWork(conversationId, generation, false, null, editedElement ? "" : busyDraftNotice);
+    return true;
   }
 
   function recoverMissingReply() {
@@ -4120,8 +4185,7 @@ composer.addEventListener("submit", async (e) => {
       if (!attachedFiles.length) enableMessageEdit(userElement, data.userMessageId);
 
       if (!res.ok) {
-        restoreBusyDraft(data);
-        addErrorMessage(data.error || "Consensus deliberation failed.");
+        if (!restoreBusyDraft(res.status, data)) addErrorMessage(data.error || "Consensus deliberation failed.");
         return;
       }
 
@@ -4249,8 +4313,7 @@ composer.addEventListener("submit", async (e) => {
           recoverMissingReply();
           return;
         }
-        restoreBusyDraft(errJson);
-        addErrorMessage(errJson.error || "Streaming request failed.");
+        if (!restoreBusyDraft(response.status, errJson)) addErrorMessage(errJson.error || "Streaming request failed.");
       }
       return;
     }
@@ -5053,6 +5116,11 @@ async function executeDeviceInstruction(instruction) {
     if (!res.ok) {
       if ([502, 503, 504].includes(res.status) && !data?.error) throw new Error("Device reply unavailable");
       clearDeviceWorkingLine();
+      if (res.status === 409 && data?.code === "CHAT_BUSY") {
+        deviceLogLine("This command didn’t start. Check the previous result in chat before trying again.", "info");
+        watchChatWork(conversationId, generation);
+        return;
+      }
       deviceLogLine(data?.error || (res.status === 403 ? "Access denied for this device action." : "Device request failed (" + res.status + ")."), "error");
       setDeviceBusy(false);
       return;
@@ -5313,9 +5381,11 @@ if (workflowDialog) {
       if (input.value.trim() || pendingAttachedFiles.length || editingMessageId) throw new Error("Send or clear the existing chat draft before starting a workflow.");
       const values = Object.fromEntries(new FormData(workflowForm));
       const request = SiaWorkflows.buildRequest(workflowSelect.value, values, workflowFiles);
-      pendingWorkflow = { ...request.workflow, action: request.action,
-        sendNow: request.workflow.id === "customer_followup" };
       input.value = request.message;
+      pendingWorkflow = {
+        prompt: input.value,
+        workflow: { ...request.workflow, action: request.action, sendNow: request.workflow.id === "customer_followup" },
+      };
       pendingAttachedFiles = [...workflowFiles];
       renderFileChips();
       workflowDialog.close();

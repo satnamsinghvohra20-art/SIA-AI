@@ -196,6 +196,117 @@ async function writeFakeMicrophoneAudio(filePath) {
   await fs.writeFile(filePath, wav);
 }
 
+// Model another tab in the same signed-in chat. The server holds the
+// original request until the simulated computer answers.
+async function checkBusyChat(devtools, pc, requests, mode) {
+  const prior = requests.length;
+  const started = await devtools.evaluate(`(async () => {
+    const response = await fetch("/api/device/command", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: "list running apps", background: true,
+        conversationId: activeConversationId, clientTurnId: crypto.randomUUID() }),
+    });
+    return (await response.json()).status;
+  })()`);
+  const deadline = Date.now() + timeoutMs;
+  while (requests.length === prior && Date.now() < deadline) await delay(30);
+  if (started !== "running" || requests[prior]?.action !== "list_running_apps") throw new Error("Missing other tab work.");
+  await devtools.evaluate(`(() => {
+    const original = window.fetch;
+    const probe = window.busyProbe = { original, posts: 0, mode: ${JSON.stringify(mode)} };
+    window.fetch = async (url, options) => {
+      if (options?.method !== "POST" || !/^\\/api\\/(chat\\/|device\\/command|conversations\\/.*\\/edit)/.test(url)) return original(url, options);
+      probe.posts++;
+      const response = await original(url, options);
+      probe.status = response.status;
+      probe.code = (await response.clone().json()).code;
+      return response;
+    };
+    if (probe.mode === "device") {
+      deviceInstruction.value = "list running apps";
+      deviceRunBtn.click();
+      return true;
+    }
+    if (probe.mode === "workflow") {
+      workflowSelect.value = "meeting_brief";
+      renderWorkflowFields();
+      workflowForm.elements.namedItem("title").value = "Weekly review";
+      workflowForm.elements.namedItem("notes").value = "Discuss progress";
+      workflowForm.requestSubmit();
+      return true;
+    }
+    if (probe.mode === "edit") chatWindow.querySelector(".edit-message-btn").click();
+    if (probe.mode === "council") {
+      isConsensusModeActive = true;
+      pendingAttachedFiles = [{kind: "document", name: "review.txt", rawText: "Meeting notes"}];
+    }
+    input.value = "What is 123 plus 35?";
+    sendBtn.click();
+    if (probe.mode === "council") input.value = "Newer request";
+    return true;
+  })()`);
+  await waitForPageValue(devtools, 'busyProbe.code && (chatWorkWatch || (!sendBtn.disabled && !deviceRunBtn.disabled))',
+    "a response for the overlapping " + mode + " request");
+  const waiting = await devtools.evaluate(`[busyProbe.status === 409 && busyProbe.code === "CHAT_BUSY",
+    Boolean(chatWorkWatch), sendBtn.disabled, deviceRunBtn.disabled,
+    ![...chatWindow.querySelectorAll(".msg")].some(el => el.textContent.includes("What is 123 plus 35?"))]`);
+  if (!waiting.every(Boolean)) throw new Error(mode + " failed [409, watch, send lock, device lock, unsent]: " + JSON.stringify(waiting));
+  const label = "Other tab editor " + mode;
+  pc.send(JSON.stringify({id: requests[prior].id, ok: true, result: {windows: [{name: label}]}}));
+  await waitForPageValue(devtools, '!chatWorkWatch && !historyLoading && !sendBtn.disabled && !deviceRunBtn.disabled',
+    "automatic recovery after work in another tab");
+  const recovered = await devtools.evaluate(`(async () => {
+    window.fetch = busyProbe.original;
+    const {messages} = await fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r => r.json());
+    const replies = [...chatWindow.querySelectorAll(".msg.assistant")].filter(el => el.textContent.includes(${JSON.stringify(label)}));
+    if (busyProbe.mode === "council") {
+      isConsensusModeActive = false;
+      const button = chatWindow.querySelector(".unsent-draft button");
+      if (!button) return false;
+      button.click();
+      if (input.value !== "Newer request" || pendingAttachedFiles.length) return false;
+      input.value = "";
+      button.click();
+      if (pendingAttachedFiles[0]?.rawText !== "Meeting notes" || chatWindow.querySelector(".unsent-draft")) return false;
+      pendingAttachedFiles = [];
+      renderFileChips();
+    }
+    let kept;
+    if (busyProbe.mode === "device") {
+      kept = deviceInstruction.value === "list running apps" && deviceLog.textContent.includes("didn’t start");
+    } else if (busyProbe.mode === "workflow") {
+      kept = input.value.includes("Weekly review") && matchingWorkflow()?.id === "meeting_brief";
+    } else {
+      kept = input.value === "What is 123 plus 35?" && (busyProbe.mode !== "edit" || Boolean(editingMessageId));
+    }
+    return kept && busyProbe.posts === 1 && replies.length === 1 && messages.at(-1)?.content.includes(${JSON.stringify(label)})
+      && !messages.some(m => m.content === "What is 123 plus 35?");
+  })()`);
+  if (requests.length !== prior + 1 || !recovered) throw new Error(mode + " lost a result, lost a draft or repeated a request.");
+  if (mode === "workflow") {
+    const edited = await devtools.evaluate(`(() => {
+      const original = window.fetch;
+      let payload;
+      window.fetch = (url, options) => {
+        if (url !== "/api/chat/stream") return original(url, options);
+        window.fetch = original;
+        payload = JSON.parse(options.body);
+        if (payload.workflow) return Promise.resolve(Response.json({error: "Stale workflow"}, {status: 400}));
+        return original(url, options);
+      };
+      input.value = "What is 14 times 3?";
+      input.dispatchEvent(new Event("input"));
+      sendBtn.click();
+      return payload?.message === "What is 14 times 3?" && !payload.workflow;
+    })()`);
+    if (!edited) throw new Error("A changed draft would submit the previous workflow.");
+    await waitForPageValue(devtools, '!sendBtn.disabled && chatWindow.querySelector(".msg:last-child .bubble")?.innerText.trim() === "42"',
+      "the answer to the edited request");
+  }
+  await devtools.evaluate('cancelMessageEdit(); deviceInstruction.value = ""; delete window.busyProbe; true');
+  console.log("Busy chat recovered the other result once and kept the rejected draft unsent.", { mode });
+}
+
 // Use the temporary test server's desktop protocol. The fake PC holds its
 // response across a real page reload and never controls the host computer.
 async function checkDeviceRecovery(devtools, baseUrl) {
@@ -494,6 +605,9 @@ async function checkDeviceRecovery(devtools, baseUrl) {
         throw new Error("Status " + code + " lost or repeated a device result: " + JSON.stringify(result));
       }
       console.log("Recovered the exact saved result once.", { scenario: code, statusReads: expectedReads });
+    }
+    for (const mode of ["stream", "council", "device", "edit", "workflow"]) {
+      await checkBusyChat(devtools, pc, requests, mode);
     }
     await waitForPageValue(devtools, 'desktopPairTarget.textContent.includes("Browser-Smoke-PC") && !desktopPairBtn.disabled', "the connected PC name");
     await devtools.evaluate("desktopPairBtn.click(); true");

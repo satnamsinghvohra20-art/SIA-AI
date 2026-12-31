@@ -848,6 +848,11 @@ form.chat-history-row button {
   color: var(--text, #e2e8f0);
 }
 
+.unsent-draft.history-load-error {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  border-color: var(--accent, #5eead4);
+}
 .history-load-error button {
   flex: 0 0 auto;
   border: 1px solid var(--accent, #5eead4);

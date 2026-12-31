@@ -117,6 +117,22 @@ function liveReplyProbe(response) {
   return { ctx, posted, shown, spoken, errors, watches, resumed };
 }
 
+test("Live Voice leaves a busy request unsent and checks the earlier result once", async () => {
+  const probe = liveReplyProbe(Response.json({ code: "CHAT_BUSY" }, { status: 409 }));
+  const drafts = [];
+  let removed = false;
+  probe.ctx.addUserMessage = () => ({ dataset: {}, remove() { removed = true; } });
+  probe.ctx.keepUnsentDraft = text => drafts.push(text);
+  probe.ctx.busyDraftNotice = "Waiting for earlier work";
+  await probe.ctx.dispatchLiveConversation("Sia, open calculator");
+  assert.deepEqual(probe.posted, [["/api/chat", "POST"]]);
+  assert.deepEqual(drafts, ["open calculator"]);
+  assert.equal(probe.ctx.isLiveModeActive, false);
+  assert.equal(removed, true);
+  assert.deepEqual(probe.watches, [["live-chat", 1, false, null, probe.ctx.busyDraftNotice]]);
+  assert.deepEqual([...probe.resumed, ...probe.errors, ...probe.spoken, ...probe.shown], []);
+});
+
 test("Live Voice keeps SIA's provider failures visible and resumes listening without retrying", async () => {
   const { getChatError } = require("../server/chatErrors");
   for (const failure of [

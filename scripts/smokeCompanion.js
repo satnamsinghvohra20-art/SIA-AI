@@ -118,6 +118,7 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
   console.log("Unpacked companion paired over WebSocket.");
   if (voiceBase) {
     let searchId;
+    let expectedMessages = 0;
     return require("./smokePcVoice").checkPcVoice(page, wait, voiceBase, async surface => {
       await wait(page, "document.hidden", "YouTube to take focus after " + surface);
       const deadline = Date.now() + 15000;
@@ -134,6 +135,13 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
       assert.match(tab.title, /classical music.*YouTube/i);
       searchId ??= tab.targetId;
       assert.equal(tab.targetId, searchId);
+      // A reused tab already has the expected title. Taking focus here can
+      // interrupt the companion's active-tab check. Wait for this turn to
+      // be saved before switching back, then check its answer in SIA.
+      expectedMessages += 2;
+      await wait(page, `fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId), {cache: "no-store"})
+        .then(r => r.json()).then(data => data.inProgress === false && data.messages?.length === ${expectedMessages})`,
+        "the saved " + surface + " search before returning to SIA");
       console.log(surface, "opened the expected search in the same YouTube tab:", tab.title);
       await page.send("Target.activateTarget", { targetId: siaId });
       await wait(page, "!document.hidden", "the original SIA tab");
