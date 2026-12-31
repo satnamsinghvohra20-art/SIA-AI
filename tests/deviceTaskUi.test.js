@@ -10,6 +10,38 @@ const pollEnd = appSource.indexOf("\nif (deviceControlBtn)", pollStart);
 assert.notEqual(pollStart, -1, "device task polling must exist");
 assert.notEqual(pollEnd, -1, "device task polling should have a clear boundary");
 const pollFunction = appSource.slice(pollStart, pollEnd);
+const commandFunction = appSource.slice(appSource.indexOf("async function executeDeviceInstruction("), appSource.indexOf("\nif (deviceForm)"));
+
+test("command rejections stop immediately and a timed-out receipt checks only the saved reply", async () => {
+  for (const [status, expected] of [
+    [401, [false, "login"]],
+    [403, ["error", false]],
+    ["timeout", [30_000, "history"]],
+  ]) {
+    const events = [];
+    const noop = () => {};
+    const context = {
+      activeConversationId: "chat", historyGeneration: 1, chatWorkWatch: null,
+      deviceLog: { dataset: {} }, deviceRunBtn: { disabled: false },
+      cancelVoiceCapture: noop, clearDeviceWorkingLine: noop, hideConfirmCard: noop,
+      crypto: { randomUUID: () => "turn" }, whatsAppSubmissionId: noop,
+      setDeviceBusy: busy => events.push(busy),
+      deviceLogLine: (_, kind) => { if (kind === "error") events.push("error"); },
+      showLogin: () => events.push("login"), watchChatWork: () => events.push("history"),
+      AbortSignal: { timeout: ms => ({ ms }) },
+      fetch: async (url, options) => {
+        events.push(options.method);
+        if (status === "timeout") {
+          events.push(options.signal?.ms);
+          throw new Error("Timed out");
+        }
+        return new Response("<html>Access denied</html>", {status});
+      },
+    };
+    await vm.runInNewContext(`${commandFunction}\nexecuteDeviceInstruction('list running apps')`, context);
+    assert.deepEqual(events, [true, "POST", ...expected]);
+  }
+});
 
 function createPollContext(responses) {
   const requests = [];
@@ -95,6 +127,49 @@ test("a missing task record reports uncertainty instead of inviting a duplicate 
   assert.equal(context.deviceCurrentTask.status, "error");
   assert.match(context.deviceCurrentTask.finalAnswer, /check the device before retrying/i);
   assert.equal(applied.length, 1);
+});
+
+test("missing or repeatedly unavailable status falls back once and never repeats a device command", async () => {
+  for (const responses of [
+    [{ status: 404 }],
+    [{ status: 410 }],
+    [new Error("offline"), {status: 503}, {snapshot: {taskId: "wrong", status: "done", finalAnswer: "Unrelated"}}],
+  ]) {
+    const expectedCount = responses.length;
+    // A final sentinel prevents an unbounded loop if failures aren't counted.
+    responses.push({ snapshot: { taskId: "task-ui-1", status: "done", finalAnswer: "Unexpected fourth read" } });
+    const { context, requests, applied } = createPollContext(responses);
+    let recoveries = 0;
+    context.recover = () => { recoveries++; };
+    await vm.runInNewContext(`${pollFunction}\npollDeviceTask("task-ui-1", { onStatusLost: recover })`, context);
+    assert.equal(recoveries, 1);
+    assert.equal(requests.length, expectedCount);
+    assert.ok(requests.every(({url, options}) => url === "/api/device/task/task-ui-1" && !options.method));
+    assert.deepEqual(applied, []);
+  }
+});
+
+test("access denial cannot trigger history fallback or another status read", async () => {
+  for (const status of [400, 401, 403]) {
+    const { context, requests, applied } = createPollContext([{ status }]);
+    context.recover = () => assert.fail("unexpected recovery");
+    await vm.runInNewContext(`${pollFunction}\npollDeviceTask("task-ui-1", { onStatusLost: recover })`, context);
+    assert.equal(requests.length, 1);
+    if (status === 401) assert.equal(context.loginShown, true);
+    else assert.equal(applied[0].status, "error");
+  }
+});
+
+test("a healthy running update resets the status failure count", async () => {
+  const fault = { status: 503 };
+  const snapshot = {taskId: "task-ui-1", status: "running"};
+  const {context, requests, applied} = createPollContext([
+    fault, fault, {snapshot}, fault, fault, {snapshot:{...snapshot, status:"done", finalAnswer:"Verified"}}
+  ]);
+  context.recover = () => assert.fail("valid progress should reset the failure count");
+  await vm.runInNewContext(`${pollFunction}\npollDeviceTask("task-ui-1", { onStatusLost: recover })`, context);
+  assert.equal(requests.length, 6);
+  assert.deepEqual(applied.map(s=>s.status), ["running", "done"]);
 });
 
 test("temporary task-status network failures retry without starting another action", async () => {

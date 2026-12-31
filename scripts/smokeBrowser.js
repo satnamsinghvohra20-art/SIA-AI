@@ -452,6 +452,49 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     })()`);
     if (requests.length !== 3 || !recovered) throw new Error("Repeated, reordered or mismatched device result.");
     console.log("Device Control recovered automatically after a dropped reply and a failed history read. No repeated PC action.");
+    // Lose the task ID or the status channel after a real background task
+    // starts, leaving the chat and simulated device connection intact.
+    for (const [code, expectedReads] of [[404, 1], [503, 3], ["missing ID", 0]]) {
+      const prior = requests.length;
+      const label = "Saved inventory " + code;
+      await devtools.evaluate(`(() => {
+        const original = window.fetch;
+        const probe = window.statusDrop = { original, sends: 0, reads: 0 };
+        window.fetch = async (url, options) => {
+          if (url === "/api/device/command") {
+            probe.sends++;
+            const response = await original(url, options);
+            const data = await response.clone().json();
+            if (data.status === "running") probe.path = "/api/device/task/" + data.taskId;
+            if (probe.path && ${expectedReads === 0}) return Response.json({status: "running"});
+            return response;
+          }
+          if (probe.path && url === probe.path) {
+            probe.reads++;
+            return Response.json({error: "Simulated status outage"}, {status: ${Number(code) || 503}});
+          }
+          return original(url, options);
+        };
+        deviceInstruction.value = "list running apps";
+        deviceRunBtn.click();
+        return true;
+      })()`);
+      await waitForPageValue(devtools, expectedReads ? "statusDrop.reads > 0" : "statusDrop.path && Boolean(chatWorkWatch)",
+        "an acknowledged background task");
+      if (requests[prior]?.action !== "list_running_apps") throw new Error("Missing background inventory request");
+      pc.send(JSON.stringify({id: requests[prior].id, ok: true, result: {windows: [{name: label}]}}));
+      await waitForPageValue(devtools, `!deviceRunBtn.disabled || statusDrop.reads > ${expectedReads}`, "status recovery");
+      const result = await devtools.evaluate(`(() => {
+        window.fetch = statusDrop.original;
+        const replies = [...chatWindow.querySelectorAll(".msg.assistant")].filter(el => el.innerText.includes(${JSON.stringify(label)}));
+        return [statusDrop.sends, statusDrop.reads, deviceLog.innerText.includes(${JSON.stringify(label)}),
+          replies.length, !sendBtn.disabled && !deviceRunBtn.disabled && !deviceInstruction.value];
+      })()`);
+      if (requests.length !== prior + 1 || JSON.stringify(result) !== JSON.stringify([1, expectedReads, true, 1, true])) {
+        throw new Error("Status " + code + " lost or repeated a device result: " + JSON.stringify(result));
+      }
+      console.log("Recovered the exact saved result once.", { scenario: code, statusReads: expectedReads });
+    }
     await waitForPageValue(devtools, 'desktopPairTarget.textContent.includes("Browser-Smoke-PC") && !desktopPairBtn.disabled', "the connected PC name");
     await devtools.evaluate("desktopPairBtn.click(); true");
     await waitForPageValue(devtools, 'desktopPairStatus.querySelector("code") && !desktopPairCopy.hidden ? true : null', "the second PC command");

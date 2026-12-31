@@ -208,6 +208,21 @@ test("a recovered next step requires a separate decision and cannot reuse a prio
   assert.deepEqual(replies, ["Second step declined."]);
 });
 
+test("unavailable approval status stops checking without repeating or claiming the decision", async () => {
+  const { ctx, review, replies } = start();
+  const methods = [];
+  ctx.fetch = async (_url, options) => {
+    methods.push(options.method || "GET");
+    if (methods.length > 4) return {ok:false, status:404};
+    throw new Error("Connection lost");
+  };
+  await review.card.children[1].children[0].listeners.click();
+  assert.deepEqual(methods, ["POST", "GET", "GET", "GET"]);
+  assert.equal(review.dialog.open, false);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /check the device before retrying/i);
+});
+
 test("a missing approval status closes the stale prompt and warns without resubmitting", async () => {
   const { ctx, review, replies } = start();
   let sent = 0;

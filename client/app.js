@@ -4853,14 +4853,29 @@ async function pollDeviceTask(taskId, {
   isCurrent = () => deviceCurrentTask?.taskId === taskId && deviceCurrentTask.status === "running",
   onUpdate = applyTaskSnapshot,
   onWait = text => deviceLogLine(text, "info"),
+  onStatusLost = null,
   reviewChat = null,
 } = {}) {
   // New servers wait for the next result on the status read itself. Keep
   // local pacing for older servers, review requests and network errors.
   let retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
   let delayBeforeRead = false;
-  let waitingNoticeShown = false;
+  let failures = 0;
   const query = reviewChat ? "?review=1&conversationId=" + encodeURIComponent(reviewChat) : "";
+
+  function stopPolling(canRecover) {
+    if (!isCurrent()) return;
+    if (canRecover && onStatusLost) return onStatusLost();
+    // Approval checks don't have a new turn ID. Never assume a decision
+    // succeeded or send it a second time when the status is unavailable.
+    const finalAnswer = "SIA lost the task status. Check the device before retrying so an action is not repeated.";
+    const lost = {
+      taskId, statusLost: true, status: "error", finalAnswer, pendingConfirmation: null,
+      log: [{ type: "error", content: finalAnswer }],
+    };
+    onUpdate(lost);
+    return lost;
+  }
 
   while (isCurrent()) {
     if (delayBeforeRead) await new Promise((resolve) => setTimeout(resolve, retryDelay));
@@ -4879,33 +4894,23 @@ async function pollDeviceTask(taskId, {
         showLogin();
         return;
       }
-      if ([400, 403, 404, 410].includes(response.status)) {
-        const finalAnswer = "SIA lost the task status. Check the device before retrying so an action is not repeated.";
-        snapshot = {
-          taskId,
-          statusLost: true,
-          status: "error",
-          finalAnswer,
-          pendingConfirmation: null,
-          log: [{ type: "error", content: finalAnswer }],
-        };
-      } else {
-        if (!response.ok) throw new Error("Task status is temporarily unavailable.");
-        snapshot = await response.json();
-        const matches = snapshot?.taskId === taskId || (reviewChat && snapshot?.reviewedFrom === taskId && snapshot.taskId);
-        if (!matches || !validTaskStatus(snapshot)) {
-          throw new Error("Invalid task status.");
-        }
-        delayBeforeRead = response.headers?.get?.("X-SIA-Waited") !== "1";
+      if (response.status === 400 || response.status === 403) return stopPolling(false);
+      if (response.status === 404 || response.status === 410) return stopPolling(true);
+      if (!response.ok) throw new Error("Task status is temporarily unavailable.");
+      snapshot = await response.json();
+      const matches = snapshot?.taskId === taskId || (reviewChat && snapshot?.reviewedFrom === taskId && snapshot.taskId);
+      if (!matches || !validTaskStatus(snapshot)) {
+        throw new Error("Invalid task status.");
       }
+      delayBeforeRead = response.headers?.get?.("X-SIA-Waited") !== "1";
       retryDelay = DEVICE_TASK_POLL_INTERVAL_MS;
-      waitingNoticeShown = false;
+      failures = 0;
     } catch {
       if (!isCurrent()) return;
+      if (++failures >= 3) return stopPolling(true);
       retryDelay = Math.min(Math.round(retryDelay * 1.7), 5000);
-      if (!waitingNoticeShown) {
+      if (failures === 1) {
         onWait("SIA is still checking this task and will reconnect automatically.");
-        waitingNoticeShown = true;
       }
       continue;
     }
@@ -4970,7 +4975,21 @@ async function executeDeviceInstruction(instruction) {
   if (!instruction || deviceRunBtn.disabled || chatWorkWatch) return;
   cancelVoiceCapture();
   const generation = historyGeneration;
+  const conversationId = activeConversationId;
   const clientTurnId = globalThis.crypto?.randomUUID?.();
+
+  function recoverDeviceReply() {
+    if (generation !== historyGeneration || conversationId !== activeConversationId) return;
+    deviceCurrentTask = null;
+    clearDeviceWorkingLine();
+    if (clientTurnId) {
+      deviceWorkingLine = deviceLogLine("Checking the saved result without repeating the action…", "pending");
+      watchChatWork(conversationId, generation, true, clientTurnId);
+      return;
+    }
+    deviceLogLine("Connection lost. Check this chat's history before repeating the action.", "error");
+    setDeviceBusy(false);
+  }
 
   clearDeviceWorkingLine();
   deviceLog.innerHTML = "";
@@ -4984,24 +5003,30 @@ async function executeDeviceInstruction(instruction) {
     const res = await fetch("/api/device/command", {
       method: "POST",
       credentials: "same-origin",
+      signal: globalThis.AbortSignal?.timeout?.(30_000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction, background: true, waitForResult: true, conversationId: activeConversationId, clientTurnId,
+      body: JSON.stringify({ instruction, background: true, waitForResult: true, conversationId, clientTurnId,
         whatsAppSendId: whatsAppSubmissionId(instruction) }),
     });
-    if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
-    const data = await res.json();
     if (generation !== historyGeneration) return;
-
     if (res.status === 401) {
       clearDeviceWorkingLine();
       setDeviceBusy(false);
       showLogin();
       return;
     }
+    if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
+    // A proxy can reject a command with an HTML page. A definite rejection
+    // must not initiate recovery for an action that never started.
+    const data = await res.json().catch(error => {
+      if (res.status >= 400 && res.status < 500) return null;
+      throw error;
+    });
+    if (generation !== historyGeneration) return;
     if (!res.ok) {
-      if ([502, 503, 504].includes(res.status) && !data.error) throw new Error("Device reply unavailable");
+      if ([502, 503, 504].includes(res.status) && !data?.error) throw new Error("Device reply unavailable");
       clearDeviceWorkingLine();
-      deviceLogLine(data.error || "Something went wrong.", "error");
+      deviceLogLine(data?.error || (res.status === 403 ? "Access denied for this device action." : "Device request failed (" + res.status + ")."), "error");
       setDeviceBusy(false);
       return;
     }
@@ -5017,23 +5042,19 @@ async function executeDeviceInstruction(instruction) {
       return;
     }
 
+    if (!validTaskStatus(data) || (["running", "awaiting_confirmation"].includes(data.status) && !data.taskId)) {
+      return recoverDeviceReply();
+    }
     applyTaskSnapshot(data, instruction);
-    if (data.status === "running" && data.taskId) {
-      await pollDeviceTask(data.taskId);
+    if (data.status === "running") {
+      const result = await pollDeviceTask(data.taskId, { onStatusLost: recoverDeviceReply });
+      if (!result) return;
     }
     if (generation === historyGeneration && deviceCurrentTask?.status !== "awaiting_confirmation") {
       deviceInstruction.value = "";
     }
-  } catch (err) {
-    if (generation !== historyGeneration) return;
-    clearDeviceWorkingLine();
-    if (clientTurnId) {
-      deviceWorkingLine = deviceLogLine("Connection lost. Checking the saved result without repeating the action…", "pending");
-      watchChatWork(activeConversationId, generation, true, clientTurnId);
-      return;
-    }
-    deviceLogLine("Connection lost. Check this chat's history before repeating the action.", "error");
-    setDeviceBusy(false);
+  } catch {
+    recoverDeviceReply();
   }
 }
 
