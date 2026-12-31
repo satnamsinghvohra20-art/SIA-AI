@@ -11,7 +11,6 @@ const { mergeTaskPlaybook, playbookMessage } = require("./taskPlaybook");
 
 const DATA_DIR = resolveDataDirectory();
 const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
-const ROOT_BRAIN_MD_PATH = path.join(__dirname, "..", "..", "brain.md");
 
 const RECENT_MESSAGE_LIMIT = 20; // keep this many raw messages before folding into summary
 const MODEL_CONTEXT_RECENT_LIMIT = 8; // send the latest four turns; retrieve older relevant turns separately
@@ -163,7 +162,20 @@ function readHistory(sessionId, { before, limit = 50 } = {}) {
 }
 
 function exportHistory(sessionId) {
-  return loadHistoryCache(sessionId).slice();
+  // The interactive history reader tolerates fragments and caches the usable
+  // lines. An export must recheck the source and never imply it is complete
+  // if any saved turn could not be decoded.
+  const file = historyPath(sessionId);
+  if (!fs.existsSync(file)) return loadHistoryCache(sessionId).slice();
+  const messages = fs.readFileSync(file, "utf8").split("\n").filter(line => line.trim()).map(line => {
+    const message = JSON.parse(line);
+    if (typeof message?.role !== "string" || typeof message.content !== "string") {
+      throw new Error("Invalid transcript record.");
+    }
+    return message;
+  });
+  indexHistoryIds(messages);
+  return messages;
 }
 
 function replaceRecentUserMessage(sessionId, messageId, content) {
@@ -305,7 +317,7 @@ function atomicWriteText(filePath, text) {
   replaceMemoryFile(tmp, filePath);
 }
 
-function readState(sessionId = DEFAULT_SESSION) {
+function readState(sessionId = DEFAULT_SESSION, { forExport = false } = {}) {
   ensureSessionDir(sessionId);
   const p = statePath(sessionId);
   if (!fs.existsSync(p)) {
@@ -316,7 +328,11 @@ function readState(sessionId = DEFAULT_SESSION) {
   try {
     const raw = fs.readFileSync(p, "utf-8");
     const saved = JSON.parse(raw);
+    if (forExport && (!saved || typeof saved !== "object" || Array.isArray(saved))) {
+      throw new Error("Invalid saved state.");
+    }
     const state = { ...defaultState(), ...saved, task_playbook: mergeTaskPlaybook(saved.task_playbook) };
+    if (forExport) return state;
     if (JSON.stringify(state.task_playbook) !== JSON.stringify(saved.task_playbook)) {
       // A failed migration write must not discard a readable conversation.
       try { writeState(sessionId, state); }
@@ -329,6 +345,7 @@ function readState(sessionId = DEFAULT_SESSION) {
     // Corrupt/unreadable state should never crash the app — fall back clean
     // and log the failure into the fresh state's blockers so it's visible.
     logStructuredEvent("memory.state", { action: "read", status: "failed", code: err?.code || "STATE_READ_FAILED" });
+    if (forExport) throw new Error("Saved state could not be exported.");
     const fresh = defaultState();
     fresh.blockers.push({
       at: new Date().toISOString(),
@@ -356,9 +373,8 @@ function writeState(sessionId = DEFAULT_SESSION, state) {
 /**
  * Regenerates the human-readable brain.md snapshot for this session.
  * Per-session snapshots live at data/sessions/<id>/brain.md so multiple
- * concurrent users never overwrite each other's snapshot. The DEFAULT_SESSION
- * (cli / loop.js runs) also mirrors its snapshot into the root brain.md,
- * since that's the file a human running the CLI loop actually looks at.
+ * concurrent users never overwrite each other's snapshot. CLI notes belong
+ * in the private session folder too. The root guide is tracked by Git.
  */
 function regenerateBrainMdSnapshot(sessionId, state) {
   const marker = "<!-- AUTO-GENERATED SNAPSHOT — DO NOT EDIT BELOW THIS LINE -->";
@@ -404,19 +420,6 @@ ${state.last_updated}
 
   // Per-session snapshot file
   atomicWriteText(sessionBrainMdPath(sessionId), `${marker}\n\n${snapshotBody}`);
-
-  // Root brain.md keeps the hand-written spec + mirrors only the CLI/default
-  // session's snapshot, so it stays a single readable file for the common
-  // "I ran loop.js, let me check brain.md" case without every web session
-  // fighting over the same file.
-  if (sessionId === DEFAULT_SESSION) {
-    let existing = "";
-    if (fs.existsSync(ROOT_BRAIN_MD_PATH)) {
-      existing = fs.readFileSync(ROOT_BRAIN_MD_PATH, "utf-8");
-    }
-    const specPart = existing.split(marker)[0].trimEnd();
-    atomicWriteText(ROOT_BRAIN_MD_PATH, `${specPart}\n\n${marker}\n\n${snapshotBody}`);
-  }
 }
 
 function startTask(sessionId, goal, planSteps = []) {

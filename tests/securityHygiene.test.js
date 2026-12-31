@@ -17,6 +17,7 @@ test("tracked files contain no common live provider tokens", () => {
   ];
 
   for (const file of tracked) {
+    assert.doesNotMatch(file, /(?:^|\/)sia-memory-backup-.*\.json$|\.dpapi$/i);
     const stat = fs.statSync(file);
     if (stat.size > 5 * 1024 * 1024) continue;
     const content = fs.readFileSync(file, "utf8");
@@ -26,12 +27,29 @@ test("tracked files contain no common live provider tokens", () => {
 });
 
 test("local secrets and per-session memory stay ignored while the sample env remains tracked", () => {
-  const ignored = spawnSync("git", ["check-ignore", "--no-index", ".env", ".env.production", "data/sessions/example/brain-state.json"], {
+  const paths = [
+    ".env", ".env.production", "data/sessions/example/brain-state.json",
+    "sia-memory-backup-2026-08-01.json", "data/sia-memory-backup-2026-08-01 (1).json",
+    "data/private.dpapi", "SIA-Backups/recovery.json", "backups/session.json",
+  ];
+  const ignored = spawnSync("git", ["check-ignore", "--no-index", ...paths], {
     encoding: "utf8",
   });
   assert.equal(ignored.status, 0, "secret and session-memory paths should be ignored by Git");
-  assert.equal(ignored.stdout.trim().split(/\r?\n/).length, 3);
+  assert.equal(ignored.stdout.trim().split(/\r?\n/).length, paths.length);
 
   const sample = spawnSync("git", ["check-ignore", "--no-index", ".env.example"], { encoding: "utf8" });
   assert.notEqual(sample.status, 0, ".env.example must remain available as a safe template");
+});
+
+test("build context excludes environment files, private snapshots and local state", () => {
+  const dockerfile = fs.readFileSync("Dockerfile", "utf8");
+  assert.match(dockerfile, /^RUN npm ci [^\r\n]*--ignore-scripts\s*$/m);
+  assert.doesNotMatch(dockerfile, /\|\|\s*npm install/);
+  const rules = new Set(fs.readFileSync(".dockerignore", "utf8").split(/\r?\n/));
+  for (const rule of [".env", ".env.*", "**/.env", "**/.env.*", "*.dpapi", "**/*.dpapi",
+    "sia-memory-backup-*.json", "**/sia-memory-backup-*.json", "data/accounts/", "data/sessions/",
+    "data/knowledge.json", "data/live-status.json", "data/device/paired/"]) {
+    assert.ok(rules.has(rule), "Missing exclusion for " + rule);
+  }
 });

@@ -26,7 +26,7 @@ async function planTask(goal) {
       .filter(Boolean);
     return lines.length > 0 ? lines : [goal];
   } catch (err) {
-    console.error("loop: planning failed, falling back to single-step plan:", err.message);
+    console.error("Planning failed. Falling back to one step.");
     return [goal];
   }
 }
@@ -60,11 +60,11 @@ async function runLoop(goal) {
   let state = brain.readState(sessionId);
 
   if (state.current_task.status !== "in_progress" || !state.plan.length) {
-    console.log(`Starting new task: ${goal}`);
+    console.log("Starting a new task.");
     const planSteps = await planTask(goal);
     state = brain.startTask(sessionId, goal, planSteps);
   } else {
-    console.log(`Resuming task: ${state.current_task.goal}`);
+    console.log("Resuming a task.");
   }
 
   let iterations = 0;
@@ -79,7 +79,7 @@ async function runLoop(goal) {
     }
 
     const step = state.plan[nextStepIndex];
-    console.log(`\n[step ${nextStepIndex + 1}/${state.plan.length}] ${step.text}`);
+    console.log(`\n[step ${nextStepIndex + 1}/${state.plan.length}]`);
 
     try {
       const result = await executeStep(sessionId, step.text, state);
@@ -90,8 +90,8 @@ async function runLoop(goal) {
     } catch (err) {
       // A failed step becomes a logged blocker, NOT a crashed process.
       // The loop moves on so one bad step doesn't kill the whole run.
-      console.error(`  ✗ step failed: ${err.message}`);
-      brain.logBlocker(sessionId, `Step "${step.text}" failed: ${err.message}`);
+      console.error("Step failed. See the private CLI task log.");
+      brain.logBlocker(sessionId, `Step ${nextStepIndex + 1} failed. Check the provider and task settings.`);
       brain.markStepDone(sessionId, nextStepIndex); // mark done so the loop doesn't spin forever on the same failure
     }
 
@@ -114,11 +114,11 @@ if (require.main === module) {
     process.exit(1);
   }
   runLoop(goal)
-    .then(() => console.log("\nLoop finished. See brain.md for the full result."))
+    .then(() => console.log("\nLoop finished. See sessions/cli/brain.md in the SIA data folder."))
     .catch((err) => {
       // Even a top-level unexpected failure gets logged into brain, not just stderr
-      brain.logBlocker(brain.DEFAULT_SESSION, `Loop crashed: ${err.message}`);
-      console.error("Loop crashed:", err);
+      brain.logBlocker(brain.DEFAULT_SESSION, "Task loop stopped unexpectedly.");
+      console.error("Task loop stopped unexpectedly. Check the private CLI task log.");
       process.exit(1);
     });
 }

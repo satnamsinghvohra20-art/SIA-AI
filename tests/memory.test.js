@@ -21,6 +21,12 @@ test("chat archives paginate, recall older turns, and keep memory session-privat
   const brain = require(brainPath);
   const graph = brain.knowledgeGraph;
 
+  const guide = path.resolve(__dirname, "../brain.md");
+  const beforeGuide = await fs.readFile(guide, "utf8");
+  brain.startTask(brain.DEFAULT_SESSION, "Private CLI task", ["Private CLI step"]);
+  assert.match(await fs.readFile(path.join(dataDir, "sessions", "cli", "brain.md"), "utf8"), /Private CLI task/);
+  assert.equal(await fs.readFile(guide, "utf8"), beforeGuide);
+
   t.after(async () => {
     for (const [p, original] of originals) {
       delete require.cache[p];

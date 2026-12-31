@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Install dependencies first (leverage Docker cache)
 COPY package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund --ignore-scripts || npm install --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund --ignore-scripts
 
 # Copy application source
 COPY client ./client

@@ -91,6 +91,10 @@ const app = express();
 // Railway places one trusted reverse proxy in front of the app.
 app.set("trust proxy", 1);
 app.use(createRequestLogger());
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  next();
+});
 app.use(cookieParser());
 app.use(express.json({
   limit: "1mb",
@@ -1765,7 +1769,7 @@ app.get("/api/memory/export", (req, res) => {
       const memorySessionId = conversations.resolveSessionId(req.sessionId, conversation.id);
       return {
         conversation,
-        state: brain.readState(memorySessionId),
+        state: brain.readState(memorySessionId, { forExport: true }),
         messages: brain.exportHistory(memorySessionId),
       };
     });
@@ -1776,6 +1780,9 @@ app.get("/api/memory/export", (req, res) => {
       knowledge: knowledgeGraph.readKnowledge(req.sessionId),
       conversations: conversationBackups,
     };
+    if (!backup.knowledge || typeof backup.knowledge !== "object" || Array.isArray(backup.knowledge)) {
+      throw new Error("Invalid knowledge file.");
+    }
     const date = backup.exportedAt.slice(0, 10);
     res.set("Cache-Control", "no-store, private");
     res.set("Content-Type", "application/json; charset=utf-8");

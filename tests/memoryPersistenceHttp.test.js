@@ -247,7 +247,11 @@ test("chat history and knowledge memory survive a server restart on persistent s
   const unauthenticatedForget = await fetch(`${server.base}/api/memory/context?conversationId=${encodeURIComponent(conversation.id)}`, { method: "DELETE" });
   assert.equal(unauthenticatedForget.status, 401);
 
-  const backupResponse = await fetch(`${server.base}/api/memory/export`, { headers: { Cookie: cookie } });
+  const exportUrl = server.base + "/api/memory/export";
+  const denied = await fetch(exportUrl);
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get("cache-control") || "", /no-store/);
+  const backupResponse = await fetch(exportUrl, { headers: { Cookie: cookie } });
   assert.equal(backupResponse.status, 200);
   assert.match(backupResponse.headers.get("content-disposition"), /attachment; filename="sia-memory-backup-/);
   assert.match(backupResponse.headers.get("cache-control"), /no-store/);
@@ -259,6 +263,25 @@ test("chat history and knowledge memory survive a server restart on persistent s
 
   const originalSessionId = cookie.match(/(?:^|;\s*)sia_session=([^;]+)/)?.[1];
   assert.ok(originalSessionId);
+  // Even after a successful cached read, a damaged file must stop an export.
+  const folderForBackup = path.join(dataDir, "sessions", originalSessionId + "_" + conversation.id.replace(/-/g, ""));
+  for (const name of ["chat-history.jsonl", "brain-state.json"]) {
+    const file = path.join(folderForBackup, name);
+    const saved = await fs.readFile(file, "utf8");
+    try {
+      const damaged = saved + "\nprivate-incomplete-line";
+      await fs.writeFile(file, damaged);
+      const result = await fetch(exportUrl, { headers: { Cookie: cookie } });
+      assert.equal(result.status, 500);
+      assert.equal(result.headers.get("content-disposition"), null);
+      assert.doesNotMatch(await result.text(), /private-incomplete-line|Orchid archive/);
+      assert.doesNotMatch(server.getOutput(), /private-incomplete-line/);
+      assert.equal(await fs.readFile(file, "utf8"), damaged);
+    } finally { await fs.writeFile(file, saved); }
+  }
+  const again = await fetch(exportUrl, { headers: { Cookie: cookie } });
+  assert.equal(again.status, 200);
+  assert.deepEqual((await again.json()).conversations, backup.conversations);
   await stopServer(server.child);
   server = await startServer(t, dataDir);
 

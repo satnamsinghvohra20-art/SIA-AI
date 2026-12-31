@@ -28,3 +28,15 @@ test("request logger returns a correlation id and logs route/status/duration wit
   }]);
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
+
+test("unmatched request paths never record private path segments", () => {
+  const events = [];
+  const res = new EventEmitter();
+  res.statusCode = 404;
+  res.setHeader = () => {};
+  createRequestLogger({ log: line => events.push(JSON.parse(line)) })(
+    { method: "GET", path: "/unknown/private-export-name" }, res, () => {});
+  res.emit("finish");
+  assert.equal(events[0].path, "[unmatched]");
+  assert.doesNotMatch(JSON.stringify(events), /private-export-name/);
+});

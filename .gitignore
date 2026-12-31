@@ -40,3 +40,9 @@ local.properties
 
 data/knowledge.json
 data/live-status.json
+
+# Private SIA memory exports
+sia-memory-backup-*.json
+*.dpapi
+SIA-Backups/
+backups/

@@ -166,7 +166,7 @@ a chat request are available through the studio only.
 
 ```
 sia-ai/
-├── brain.md                 # human-readable memory spec + live CLI-session snapshot
+├── brain.md                 # memory guide and static example
 ├── server/
 │   ├── index.js             # Express server + API routes, auth + rate-limit wiring
 │   ├── router.js            # orchestration: classify -> pick model -> call it
@@ -216,10 +216,11 @@ It breaks the goal into steps, executes one per cycle through Sia's normal
 router, and writes state to disk after every single step. If it crashes or
 you kill it mid-run, re-run the same command — it resumes from the first
 unfinished step instead of starting over. A step that fails gets logged
-under `blockers` in `brain.md` and the loop moves on, instead of dying.
+under `blockers` in the private session snapshot and the loop moves on.
 
-Read `brain.md` any time to see exactly what Sia is doing — current task,
-plan checklist, decision log, and any blockers needing your attention.
+Read `sessions/cli/brain.md` in your SIA data directory to check the current
+task, plan, decisions and blockers. Keep that file private. The root
+`brain.md` is a tracked reference guide.
 
 ## Auth & sessions
 
@@ -493,7 +494,17 @@ For hosted deployments, set `SIA_DATA_DIR` to a persistent disk mount path, or u
 
 As an alternative to a mounted disk, set `NEON_DATABASE_URL` to a Neon PostgreSQL connection string. SIA stores only the knowledge graph, conversation index, task state, and chat transcripts in the `sia_memory_files` table; device files, uploads, and credentials are excluded. The app restores these files before serving authenticated routes and waits for database writes before completing responses. Neon Free currently has storage and compute limits, so monitor its dashboard if your chat archive grows.
 
-To move an existing account's chat history, download its private backup from **Memory Graph → Download backup**, then run `node scripts/importNeonMemoryBackup.js <backup-file>` with `NEON_DATABASE_URL` set in your local `.env`. The script validates the backup and imports only allowlisted memory records. Treat the backup and database URL as private; neither belongs in Git.
+### Private memory backup and recovery
+
+**One session.** The download in **Memory Graph → Download backup** is a plaintext JSON file. Keep it outside the checkout and protect it like the conversations it contains. Validate it offline with `node scripts/importNeonMemoryBackup.js <file> --check-only`. To import, set the intended target in `NEON_DATABASE_URL` and run the same command without `--check-only`. The transaction stops if any keys already exist. Use `--replace-existing` only after checking the target and backing up its current contents. It overwrites matching keys, including the conversation list.
+
+**All stored sessions on Windows.** The following commands use Windows account protection for the contents of the configured database's `sia_memory_files` table. They cover chat histories, indexes, knowledge and brain state. Keep separate recovery arrangements for credentials, accounts, paired devices and any other data. Anyone running programs under the same Windows account may be able to open the copy. Losing the profile can prevent recovery.
+
+1. From this directory, run `node --use-system-ca scripts/memorySnapshot.js create <private-folder>` with the source configured in `NEON_DATABASE_URL` or `DATABASE_URL`. Choose a folder outside the checkout. The utility reads the table once and verifies the encrypted file against the original bytes.
+2. Verify a file later under the same Windows profile with `node scripts/memorySnapshot.js verify <file.dpapi>`. This is an offline check.
+3. To rehearse recovery, point `SIA_RESTORE_DATABASE_URL` at a separate, empty Neon database and run `node --use-system-ca scripts/memorySnapshot.js restore <file.dpapi>`. The target must have no `sia_memory_files` table. Creation and import run together in a transaction. Use a separate test instance with an empty data directory to check restored chats before switching any live service.
+
+Keep database URLs out of command arguments, logs and Git. A local snapshot is a point-in-time copy. It does not automatically capture new messages or protect against losing the computer.
 
 OpenRouter paid inference stays disabled by default (`SIA_FREE_ONLY=true`). If you explicitly opt in with `SIA_FREE_ONLY=false`, configure Neon and `SIA_DAILY_SPEND_LIMIT_USD` (default `$0.25`) for the durable daily ledger. Each paid text request is rate-capped against the remaining allowance; paid image/audio inputs are rejected by this guard. Requests without usage cost are held against the day’s allowance rather than treated as free. This guard covers OpenRouter chat completions, not Runway, ElevenLabs, or other paid services.
 

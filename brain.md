@@ -28,10 +28,9 @@ without a markdown parser breaking on a stray `#` in your chat. So:
   via `loop.js` directly — so autonomous CLI runs never collide with, or
   leak into, any browser session's memory.
 - **`data/sessions/<id>/brain.md`** — per-session human-readable snapshot.
-- **`brain.md`** (this file, project root) — the hand-written spec above
-  this line, plus a mirrored snapshot of the `cli` session specifically
-  (since that's the one you're usually checking by eye after running
-  `loop.js`). Web session snapshots live only under `data/sessions/`.
+- **`brain.md`** (this file, project root) is the tracked reference guide.
+  For private CLI task notes, open `sessions/cli/brain.md` under the SIA
+  data directory. Each web session also has its own private snapshot.
 
 Never hand-edit a `brain.md` snapshot expecting Sia to read it back — edit
 the JSON (or just talk to Sia; it updates its own state).
@@ -111,7 +110,7 @@ Or import `runLoop()` into your own script/cron job.
 
 ## Files added
 
-- `brain.md` — this file (human-readable, auto-regenerated below the marker)
+- `brain.md` — this guide, with a static example below the marker
 - `data/sessions/<id>/brain-state.json` — per-session machine state
   (git-ignore `data/` — it now contains real per-user chat content, not just
   your own CLI runs)

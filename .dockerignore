@@ -14,8 +14,19 @@ yarn-error.log*
 
 # Environment & local secrets (pass via docker-compose or -e)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+**/.env
+**/.env.*
+sia-memory-backup-*.json
+**/sia-memory-backup-*.json
+*.dpapi
+**/*.dpapi
+SIA-Backups/
+**/SIA-Backups/
+backups/
+**/backups/
+data/live-status.json
 
 # Temporary & test files
 test*.js
