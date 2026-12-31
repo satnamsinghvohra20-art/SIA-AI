@@ -76,6 +76,8 @@ async function checkRelease(url) {
     if ((await response.json()).role !== "visitor") throw new Error("Expected signed-out role");
   });
   check("/api/conversations", 401);
+  check("/api/browser-companion/status", 401);
+  check("/api/browser-companion/pair", 401, null, "POST");
   check("/api/desktop-companion/status", 401);
   check("/api/voice/prepare-pc", 401, null, "POST");
   check("/api/voice/transcribe/pc", 401, null, "POST");

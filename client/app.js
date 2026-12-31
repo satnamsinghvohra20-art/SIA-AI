@@ -26,7 +26,7 @@ ownerSignout.addEventListener("click", async () => {
 });
 accountsButton.addEventListener("click", () => { location.assign("/accounts.html"); });
 window.addEventListener("storage", event => {
-  if (event.key === "sia-account-changed") location.replace("/");
+  if (event.key === "sia-account-changed") showLogin();
 });
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 const newChatBtn = document.getElementById("new-chat-btn");
@@ -36,8 +36,8 @@ const chatHistoryItems = document.getElementById("chat-history-items");
 const chatHistorySearch = document.getElementById("chat-history-search");
 const ACTIVE_CONVERSATION_KEY = "sia_active_conversation";
 let activeConversationId = localStorage.getItem(ACTIVE_CONVERSATION_KEY) || "default";
-// Keep ordinary drafts in this signed-in tab only. Never persist unsent
-// instructions or turn edits, attachments or workflow forms into plain sends.
+// Keep drafts in this signed-in tab only, including files and unsent cards.
+// Never write them to web storage or turn edits into new messages.
 const conversationDrafts = new Map();
 let conversationItems = [];
 let historyGeneration = 0;
@@ -682,17 +682,38 @@ async function initializeConversations() {
 }
 
 function rememberConversationDraft() {
-  if (input.value.trim() && !editingMessageId && !pendingAttachedFiles.length && !matchingWorkflow()) {
-    conversationDrafts.set(activeConversationId, input.value);
+  const cards = [...chatWindow.querySelectorAll(".unsent-draft")];
+  const message = editingMessageId ? "" : input.value;
+  const files = editingMessageId ? [] : pendingAttachedFiles;
+  if (message.trim() || files.length || cards.length) {
+    conversationDrafts.set(activeConversationId, {
+      message, files, cards, workflow: !editingMessageId && matchingWorkflow() ? pendingWorkflow : null,
+    });
   } else {
     conversationDrafts.delete(activeConversationId);
   }
 }
 
 function restoreConversationDraft() {
-  input.value = conversationDrafts.get(activeConversationId) || "";
+  const draft = conversationDrafts.get(activeConversationId);
   conversationDrafts.delete(activeConversationId);
+  if (!draft) return;
+  input.value = draft.message;
+  pendingAttachedFiles = draft.files;
+  pendingWorkflow = draft.workflow;
+  renderFileChips();
+  for (const card of draft.cards) chatWindow.appendChild(card);
 }
+
+// Browser confirmation is best effort. Never interrupt sign-out or an
+// account change, and do not serialize private instructions to disk.
+window.addEventListener("beforeunload", event => {
+  if (document.body.hidden) return;
+  if (!conversationDrafts.size && !input.value.trim() && !pendingAttachedFiles.length &&
+      !chatWindow.querySelector(".unsent-draft")) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
 
 function resetConversationView() {
   conversationListRequest++;
@@ -1550,6 +1571,14 @@ function beginMessageEdit(element, messageId) {
   if (editingMessageId === messageId) {
     cancelMessageEdit();
     return;
+  }
+  if (!editingMessageId && (input.value.trim() || pendingAttachedFiles.length)) {
+    // Keep the current draft available for review. Its files and workflow
+    // must not become part of the edit.
+    keepUnsentDraft(input.value, pendingAttachedFiles, matchingWorkflow());
+    pendingAttachedFiles = [];
+    pendingWorkflow = null;
+    renderFileChips();
   }
   cancelMessageEdit(false);
   const text = element.querySelector(".bubble")?.textContent || "";

@@ -609,6 +609,22 @@ async function checkDeviceRecovery(devtools, baseUrl) {
     for (const mode of ["stream", "council", "device", "edit", "workflow"]) {
       await checkBusyChat(devtools, pc, requests, mode);
     }
+    const editIsolation = await devtools.evaluate(`(() => {
+      const edit = chatWindow.querySelector(".edit-message-btn");
+      input.value = "Keep my current draft";
+      pendingAttachedFiles = [{ kind: "document", name: "private.txt", rawText: "Unsent" }];
+      edit.click();
+      if (!editingMessageId || pendingAttachedFiles.length || input.value === "Keep my current draft") return false;
+      edit.click();
+      chatWindow.querySelector(".unsent-draft button")?.click();
+      const kept = input.value === "Keep my current draft" && pendingAttachedFiles[0]?.rawText === "Unsent";
+      input.value = "";
+      pendingAttachedFiles = [];
+      renderFileChips();
+      return kept && !editingMessageId;
+    })()`);
+    if (!editIsolation) throw new Error("An edit consumed the unrelated draft or its attachments.");
+    console.log("Editing another message kept the draft and its attachment separate.");
     await waitForPageValue(devtools, 'desktopPairTarget.textContent.includes("Browser-Smoke-PC") && !desktopPairBtn.disabled', "the connected PC name");
     await devtools.evaluate("desktopPairBtn.click(); true");
     await waitForPageValue(devtools, 'desktopPairStatus.querySelector("code") && !desktopPairCopy.hidden ? true : null', "the second PC command");
@@ -880,6 +896,21 @@ async function main() {
           /\\/(app\\.js|api\\/(models|conversations|history|desktop-companion|device|voice))/.test(entry.name)))`)) {
       throw new Error("The signed-out browser loaded owner controls or made a workspace request.");
     }
+    const stallPairing = companion && process.argv.includes("--stall-pairing");
+    let pairResponses = 0;
+    if (stallPairing) {
+      // Hold only the first successful pairing response from the disposable
+      // server. The extension must recover without a user click or a reload.
+      devtools.on("Fetch.requestPaused", event => {
+        if (event.responseStatusCode === 200 && ++pairResponses === 1) return;
+        devtools.send("Fetch.continueRequest", { requestId: event.requestId }).catch(error => {
+          browserErrors.exceptions.push(error.message);
+        });
+      });
+      await devtools.send("Fetch.enable", { patterns: [
+        { urlPattern: baseUrl + "/api/browser-companion/pair", requestStage: "Response" },
+      ] });
+    }
     await devtools.evaluate(`(() => {
       document.getElementById("owner-mode").click();
       const field = document.getElementById("login-password");
@@ -900,6 +931,16 @@ async function main() {
     }
 
     if (companion) {
+      if (stallPairing) {
+        await devtools.evaluate('window.originalPairingPage = true; true');
+        await waitForPageValue(devtools, 'fetch("/api/browser-companion/status").then(r=>r.json()).then(x=>x.connected)',
+          "automatic recovery from stalled pairing", 30000);
+        await devtools.send("Fetch.disable");
+        if (pairResponses !== 2 || !await devtools.evaluate("window.originalPairingPage === true")) {
+          throw new Error("Expected one stalled response, one repair and no page reload. Responses: " + pairResponses);
+        }
+        console.log("Recovered a stalled pairing response with one retry and no page reload.");
+      }
       const pc = process.argv.includes("--mixed-task")
         ? await require("./smokeOwnerPc").startReadOnlyPc(devtools, baseUrl, dataDir) : null;
       try {
@@ -959,10 +1000,11 @@ async function main() {
       const visible = !notice.hidden && notice.offsetHeight > 0;
       showClientUpdate(new URL(script.src).searchParams.get("v"));
       const kept = field.value === "Keep this unfinished draft.";
+      const guarded = !window.dispatchEvent(new Event("beforeunload", {cancelable: true}));
       field.value = original;
-      return visible && notice.hidden && kept;
+      return visible && notice.hidden && kept && guarded;
     })()`);
-    if (!updateSafe) throw new Error("The app update notice must keep the open tab and its draft intact.");
+    if (!updateSafe) throw new Error("An unsent draft must survive the update notice and request a warning before leaving.");
     console.log("App update notice passed with an unsent draft.");
 
     await devtools.evaluate(`(() => {
@@ -976,10 +1018,24 @@ async function main() {
       const second = ${JSON.stringify(second)};
       if (input.value) return "first draft crossed into the new chat";
       input.value = "Unsent text for the second chat";
+      pendingAttachedFiles = [{ kind: "document", name: "local.txt", rawText: "Second chat only" }];
+      renderFileChips();
+      keepUnsentDraft("Held for review", [{ kind: "document", name: "held.txt", rawText: "Earlier attachment" }]);
       await selectConversation(first);
+      if (pendingAttachedFiles.length || chatWindow.querySelector(".unsent-draft")) return "attachment crossed chats";
       if (input.value !== "Unsent text for the first chat") return "first draft lost on switch";
       await selectConversation(second);
       if (input.value !== "Unsent text for the second chat") return "second draft lost on switch";
+      if (pendingAttachedFiles[0]?.rawText !== "Second chat only") return "attachment lost on switch";
+      const restore = chatWindow.querySelector(".unsent-draft button");
+      if (!restore) return "unsent review lost on switch";
+      restore.click();
+      if (input.value !== "Unsent text for the second chat") return "restore overwrote the active draft";
+      input.value = "";
+      pendingAttachedFiles = [];
+      renderFileChips();
+      restore.click();
+      if (input.value !== "Held for review" || pendingAttachedFiles[0]?.rawText !== "Earlier attachment") return "unsent file lost on switch";
       // Simulate a deletion from another tab while the second chat is visible.
       const marker = addUserMessage("Only visible in the second chat");
       const removed = await fetch("/api/conversations/" + encodeURIComponent(second), {
@@ -991,10 +1047,11 @@ async function main() {
         return "deleted chat left stale content or replaced another draft";
       }
       input.value = "";
+      if (pendingAttachedFiles.length || !window.dispatchEvent(new Event("beforeunload", {cancelable: true}))) return "deleted draft still active";
       return "ok";
     })()`);
     if (draftCheck !== "ok") throw new Error(draftCheck);
-    console.log("Chat drafts stayed separate through a switch and deletion in another tab.");
+    console.log("Chat drafts, attachments and unsent cards stayed separate through a switch and deletion in another tab.");
 
     await devtools.evaluate(`document.getElementById("knowledge-btn").click(); true`);
     const preferences = await waitForPageValue(devtools, `(() => {

@@ -452,6 +452,81 @@ test("a dropped browser socket repairs the SIA tab that owns that session", asyn
   assert.ok(harness.tabMessages.some((entry) => entry.tabId === 8 && entry.message.type === "SIA_SESSION_STATUS"));
 });
 
+for (const browser of ["edge", "firefox"]) {
+  for (const phase of ["fetch", "response body", "socket", "status"]) {
+    test(browser + " recovers a stalled pairing " + phase + " without reloading or running tasks", async () => {
+      const deadlines = new Map();
+      let heartbeat, listener, stalled, requests = 0;
+      const sent = [], retries = [];
+      const tick = () => new Promise(resolve => setImmediate(resolve));
+      const hold = signal => new Promise((resolve, reject) => {
+        stalled = resolve;
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      const runtime = {
+        onMessage: { addListener(fn) { listener = fn; } },
+        sendMessage(message) {
+          sent.push(message.type);
+          if (message.type === "SIA_PAIR") {
+            if (phase === "socket" && requests === 1) return hold();
+            return Promise.resolve({ ok: true });
+          }
+          if (message.type === "SIA_SESSION_CONNECTION_STATUS") {
+            if (phase === "status" && requests === 1) return hold();
+            return Promise.resolve({ connected: true });
+          }
+          throw new Error("Unexpected command");
+        },
+      };
+      vm.runInNewContext(fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8"), {
+        browser: { runtime }, window: {}, console: { warn() {} },
+        location: { origin: "https://sia-production-b745073e.up.railway.app" },
+        AbortSignal: { timeout(ms) {
+          const controller = new AbortController();
+          deadlines.set(controller, ms);
+          return controller.signal;
+        } },
+        async fetch(url, options) {
+          assert.equal(url, "/api/browser-companion/pair");
+          const index = ++requests;
+          if (phase === "fetch" && index === 1) return hold(options.signal);
+          return { ok: true, json: async () => {
+            if (phase === "response body" && index === 1) return hold(options.signal);
+            return {sessionId: "test-" + index, pairToken: "token-" + index};
+          } };
+        },
+        setInterval(fn) { heartbeat = fn; return 1; },
+        setTimeout(fn, ms) { retries.push({ fn, ms }); return retries.length; },
+        clearTimeout() {},
+      });
+      await tick();
+      if (phase === "status") { heartbeat(); await tick(); }
+      assert.equal(typeof stalled, "function");
+      assert.ok(deadlines.size, "an unanswered " + phase + " must have a deadline");
+      for (const [controller, ms] of [...deadlines]) {
+        assert.ok(ms > 0 && ms <= 15000);
+        controller.abort();
+      }
+      await tick();
+      if (phase !== "status") {
+        assert.equal(retries.length, 1, "one automatic retry");
+        assert.equal(retries[0].ms, 1000);
+        retries[0].fn();
+        await tick();
+      }
+      assert.equal(requests, 2);
+      stalled({ok: true, connected: true});
+      await tick();
+      await heartbeat();
+      const status = await new Promise(resolve => listener({type: "SIA_SESSION_STATUS"}, {}, resolve));
+      assert.equal(status.sessionId, "test-2", "late completion cannot replace the recovered session");
+      assert.equal(requests, 2);
+      assert.equal(sent.filter(type => type === "SIA_PAIR").length, ["socket", "status"].includes(phase) ? 2 : 1);
+      assert.ok(sent.every(type => ["SIA_PAIR", "SIA_SESSION_CONNECTION_STATUS"].includes(type)));
+    });
+  }
+}
+
 test("Edge and Firefox content scripts return their paired session and share concurrent reconnects", async () => {
   for (const browser of ["edge", "firefox"]) {
     const listeners = [];
@@ -470,6 +545,7 @@ test("Edge and Firefox content scripts return their paired session and share con
     };
     const script = fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8");
     vm.runInNewContext(script, {
+      AbortSignal,
       browser: api,
       window: {},
       location: { origin: "https://sia-production-b745073e.up.railway.app" },
@@ -522,6 +598,7 @@ test("an invalidated companion stops its old timers instead of repeatedly pairin
         },
       };
       vm.runInNewContext(script, {
+        AbortSignal,
         browser: { runtime }, window: {},
         location: { origin: "https://sia-production-b745073e.up.railway.app" },
         fetch: async () => {
@@ -561,6 +638,7 @@ test("focus recovery after sleep reconnects once, with no navigation or command 
       },
     };
     vm.runInNewContext(fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8"), {
+      AbortSignal,
       browser: { runtime }, document, window: { addEventListener: listen },
       location: { origin: "https://sia-production-b745073e.up.railway.app" },
       fetch: async url => {
@@ -607,6 +685,7 @@ test("Edge and Firefox content scripts re-pair when their session socket disappe
     };
     const script = fs.readFileSync(path.join(root, browser, "sia-content.js"), "utf8");
     vm.runInNewContext(script, {
+      AbortSignal,
       browser: api,
       window: {},
       location: { origin: "https://sia-production-b745073e.up.railway.app" },

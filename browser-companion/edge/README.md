@@ -1,5 +1,11 @@
 # SIA Companion
 
+## Connection recovery in 1.5.22
+
+If a pairing request or a connection check stops responding, the companion
+tries to reconnect in the same SIA tab. It never repeats a task to do this.
+For an unpacked installation, reload the extension once after updating its files.
+
 ## YouTube search in 1.5.21
 
 When YouTube reformats spaces or refreshes its theme during loading, SIA rechecks the same search in the same tab until the normal page deadline. It stops if the search, filters or site change. Once the page opens, follow-up commands still require that exact tab and address.

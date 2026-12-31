@@ -39,19 +39,38 @@
     }, delay);
   }
 
+  // A suspended extension worker may never reply. Bound only the connection
+  // messages, never a user command. Ignore a late reply after the deadline.
+  async function askWorker(message, timeoutMs) {
+    const signal = AbortSignal.timeout(timeoutMs);
+    let expire;
+    const deadline = new Promise((_, reject) => {
+      expire = () => reject(new Error("SIA Companion did not respond in time."));
+      signal.addEventListener("abort", expire, { once: true });
+    });
+    try {
+      return await Promise.race([api.runtime.sendMessage(message), deadline]);
+    } finally {
+      signal.removeEventListener("abort", expire);
+    }
+  }
+
   function pair() {
     if (retired()) return Promise.resolve({ ok: false, retired: true });
     if (pairingPromise) return pairingPromise;
     pairingPromise = (async () => {
       try {
         const response = await fetch("/api/browser-companion/pair", {
-          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}"
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}",
+          signal: AbortSignal.timeout(8_000)
         });
         if (!response.ok) throw new Error("Pairing request returned " + response.status);
         const payload = await response.json();
         if (retired()) return { ok: false, retired: true };
         if (!payload.sessionId || !payload.pairToken) throw new Error("Pairing response was incomplete.");
-        const result = await api.runtime.sendMessage({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken });
+        // Allow the worker's ten-second socket handshake to finish first.
+        const result = await askWorker({ type: "SIA_PAIR", origin: location.origin, sessionId: payload.sessionId, pairToken: payload.pairToken }, 12_000);
+        if (retired()) return { ok: false, retired: true };
         if (!result?.ok) throw new Error(result?.error || "The browser connection did not open.");
         pairedSessionId = payload.sessionId;
         retryDelay = 1000;
@@ -77,7 +96,7 @@
     connectionCheckPromise = (async () => {
       if (!pairedSessionId) return pair();
       try {
-        const state = await api.runtime.sendMessage({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: pairedSessionId });
+        const state = await askWorker({ type: "SIA_SESSION_CONNECTION_STATUS", sessionId: pairedSessionId }, 3_000);
         if (state?.connected) return { ok: true, sessionId: pairedSessionId };
       } catch (error) {
         if (retired(error)) return { ok: false, retired: true };
