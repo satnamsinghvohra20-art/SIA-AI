@@ -297,4 +297,54 @@ module.exports = async function smokeHistory(page, dataDir, wait) {
   assert.equal(await run("deviceOverlay.hidden"), false);
   await run('window.fetch = latePost.original; deviceInstruction.value = ""; closeDevicePanel(); true');
   console.log("Restored a rejected command only to Device Control in its original chat without running it.");
+
+  // A stalled connection neither closes nor rejects. Save a real calculation
+  // first, then simulate a browser receiving only part of the reply, or all
+  // events but no EOF. Advance only the long reply deadline in this profile.
+  for (const [mode, prompt, answer] of [
+    ["partial", "What is 25 plus 16?", "41"],
+    ["final", "What is 40 plus 12?", "52"],
+  ]) {
+    await run(`(() => {
+      const original = window.fetch;
+      const timer = window.setTimeout;
+      const probe = window.silentReply = { sends: 0, original, timer };
+      window.setTimeout = (fn, ms, ...args) =>
+        timer(fn, probe.saved && fn.name === "expireChatReply" ? 350 : ms, ...args);
+      window.fetch = async (url, options) => {
+        if (url !== "/api/chat/stream") return original(url, options);
+        probe.sends++;
+        const response = await original(url, options);
+        const events = await response.text();
+        if (!response.ok || !events.includes("event: done")) throw new Error("Calculation failed");
+        probe.saved = true;
+        return new Response(new ReadableStream({
+          start(controller) {
+            const chunk = ${mode === "final"} ? events : 'event: token\\ndata: {"content":"unfinished"}\\n\\n';
+            controller.enqueue(new TextEncoder().encode(chunk));
+            options.signal?.addEventListener("abort", () => {
+              probe.aborted = true;
+              controller.error(options.signal.reason);
+            }, { once: true });
+          },
+        }));
+      };
+      input.value = ${JSON.stringify(prompt)};
+      sendBtn.click();
+      return true;
+    })()`);
+    await wait(page, "silentReply.saved", "the stored calculation");
+    await wait(page, "!sendBtn.disabled && !deviceRunBtn.disabled && !historyLoading", "release after a " + mode + " reply stall", 8000);
+    assert.equal(await run("silentReply.sends"), 1);
+    assert.equal(await run("silentReply.aborted"), true);
+    const tail = await run(`window.setTimeout = silentReply.timer; window.fetch = silentReply.original;
+      fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages.slice(-2))`);
+    assert.deepEqual(tail.map(m => m.content), [prompt, answer]);
+    assert.deepEqual((await displayed()).slice(-2), tail.map(({id,content,at}) => ({id,content,at})));
+    assert.equal(await run('chatWindow.innerText.includes("unfinished")'), false);
+    if (mode === "final") {
+      assert.equal(await run('Array.from(chatWindow.querySelectorAll(".msg")).at(-1).dataset.downloadText'), answer);
+    }
+    console.log("Verified one submission, saved response and unlocked chat after a stalled " + mode + " reply.");
+  }
 };

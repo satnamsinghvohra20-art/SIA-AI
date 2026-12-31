@@ -30,6 +30,23 @@ test("pending actions are isolated by chat and view and settle on success and ne
   assert.equal(replies.length, 2);
 });
 
+test("Council renders only usable replies and accurately counts them after partial failure", () => {
+  const start = appSource.indexOf("function renderConsensusPerspectives(");
+  const render = require("node:vm").runInNewContext(
+    appSource.slice(start, appSource.indexOf("\n}", start) + 2) + "\nrenderConsensusPerspectives",
+    { escapeHtml: text => text, formatMarkdown: text => text }
+  );
+  const one = { success: true, label: "Reviewer", specialty: "Review", response: "A short reply." };
+  const missing = { success: false, error: "Service unavailable" };
+  const result = render([one, missing, missing]);
+  assert.match(result, /1 of 3 replies received/i);
+  assert.equal((result.match(/class="consensus-card"/g) || []).length, 1);
+  assert.doesNotMatch(result, /A short reply\.\.\./);
+  assert.equal(render([missing, null, { success: true }]), "");
+  assert.match(render([one, one]), /2 of 2 replies received/i);
+  assert.match(render([{ ...one, response: "a".repeat(451) }]), /a{450}…/);
+});
+
 test("browser receipt booleans do not become action link labels", () => {
   const start = appSource.indexOf("function actionLinkLabel(");
   const end = appSource.indexOf("function addAssistantMessage(", start);
@@ -68,7 +85,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.103'), "load the current chat and voice script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.104'), "load the current chat and voice script");
   assert.ok(htmlSource.includes('workflows.js?v=1.0.2'), "load the current meeting workflow");
   assert.ok(htmlSource.includes('style.css?v=2.6.29'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");

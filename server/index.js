@@ -1456,6 +1456,9 @@ app.post("/api/chat/stream", chatLimiter, express.json({ limit: LARGE_JSON_BODY_
         requestId: req.requestId,
       });
       await appendConversationTurn(req, conversationId, memorySessionId, userText, blend.masterAnswer);
+      if (blend.synthesisUnavailable) {
+        sendEvent("routing", { category: "super_blend", modelLabel: "Super-Blend · Separate replies" });
+      }
       sendEvent("token", { content: blend.masterAnswer });
       sendEvent("done", {
         ok: true,
@@ -1719,6 +1722,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
       answer: result.masterAnswer,
       ...chatMessageInfo(req),
       perspectives: result.perspectives,
+      ...(result.synthesisUnavailable ? { synthesisUnavailable: true } : {}),
       consensusCount: result.consensusCount,
       perspectiveCount: result.perspectiveCount,
       reportedModels: result.reportedModels,
@@ -1726,7 +1730,7 @@ app.post("/api/chat/consensus", chatLimiter, express.json({ limit: LARGE_JSON_BO
       routing: {
         category: "consensus",
         model: result.synthesisModel,
-        modelLabel: `🏛️ Council · ${result.perspectiveCount} replies (${result.totalLatencyMs}ms)`,
+        modelLabel: `🏛️ Council · ${result.perspectiveCount} ${result.perspectiveCount === 1 ? "reply" : "replies"} (${result.totalLatencyMs}ms)`,
         why: `Returned replies used these reported model identifiers: ${modelNames}. Fallbacks may share a model; routing identifiers do not establish independent underlying models.`,
       },
     });

@@ -17,6 +17,10 @@ function fixtureAnswer(messages) {
 }
 provider.callOpenRouter = async options => {
   observe("council", options);
+  const input = JSON.stringify(options.messages.at(-1).content);
+  if (input.includes("SIA_SYNTHESIS_TIMEOUT") && input.includes("### Specialist 1:")) {
+    throw Object.assign(new Error("private timeout details"), { code: "AI_PROVIDER_TIMEOUT" });
+  }
   return { content: fixtureAnswer(options.messages), model: options.model, latencyMs: 1 };
 };
 provider.streamOpenRouterCompletion = async options => {

@@ -91,6 +91,21 @@ test("five workflows pass authenticated HTTP, approval, source and history bound
       assert.equal(restored.inProgress, false);
     }
   }
+  await t.test("a timed-out synthesis preserves separate specialist replies and the original source in history", async () => {
+    const result = await run("document_review", { question: "SIA_SYNTHESIS_TIMEOUT review the delivery details" }, [notes.file], true);
+    assert.equal(result.data.ok, true);
+    assert.equal(result.data.synthesisUnavailable, true);
+    assert.equal(result.data.routing.model, null);
+    assert.equal(result.data.perspectiveCount, 3);
+    assert.match(result.data.answer, /separate replies/i);
+    assert.match(result.data.answer, /SOURCE_MEETING/);
+    assert.doesNotMatch(result.data.answer, /private timeout details/);
+    const saved = await history(result.conversationId);
+    assert.equal(saved.inProgress, false);
+    assert.equal(saved.messages.length, 2);
+    assert.equal(saved.messages[1].content, result.data.answer);
+    assert.equal(saved.messages[1].id, result.data.assistantMessageId);
+  });
   const malformed = await request("/api/chat/consensus", { message: "Read this", files: [{ kind: "document", name: "broken.txt" }] });
   assert.equal(malformed.status, 400);
   const fileOnly = await request("/api/chat/consensus", { files: [notes.file] });

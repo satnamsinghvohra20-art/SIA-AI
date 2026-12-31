@@ -76,6 +76,26 @@ test("consensus uses the one successful specialist without another synthesis req
   assert.doesNotMatch(JSON.stringify(failedSpecialists), /private prompt text/);
 });
 
+test("a failed synthesis only returns separate answers on a temporary provider failure", async t => {
+  t.after(restore);
+  for (const code of ["AI_PROVIDER_TIMEOUT", "AI_RESPONSE_FILTERED", "UNKNOWN_FAILURE"]) {
+    const { engine, calls } = setup({ respond: async (options, index) => {
+      if (index === 3) throw Object.assign(new Error("private response text"), { code });
+      return { content: "Specialist answer " + index, model: options.model };
+    } });
+    const run = engine.runSuperBlend({ message: "Review this note" });
+    if (code === "AI_PROVIDER_TIMEOUT") {
+      const result = await run;
+      assert.equal(result.synthesisModel, null);
+      assert.match(result.masterAnswer, /Specialist answer 1[\s\S]*Specialist answer 2/);
+      assert.doesNotMatch(result.masterAnswer, /private response text/);
+    } else {
+      await assert.rejects(run, { code });
+    }
+    assert.equal(calls.length, 3);
+  }
+});
+
 test("consensus fails clearly when every specialist is unavailable", async (t) => {
   t.after(restore);
   const { engine } = setup({ respond: async () => { throw new Error("mock provider unavailable"); } });

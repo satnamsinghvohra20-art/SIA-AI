@@ -15,6 +15,10 @@ function getChatError(error) {
     return { status: 422, code: error.code, message: "The AI provider filtered this response. SIA could not complete the request." };
   }
 
+  if (error?.code === "AI_PROVIDER_TIMEOUT") {
+    return { status: 503, code: error.code, message: "The AI provider took too long to respond. Check the chat or device before retrying a task." };
+  }
+
   if (error?.code === "INCOMPLETE_STREAM") {
     return { status: 502, code: error.code, message: "The AI connection closed before SIA finished this reply. Please retry." };
   }

@@ -192,6 +192,7 @@ async function refreshAccountTier(force = false, { waitForRefresh = false } = {}
         };
         logStructuredEvent("openrouter.account_tier", { action: "refresh", status: accountTierState.isFreeTier ? "free" : "paid" });
       } else {
+        res.discard();
         accountTierState.checkedAt = now - (TIER_CACHE_TTL_MS - 60 * 1000);
         logStructuredEvent("openrouter.account_tier", { action: "refresh", status: "failed", code: `HTTP_${res.status}` });
       }
@@ -521,23 +522,43 @@ function extractThinkBlocks(rawText = "") {
   return { clean, reasoning };
 }
 
-/**
- * Executes a fetch with an AbortSignal timeout.
- */
-async function fetchWithTimeout(url, options, timeoutMs = 10000, externalSignal = null) {
+// fetch resolves at the headers. Keep the deadline through JSON and error
+// bodies. Successful event streams have their own per-read idle timeout.
+async function fetchWithTimeout(url, options, timeoutMs = 10000, { signal, stream } = {}) {
   const controller = new AbortController();
-  const onExternalAbort = () => controller.abort(externalSignal?.reason);
-  if (externalSignal?.aborted) onExternalAbort();
-  else externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timeoutId = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
+  const timeoutId = setTimeout(() => controller.abort(Object.assign(
+    new Error("AI provider request timed out"), { code: "AI_PROVIDER_TIMEOUT" }
+  )), timeoutMs);
+  timeoutId.unref?.();
+  const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    clearTimeout(timeoutId);
-    externalSignal?.removeEventListener("abort", onExternalAbort);
-    return res;
+    const res = await fetch(url, { ...options, signal: requestSignal });
+    if (stream && res.ok) {
+      clearTimeout(timeoutId);
+      return res;
+    }
+    const read = async method => {
+      try {
+        return await res[method]();
+      } catch (error) {
+        requestSignal.throwIfAborted();
+        throw error;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
+    return {
+      ok: res.ok, status: res.status,
+      json: () => read("json"),
+      text: () => read("text"),
+      discard() {
+        clearTimeout(timeoutId);
+        if (res.body && !res.body.locked) void res.body.cancel().catch(() => {});
+      },
+    };
   } catch (err) {
     clearTimeout(timeoutId);
-    externalSignal?.removeEventListener("abort", onExternalAbort);
+    requestSignal.throwIfAborted();
     throw err;
   }
 }
@@ -548,9 +569,11 @@ async function fetchWithTimeout(url, options, timeoutMs = 10000, externalSignal 
 async function fetchWithTransientRetry(makeFetch, { maxRetries = 1, baseDelayMs = 250, signal = null } = {}) {
   let attempt = 0;
   while (true) {
+    signal?.throwIfAborted();
     try {
       const res = await makeFetch();
       if ((res.status >= 500 || res.status === 408) && attempt < maxRetries && !signal?.aborted) {
+        res.discard();
         attempt += 1;
         globalMetrics.retryCount += 1;
         await new Promise((r) => setTimeout(r, baseDelayMs * Math.pow(2, attempt - 1)));
@@ -701,12 +724,12 @@ async function streamOpenRouterCompletion({
             }),
           },
           30000,
-          signal
+          { signal, stream: true }
         );
 
       let response = paidRequest.reservation
         ? await makeRequest(effectiveMaxTokens)
-        : await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens));
+        : await fetchWithTransientRetry(() => makeRequest(effectiveMaxTokens), { signal });
 
       if (!response.ok) {
         const errText = await response.text().catch(() => "");

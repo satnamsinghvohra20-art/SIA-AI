@@ -3,6 +3,7 @@ const siaIdentity = require("./siaIdentity");
 const { isPlaybookMessage, playbookMessage } = require("./memory/taskPlaybook");
 const { logModelCompletion } = require("./modelTelemetry");
 const { logStructuredEvent } = require("./structuredLogger");
+const { getChatError } = require("./chatErrors");
 const { validateProcessedFiles, formatMultimodalMessage } = require("./fileHandler");
 
 const FREE_COUNCIL_MODELS = [
@@ -165,7 +166,23 @@ TASK: Write a coherent answer using the specialist perspectives:
     });
   } catch (error) {
     logModelCompletion({ requestId, category, model: synthesisModel, durationMs: Date.now() - synthesisStartedAt, outcome: "error" });
-    throw error;
+    // Keep completed replies only for availability failures. Never replace a
+    // filtered answer, a budget decision or an unexpected application error.
+    const { code } = getChatError(error);
+    if (error.paidBudgetBlocked || !["AI_PROVIDER_TIMEOUT", "AI_PROVIDER_RATE_LIMITED",
+      "AI_PROVIDER_UNAVAILABLE", "AI_FREE_QUOTA_EXHAUSTED"].includes(code)) throw error;
+    logStructuredEvent("council.synthesis", { requestId, category, action: "separate_replies", status: "degraded", code });
+    const replies = successfulPerspectives.map((p, i) => `**Reply ${i + 1}**\n\n${p.response}`);
+    return {
+      masterAnswer: "SIA couldn’t combine these answers. Here are the separate replies. They may disagree.\n\n" + replies.join("\n\n"),
+      perspectives: councilResults,
+      consensusCount: reportedModels.length,
+      perspectiveCount: successfulPerspectives.length,
+      reportedModels,
+      synthesisUnavailable: true,
+      synthesisModel: null,
+      totalLatencyMs: Date.now() - tStartAll,
+    };
   }
   logModelCompletion({ requestId, category, model: synthesisResult.model || synthesisModel, durationMs: synthesisResult.latencyMs ?? Date.now() - synthesisStartedAt, usage: synthesisResult.usage });
 

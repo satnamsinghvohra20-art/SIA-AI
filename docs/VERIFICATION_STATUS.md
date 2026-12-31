@@ -1,5 +1,21 @@
 # Verification status
 
+## Web client 2.7.104
+
+The Windows run of `npm test` passed 935 tests with zero skips. These checks used temporary data and test identities. No paid model requests, real purchases or messages to contacts were required.
+
+| Area | How to check | Observed result |
+| --- | --- | --- |
+| Silent connection loss | `npm run smoke:browser -- --long-history` | In an isolated Edge profile, the test saved an arithmetic reply before stalling the response. Both partial and final responses recovered with one submission, matching message IDs and timestamps, and enabled controls. The test shortens the idle timer. |
+| Partial provider responses | `node --test tests/modelRouting.test.js tests/providerStream.test.js` | Simulated chat and tool calls stopped when the response body stalled. Completed event streams kept their separate per-read timeout. |
+| Council and Super-Blend | `node --test tests/consensusEngine.test.js tests/workflowsHttp.test.js tests/conversationUi.test.js` | The test server preserved the separate replies and source information when the final summary timed out. Filtered and unexpected failures still propagated. The Council display counted usable replies. |
+| Voice and browser control | `npm run smoke:pc-voice -- --companion --site-search` | Generated speech went through Windows dictation, SIA Live, chat and Device Control. All three searches reused one YouTube tab. This test uses a temporary profile and simulated microphone input. |
+| Dependencies | `npm audit --omit=dev` | The production audit reported zero known findings after updating `ws` to 8.23.4. |
+
+The local benchmark ran seven samples per path. Median calculation and previous-result recall times were 60 ms and 59 ms. With `node scripts/benchmarkLatency.js --saved`, which simulates a 75 ms delay per database call, they were 247 ms and 227 ms. The timings include local HTTP and history handling. They do not measure production latency.
+
+## Earlier checks
+
 This is an evidence record, not a claim that every possible task works.
 Results describe the tested revision and observations, not permanent service availability.
 

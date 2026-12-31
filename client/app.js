@@ -3183,6 +3183,7 @@ let liveRequestGeneration = null;
 // SIA returns these errors as JSON. An unrecognized gateway response can
 // instead mean that a request ran and only the answer was lost.
 const liveServiceErrors = new Set([
+  "AI_PROVIDER_TIMEOUT",
   "AI_FREE_QUOTA_EXHAUSTED", "AI_PROVIDER_NOT_CONFIGURED", "AI_PROVIDER_RATE_LIMITED",
   "AI_PROVIDER_UNAVAILABLE", "AI_RESPONSE_TRUNCATED", "INCOMPLETE_STREAM", "CHAT_INDEX_UNAVAILABLE",
 ]);
@@ -3679,8 +3680,9 @@ if (consensusToggleBtn) {
 function renderConsensusPerspectives(perspectives) {
   if (!Array.isArray(perspectives) || perspectives.length === 0) return "";
 
-  const cardsHtml = perspectives
-    .filter((p) => p.success)
+  const replies = perspectives.filter(p => p?.success && typeof p.response === "string" && p.response.trim());
+  if (!replies.length) return "";
+  const cardsHtml = replies
     .map((p) => `
       <div class="consensus-card">
         <div class="consensus-card-header">
@@ -3688,7 +3690,7 @@ function renderConsensusPerspectives(perspectives) {
         </div>
         <div class="consensus-card-specialty">${escapeHtml(p.specialty)}</div>
         <div style="margin-top:8px; line-height:1.45; font-size:12.5px; opacity:0.9;">
-          ${formatMarkdown(p.response.slice(0, 450))}...
+          ${formatMarkdown(p.response.slice(0, 450))}${p.response.length > 450 ? "…" : ""}
         </div>
       </div>
     `)
@@ -3697,7 +3699,7 @@ function renderConsensusPerspectives(perspectives) {
   return `
     <div class="consensus-container">
       <div style="font-size:12px; font-family:var(--mono); color:#a78bfa; font-weight:700;">
-        🏛️ COUNCIL OF 3 DELIBERATION PERSPECTIVES
+        🏛️ Council · ${perspectives.length === 1 ? "1 reply received" : replies.length + " of " + perspectives.length + " replies received"}
       </div>
       <div class="consensus-perspectives-grid">
         ${cardsHtml}
@@ -4160,6 +4162,22 @@ function keepUnsentDraft(message, files = [], workflow = null, conversationId = 
   chatWindow.appendChild(card);
 }
 
+// A proxy can leave a request open without rejecting or closing it. Reset
+// the idle deadline on incoming data so a healthy long answer can continue.
+function startChatReplyDeadline() {
+  const controller = new AbortController();
+  let timer;
+  function expireChatReply() {
+    controller.abort(new DOMException("Reply stopped responding", "TimeoutError"));
+  }
+  function reset(ms = 90_000) {
+    clearTimeout(timer);
+    timer = setTimeout(expireChatReply, ms);
+  }
+  reset();
+  return { signal: controller.signal, reset, stop: () => clearTimeout(timer) };
+}
+
 composer.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (sendBtn.disabled) return;
@@ -4265,15 +4283,20 @@ composer.addEventListener("submit", async (e) => {
   // 1. Council of AI Consensus Path
   if (isConsensusModeActive && !submittedWorkflow?.action && !messageCommand) {
     const thinkingEl = addThinking();
+    const deadline = startChatReplyDeadline();
     let responseReceived = false;
     try {
       const res = await postInConversation(conversationId, "/api/chat/consensus", {
         method: "POST",
+        signal: deadline.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, files: attachedFiles, workflow: submittedWorkflow, conversationId, editedMessageId, clientTurnId }),
       });
       if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
       const data = await res.json();
+      if (res.ok && (typeof data?.answer !== "string" || !data.answer.trim())) {
+        throw new Error("Missing Council reply");
+      }
       responseReceived = true;
       thinkingEl.remove();
       if (!res.ok && restoreBusyDraft(res.status, data)) return;
@@ -4291,17 +4314,16 @@ composer.addEventListener("submit", async (e) => {
       }
 
       // Render Consensus Master Answer + Perspective Cards
-      const consensusCardHtml = renderConsensusPerspectives(data.perspectives);
-      const combinedAnswer = `${data.answer}\n\n${consensusCardHtml}`;
+      const consensusCardHtml = data.synthesisUnavailable ? "" : renderConsensusPerspectives(data.perspectives);
       addAssistantMessage(data.answer, data.routing, true, [], false, null, { id: data.assistantMessageId, at: data.assistantMessageAt, mediaIntent: data.mediaIntent });
       if (data.mediaIntent) openMediaStudioFromIntent(data.mediaIntent).catch(() => {});
       refreshConversationList().catch(() => {});
 
       // Append perspectives below the message
       const lastMsgBubble = chatWindow.lastElementChild?.querySelector(".bubble");
-      if (lastMsgBubble && data.perspectives) {
+      if (lastMsgBubble && consensusCardHtml) {
         const persContainer = document.createElement("div");
-        persContainer.innerHTML = renderConsensusPerspectives(data.perspectives);
+        persContainer.innerHTML = consensusCardHtml;
         lastMsgBubble.appendChild(persContainer);
       }
     } catch (err) {
@@ -4310,6 +4332,7 @@ composer.addEventListener("submit", async (e) => {
       if (!responseReceived) recoverMissingReply();
       else addErrorMessage("Consensus error: " + err.message);
     } finally {
+      deadline.stop();
       if (generation === historyGeneration && !chatWorkWatch) {
         sendBtn.disabled = false;
         input.focus();
@@ -4387,9 +4410,11 @@ composer.addEventListener("submit", async (e) => {
     modelNameSpan.textContent = "SIA";
   }
 
+  const deadline = startChatReplyDeadline();
   try {
     const response = await postInConversation(conversationId, "/api/chat/stream", {
       method: "POST",
+      signal: deadline.signal,
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -4425,7 +4450,17 @@ composer.addEventListener("submit", async (e) => {
     let buffer = "";
 
     while (true) {
-      const { done, value } = await reader.read();
+      // The final event confirms the result. Allow a trailing memory status,
+      // but never turn an already confirmed result into a lost task.
+      deadline.reset(streamFinished || streamFailure ? 10_000 : 90_000);
+      let packet;
+      try {
+        packet = await reader.read();
+      } catch (error) {
+        if (streamFinished || streamFailure) break;
+        throw error;
+      }
+      const { done, value } = packet;
       if (done) break;
       if (generation !== historyGeneration) continue;
 
@@ -4664,6 +4699,7 @@ composer.addEventListener("submit", async (e) => {
       recoverMissingReply();
     }
   } finally {
+    deadline.stop();
     if (renderFrame !== null) cancelAnimationFrame(renderFrame);
     stopPcWait();
     if (generation === historyGeneration && !chatWorkWatch) {

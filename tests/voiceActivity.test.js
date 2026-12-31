@@ -157,6 +157,7 @@ test("Live Voice returns a late busy command only to its original chat without s
 test("Live Voice keeps SIA's provider failures visible and resumes listening without retrying", async () => {
   const { getChatError } = require("../server/chatErrors");
   for (const failure of [
+    {code: "AI_PROVIDER_TIMEOUT"},
     {code: "FREE_DAILY_QUOTA_EXHAUSTED"}, {code: "INCOMPLETE_STREAM"}, {code: "AI_RESPONSE_TRUNCATED"},
     new Error("Missing OPENROUTER_API_KEY"), new Error("Model provider returned 429"), new Error("All candidate models failed"),
   ]) {

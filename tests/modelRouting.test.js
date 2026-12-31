@@ -5,6 +5,54 @@ const { callOpenRouter, callOpenRouterWithTools, streamOpenRouterCompletion, get
 const primaryModel = "test-provider/primary-model";
 const streamingPrimaryModel = "test-provider/streaming-model";
 
+test("provider timeouts cover partial chat and tool replies after headers without repeating a paid request", async t => {
+  const provider = mockProvider({});
+  const originalTimer = global.setTimeout;
+  const attempts = [];
+  const aborted = [];
+  const safetyTimers = [];
+  try {
+    // Shorten only the two provider deadlines. Simulate the transport
+    // delivering headers and partial JSON and then going silent.
+    t.mock.method(global, "setTimeout", (fn, ms, ...args) =>
+      originalTimer(fn, [12000, 15000].includes(ms) ? 40 : ms, ...args));
+    global.fetch = async (url, options) => {
+      if (String(url).endsWith("/auth/key")) return Response.json({ data: { is_free_tier: false, limit_remaining: 100 } });
+      const kind = JSON.parse(options.body).tools ? "tool" : "chat";
+      attempts.push(kind);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"choices":['));
+          const safety = originalTimer(() => controller.error(new Error("response had no deadline")), 600);
+          safetyTimers.push(safety);
+          options.signal.addEventListener("abort", () => {
+            clearTimeout(safety);
+            aborted.push(kind);
+            controller.error(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        },
+      }));
+    };
+    const request = { model: primaryModel, messages: [{ role: "user", content: "test" }] };
+    const outcomes = await Promise.allSettled([
+      callOpenRouter({ ...request, strictModel: true }),
+      callOpenRouterWithTools({ ...request, tools: [] }),
+    ]);
+    assert.deepEqual(attempts.sort(), ["chat", "tool"]);
+    assert.deepEqual(aborted.sort(), ["chat", "tool"]);
+    for (const outcome of outcomes) {
+      assert.equal(outcome.status, "rejected");
+      assert.equal(outcome.reason.code, "AI_PROVIDER_TIMEOUT");
+      assert.equal(require("../server/chatErrors").getChatError(outcome.reason).status, 503);
+    }
+    assert.deepEqual(provider.settled, []);
+    assert.deepEqual(provider.released, []);
+  } finally {
+    for (const timer of safetyTimers) clearTimeout(timer);
+    provider.restore();
+  }
+});
+
 function mockProvider({ failPrimary, failAll = false, providerStatus = 503, providerError = "temporary provider failure", finishReason = "stop", toolCalls, usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7, cost: 0.00012 } }) {
   const attempted = [];
   const bodies = [];
