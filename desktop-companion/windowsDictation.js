@@ -167,6 +167,9 @@ function createDictationWorker({
 
   function retire(state, unavailable = false, reason = "Windows could not transcribe that recording.") {
     if (!state || worker !== state) return;
+    // A failed startup has not established a working fallback. Re-evaluate
+    // the installed runtime on the next request without replaying this one.
+    if (!state.ready) useLegacy = false;
     worker = null;
     clearTimeout(state.startup);
     clearTimeout(state.preferredTimer);

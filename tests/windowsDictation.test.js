@@ -144,11 +144,11 @@ test("a failed fallback launch releases pending voice checks and permits a clean
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), kill() {},
   });
-  let launches = 0;
+  const launches = [];
   const pc = setup(t, {
     findRuntime: () => "preferred",
     spawnImpl(program) {
-      launches++;
+      launches.push(program);
       if (program !== "preferred") throw new Error("no shell");
       return child;
     },
@@ -156,9 +156,46 @@ test("a failed fallback launch releases pending voice checks and permits a clean
   const pending = pc.prepareDictation();
   child.emit("error", new Error("missing"));
   await assert.rejects(pending, /did not start/);
-  await assert.rejects(pc.prepareDictation(), /no shell/);
-  assert.equal(launches, 3);
   assert.equal(await pc.waitForWarm(), false);
+  const next = pc.prepareDictation();
+  child.stdout.write("ready\n");
+  assert.deepEqual(await next, { ready: true });
+  assert.deepEqual(launches, ["preferred", "powershell.exe", "preferred"]);
+});
+
+test("a cold start timeout on both speech engines retries the preferred engine on the next request", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(console, "warn", () => {});
+  const pc = setup(t, { findRuntime: () => "preferred" });
+  const pending = pc.prepareDictation();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(pc.children.map(child => child.program), ["preferred", "powershell.exe"]);
+  t.mock.timers.tick(80_000);
+  await assert.rejects(pending, /did not start/);
+  assert.equal(await pc.waitForWarm(), false);
+  assert.equal(pc.children.length, 2, "never automatically restart a timed-out request");
+  const next = pc.prepareDictation();
+  const retry = pc.children[2];
+  pc.children[0].stdout.write("ready\n");
+  pc.children[1].stdout.write("ready\n");
+  retry.stdout.write("ready\n");
+  assert.deepEqual(await next, { ready: true });
+  assert.equal(retry.program, "preferred");
+  for (const child of pc.children) assert.equal(child.stdin.read(), null, "preparing must never send audio");
+});
+
+test("a working fallback stays selected on the next speech startup", async t => {
+  t.mock.method(console, "warn", () => {});
+  const pc = setup(t, { findRuntime: () => "preferred" });
+  const pending = pc.prepareDictation();
+  pc.children[0].emit("close", 1);
+  pc.children[1].stdout.write("ready\n");
+  assert.deepEqual(await pending, { ready: true });
+  pc.closeDictation();
+  const next = pc.prepareDictation();
+  pc.children[2].stdout.write("ready\n");
+  assert.deepEqual(await next, { ready: true });
+  assert.equal(pc.children[2].program, "powershell.exe");
 });
 
 test("a preferred worker cannot replay a recording on a later failure or revive after shutdown", async t => {
