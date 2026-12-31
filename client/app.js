@@ -3110,6 +3110,13 @@ function handleLiveSpeechResult(text, isFinal = false) {
 }
 
 let liveTurn = 0;
+let liveRequestGeneration = null;
+// SIA returns these errors as JSON. An unrecognized gateway response can
+// instead mean that a request ran and only the answer was lost.
+const liveServiceErrors = new Set([
+  "AI_FREE_QUOTA_EXHAUSTED", "AI_PROVIDER_NOT_CONFIGURED", "AI_PROVIDER_RATE_LIMITED",
+  "AI_PROVIDER_UNAVAILABLE", "AI_RESPONSE_TRUNCATED", "INCOMPLETE_STREAM", "CHAT_INDEX_UNAVAILABLE",
+]);
 function isMessagingRequest(text) {
   // Only a routing hint. The server authenticates and reparses the exact
   // instruction before deciding whether a message can be sent.
@@ -3121,7 +3128,7 @@ function whatsAppSubmissionId(text) {
 }
 async function dispatchLiveConversation(spokenText, recordingTurn = null, capturedAt = Date.now()) {
   if (!spokenText || spokenText.trim().length === 0) return;
-  if (!isLiveModeActive || isLiveMuted) return;
+  if (!isLiveModeActive || isLiveMuted || liveRequestGeneration === historyGeneration) return;
   // A server transcript finishes while the UI is thinking. Native speech
   // should only enter from listening, so late events cannot submit twice.
   if (recordingTurn === null ? liveState !== "LISTENING" : recordingTurn !== liveTurn || liveState !== "THINKING") return;
@@ -3167,6 +3174,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
   if (clientTurnId && liveUserElement?.dataset) liveUserElement.dataset.clientTurnId = clientTurnId;
   const conversationId = activeConversationId;
   let replyReceived = false;
+  liveRequestGeneration = generation;
   const progress = setTimeout(() => {
     if (stillListening() && generation === historyGeneration && liveState === "THINKING") {
       liveAssistantCaption.textContent = "Still waiting for a reply. You don’t need to repeat the request.";
@@ -3197,13 +3205,20 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     if (generation !== historyGeneration) return;
     if (res.status === 401) { showLogin(); return; }
     if (res.headers?.get?.("X-SIA-Memory") === "pending") showMemorySyncStatus("degraded");
-    const data = await res.json();
+    const data = await res.json().catch(error => {
+      if (res.status >= 400 && res.status < 500) return null;
+      throw error;
+    });
 
     if (generation !== historyGeneration) return;
-    if (res.status === 502 || res.status === 503 || res.status === 504) throw new Error("Reply unavailable");
+    const detail = typeof data?.error === "string" ? data.error.trim() : "";
+    const gatewayFailure = [502, 503, 504].includes(res.status) && !(detail && liveServiceErrors.has(data?.code));
+    if (gatewayFailure || (res.ok && (typeof data?.answer !== "string" || !data.answer.trim()))) {
+      throw new Error("Reply unavailable");
+    }
     replyReceived = true;
     if (!res.ok) {
-      const err = data.error || "An error occurred.";
+      const err = detail || "Voice request failed (HTTP " + res.status + ").";
       addErrorMessage(err);
       if (stillListening()) {
         liveAssistantCaption.textContent = err;
@@ -3247,7 +3262,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     if (!replyReceived) {
       // A task may have run even if the response was lost. Only read history.
       // Replace the temporary bubble so the saved request appears just once.
-      if (stillListening()) closeLiveMode();
+      if (isLiveModeActive && turn === liveTurn) closeLiveMode();
       if (!clientTurnId) liveUserElement?.remove();
       addErrorMessage("SIA lost the reply to “" + spokenText + "”. Check this chat before retrying. SIA won’t repeat the task.", clientTurnId);
       watchChatWork(conversationId, generation, true);
@@ -3259,6 +3274,7 @@ async function dispatchLiveConversation(spokenText, recordingTurn = null, captur
     addErrorMessage(message);
     if (isLiveModeActive && !isLiveMuted) scheduleLiveListening(1500, message);
   } finally {
+    if (liveRequestGeneration === generation) liveRequestGeneration = null;
     clearTimeout(progress);
   }
 }
@@ -3278,6 +3294,11 @@ function speakLiveReply(answer, label, stillListening) {
 }
 
 function openLiveMode() {
+  if (chatWorkWatch) { scrollToBottom(); return; }
+  if (liveRequestGeneration === historyGeneration) {
+    addErrorMessage("SIA is still checking your last voice request. Its result will appear in this chat.");
+    return;
+  }
   cancelVoiceCapture();
   getAudioContext();
   playChime("start");
@@ -3324,7 +3345,7 @@ if (liveEndBtn) {
 if (liveOrb) {
   liveOrb.addEventListener("click", () => {
     if (liveState === "ERROR") return retryLiveMicrophone();
-    if (liveApproval || liveSegmentTranscribing) return;
+    if (liveApproval || liveSegmentTranscribing || liveState === "THINKING") return;
     if (liveState === "SPEAKING") {
       playChime("interrupt");
       stopSpeaking(false);
@@ -3341,6 +3362,7 @@ if (liveOrb) {
 
 if (liveInterruptBtn) {
   liveInterruptBtn.addEventListener("click", () => {
+    if (liveState !== "SPEAKING" || isLiveMuted || liveApproval) return;
     playChime("interrupt");
     stopSpeaking(false);
     liveAssistantCaption.textContent = "Interrupted. Listening...";
@@ -3354,7 +3376,9 @@ if (liveMuteBtn) {
     if (liveState === "ERROR") return retryLiveMicrophone();
     isLiveMuted = !isLiveMuted;
     if (isLiveMuted) {
-      liveTurn++;
+      // Discard unfinished speech, but keep a submitted request associated
+      // with this session. If still muted when it returns, only chat updates.
+      if (liveRequestGeneration !== historyGeneration) liveTurn++;
       playChime("interrupt");
       stopListening();
       stopSpeaking(false);
@@ -3364,9 +3388,12 @@ if (liveMuteBtn) {
       setLiveState("MUTED");
     } else {
       playChime("start");
-      liveMicStream?.getAudioTracks().forEach((track) => { track.enabled = true; });
       liveMuteBtn.classList.remove("muted");
       liveMuteLabel.textContent = "Mute";
+      if (liveRequestGeneration === historyGeneration) {
+        setLiveState("THINKING");
+        return;
+      }
       setLiveState("LISTENING");
       startListening();
     }

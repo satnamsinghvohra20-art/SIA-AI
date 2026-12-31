@@ -95,11 +95,74 @@ test("a lost Live Voice response checks the original chat without replaying a ta
   assert.match(errors[0], /won’t repeat the task/);
 });
 
+function liveReplyProbe(response) {
+  const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
+  const posted = [], spoken = [], shown = [], errors = [], watches = [], resumed = [];
+  const ctx = vm.createContext({
+    setTimeout, clearTimeout, AbortSignal, isLiveModeActive: true, isLiveMuted: false,
+    liveState: "LISTENING", historyGeneration: 1, activeConversationId: "live-chat",
+    silenceTimer: null, recognition: null, liveAgentSelect: null, overrideSelect: null,
+    liveUserCaption: {}, liveAssistantCaption: {}, SiaVoiceActivity: voiceActivity,
+    lastSiaReplyEchoUntil: 0, lastSiaReplyForEcho: "", LIVE_ECHO_FILTER_MS: 200,
+    crypto: { randomUUID: () => "unique-turn" },
+    playChime() {}, detectAndLaunchImmediate() {}, setLiveState(state) { ctx.liveState = state; },
+    addUserMessage: () => ({ dataset: {} }), addAssistantMessage: text => shown.push(text),
+    speakText: text => spoken.push(text), refreshConversationList: async () => {},
+    addErrorMessage: (...args) => errors.push(args), watchChatWork: (...args) => watches.push(args),
+    scheduleLiveListening: (_delay, text) => resumed.push(text),
+    closeLiveMode() { ctx.isLiveModeActive = false; },
+    fetch: async (url, opts) => { posted.push([url, opts.method]); return response; },
+  });
+  vm.runInContext(source.slice(source.indexOf("let liveTurn = 0;"), source.indexOf("function openLiveMode()")), ctx);
+  return { ctx, posted, shown, spoken, errors, watches, resumed };
+}
+
+test("Live Voice keeps SIA's provider failures visible and resumes listening without retrying", async () => {
+  const { getChatError } = require("../server/chatErrors");
+  for (const failure of [
+    {code: "FREE_DAILY_QUOTA_EXHAUSTED"}, {code: "INCOMPLETE_STREAM"}, {code: "AI_RESPONSE_TRUNCATED"},
+    new Error("Missing OPENROUTER_API_KEY"), new Error("Model provider returned 429"), new Error("All candidate models failed"),
+  ]) {
+    const {status, code, message} = getChatError(failure);
+    assert.ok([502, 503].includes(status), code);
+    const probe = liveReplyProbe(Response.json({error: message, code}, {status}));
+    await probe.ctx.dispatchLiveConversation("Tell me a story");
+    assert.deepEqual(probe.posted, [["/api/chat", "POST"]]);
+    assert.equal(probe.ctx.isLiveModeActive, true, code);
+    assert.deepEqual(probe.resumed, [message]);
+    assert.deepEqual(probe.errors, [[message]]);
+    assert.deepEqual([...probe.spoken, ...probe.shown, ...probe.watches], []);
+  }
+});
+
+test("an incomplete live success or unknown gateway failure checks history without speaking or resending", async () => {
+  for (const response of [
+    Response.json({}), Response.json(null), Response.json({answer: "   "}), Response.json({answer: {}}),
+    Response.json({error: "upstream disconnected"}, {status: 503}), new Response("gateway", {status: 504}),
+  ]) {
+    const probe = liveReplyProbe(response);
+    await probe.ctx.dispatchLiveConversation("Open Calculator");
+    assert.deepEqual(probe.posted, [["/api/chat", "POST"]]);
+    assert.deepEqual(probe.watches, [["live-chat", 1, true]]);
+    assert.equal(probe.errors[0][1], "unique-turn");
+    assert.deepEqual([...probe.spoken, ...probe.shown, ...probe.resumed], []);
+  }
+});
+
+test("a non-JSON access denial cannot trigger Live Voice history recovery", async () => {
+  const probe = liveReplyProbe(new Response("<html>Forbidden</html>", {status: 403}));
+  await probe.ctx.dispatchLiveConversation("Open Calculator");
+  assert.deepEqual(probe.posted, [["/api/chat", "POST"]]);
+  assert.deepEqual(probe.watches, []);
+  assert.equal(probe.resumed.length, 1);
+  assert.match(probe.resumed[0], /403|access denied/i);
+});
+
 test("a delayed recording ignores playback and name-only input even after the echo window has elapsed", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../client/app.js"), "utf8");
   const resumed = [];
   const context = vm.createContext({
-    isLiveModeActive: true, isLiveMuted: false, liveState: "THINKING", silenceTimer: null,
+    isLiveModeActive: true, isLiveMuted: false, liveState: "THINKING", silenceTimer: null, historyGeneration: 0,
     SiaVoiceActivity: voiceActivity, lastSiaReplyEchoUntil: 8000,
     lastSiaReplyForEcho: "I opened the browser for you.",
     scheduleLiveListening: (delay, text) => resumed.push(text),

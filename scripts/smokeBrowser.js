@@ -1231,6 +1231,56 @@ async function main() {
       throw new Error("The complete Live Voice request and answer were not saved together.");
     }
 
+    // Keep the first reply pending while the user touches voice controls.
+    // Return a known server error, then lose the next answer after it is saved.
+    const controls = await devtools.evaluate(`(async () => {
+      const original = window.fetch;
+      const first = Promise.withResolvers();
+      const probe = window.liveReplyTest = { original, posts: 0, speech: smokeReplies.length };
+      window.fetch = async (url, options) => {
+        if (url !== "/api/chat") return original(url, options);
+        if (++probe.posts === 1) return first.promise;
+        if (probe.posts !== 2) throw new Error("Unexpected live submission");
+        const response = await original(url, options);
+        probe.saved = await response.json();
+        return Response.json({});
+      };
+      liveVoiceBtn.click();
+      const reply = dispatchLiveConversation("Tell me a short story");
+      liveOrb.click();
+      const orbState = liveState;
+      liveMuteBtn.click();
+      const muted = liveState === "MUTED";
+      liveMuteBtn.click();
+      const resumedState = liveState;
+      first.resolve(Response.json({ code: "AI_PROVIDER_RATE_LIMITED", error: "Temporary provider limit" }, {status: 503}));
+      await reply;
+      return { orbState, muted, resumedState, posts: probe.posts, active: isLiveModeActive };
+    })()`);
+    if (controls.orbState !== "THINKING" || !controls.muted || controls.resumedState !== "THINKING" ||
+        controls.posts !== 1 || !controls.active) {
+      throw new Error("Voice controls interrupted a pending task or hid the provider error " + JSON.stringify(controls));
+    }
+    await waitForPageValue(devtools, `liveState === "LISTENING" && liveAssistantCaption.textContent === "Temporary provider limit"
+      && !chatWorkWatch && liveMicStream?.getAudioTracks()[0]?.enabled`, "Live Voice recovery after a provider error");
+    await devtools.evaluate(`dispatchLiveConversation("What is 753 minus 298?").then(() => true)`);
+    await waitForPageValue(devtools, `!isLiveModeActive && !chatWorkWatch && !historyLoading && !sendBtn.disabled`,
+      "the saved reply after incomplete Live Voice data");
+    const verified = await devtools.evaluate(`(() => {
+      const { original, posts, speech, saved } = liveReplyTest;
+      window.fetch = original;
+      delete window.liveReplyTest;
+      const rows = [...chatWindow.querySelectorAll(".msg")];
+      return posts === 2 && speech === smokeReplies.length && saved?.answer === "455" &&
+        rows.filter(row => row.dataset.messageId === saved.userMessageId).length === 1 &&
+        rows.filter(row => row.dataset.messageId === saved.assistantMessageId).length === 1 &&
+        rows.at(-1).dataset.messageId === saved.assistantMessageId &&
+        rows.at(-1).querySelector(".bubble")?.innerText.trim() === saved.answer &&
+        !chatWindow.querySelector("[data-lost-reply]");
+    })()`);
+    if (!verified) throw new Error("Incomplete Live Voice reply was lost, spoken or duplicated");
+    console.log("Live Voice waited through orb and mute interactions, resumed after a provider error and recovered one saved answer.");
+
     await delay(250);
     const issues = Object.entries(browserErrors).filter(([, values]) => values.length);
     if (issues.length) throw new Error(`Browser errors detected: ${JSON.stringify(Object.fromEntries(issues))}`);
