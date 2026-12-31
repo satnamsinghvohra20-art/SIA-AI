@@ -104,7 +104,12 @@ for (const [browser, source] of [["Chromium", script], ["Firefox", firefoxScript
       assert.equal((await page.send("ui_scroll", { direction: "down" }, url)).ok, false);
       assert.equal((await page.send("ui_read_screen", { titleOnly: true })).title, title);
     }
-    page.setResponse(200, "How to handle 403 Forbidden");
+    page.setResponse(200, "Client Challenge");
+    const pending = await page.send("ui_scroll", { direction: "down" }, url);
+    assert.equal(pending.ok, false);
+    assert.match(pending.error, /website verification/i);
+    assert.equal((await page.send("ui_read_screen", { titleOnly: true })).title, "Client Challenge");
+    page.setResponse(200, "How to handle 403 Forbidden and Client Challenge");
     assert.equal((await page.send("ui_read_screen", { titleOnly: true }, url)).ok, true);
   });
 

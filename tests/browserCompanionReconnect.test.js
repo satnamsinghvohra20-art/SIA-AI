@@ -653,6 +653,45 @@ for (const browserName of ["edge", "firefox"]) {
     }
   });
 
+  test(`${browserName} checks permitted pages before confirming an open and stops on browser errors`, async () => {
+    const url = "https://example.org/library";
+    const harness = createBrowserActionHarness(browserName, [], {
+      pageScript: details => {
+        if (status === "offline") throw new Error("Frame with ID 0 is showing error page");
+        const check = vm.runInNewContext("(" + details.func.toString() + ")", {
+          location: { href: status === "changed" ? url + "/other" : url },
+          document: { readyState: "complete", title: "Library" },
+          performance: { getEntriesByType: type => type === "navigation" ? [{ responseStatus: status }] : [] },
+        });
+        return check(...details.args);
+      },
+    });
+    await harness.connect();
+    let status;
+    const open = () => harness.command({ id: "open", type: "SIA_OPEN_URL", params: { url } });
+    for (status of [401, 403, 404, 429, 500, 503, "offline"]) {
+      const result = await open();
+      assert.equal(result.ok, false, "must reject " + status);
+      assert.match(result.error, status === "offline" ? /browser could not load/i : new RegExp("HTTP " + status));
+      assert.doesNotMatch(result.error, /Frame with ID|Library/);
+    }
+    status = "changed";
+    const changed = await open();
+    assert.equal(changed.ok, false);
+    assert.match(changed.error, /page changed/i);
+    status = 200;
+    const success = await open();
+    assert.equal(success.ok, true, success.error);
+    assert.doesNotMatch(JSON.stringify(success), /Library/);
+    assert.deepEqual(harness.createdUrls, [url]);
+    assert.deepEqual(harness.reloaded, []);
+    const limited = createBrowserActionHarness(browserName, [], { siteAllowed: false });
+    await limited.connect();
+    const navigation = await limited.command({ id: "open", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal(navigation.ok, true, navigation.error);
+    assert.deepEqual(limited.scriptInjections, []);
+  });
+
   test(`${browserName} reuses a YouTube search after spaces are normalized but preserves real query changes`, async () => {
     const base = "https://www.youtube.com/results?search_query=";
     const current = base + "classical+music";
@@ -712,7 +751,7 @@ for (const browserName of ["edge", "firefox"]) {
       const probe = vm.runInNewContext("(" + details.func.toString() + ")", {
         location: { href: url }, document: { readyState: "interactive", title: "Page in 1", hidden: false },
       });
-      assert.equal(probe("https://other.example/"), false);
+      assert.equal(probe("https://other.example/"), "changed");
       return probe(...details.args);
     } });
     await harness.connect();
@@ -770,8 +809,10 @@ for (const browserName of ["edge", "firefox"]) {
     assert.equal((await read()).ok, false);
     harness.tabs[0].url = url;
     await harness.command({ id: "another-plan", type: "SIA_OPEN_URL", params: { url } });
+    const beforeStaleRead = harness.scriptInjections.length;
     assert.equal((await read()).ok, false);
-    assert.deepEqual(harness.scriptInjections, []);
+    assert.equal(harness.scriptInjections.length, beforeStaleRead);
+    assert.equal(harness.scriptInjections.some(d => d.files), false);
     assert.deepEqual(harness.tabMessages, []);
   });
 

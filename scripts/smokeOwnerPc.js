@@ -35,11 +35,26 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
       if (route.startsWith("/api/voice/") || route === "/api/chat/stream") requests.push(route);
     });
     await run(`const originalFetch = window.fetch;
+      const recorderStart = MediaRecorder.prototype.start;
+      MediaRecorder.prototype.start = function() {
+        this.addEventListener("stop", () => { window.recordingEndedAt = performance.now(); }, {once:true});
+        return recorderStart.apply(this, arguments);
+      };
       window.fetch = function(url, opts) {
         if (url === "/api/voice/prepare-pc") {
-          window.readinessProbe = { state: activeVoiceCapture?.recorder?.state, empty: opts?.body == null, at: Date.now() };
+          window.readinessProbe = { state: activeVoiceCapture?.recorder?.state, empty: opts?.body == null, at: performance.now() };
+          return originalFetch.apply(this, arguments).then(response => {
+            window.readinessProbe.readyAt = performance.now();
+            return response;
+          });
         }
-        if (url === "/api/voice/transcribe/pc") window.pcmSentAt = Date.now();
+        if (url === "/api/voice/transcribe/pc") {
+          window.pcmSentAt = performance.now();
+          return originalFetch.apply(this, arguments).then(response => {
+            window.transcribedAt = performance.now();
+            return response;
+          });
+        }
         return originalFetch.apply(this, arguments);
       };
       window.micClickedAt=Date.now(); micBtn.click(); window.captureTest=activeVoiceCapture; true`);
@@ -55,9 +70,16 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
       const recovered = await run("chatWindow.innerText.includes('I recovered speech the meter missed')");
       const probe = await run("window.readinessProbe");
       assert.equal(probe.empty, true);
+      const timing = await run("({ end: window.recordingEndedAt, sent: window.pcmSentAt, result: window.transcribedAt })");
+      assert.ok(Number.isFinite(timing.end) && timing.sent >= timing.end && timing.sent >= probe.readyAt);
+      assert.ok(timing.result >= timing.sent);
+      console.log("PC voice timings (ms)", {
+        readiness: Math.round(probe.readyAt - probe.at),
+        stopToUpload: Math.round(timing.sent - timing.end),
+        uploadToResponse: Math.round(timing.result - timing.sent),
+      });
       if (!recovered) {
         assert.equal(probe.state, "recording");
-        console.log("Empty Windows readiness check started", await run("window.pcmSentAt") - probe.at, "ms before audio upload.");
       }
       if (result.needsReview || recovered) {
         // Exercise the actual review flow only for this exact read-only

@@ -44,6 +44,7 @@ exports.prepare = async function prepare(root, origin) {
   manifest.host_permissions = ["http://127.0.0.1/*", "https://www.gutenberg.org/*", ...sites.map(([url]) => new URL(url).origin + "/*")];
   if (sites.length) manifest.host_permissions.push("https://rust-lang.org/*"); // www redirects to the apex.
   if (process.argv.includes("--pc-voice")) manifest.host_permissions = ["http://127.0.0.1/*", "https://www.youtube.com/*"];
+  if (process.argv.includes("--page-errors")) manifest.host_permissions = ["http://127.0.0.1/*", "http://localhost/*"];
   delete manifest.optional_host_permissions;
   delete manifest.action;
   await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify(manifest));
@@ -53,6 +54,47 @@ exports.prepare = async function prepare(root, origin) {
   }
   return dir;
 };
+
+// Serve real response codes without depending on a public site rejecting a
+// test browser. The fixture has a different host from SIA so its tab is reused.
+async function checkPageErrors(submit, focusSia) {
+  const visits = [];
+  const server = require("node:http").createServer((req, res) => {
+    if (req.url === "/favicon.ico") return res.writeHead(204).end();
+    visits.push(req.url);
+    const code = { "/blocked": 403, "/unavailable": 503 }[req.url] || 200;
+    res.writeHead(code, { "Content-Type": "text/html", "Cache-Control": "no-store" });
+    const pending = req.url === "/wait" || req.url === "/challenge";
+    const clear = req.url === "/wait" ? '<script>setTimeout(() => document.title="Library catalogue", 800)</script>' : "";
+    res.end("<title>" + (pending ? "Client Challenge" : "Library catalogue") + "</title><p>Public test page</p>" + clear);
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const site = "http://localhost:" + server.address().port;
+    const blocked = await submit("Open " + site + "/blocked");
+    assert.equal(blocked.status, "error", blocked.answer);
+    assert.match(blocked.answer, /HTTP 403/);
+    await focusSia();
+    const unavailable = await submit("Open " + site + "/unavailable then " + read + " then open " + site + "/never");
+    assert.equal(unavailable.status, "error", unavailable.answer);
+    assert.match(unavailable.answer, /HTTP 503/);
+    assert.match(unavailable.answer, /0\/3 steps.*2 not run/i);
+    await focusSia();
+    const challenge = await submit("Open " + site + "/challenge then " + read);
+    assert.equal(challenge.status, "error", challenge.answer);
+    assert.match(challenge.answer, /website verification/i);
+    assert.match(challenge.answer, /0\/2 steps.*1 not run/i);
+    await focusSia();
+    const valid = await submit("Open " + site + "/wait then " + read);
+    assert.equal(valid.status, "done", valid.answer);
+    assert.match(valid.answer, /Library catalogue/);
+    assert.deepEqual(visits, ["/blocked", "/unavailable", "/challenge", "/wait"]);
+    console.log("Stopped on HTTP 403, 503 and unresolved verification. Read the ready page without retrying or reloading.");
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
 
 exports.check = async function check(page, wait, siaId, voiceBase) {
   const targets = async () => (await page.send("Target.getTargets")).targetInfos;
@@ -100,6 +142,10 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
     return result;
   }
   const history = () => page.evaluate('fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages)');
+  if (process.argv.includes("--page-errors")) {
+    await checkPageErrors(submit, () => page.send("Target.activateTarget", { targetId: siaId }));
+    return;
+  }
   const { targetId } = await page.send("Target.createTarget", { url: alice, newWindow: true });
   const deadline = Date.now() + 22000;
   while (Date.now() < deadline && !(await targets()).some(t => t.targetId === targetId && /Alice/i.test(t.title))) {
@@ -115,6 +161,15 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
   assert.deepEqual(books.map(t => t.targetId), [targetId]);
   assert.equal(books[0].url, pride);
   console.log("Five steps passed across windows with one reused book tab.", result.answer);
+
+  const fields = "read the title, author and language in the About this eBook table on the current browser page";
+  const metadata = await submit("Open " + alice + "#bibrec then " + fields + " then open " + pride + "#bibrec then " + fields);
+  assert.equal(metadata.status, "done", metadata.answer);
+  assert.match(metadata.answer, /title: Alice's Adventures in Wonderland[\s\S]*author: Carroll, Lewis[\s\S]*language: English[\s\S]*title: Pride and Prejudice[\s\S]*author: Austen, Jane[\s\S]*language: English/i);
+  const afterRead = (await targets()).filter(t => t.type === "page" && t.url.startsWith("https://www.gutenberg.org/"));
+  assert.deepEqual(afterRead.map(t => t.targetId), [targetId]);
+  assert.equal(afterRead[0].url, pride + "#bibrec");
+  console.log("Verified six named fields from two different book tables in the same tab.", metadata.answer);
 
   const failures = [];
   for (const [url, expected] of sites) {

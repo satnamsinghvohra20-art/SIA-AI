@@ -294,26 +294,42 @@ function committedPage(tab) {
   return /^https?:\/\//i.test(tab.url || "") && !tab.discarded && !tab.frozen && !tab.pendingUrl;
 }
 
-// A slow image or tracker can hold the load event long after a title is
-// readable. Only probe an already permitted page and return a boolean.
-async function visibleTitleReady(tab) {
+// Check only permitted pages. Return readiness or a failure code, never
+// the title or page content. A readable title can precede the load event.
+async function checkPageLoad(tab) {
+  let frame;
   try {
-    if (!await api.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] })) return false;
-    const [frame] = await api.scripting.executeScript({
+    if (!await api.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] })) return null;
+    [frame] = await api.scripting.executeScript({
       target: { tabId: tab.id }, injectImmediately: true, args: [tab.url],
-      func: expected => location.href === expected && !document.hidden &&
-        document.readyState !== "loading" && Boolean(document.title.trim()),
+      func: expected => {
+        if (location.href !== expected) return "changed";
+        const status = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.responseStatus;
+        if (status >= 400 && status <= 599) return status;
+        if (!status && /^403 forbidden$/i.test(document.title.trim())) return 403;
+        if (/^client challenge$/i.test(document.title.trim())) return "challenge";
+        return !document.hidden && document.readyState !== "loading" && Boolean(document.title.trim());
+      },
     });
-    return frame?.result === true;
-  } catch {
-    // A restricted page or navigation may reject the probe. Keep waiting
-    // for normal completion rather than treating the tab as ready.
-    return false;
+  } catch (error) {
+    if (/showing (?:an? )?error page/i.test(error?.message || "")) {
+      throw new Error("The browser could not load the website. Check the address and connection.");
+    }
+    // Restricted tabs can still open normally, but cannot use early readiness.
+    return null;
   }
+  const result = frame?.result;
+  if (typeof result === "number" && result >= 400 && result <= 599) {
+    throw new Error(`The website returned HTTP ${result}. I stopped before using the error page.`);
+  }
+  if (result === "changed") throw new Error("The active page changed while the website was loading.");
+  if (result === "challenge") return result;
+  return typeof result === "boolean" ? result : null;
 }
 
 async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, allowTitle = false } = {}) {
   const end = Date.now() + 30000;
+  let verificationDeadline;
   let nextProbe = expectedUrl ? 0 : Date.now() + 750;
   while (Date.now() < end) {
     const tab = await api.tabs.get(tabId);
@@ -323,9 +339,21 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, allowTitle =
     }
     // tabs.update can resolve while the old page still reports "complete".
     if (committedPage(tab) && tab.url !== previousUrl) {
-      if (tab.status === "complete") return tab;
-      if (allowTitle && tab.status === "loading" && Date.now() >= nextProbe) {
-        if (await visibleTitleReady(tab)) return tab;
+      const complete = tab.status === "complete";
+      if (complete && (!allowTitle || expectedUrl)) return tab;
+      if (allowTitle && (complete || (tab.status === "loading" && Date.now() >= nextProbe))) {
+        const result = await checkPageLoad(tab);
+        // Let a temporary verification page settle on its own. Never click
+        // it, reload it or run linked actions on the challenge.
+        if (result === "challenge" || (verificationDeadline && result === null)) {
+          verificationDeadline ??= Date.now() + 4000;
+          if (Date.now() >= verificationDeadline) {
+            throw new Error("Website verification is still pending. Check the open tab before retrying.");
+          }
+          await sleep(500);
+          continue;
+        }
+        if (complete || result === true) return tab;
         nextProbe = Date.now() + 1000;
       }
     }

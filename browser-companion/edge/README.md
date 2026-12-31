@@ -1,5 +1,9 @@
 # SIA Companion
 
+## Opening websites in 1.5.19
+
+On permitted sites, SIA checks for browser and HTTP errors while opening a page. A page titled “Client Challenge” has a few seconds to finish verification on its own. If verification stays pending or the page fails, SIA reports the failed step and stops before later actions. Reload the extension once to apply this update. No new permissions are needed.
+
 ## Repeated searches in 1.5.18
 
 Reload the extension once. Repeating a YouTube search reuses its results even when YouTube rewrites spaces in the URL. A different query or filter still navigates to the new results. No new permissions are needed.

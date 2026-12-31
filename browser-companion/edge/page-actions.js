@@ -336,6 +336,10 @@
         sendResponse({ ok: false, error: `The website returned HTTP ${code}. I stopped before using the error page.` });
         return false;
       }
+      if (/^client challenge$/i.test(document.title.trim())) {
+        sendResponse({ ok: false, error: "Website verification is still pending. Check the open tab before retrying." });
+        return false;
+      }
     }
     Promise.resolve(run(message.action, message.params || {}))
       .then((result) => sendResponse({ ok: true, ...result }))
