@@ -131,6 +131,7 @@ test("web searches preserve the query and use the intended site, never Start app
     ["Find web frameworks on PyPI", "https://pypi.org/search/?q=web%20frameworks"],
     ["Find Flask on pypi.org", "https://pypi.org/project/Flask/"],
     ["Translate bonjour from French to English on Google Translate", "https://translate.google.com/?sl=fr&tl=en&text=bonjour&op=translate"],
+    ["Translate open the door and close the window on Google Translate", "https://translate.google.com/?sl=auto&tl=en&text=open%20the%20door%20and%20close%20the%20window&op=translate"],
     ["Open Google Translate with query Hello from English to Punjabi", "https://translate.google.com/?sl=en&tl=pa&text=Hello&op=translate"],
     ["Search for buenos dias on Google Translate", "https://translate.google.com/?sl=auto&tl=en&text=buenos%20dias&op=translate"],
     ["Search for Goa in winter on Google Maps", "https://www.google.com/maps/search/Goa%20in%20winter"],
@@ -185,6 +186,85 @@ test("spoken then-search stays on the named site with one navigation and no PC",
   assert.equal(isSafeDeterministicFastIntent("Open Amazon then search for phones and add to cart"), false);
   assert.equal((await tryFastDispatch("Open Amazon then search for phones and add to cart", ctx)).deferredForApproval, true);
   assert.deepEqual(seen, []);
+});
+
+test("a mixed PC, calculation and search plan sends only the terms and reads the exact result tab", async t => {
+  hostedRuntime(t);
+  const { GoalPlanner } = require("../server/goalPlanner");
+  const { splitCompoundClauses } = require("../server/taskClauses");
+  const planner = new GoalPlanner();
+  const calls = [];
+  t.mock.method(desktop, "isConnected", () => true);
+  t.mock.method(desktop, "sendCommand", async (sid, action) => {
+    calls.push(action);
+    return { platform: "win32", cpuCount: 8, totalMemoryMB: 16000 };
+  });
+  t.mock.method(browser, "sendCommand", async (sid, type, p) => {
+    if (type === "SIA_OPEN_URL") {
+      calls.push(p.url);
+      return { opened: true, navigationId: "this-result" };
+    }
+    calls.push([p.action, p.navigationId, p.params]);
+    return { title: "how rainbows form - YouTube" };
+  });
+  const title = "read the title of the current browser page";
+  const search = "open YouTube then search for how rainbows form";
+  const task = "Show system information then calculate 82 minus 19 then " + search + " then " + title;
+  assert.deepEqual(splitCompoundClauses(task), ["Show system information", "calculate 82 minus 19", search, title]);
+  const report = await planner.executeDAG(planner.decompose(task), ctx);
+  assert.equal(report.completed, true, report.summary);
+  assert.match(report.summary, /2\. 63[\s\S]+4\. how rainbows form - YouTube/);
+  assert.doesNotMatch(JSON.stringify(report), /this-result/);
+  const expected = ["https://www.youtube.com/results?search_query=how%20rainbows%20form",
+    ["ui_read_screen", "this-result", { titleOnly: true }]];
+  assert.deepEqual(calls.splice(0), ["get_system_info", ...expected]);
+  for (const instruction of [
+    "Search YouTube for how rainbows form then read the page title",
+    "Open YouTube and search for how rainbows form, then tell me the tab title",
+    "Find how rainbows form on YouTube and then show the current page title",
+  ]) {
+    const result = await tryFastDispatch(instruction, ctx);
+    assert.equal(result.ok, true, result.answer);
+    assert.deepEqual(calls.splice(0), expected, instruction);
+  }
+  const crossSite = "Open Wikipedia then search for how rainbows form on YouTube then read the page title";
+  assert.deepEqual(splitCompoundClauses(crossSite), ["Open Wikipedia", "search for how rainbows form on YouTube", "read the page title"]);
+  const result = await tryFastDispatch(crossSite, ctx);
+  assert.equal(result.ok, true, result.answer);
+  assert.match(calls.shift(), /^https:\/\/(?:[a-z]+\.)?wikipedia\.org\/?$/);
+  assert.deepEqual(calls, expected);
+});
+
+test("ambiguous follow-ups stay out of site searches and quoted words stay in", async t => {
+  const seen = hosted(t);
+  for (const instruction of [
+    "Search YouTube for clouds then close the window",
+    "Search YouTube for cart then check my files",
+    "Find clouds then show system information",
+    "Look up clouds then check my files",
+    "Open YouTube and search for clouds then read the page title then lock my PC",
+  ]) {
+    const result = await tryFastDispatch(instruction, ctx);
+    assert.equal(result.ok, false, instruction);
+    assert.match(result.answer, /No search was sent/);
+    assert.deepEqual(seen, []);
+  }
+  const result = await tryFastDispatch('Search YouTube for "clouds then read the page title"', ctx);
+  assert.equal(result.ok, true, result.answer);
+  assert.deepEqual(seen, ["https://www.youtube.com/results?search_query=%22clouds%20then%20read%20the%20page%20title%22"]);
+});
+
+test("a search without a tab reference cannot read an unrelated page in the next step", async t => {
+  hostedRuntime(t);
+  const calls = [];
+  t.mock.method(browser, "sendCommand", async (sid, type) => {
+    calls.push(type);
+    return type === "SIA_OPEN_URL" ? {opened:true} : {title:"Wrong tab"};
+  });
+  const result = await tryFastDispatch("Search YouTube for clouds then read the page title", ctx);
+  assert.equal(result.ok, false);
+  assert.match(result.answer, /could not verify.*tab/i);
+  assert.deepEqual(calls, ["SIA_OPEN_URL"]);
 });
 
 test("site plans carry only their own navigation through scroll and read, including named websites", async t => {

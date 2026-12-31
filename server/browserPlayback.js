@@ -1,12 +1,6 @@
 const browserBridge = require("./deviceControl/browserBridge");
 const { normalizeDeviceRequest } = require("./classifier");
-const { splitCompoundClauses } = require("./taskClauses");
-
-function containsAnotherTask(query) {
-  // The outer "open ... and play" grammar keeps its payload together. Check
-  // for unquoted instructions without executing them or sharing them as text.
-  return splitCompoundClauses("play " + query).length > 1;
-}
+const { containsAnotherTask } = require("./taskClauses");
 
 function directVideoQuery(input) {
   const text = normalizeDeviceRequest(input).replace(/[.?!]+$/, "").replace(/\s+(?:for me|please)$/i, "").trim();

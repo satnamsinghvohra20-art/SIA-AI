@@ -692,6 +692,51 @@ for (const browserName of ["edge", "firefox"]) {
     assert.deepEqual(limited.scriptInjections, []);
   });
 
+  test(`${browserName} rechecks a YouTube search when its address changes during the load probe`, async () => {
+    const url = "https://www.youtube.com/results?search_query=how%20rainbows%20form";
+    const final = url.replaceAll("%20", "+");
+    const run = async next => {
+      let probes = 0;
+      const harness = createBrowserActionHarness(browserName, [], {
+        pageScript: (details, tabs) => {
+          if (++probes === 1) {
+            tabs[0].url = next;
+            return "changed";
+          }
+          return true;
+        },
+      });
+      await harness.connect();
+      const opened = harness.command({ id: "search", type: "SIA_OPEN_URL", params: { url } });
+      return { harness, opened, probes: () => probes };
+    };
+    const good = await run(url + "&themeRefresh=1");
+    const settle = setTimeout(() => { good.harness.tabs[0].url = final; }, 180);
+    try {
+      const response = await good.opened;
+      assert.equal(response.ok, true, response.error);
+      assert.equal(good.probes(), 2);
+      const read = () => good.harness.command({ id: "read", type: "SIA_DEVICE_ACTION",
+        params: {action: "ui_read_screen", params: {titleOnly: true}, navigationId: response.result.navigationId} });
+      assert.equal((await read()).ok, true);
+      assert.equal(good.harness.tabMessages[0].message.expectedUrl, final);
+      good.harness.tabs[0].url = url;
+      assert.equal((await read()).ok, false, "the verified page is pinned after opening");
+      assert.equal(good.harness.tabMessages.length, 1);
+      assert.deepEqual(good.harness.createdUrls, [url]);
+      assert.deepEqual(good.harness.reloaded, []);
+    } finally { clearTimeout(settle); }
+    for (const changed of [final + "&sp=abc", final.replace("how+", "how%2B"), final + "#other",
+      final.replace("form", "change"), "https://example.org/"]) {
+      const attempt = await run(changed);
+      const response = await attempt.opened;
+      assert.equal(response.ok, false);
+      assert.match(response.error, /page changed/);
+      assert.equal(attempt.probes(), 1);
+      assert.deepEqual(attempt.harness.tabMessages, []);
+    }
+  });
+
   test(`${browserName} reuses a YouTube search after spaces are normalized but preserves real query changes`, async () => {
     const base = "https://www.youtube.com/results?search_query=";
     const current = base + "classical+music";

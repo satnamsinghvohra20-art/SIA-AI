@@ -705,7 +705,13 @@ async function main() {
     }
 
     if (companion) {
-      await companion.check(devtools, waitForPageValue, target.id, pcVoice ? baseUrl : null);
+      const pc = process.argv.includes("--mixed-task")
+        ? await require("./smokeOwnerPc").startReadOnlyPc(devtools, baseUrl, dataDir) : null;
+      try {
+        if (pc) await waitForPageValue(devtools,
+          'fetch("/api/desktop-companion/status").then(r=>r.json()).then(x=>x.connected)', "read-only PC");
+        await companion.check(devtools, waitForPageValue, target.id, pcVoice ? baseUrl : null);
+      } finally { if (pc) await stopProcess(pc); }
       if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
         throw new Error("Companion browser errors: " + JSON.stringify(browserErrors));
       }

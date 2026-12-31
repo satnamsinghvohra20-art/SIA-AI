@@ -4,8 +4,22 @@ const { spawn } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 
-// Real Windows speech and device handlers, simulated Google identity, private
-// loopback server. Never read or overwrite the normal desktop pairing.
+// Use only the loopback test server. Never overwrite the normal PC pairing.
+async function startReadOnlyPc(browser, base, dataDir) {
+  assert.equal(new URL(base).hostname, "127.0.0.1");
+  const pair = await browser.evaluate(`fetch("/api/desktop-companion/pair", {method:"POST"}).then(r=>r.json())`);
+  assert.ok(pair.pairToken && pair.command && pair.sessionId);
+  return spawn(process.execPath, [
+    "--require", require.resolve("../tests/helpers/systemInfoOnly.cjs"),
+    require.resolve("../desktop-companion/agent"), base, pair.sessionId, pair.pairToken, pair.command.split(" ").at(-1),
+  ], {
+    windowsHide: true, stdio: "ignore",
+    env: { ...process.env, SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART: "1",
+      SIA_DESKTOP_COMPANION_STATE_PATH: path.join(dataDir, "owner-pc-test.json") },
+  });
+}
+
+// Real Windows speech and device handlers, simulated Google identity.
 module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop) {
   assert.equal(new URL(base).hostname, "127.0.0.1");
   const run = expr => browser.evaluate(expr);
@@ -15,16 +29,7 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
   const id = await wait(browser, `!newChatBtn.disabled && activeConversationId !== ${JSON.stringify(previous)} && activeConversationId`, "new owner conversation");
   await run(`if (autoVoiceEnabled) voiceToggleBtn.click();
     dictationSource.value = "pc"; dictationSource.dispatchEvent(new Event("change")); true`);
-  const pair = await run(`fetch("/api/desktop-companion/pair", {method:"POST"}).then(r=>r.json())`);
-  assert.ok(pair.pairToken && pair.command && pair.sessionId);
-  const child = spawn(process.execPath, [
-    "--require", require.resolve("../tests/helpers/systemInfoOnly.cjs"),
-    require.resolve("../desktop-companion/agent"), base, pair.sessionId, pair.pairToken, pair.command.split(" ").at(-1),
-  ], {
-    windowsHide: true, stdio: "ignore",
-    env: { ...process.env, SIA_DISABLE_DESKTOP_COMPANION_AUTOSTART: "1",
-      SIA_DESKTOP_COMPANION_STATE_PATH: path.join(dataDir, "owner-pc-test.json") },
-  });
+  const child = await startReadOnlyPc(browser, base, dataDir);
   try {
     await wait(browser, `fetch("/api/desktop-companion/status").then(r=>r.json()).then(x=>x.connected)`, "paired Windows agent");
     const requests = [];
@@ -127,3 +132,5 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
     console.log("Generated speech reached the Windows agent once. CPU and RAM matched this PC and both messages survived reload.");
   } finally { await stop(child); }
 };
+
+module.exports.startReadOnlyPc = startReadOnlyPc;

@@ -45,6 +45,9 @@ exports.prepare = async function prepare(root, origin) {
   if (sites.length) manifest.host_permissions.push("https://rust-lang.org/*"); // www redirects to the apex.
   if (process.argv.includes("--pc-voice")) manifest.host_permissions = ["http://127.0.0.1/*", "https://www.youtube.com/*"];
   if (process.argv.includes("--page-errors")) manifest.host_permissions = ["http://127.0.0.1/*", "http://localhost/*"];
+  if (process.argv.includes("--mixed-task")) manifest.host_permissions = [
+    "http://127.0.0.1/*", "http://localhost/*", "https://www.youtube.com/*", "https://en.wikipedia.org/*",
+  ];
   delete manifest.optional_host_permissions;
   delete manifest.action;
   await fs.writeFile(path.join(dir, "manifest.json"), JSON.stringify(manifest));
@@ -71,6 +74,15 @@ async function checkPageErrors(submit, focusSia) {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   try {
     const site = "http://localhost:" + server.address().port;
+    if (process.argv.includes("--mixed-task")) {
+      const failed = await submit("Show system information then open " + site + "/unavailable then " + read + " then open " + site + "/never");
+      assert.equal(failed.status, "error", failed.answer);
+      assert.match(failed.answer, /MiB RAM[\s\S]*HTTP 503[\s\S]*1\/4 steps.*2 not run/i);
+      assert.deepEqual(visits, ["/unavailable"]);
+      console.log("The PC step completed, the website failed, and both later actions were skipped.");
+      await focusSia();
+      return;
+    }
     const blocked = await submit("Open " + site + "/blocked");
     assert.equal(blocked.status, "error", blocked.answer);
     assert.match(blocked.answer, /HTTP 403/);
@@ -142,9 +154,59 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
     return result;
   }
   const history = () => page.evaluate('fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages)');
+  const focusSia = () => page.send("Target.activateTarget", { targetId: siaId });
+  async function verifyRestored() {
+    const saved = await history();
+    await focusSia();
+    await page.evaluate("window.beforeReload = true");
+    await page.send("Page.reload");
+    await wait(page, '!window.beforeReload && typeof historyLoadToken !== "undefined" && historyLoadToken > 0 && !historyLoading', "history after reload");
+    assert.deepEqual(await history(), saved);
+    const displayed = await page.evaluate('[...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => [el.dataset.messageId,el.querySelector("time")?.dateTime])');
+    assert.deepEqual(displayed, saved.map(m => [m.id, m.at]));
+    console.log("Verified", turns, "saved task/reply pairs and timestamps after reload.");
+  }
+  if (process.argv.includes("--mixed-task")) {
+    const os = require("node:os");
+    await checkPageErrors(submit, focusSia);
+    const terms = "how rainbows form";
+    const task = "Show system information then calculate 82 minus 19 then open YouTube then search for " + terms + " then " + read;
+    const switchSites = "Open Wikipedia then search for " + terms + " on YouTube then read the page title";
+    let firstTab;
+    for (const request of [task, "Search YouTube for " + terms + " then tell me the page title", switchSites]) {
+      const result = await submit(request);
+      assert.equal(result.status, "done", result.answer);
+      if (request === task) {
+        assert.ok(result.answer.includes(os.cpus().length + " logical processors"), result.answer);
+        assert.ok(result.answer.includes(Math.round(os.totalmem()/1048576) + " MiB RAM"));
+        assert.match(result.answer, /2\. 63[\s\S]*Completed 4 of 4 steps/);
+      } else if (request === switchSites) {
+        assert.match(result.answer, /Completed 3 of 3 steps/);
+        const pages = (await targets()).filter(t => t.type === "page" && t.url.startsWith("https://"));
+        const wiki = pages.filter(t => new URL(t.url).hostname.endsWith(".wikipedia.org"));
+        assert.equal(wiki.length, 1, "Expected Wikipedia before the search. " + JSON.stringify({
+          answer: result.answer, pages: pages.map(t => [t.title, t.url.split("?")[0]]),
+        }));
+        assert.equal(wiki[0].url, "https://en.wikipedia.org/wiki/Main_Page");
+        assert.match(wiki[0].title, /Wikipedia/i);
+        console.log("Confirmed Wikipedia opened separately with no search terms.");
+      } else assert.match(result.answer, /Completed 2 of 2 steps/);
+      const tabs = (await targets()).filter(t => t.type === "page" && t.url.startsWith("https://www.youtube.com/"));
+      assert.equal(tabs.length, 1);
+      const tab = tabs[0];
+      firstTab ??= tab.targetId;
+      assert.equal(tab.targetId, firstTab);
+      assert.equal(new URL(tab.url).searchParams.get("search_query"), terms);
+      assert.match(tab.title, /how rainbows form.*YouTube/i);
+      assert.ok(result.answer.includes(tab.title), result.answer);
+      console.log("Matched the actual results tab title and verified the exact search terms.", tab.title);
+      await focusSia();
+    }
+    return verifyRestored();
+  }
   if (process.argv.includes("--page-errors")) {
-    await checkPageErrors(submit, () => page.send("Target.activateTarget", { targetId: siaId }));
-    return;
+    await checkPageErrors(submit, focusSia);
+    return verifyRestored();
   }
   const { targetId } = await page.send("Target.createTarget", { url: alice, newWindow: true });
   const deadline = Date.now() + 22000;
@@ -184,14 +246,6 @@ exports.check = async function check(page, wait, siaId, voiceBase) {
     } else console.log("PASS", url, active.title);
     if (active) await page.send("Target.closeTarget", { targetId: active.targetId });
   }
-  const saved = await history();
-  await page.send("Target.activateTarget", { targetId: siaId });
-  await page.evaluate("window.beforeReload = true");
-  await page.send("Page.reload");
-  await wait(page, '!window.beforeReload && typeof historyLoadToken !== "undefined" && historyLoadToken > 0 && !historyLoading', "history after reload");
-  assert.deepEqual(await history(), saved);
-  const displayed = await page.evaluate('[...chatWindow.querySelectorAll(".msg[data-message-id]")].map(el => [el.dataset.messageId,el.querySelector("time")?.dateTime])');
-  assert.deepEqual(displayed, saved.map(m => [m.id, m.at]));
-  console.log("Verified", turns, "saved task/reply pairs and timestamps after reload.");
+  await verifyRestored();
   assert.deepEqual(failures, []);
 };

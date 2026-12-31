@@ -8,7 +8,7 @@ const { executeAction } = require("./deviceControl/executor");
 const { actionResultSucceeded } = require("./deviceControl/resultStatus");
 const { parseWhatsAppMessageRequest } = require("./whatsappIntent");
 const { normalizeDeviceRequest, deviceSpecsCommand, windowInventoryCommand } = require("./classifier");
-const { splitCompoundClauses, linkedSiteSearch } = require("./taskClauses");
+const { splitCompoundClauses, linkedSiteSearch, isPageTitleRequest } = require("./taskClauses");
 const { isHostedRuntime } = require("./deviceControl/runtimeEnvironment");
 const { videoRequest, playYouTube, containsAnotherTask } = require("./browserPlayback");
 const systemStatusCommand = /^(?:(?:show|get|check)\s+(?:(?:my|the)\s+)?)?(?:system\s+(?:diagnostic|info(?:rmation)?|status)|hardware\s+diagnostic)$/i;
@@ -108,7 +108,10 @@ async function executeIntentWithDeviceError(rawInput, context) {
     const step = await executeSingleIntent(rawInput, context);
     if (step?.action === "open_url" || step?.action === "open_app") {
       // Keep the page reference in this plan only, outside saved tool results.
-      if (context.browserPlan) context.browserPlan.navigationId = step.result?.navigationId;
+      if (context.browserPlan) {
+        context.browserPlan.navigationId = step.result?.navigationId;
+        context.browserPlan.openedSite = step.action === "open_url" || step.result?.mode === "website_opened";
+      }
       if (step.result?.navigationId) delete step.result.navigationId;
     }
     return step;
@@ -231,7 +234,11 @@ function isSafeDeterministicFastIntent(rawText) {
   ].some((pattern) => pattern.test(text));
 }
 
-async function searchWebsite(platform, query, context) {
+async function searchWebsite(platform, query, context, { literalTranslation = false } = {}) {
+  if (!literalTranslation && containsAnotherTask(query)) {
+    return appLaunchExecutionFailure(platform, "browser",
+      new Error("The search appears to contain another task. Quote the exact search terms or give the tasks separately. No search was sent."));
+  }
   try {
     const url = system.webSearchUrl(platform, query);
     if (!url) {
@@ -247,7 +254,7 @@ async function searchWebsite(platform, query, context) {
 }
 
 function pageReadRequest(text) {
-  if (/^(?:read|get|show)\s+(?:the\s+)?title of (?:the )?(?:current|active) browser (?:page|tab)$/i.test(text)) {
+  if (isPageTitleRequest(text)) {
     return { target: "browser", titleOnly: true };
   }
   const table = text.match(/^(?:read|get|extract|show)\s+(?:the\s+)?(.{1,300}?)\s+(?:fields?\s+)?(?:from|in)\s+(?:the\s+)?(?:visible\s+)?(?:([\p{L}\p{N} -]{1,64})\s+)?table on (?:the )?(?:current|active) browser page(?:\.\s*return all (?:\w+ )?values)?$/iu);
@@ -258,9 +265,12 @@ function pageReadRequest(text) {
 }
 
 async function readBrowserPage(params, context) {
-  const reply = await dispatchDeviceAction("ui_read_screen", params, context);
   const step = { action: "ui_read_screen", params };
   const fail = error => ({ ...step, summary: error, result: { ok: false, error } });
+  if (context.browserPlan?.openedSite && !context.browserPlan.navigationId) {
+    return fail("I could not verify which tab opened. Update SIA Companion before asking me to read the result.");
+  }
+  const reply = await dispatchDeviceAction("ui_read_screen", params, context);
   if (!reply?.ok) return fail(reply?.error || "The browser did not confirm the page read.");
   if (params.titleOnly) {
     const title = typeof reply.result?.title === "string" && reply.result.title.trim();
@@ -319,10 +329,6 @@ async function executeSingleIntent(rawInput, context = {}) {
 
   // 1B. "open <app> and (place order for|order|buy|purchase|search|find|play) <item>"
   const openSearch = linkedSiteSearch(raw);
-  if (openSearch && containsAnotherTask(openSearch.query)) {
-    return appLaunchExecutionFailure(openSearch.site, "browser",
-      new Error("The search appears to contain another task. Quote the exact search terms or give the tasks separately. No search was sent."));
-  }
   if (openSearch) return searchWebsite(openSearch.site, openSearch.query, context);
   const openAndActionMatch = raw.match(/^(?:open|launch|go to)\s+([a-zA-Z0-9.\s]+?)\s+and\s+(?:place\s+order\s+for|order|buy|purchase|shop\s+for|play)\s+(.+)$/i);
   if (openAndActionMatch) {
@@ -540,7 +546,7 @@ async function executeSingleIntent(rawInput, context = {}) {
   // A general translation request belongs in chat. Only navigate to this
   // external service when the user actually names it.
   const translate = raw.match(/^translate\s+(.+?)\s+(?:on|using|with)\s+google translate$/i);
-  if (translate) return searchWebsite("Google Translate", translate[1], context);
+  if (translate) return searchWebsite("Google Translate", translate[1], context, { literalTranslation: true });
   const searchMatch = raw.match(/^(?:search(?:\s+for)?|google|look up|find)\s+(.+)$/i);
   if (searchMatch && !text.startsWith("search web for news")) {
     const terms = searchMatch[1].trim();

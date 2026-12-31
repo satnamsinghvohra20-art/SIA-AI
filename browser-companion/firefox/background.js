@@ -322,14 +322,24 @@ async function checkPageLoad(tab) {
   if (typeof result === "number" && result >= 400 && result <= 599) {
     throw new Error(`The website returned HTTP ${result}. I stopped before using the error page.`);
   }
-  if (result === "changed") throw new Error("The active page changed while the website was loading.");
-  if (result === "challenge") return result;
+  if (result === "changed" || result === "challenge") return result;
   return typeof result === "boolean" ? result : null;
 }
 
-async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, allowTitle = false } = {}) {
+// YouTube converts spaces from %20 to +. Keep literal %2B, filters,
+// parameter order and fragments distinct when comparing searches.
+function youtubeSearchKey(url) {
+  if (!url.startsWith("https://www.youtube.com/results?")) return null;
+  const page = new URL(url);
+  if (!page.searchParams.has("search_query")) return null;
+  page.search = page.search.replaceAll("%20", "+");
+  return page.href;
+}
+
+async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, allowTitle = false } = {}) {
   const end = Date.now() + 30000;
   let verificationDeadline;
+  let rewrites = 0;
   let nextProbe = expectedUrl ? 0 : Date.now() + 750;
   while (Date.now() < end) {
     const tab = await api.tabs.get(tabId);
@@ -339,10 +349,27 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, allowTitle =
     }
     // tabs.update can resolve while the old page still reports "complete".
     if (committedPage(tab) && tab.url !== previousUrl) {
+      if (searchKey) {
+        const current = youtubeSearchKey(tab.url);
+        // A temporary theme refresh must finish before we save the URL.
+        // Never use the temporary page or navigate the tab again.
+        if (current === searchKey + "&themeRefresh=1" && ++rewrites <= 30) {
+          await sleep(100);
+          continue;
+        }
+        if (current !== searchKey) throw new Error("The active page changed while the website was loading.");
+      }
       const complete = tab.status === "complete";
       if (complete && (!allowTitle || expectedUrl)) return tab;
       if (allowTitle && (complete || (tab.status === "loading" && Date.now() >= nextProbe))) {
         const result = await checkPageLoad(tab);
+        if (result === "changed") {
+          // Only during the initial search, get a fresh tab snapshot and
+          // recheck the whole query before probing the new address.
+          if (!searchKey || ++rewrites > 30) throw new Error("The active page changed while the website was loading.");
+          await sleep(100);
+          continue;
+        }
         // Let a temporary verification page settle on its own. Never click
         // it, reload it or run linked actions on the challenge.
         if (result === "challenge" || (verificationDeadline && result === null)) {
@@ -385,17 +412,11 @@ async function openOrReuseSiteTab(params, { allowTitle = true } = {}) {
   // Prefer the page that already contains the requested destination. A
   // sleeping tab should not displace a matching, already loaded page.
   const openWhatsApp = destination.href === "https://web.whatsapp.com/";
+  const searchKey = youtubeSearchKey(destination.href);
   function sameDestination(current) {
     if (openWhatsApp) return current.origin === destination.origin;
     if (current.href === destination.href) return true;
-    // YouTube rewrites spaces in a results URL from %20 to +. Reloading it
-    // can leave us waiting for a URL change that will never happen. Compare
-    // every search parameter, including filters, and preserve literal %2B.
-    return destination.origin === "https://www.youtube.com" && destination.pathname === "/results" &&
-      current.origin === destination.origin && current.pathname === destination.pathname &&
-      current.hash === destination.hash && current.username === destination.username &&
-      current.password === destination.password &&
-      current.search.replaceAll("%20", "+") === destination.search.replaceAll("%20", "+");
+    return searchKey !== null && youtubeSearchKey(current.href) === searchKey;
   }
   const samePage = matches.filter(tab => {
     const current = new URL(tab.url);
@@ -418,13 +439,15 @@ async function openOrReuseSiteTab(params, { allowTitle = true } = {}) {
         await api.windows.update(existing.windowId, { focused: true });
       }
     }
-    const ready = await waitForBrowserTab(existing.id, { allowTitle, previousUrl });
+    const ready = await waitForBrowserTab(existing.id, {
+      allowTitle, previousUrl, searchKey: navigate || sameDestination(new URL(existing.url)) ? searchKey : null,
+    });
     return { opened: true, reusedTab: true, url: navigate ? destination.href : existing.url, tabId: existing.id, currentUrl: ready.url };
   }
 
   const created = await api.tabs.create({ url: destination.href, active: true });
   if (!Number.isInteger(created.id)) throw new Error("The browser did not create the requested tab.");
-  const ready = await waitForBrowserTab(created.id, { allowTitle });
+  const ready = await waitForBrowserTab(created.id, { allowTitle, searchKey });
   return { opened: true, reusedTab: false, url: destination.href, tabId: created.id, currentUrl: ready.url };
 }
 

@@ -1,5 +1,9 @@
 # SIA Companion
 
+## YouTube search in 1.5.20
+
+When YouTube reformats spaces or refreshes its theme during loading, SIA rechecks the same search in the same tab. It stops if the search, filters or site change. Once the page opens, follow-up commands still require that exact tab and address.
+
 ## Opening websites in 1.5.19
 
 On permitted sites, SIA checks for browser and HTTP errors while opening a page. A page titled “Client Challenge” has a few seconds to finish verification on its own. If verification stays pending or the page fails, SIA reports the failed step and stops before later actions. Reload the extension once to apply this update. No new permissions are needed.
