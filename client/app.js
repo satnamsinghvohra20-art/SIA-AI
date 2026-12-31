@@ -272,19 +272,45 @@ function watchChatWork(conversationId, generation, uncertain = false, deviceTurn
       if (!response.ok) throw new Error();
       const status = await response.json();
       if (!current()) return;
-      failures = 0;
+      if (typeof status?.inProgress !== "boolean") throw new Error("Missing chat status");
       if (status.inProgress === false && !historyLoading) {
-        loadHistory();
         // Another task can start between this poll and the history read.
-        // Keep polling until that read confirms the chat is idle.
+        // A successful status poll alone doesn't recover the reply. Keep
+        // the same turn and cursor until the transcript read succeeds.
+        await loadHistory(null, null, watch);
+        if (!current()) return;
       }
+      failures = 0;
       notice.textContent = progress;
       delay = 1000;
     } catch {
       if (!current()) return;
       if (++failures >= 3) {
-        stopWatchingChatWork();
-        addErrorMessage("I couldn't check the saved result. Reconnect and check this chat before repeating the task.");
+        // Pause polling and keep the original recovery context. A normal
+        // initial history load would prepend the reply to older messages.
+        notice.classList.add("history-load-error");
+        notice.textContent = "The saved result is unavailable. Retry to check again without repeating the task.";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", () => {
+          if (!current()) return;
+          failures = 0;
+          delay = 800;
+          notice.classList.remove("history-load-error");
+          notice.textContent = "Checking the saved result…";
+          void check();
+        }, { once: true });
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.textContent = "Dismiss";
+        dismiss.addEventListener("click", () => {
+          if (!current()) return;
+          stopWatchingChatWork();
+          addErrorMessage("Result unconfirmed. Check the chat or device before repeating the task.");
+        });
+        notice.append(retry, dismiss);
+        if (watch.deviceTurnId) deviceLogLine("Open the chat to retry checking the saved result.", "error");
         return;
       }
       notice.textContent = "Reconnecting to check the result. SIA won’t repeat the task.";
@@ -314,13 +340,13 @@ function reconcileChatTurns(messages) {
   }
 }
 
-function loadHistory(before = null, restored = null) {
+function loadHistory(before = null, restored = null, recoveryWatch = null) {
   if (historyLoading) return;
   historyLoading = true;
   const loadToken = ++historyLoadToken;
   const generation = historyGeneration;
   const conversationId = activeConversationId;
-  const recovering = !before && Boolean(document.getElementById("chat-work-notice"));
+  const recovering = !before && Boolean(recoveryWatch || document.getElementById("chat-work-notice"));
   const showHistoryError = (message) => {
     if (generation !== historyGeneration || conversationId !== activeConversationId) return;
     if (recovering) stopWatchingChatWork();
@@ -354,10 +380,13 @@ function loadHistory(before = null, restored = null) {
       }
       return r.json().then((data) => {
         if (!r.ok) throw new Error(data.error || `Could not load saved chat (HTTP ${r.status}).`);
+        if (recoveryWatch && typeof data?.inProgress !== "boolean") {
+          throw new Error("The saved chat response is missing its task status.");
+        }
         return data;
       });
     });
-  page.then((data) => {
+  return page.then((data) => {
       if (!data || generation !== historyGeneration || conversationId !== activeConversationId) return;
       // The reader may have scrolled while the older page was in flight.
       const previousHeight = before ? chatWindow.scrollHeight : 0;
@@ -414,7 +443,10 @@ function loadHistory(before = null, restored = null) {
         scrollToBottom();
       }
     })
-    .catch((error) => showHistoryError(error.message || "Could not load saved chat."))
+    .catch((error) => {
+      if (recoveryWatch) throw error;
+      showHistoryError(error.message || "Could not load saved chat.");
+    })
     .finally(() => { if (loadToken === historyLoadToken) historyLoading = false; });
 }
 

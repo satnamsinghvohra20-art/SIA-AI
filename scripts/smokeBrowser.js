@@ -414,6 +414,44 @@ async function checkDeviceRecovery(devtools, baseUrl) {
       throw new Error("A PC wait leaked into the reply or triggered a duplicate request.");
     }
     await devtools.evaluate('document.getElementById("device-control-btn").click(); true');
+    // Lose the command response and the first transcript read. Only the
+    // original simulated PC task may run, even though there was an earlier
+    // task with the same wording in this chat.
+    await devtools.evaluate(`(() => {
+      const original = window.fetch;
+      const probe = window.deviceDrop = { sends: 0, reads: 0, original };
+      window.fetch = async (url, options) => {
+        if (url === "/api/device/command") {
+          probe.sends++;
+          const response = await original(url, options);
+          await response.text();
+          probe.saved = response.ok;
+          throw new Error("Dropped device reply");
+        }
+        if (typeof url === "string" && url.startsWith("/api/history?") && !url.includes("activity=")) {
+          if (++probe.reads === 1) throw new Error("First transcript read failed");
+        }
+        return original(url, options);
+      };
+      deviceInstruction.value = "list running apps";
+      deviceRunBtn.click();
+      return true;
+    })()`);
+    const retryDeadline = Date.now() + timeoutMs;
+    while (requests.length < 3 && Date.now() < retryDeadline) await delay(30);
+    if (requests[2]?.action !== "list_running_apps") throw new Error("Missing second simulated inventory request.");
+    pc.send(JSON.stringify({id: requests[2].id, ok: true, result: {windows: [{name: "Recovered second editor"}]}}));
+    await waitForPageValue(devtools, `deviceDrop.saved && !chatWorkWatch && !historyLoading
+      && deviceLog.innerText.includes("Recovered second editor") && !deviceRunBtn.disabled && !sendBtn.disabled`,
+      "the saved device result after a brief outage");
+    const recovered = await devtools.evaluate(`(() => {
+      window.fetch = deviceDrop.original;
+      return deviceDrop.sends === 1 && deviceDrop.reads === 2 && !deviceInstruction.value
+        && !deviceLog.innerText.includes("Recovery test editor")
+        && chatWindow.querySelector(".msg:last-child .bubble")?.textContent.includes("Recovered second editor");
+    })()`);
+    if (requests.length !== 3 || !recovered) throw new Error("Repeated, reordered or mismatched device result.");
+    console.log("Device Control recovered automatically after a dropped reply and a failed history read. No repeated PC action.");
     await waitForPageValue(devtools, 'desktopPairTarget.textContent.includes("Browser-Smoke-PC") && !desktopPairBtn.disabled', "the connected PC name");
     await devtools.evaluate("desktopPairBtn.click(); true");
     await waitForPageValue(devtools, 'desktopPairStatus.querySelector("code") && !desktopPairCopy.hidden ? true : null', "the second PC command");

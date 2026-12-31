@@ -127,4 +127,79 @@ module.exports = async function smokeHistory(page, dataDir, wait) {
   assert.equal(await run("input.value"), "Draft for the other chat");
   assert.deepEqual(await displayed(), initial);
   console.log("Verified two 126-message transcripts, late response isolation, draft switching, reload and full backup.");
+
+  // Lose the reply after the real server saved it, then interrupt the
+  // transcript read as well. A retry must fetch only the saved result.
+  await choose(id);
+  await older();
+  const previous = await displayed();
+  const question = "What is 82 minus 19?";
+  const interrupt = (question, mode) => run(`(() => {
+    if (autoVoiceEnabled) voiceToggleBtn.click();
+    const original = window.fetch;
+    const probe = window.dropProbe = { sends: 0, reads: 0, mode: ${JSON.stringify(mode)}, original };
+    window.fetch = async (url, options) => {
+      if (url === "/api/chat/stream") {
+        probe.sends++;
+        const response = await original(url, options);
+        await response.text();
+        probe.saved = response.ok;
+        throw new Error("Simulated dropped reply");
+      }
+      if (typeof url === "string" && url.startsWith("/api/history?") && !url.includes("activity=")) {
+        probe.reads++;
+        if (probe.mode === "offline") {
+          // A successful HTTP response with an incomplete body must not
+          // reset the retry count or release the composer.
+          if (probe.reads === 2) return Response.json(null);
+          if (probe.reads === 3) return Response.json({ messages: [] });
+          throw new Error("Simulated history outage");
+        }
+        if (probe.mode === "late") {
+          window.fetch = original;
+          const result = await original(url, options);
+          await new Promise(resolve => probe.release = resolve);
+          return result;
+        }
+      }
+      return original(url, options);
+    };
+    input.value = ${JSON.stringify(question)};
+    sendBtn.click();
+    return true;
+  })()`);
+  await interrupt(question, "offline");
+  await wait(page, 'dropProbe.saved && !historyLoading && document.querySelector("#chat-work-notice button") !== null', "the recovery retry button");
+  assert.equal(await run("dropProbe.reads"), 3);
+  assert.equal(await run("sendBtn.disabled && deviceRunBtn.disabled"), true);
+  await run('dropProbe.mode = "online"; document.querySelector("#chat-work-notice button").click(); true');
+  await wait(page, '!historyLoading && !sendBtn.disabled && !document.getElementById("history-load-error") && !document.getElementById("chat-work-notice")', "a read-only retry");
+  const after = await displayed();
+  const saved = await run('window.fetch = dropProbe.original; fetch("/api/history?conversationId="+encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages.slice(-2))');
+  assert.equal(await run("dropProbe.sends"), 1, "a lost response must not cause an extra submission");
+  assert.equal(await run("dropProbe.reads"), 4);
+  assert.equal(await run("deviceRunBtn.disabled"), false);
+  assert.deepEqual(saved.map(m=>m.content), [question, "63"]);
+  const pair = saved.map(({id,content,at}) => ({id,content,at}));
+  assert.deepEqual(after.slice(-2), pair, "a retrieved answer belongs after its question at the end of the chat");
+  assert.deepEqual(after.slice(0,-2), previous);
+  await older();
+  assert.deepEqual(await displayed(), [...expected, ...pair]);
+  console.log("Recovered one interrupted turn with its position, timestamps and older-page cursor intact.");
+
+  // A new request with identical text has its own ID. Hold the saved
+  // response across a chat switch, then reopen its original conversation.
+  await interrupt(question, "late");
+  await wait(page, "typeof dropProbe.release === 'function'", "a delayed recovered reply");
+  await choose(other);
+  await run("dropProbe.release(); new Promise(resolve=>setTimeout(()=>resolve(true),0))");
+  assert.equal(await run("dropProbe.sends"), 1);
+  assert.equal(await run("sendBtn.disabled || deviceRunBtn.disabled || Boolean(chatWorkWatch)"), false);
+  assert.deepEqual(await displayed(), initial);
+  await choose(id);
+  const latest = (await displayed()).slice(-4);
+  assert.deepEqual(latest.slice(0,2), pair);
+  assert.deepEqual(latest.map(m => m.content), [question, "63", question, "63"]);
+  assert.equal(new Set(latest.map(m => m.id)).size, 4);
+  console.log("Kept two identical questions distinct and discarded the late result after a chat switch.");
 };
