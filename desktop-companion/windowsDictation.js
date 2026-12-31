@@ -1,5 +1,37 @@
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path").win32;
 const { MAX_DICTATION_BYTES } = require("../server/deviceControl/companionProtocol");
+
+// Prefer a local PowerShell 7 installation that includes Windows speech.
+// Neither the server nor browser commands can provide an executable path.
+function findSpeechRuntime(env = process.env, io = fs) {
+  if (!env.ProgramFiles || !/^[A-Za-z]:[\\/]/.test(env.ProgramFiles)) return null;
+  const candidates = [path.join(env.ProgramFiles, "PowerShell", "7", "pwsh.exe")];
+  if (env.LOCALAPPDATA) {
+    try {
+      const config = path.join(env.LOCALAPPDATA, "SIA", "speech-pwsh.txt");
+      const preferred = io.readFileSync(config, "utf8").trim();
+      if (preferred) candidates.unshift(preferred);
+    } catch (err) {
+      if (err.code !== "ENOENT") console.warn("SIA could not read the local speech runtime preference.");
+    }
+  }
+  for (const file of candidates) {
+    if (!/^[A-Za-z]:[\\/]/.test(file) || path.basename(file).toLowerCase() !== "pwsh.exe") continue;
+    try {
+      const root = io.realpathSync.native(env.ProgramFiles);
+      const absolute = io.realpathSync.native(file);
+      const relative = path.relative(root, absolute);
+      if (path.isAbsolute(relative) || relative.startsWith("..") || path.basename(absolute).toLowerCase() !== "pwsh.exe") continue;
+      const assembly = path.join(path.dirname(absolute), "System.Speech.dll");
+      if (path.relative(assembly, io.realpathSync.native(assembly)) === "") return absolute;
+    } catch (err) {
+      if (err.code !== "ENOENT") console.warn("SIA could not verify a local speech runtime.");
+    }
+  }
+  return null;
+}
 
 // Audio goes only to stdin as raw mono samples. Never open the PC microphone,
 // interpret a media container, write audio to disk or put user data in a script.
@@ -128,13 +160,16 @@ while ($true) {
 
 function createDictationWorker({
   platform = process.platform, spawnImpl = spawn, timeoutMs = 45_000, startupTimeoutMs = 90_000,
+  findRuntime = findSpeechRuntime,
 } = {}) {
   let worker = null;
+  let useLegacy = false;
 
   function retire(state, unavailable = false, reason = "Windows could not transcribe that recording.") {
     if (!state || worker !== state) return;
     worker = null;
     clearTimeout(state.startup);
+    clearTimeout(state.preferredTimer);
     clearTimeout(state.disconnectTimer);
     const request = state.request;
     state.request = null;
@@ -150,7 +185,7 @@ function createDictationWorker({
       else waiter.reject(new Error("Windows speech recognizer did not start."));
     }
     state.readyWaiters?.clear();
-    if (state.child.exitCode == null) state.child.kill();
+    if (state.child && state.child.exitCode == null) state.child.kill();
   }
 
   function writeRequest(state) {
@@ -184,6 +219,7 @@ function createDictationWorker({
       else if (line !== "ready") return retire(state);
       state.ready = true;
       clearTimeout(state.startup);
+      clearTimeout(state.preferredTimer);
       for (const waiter of state.readyWaiters) {
         clearTimeout(waiter.timer);
         waiter.resolve(true);
@@ -204,23 +240,56 @@ function createDictationWorker({
     request.resolve({ text: result.text.trim(), confidence: result.confidence, review: result.review });
   }
 
+  function launch(state, preferred) {
+    let child = null;
+    const failed = code => {
+      if (worker !== state || state.child !== child) return;
+      if (!preferred || state.ready) return retire(state, code === 3);
+      // Before "ready", no bytes have left this process. Keep the original
+      // deadlines and waiters, and ignore all late events from this child.
+      clearTimeout(state.preferredTimer);
+      state.child = null;
+      state.buffer = "";
+      if (child && child.exitCode == null) child.kill();
+      useLegacy = true;
+      console.warn("PowerShell 7 speech did not start. Falling back to Windows PowerShell.");
+      try { launch(state, null); }
+      catch { retire(state); }
+    };
+    try {
+      child = state.child = spawnImpl(preferred || "powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
+        windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+      });
+    } catch (error) {
+      if (!preferred) throw error;
+      return failed();
+    }
+    if (preferred) state.preferredTimer = setTimeout(failed, Math.min(10_000, startupTimeoutMs / 3));
+    child.once("error", failed);
+    child.once("close", failed);
+    child.stdin.on("error", failed);
+    child.stdout.on("error", failed);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", chunk => {
+      if (state.child === child) readResponse(state, chunk);
+    });
+  }
+
   function start() {
     if (worker) {
       clearTimeout(worker.disconnectTimer);
       worker.disconnectTimer = null;
       return worker;
     }
-    const child = spawnImpl("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", DICTATION_SCRIPT], {
-      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
-    });
-    const state = worker = { child, buffer: "", sequence: 0, ready: false, request: null, readyWaiters: new Set() };
+    const state = worker = { child: null, buffer: "", sequence: 0, ready: false, request: null, readyWaiters: new Set() };
     state.startup = setTimeout(() => retire(state), startupTimeoutMs);
-    child.once("error", () => retire(state));
-    child.once("close", code => retire(state, code === 3));
-    child.stdin.on("error", () => retire(state));
-    child.stdout.on("error", () => retire(state));
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", chunk => readResponse(state, chunk));
+    try {
+      launch(state, useLegacy ? null : findRuntime());
+      if (worker !== state) throw new Error("Windows speech recognizer did not start.");
+    } catch (error) {
+      retire(state);
+      throw error;
+    }
     return state;
   }
 
@@ -298,4 +367,4 @@ function createDictationWorker({
   return { transcribePcm, warmDictation, waitForWarm, prepareDictation, disconnectDictation, closeDictation: () => retire(worker) };
 }
 
-module.exports = { createDictationWorker, ...createDictationWorker() };
+module.exports = { createDictationWorker, findSpeechRuntime, ...createDictationWorker() };

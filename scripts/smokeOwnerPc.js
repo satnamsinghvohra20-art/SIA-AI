@@ -28,11 +28,18 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
   try {
     await wait(browser, `fetch("/api/desktop-companion/status").then(r=>r.json()).then(x=>x.connected)`, "paired Windows agent");
     const requests = [];
-    let transcriptionId;
-    browser.on("Network.requestWillBeSent", ({request, requestId}) => {
+    let transcriptionId, taskId, taskStart, taskMs;
+    browser.on("Network.requestWillBeSent", ({request, requestId, timestamp}) => {
       const route = new URL(request.url).pathname;
       if (route === "/api/voice/transcribe/pc") transcriptionId = requestId;
+      if (route === "/api/chat/stream") {
+        taskId = requestId;
+        taskStart = timestamp;
+      }
       if (route.startsWith("/api/voice/") || route === "/api/chat/stream") requests.push(route);
+    });
+    browser.on("Network.loadingFinished", ({requestId, timestamp}) => {
+      if (requestId === taskId) taskMs = Math.round((timestamp - taskStart) * 1000);
     });
     await run(`const originalFetch = window.fetch;
       const recorderStart = MediaRecorder.prototype.start;
@@ -115,6 +122,8 @@ module.exports = async function smokeOwnerPc(browser, base, dataDir, wait, stop)
     assert.equal(await run("activeConversationId"), id);
     assert.deepEqual(await run(history), messages);
     assert.deepEqual(requests, ["/api/voice/prepare-pc", "/api/voice/transcribe/pc", "/api/chat/stream"]);
+    assert.ok(Number.isFinite(taskMs) && taskMs >= 0, "Missing completed device task stream");
+    console.log("System information request through final stream response (ms)", taskMs);
     console.log("Generated speech reached the Windows agent once. CPU and RAM matched this PC and both messages survived reload.");
   } finally { await stop(child); }
 };

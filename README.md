@@ -321,6 +321,19 @@ user signs in. Existing installations can recreate the shortcut with
 The shortcut starts the companion hidden and reuses its locally saved pairing
 credential; it does not put the credential in the startup command.
 
+Windows dictation can start faster with an existing PowerShell 7 installation.
+The desktop companion looks for `PowerShell\7\pwsh.exe` under Program Files.
+To prefer a different installed copy, put its full local path on one line in
+`%LOCALAPPDATA%\SIA\speech-pwsh.txt` on that PC. Use only a trusted Microsoft
+installation under Program Files with `System.Speech.dll` beside the executable.
+Remove the preference file to restore automatic selection. The companion reads
+the setting when starting a new speech worker.
+
+If the optional runtime is absent, fails to launch, or fails to report readiness
+within 10 seconds, the companion uses Windows PowerShell. This startup fallback
+only runs before any audio is sent to a worker. A failure during transcription
+ends that attempt without replaying the recording.
+
 To use hosted SIA on another Windows PC, follow the [second-PC setup guide](docs/SECOND_PC_SETUP.md).
 If a computer is already connected, select **Pair another PC**. Completing the new pairing switches the owner's sessions to the new PC and revokes the previous PC's automatic reconnect. An updated companion reports its computer name to Device Control.
 The second PC needs its own local companion for PC control; website tasks also

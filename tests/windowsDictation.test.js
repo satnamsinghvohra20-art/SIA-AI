@@ -2,13 +2,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
-const { createDictationWorker } = require("../desktop-companion/windowsDictation");
+const { createDictationWorker, findSpeechRuntime } = require("../desktop-companion/windowsDictation");
 const { MAX_DICTATION_BYTES } = require("../server/deviceControl/companionProtocol");
 
 function setup(t, options = {}) {
   const children = [];
   const api = createDictationWorker({
     platform: "win32",
+    findRuntime: () => null,
     spawnImpl(program, args, config) {
       const child = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(), stdout: new PassThrough(), kills: 0,
@@ -51,6 +52,132 @@ test("Windows dictation starts silently, sends only length-prefixed samples and 
   closeDictation();
   closeDictation();
   assert.equal(child.kills, 1);
+});
+
+test("speech runtime selection requires a local PowerShell installation with System.Speech", () => {
+  const program = "C:/Program Files/PowerShell/7/pwsh.exe";
+  const env = { ProgramFiles: "C:/Program Files", LOCALAPPDATA: "C:/Local" };
+  const files = new Map();
+  let configured;
+  const io = {
+    realpathSync: { native: file => {
+      const key = file.replaceAll("\\", "/");
+      if (!files.has(key)) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      return files.get(key);
+    } },
+    readFileSync() {
+      if (configured) return configured;
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    },
+  };
+  const add = name => files.set(name, name);
+  add(env.ProgramFiles);
+  add(program);
+  assert.equal(findSpeechRuntime(env, io), null);
+  add("C:/Program Files/PowerShell/7/System.Speech.dll");
+  assert.equal(findSpeechRuntime(env, io), program);
+  files.delete(program);
+  configured = "C:/Program Files/Speech/pwsh.exe";
+  add(configured);
+  add("C:/Program Files/Speech/System.Speech.dll");
+  assert.equal(findSpeechRuntime(env, io), configured);
+  files.set(configured, "C:/Downloads/pwsh.exe");
+  assert.equal(findSpeechRuntime(env, io), null);
+  for (configured of ["pwsh.exe", "C:/Downloads/pwsh.exe", "C:/Program Files/Speech/other.exe", "//example.test/share/pwsh.exe"]) {
+    add(configured);
+    assert.equal(findSpeechRuntime(env, io), null);
+  }
+});
+
+test("preferred speech worker falls back only before readiness, without sending or replaying audio", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(console, "warn", () => {});
+  for (const reason of ["timeout", "error", "missing-language"]) {
+    const pc = setup(t, { findRuntime: () => "preferred" });
+    const pending = pc.prepareDictation();
+    const first = pc.children[0];
+    assert.equal(first.program, "preferred");
+    if (reason === "timeout") t.mock.timers.tick(10_000);
+    if (reason === "error") first.emit("error", new Error("unavailable"));
+    if (reason === "missing-language") first.emit("close", 3);
+    first.stdout.write("ready\n");
+    first.emit("close", 1);
+    assert.equal(pc.children.length, 2);
+    const second = pc.children[1];
+    assert.equal(second.program, "powershell.exe");
+    assert.equal(first.stdin.read(), null);
+    second.stdout.write("ready\n");
+    assert.deepEqual(await pending, { ready: true });
+    const transcript = pc.transcribePcm("AAE=");
+    assert.deepEqual(second.stdin.read(), Buffer.from([2, 0, 0, 0, 0, 1]));
+    second.reply(1, "one command");
+    assert.equal((await transcript).text, "one command");
+    pc.closeDictation();
+  }
+});
+
+test("an immediate launch failure switches once without losing or duplicating a queued voice turn", async t => {
+  t.mock.method(console, "warn", () => {});
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), kill() {},
+  });
+  const programs = [];
+  const pc = setup(t, {
+    findRuntime: () => "preferred",
+    spawnImpl(program) {
+      programs.push(program);
+      if (program === "preferred") throw new Error("missing");
+      return child;
+    },
+  });
+  const pending = pc.transcribePcm("AAE=");
+  assert.equal(child.stdin.read(), null);
+  child.stdout.write("ready\n");
+  assert.deepEqual(child.stdin.read(), Buffer.from([2, 0, 0, 0, 0, 1]));
+  child.stdout.write(JSON.stringify({ sequence: 1, text: "one", confidence: 0.95, review: false }) + "\n");
+  assert.equal((await pending).text, "one");
+  assert.deepEqual(programs, ["preferred", "powershell.exe"]);
+});
+
+test("a failed fallback launch releases pending voice checks and permits a clean retry", async t => {
+  t.mock.method(console, "warn", () => {});
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), kill() {},
+  });
+  let launches = 0;
+  const pc = setup(t, {
+    findRuntime: () => "preferred",
+    spawnImpl(program) {
+      launches++;
+      if (program !== "preferred") throw new Error("no shell");
+      return child;
+    },
+  });
+  const pending = pc.prepareDictation();
+  child.emit("error", new Error("missing"));
+  await assert.rejects(pending, /did not start/);
+  await assert.rejects(pc.prepareDictation(), /no shell/);
+  assert.equal(launches, 3);
+  assert.equal(await pc.waitForWarm(), false);
+});
+
+test("a preferred worker cannot replay a recording on a later failure or revive after shutdown", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pc = setup(t, { findRuntime: () => "preferred" });
+  const transcript = pc.transcribePcm("BAU=");
+  const first = pc.children[0];
+  assert.equal(first.program, "preferred");
+  first.stdout.write("ready\n");
+  t.mock.timers.tick(11_000);
+  assert.equal(first.stdin.read().length, 6);
+  first.emit("close", 1);
+  await assert.rejects(transcript, /could not transcribe/);
+  assert.equal(pc.children.length, 1);
+  pc.warmDictation();
+  pc.closeDictation();
+  pc.children[1].emit("close", 1);
+  t.mock.timers.tick(20_000);
+  assert.equal(pc.children.length, 2);
 });
 
 test("Windows language packs without command rules can still use ordinary dictation", async t => {
