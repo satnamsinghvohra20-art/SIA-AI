@@ -4,6 +4,7 @@ const { Router } = require("express");
 const { randomBytes, randomUUID, createHash } = require("node:crypto");
 const auth = require("../auth");
 const { createAccountStore } = require("./store");
+const { ownerMemoryId, withOwnerMemory } = require("./memoryIdentity");
 const { installGoogleSignIn } = require("./google");
 const { installMemberChat } = require("./router");
 const { quickReply } = require("./quickReply");
@@ -39,18 +40,24 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
       });
     }
   };
-  const signedIn = async req => {
+  // Only the identity behind a current, verified Google session owns memory.
+  // Browser IDs remain per-device for routing commands to paired companions.
+  const ownerSubject = async req => {
     const key = keyFor(req);
-    if (!key) return false;
+    if (!key) return null;
     const owner = await read();
     const current = row => row.key === key && row.expiresAt > Date.now();
-    if (owner.sessions.some(current)) return true;
+    if (owner.sessions.some(current)) return owner.subject;
     const invite = activeInvite(owner);
     // A previous chat-only login cannot become an owner session. A fresh
     // verified Google login must have issued this cookie for this role.
-    return invite?.role === "owner" && invite.sessions.some(row =>
-      current(row) && row.role === "owner" && row.subject === invite.subject && row.email === invite.email);
+    if (invite?.role === "owner" && invite.sessions.some(row =>
+      current(row) && row.role === "owner" && row.subject === invite.subject && row.email === invite.email)) {
+      return invite.subject;
+    }
+    return null;
   };
+  const signedIn = async req => Boolean(await ownerSubject(req));
   router.signedIn = signedIn;
   // Only a private, preconfigured invitation can issue a guest cookie.
   // A guest session never satisfies signedIn, including on device routes.
@@ -64,8 +71,10 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   }
   router.hasInvite = async req => Boolean(await invited(req));
   router.requireOwner = route(async (req, res, next) => {
-    if (await signedIn(req)) return next();
-    res.status(401).json({ error: "Google sign-in required.", authRequired: true });
+    const subject = await ownerSubject(req);
+    if (!subject) return res.status(401).json({ error: "Google sign-in required.", authRequired: true });
+    req.memoryId = ownerMemoryId(subject);
+    return withOwnerMemory(req.memoryId, next);
   });
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");

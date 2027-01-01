@@ -6,6 +6,37 @@ const browserBridge = require("../server/deviceControl/browserBridge");
 const mobileBridge = require("../server/deviceControl/mobileBridge");
 const { prepareWhatsAppSubmission } = require("../server/whatsappSubmission");
 
+test("a shared browser does not carry contact follow-ups into another owner's voice session", async t => {
+  const { withOwnerMemory } = require("../server/accounts/memoryIdentity");
+  const { clearWhatsAppClarification } = require("../server/whatsappIntent");
+  t.mock.method(browserBridge, "isConnected", () => true);
+  t.mock.method(browserBridge, "sendCommand", async (_, type) => {
+    assert.equal(type, "resolve_whatsapp_contact");
+    return { available:true, ambiguous:true, matches:["Alex"] };
+  });
+  const ask = (body, scope) => resolveWhatsAppMessageRequest("Message Alex: " + body, "shared-pc", scope);
+  const reply = scope => resolveWhatsAppMessageRequest("+1 202 555 0149", "shared-pc", scope);
+  await withOwnerMemory("owner-A", async () => {
+    assert.match((await ask("First owner")).error,/multiple WhatsApp contacts/i);
+    await ask("Chat one", "scope-one");
+    await ask("Chat two", "scope-two");
+  });
+  await withOwnerMemory("owner-B", async () => {
+    assert.equal((await reply()).recognized,false);
+    await ask("Other owner");
+    clearWhatsAppClarification("other-pc","scope-two");
+  });
+  await withOwnerMemory("owner-A", async () => {
+    clearWhatsAppClarification("other-pc","scope-one");
+    assert.equal((await reply("scope-one")).recognized,false);
+    assert.equal((await reply("scope-two")).message,"Chat two");
+    assert.equal((await reply()).message,"First owner");
+  });
+  await withOwnerMemory("owner-B", async () => {
+    assert.equal((await reply()).message,"Other owner");
+  });
+});
+
 test("short WhatsApp commands isolate the exact recipient and preserve the full body", async t => {
   t.mock.method(browserBridge, "isConnected", () => true);
   const lookups = [];
