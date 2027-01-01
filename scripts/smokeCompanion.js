@@ -62,11 +62,18 @@ exports.prepare = async function prepare(root, origin) {
 // test browser. The fixture has a different host from SIA so its tab is reused.
 async function checkPageErrors(submit, focusSia) {
   const visits = [];
+  let streaming;
   const server = require("node:http").createServer((req, res) => {
     if (req.url === "/favicon.ico") return res.writeHead(204).end();
     visits.push(req.url);
     const code = { "/blocked": 403, "/unavailable": 503 }[req.url] || 200;
     res.writeHead(code, { "Content-Type": "text/html", "Cache-Control": "no-store" });
+    if (req.url === "/stream") {
+      // The title and body are visible before a long document finishes.
+      streaming = res;
+      res.write("<title>Streaming catalogue</title><body><p>First entry</p>" + " ".repeat(2048));
+      return;
+    }
     const pending = req.url === "/wait" || req.url === "/challenge";
     const clear = req.url === "/wait" ? '<script>setTimeout(() => document.title="Library catalogue", 800)</script>' : "";
     res.end("<title>" + (pending ? "Client Challenge" : "Library catalogue") + "</title><p>Public test page</p>" + clear);
@@ -100,9 +107,18 @@ async function checkPageErrors(submit, focusSia) {
     const valid = await submit("Open " + site + "/wait then " + read);
     assert.equal(valid.status, "done", valid.answer);
     assert.match(valid.answer, /Library catalogue/);
-    assert.deepEqual(visits, ["/blocked", "/unavailable", "/challenge", "/wait"]);
+    await focusSia();
+    const early = await submit("Open " + site + "/stream then " + read);
+    assert.equal(early.status, "done", early.answer);
+    assert.match(early.answer, /Streaming catalogue/);
+    assert.equal(streaming.destroyed, false);
+    assert.equal(streaming.writableEnded, false);
+    streaming.end("</body>");
+    assert.deepEqual(visits, ["/blocked", "/unavailable", "/challenge", "/wait", "/stream"]);
+    console.log("Read the visible title before the page finished streaming.");
     console.log("Stopped on HTTP 403, 503 and unresolved verification. Read the ready page without retrying or reloading.");
   } finally {
+    if (streaming && !streaming.writableEnded) streaming.end();
     server.close();
     server.closeAllConnections();
   }

@@ -866,6 +866,77 @@ for (const browserName of ["edge", "firefox"]) {
     } finally { clearTimeout(timer); }
   });
 
+  test(`${browserName} only trusts a streaming title on a visible successful document with a body`, async () => {
+    const url = "https://example.org/stream";
+    let probe;
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url },
+    ], { pageScript: details => {
+      probe = ({ status = 200, title = "Catalogue", hidden = false, body = {}, href = url } = {}) =>
+        vm.runInNewContext("(" + details.func.toString() + ")(expected)", {
+          expected: url, location: { href }, document: { readyState: "loading", title, hidden, body },
+          performance: { getEntriesByType: () => [{ responseStatus: status }] },
+        });
+      return probe();
+    } });
+    await harness.connect();
+    const opened = await harness.command({ id: "stream", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal(opened.ok, true, opened.error);
+    assert.equal(probe(), "streaming");
+    assert.equal(probe({ status: 0 }), false);
+    assert.equal(probe({ status: 302 }), false);
+    assert.equal(probe({ hidden: true }), false);
+    assert.equal(probe({ body: null }), false);
+    assert.equal(probe({ title: " " }), false);
+    assert.equal(probe({ title: "Client Challenge" }), "challenge");
+    assert.equal(probe({ status: 403 }), 403);
+    assert.equal(probe({ status: 503 }), 503);
+    assert.equal(probe({ href: url + "/other" }), "changed");
+  });
+
+  test(`${browserName} binds a streaming page after its initial fragment and rejects later changes`, async () => {
+    const url = "https://example.org/map";
+    const tab = { id: 5, active: true, status: "loading", url };
+    let probes = 0;
+    const harness = createBrowserActionHarness(browserName, [tab], {
+      pageScript: () => {
+        if (++probes === 1) {
+          setImmediate(() => { harness.tabs[0].url = url + "#initial"; });
+          return "streaming";
+        }
+        return true;
+      },
+    });
+    await harness.connect();
+    const opened = await harness.command({ id: "map", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal(opened.ok, true, opened.error);
+    const read = () => harness.command({ id: "title", type: "SIA_DEVICE_ACTION",
+      params: { action: "ui_read_screen", navigationId: opened.result.navigationId, params: { titleOnly: true } } });
+    assert.equal((await read()).ok, true);
+    assert.equal(harness.tabMessages[0].message.expectedUrl, url + "#initial");
+    harness.tabs[0].url = url + "#different";
+    assert.match((await read()).error, /page changed/);
+    assert.equal(harness.tabMessages.length, 1);
+  });
+
+  test(`${browserName} will not follow a different path, query or requested fragment while streaming`, async () => {
+    const url = "https://example.org/catalogue";
+    await Promise.all([[url, url + "/new"], [url, url + "?page=2"], [url + "#one", url + "#two"]]
+      .map(async ([initial, replacement]) => {
+        const harness = createBrowserActionHarness(browserName, [
+          { id: 5, active: true, status: "loading", url: initial },
+        ], { pageScript: () => {
+          setImmediate(() => { harness.tabs[0].url = replacement; });
+          return "streaming";
+        } });
+        await harness.connect();
+        const opened = await harness.command({ id: "redirect", type: "SIA_OPEN_URL", params: { url: initial } });
+        assert.equal(opened.ok, false);
+        assert.match(opened.error, /page changed/);
+        assert.equal(harness.tabMessages.length, 0);
+      }));
+  });
+
   test(`${browserName} reads an interactive title without waiting for slow page assets`, async () => {
     const url = "https://example.org/slow";
     let observed = 0;

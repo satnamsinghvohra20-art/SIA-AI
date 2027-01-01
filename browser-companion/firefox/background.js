@@ -308,7 +308,11 @@ async function checkPageLoad(tab) {
         if (status >= 400 && status <= 599) return status;
         if (!status && /^403 forbidden$/i.test(document.title.trim())) return 403;
         if (/^client challenge$/i.test(document.title.trim())) return "challenge";
-        return !document.hidden && document.readyState !== "loading" && Boolean(document.title.trim());
+        // A streamed document can display its title and body long before
+        // parsing ends. Only navigation and title reads use this shortcut.
+        if (document.hidden || !document.title.trim()) return false;
+        if (document.readyState !== "loading") return true;
+        return status >= 200 && status < 300 && document.body ? "streaming" : false;
       },
     });
   } catch (error) {
@@ -322,7 +326,7 @@ async function checkPageLoad(tab) {
   if (typeof result === "number" && result >= 400 && result <= 599) {
     throw new Error(`The website returned HTTP ${result}. I stopped before using the error page.`);
   }
-  if (result === "changed" || result === "challenge") return result;
+  if (result === "changed" || result === "challenge" || result === "streaming") return result;
   return typeof result === "boolean" ? result : null;
 }
 
@@ -339,6 +343,7 @@ function youtubeSearchKey(url) {
 async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, allowTitle = false } = {}) {
   const end = Date.now() + 30000;
   let verificationDeadline;
+  let streamingUrl;
   let nextProbe = expectedUrl ? 0 : Date.now() + 750;
   while (Date.now() < end) {
     const tab = await api.tabs.get(tabId);
@@ -348,6 +353,10 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, a
     }
     // tabs.update can resolve while the old page still reports "complete".
     if (committedPage(tab) && tab.url !== previousUrl) {
+      if (!searchKey && streamingUrl && tab.url !== streamingUrl &&
+          (streamingUrl.includes("#") || tab.url.split("#")[0] !== streamingUrl)) {
+        throw new Error("The active page changed while the website was loading.");
+      }
       if (searchKey) {
         const current = youtubeSearchKey(tab.url);
         // Use the normal page deadline even on slow theme refreshes.
@@ -379,7 +388,12 @@ async function waitForBrowserTab(tabId, { expectedUrl, previousUrl, searchKey, a
           await sleep(500);
           continue;
         }
-        if (complete || result === true) return tab;
+        // Give a still-parsing page one more sample to initialize its fragment
+        // before binding the exact URL. Linked actions never rebind.
+        if (result === "streaming") {
+          if (expectedUrl || streamingUrl) return tab;
+          streamingUrl = tab.url;
+        } else if (complete || result === true) return tab;
         nextProbe = Date.now() + 1000;
       }
     }
