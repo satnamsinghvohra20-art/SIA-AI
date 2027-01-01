@@ -1,5 +1,12 @@
 # SIA Companion
 
+## Reading page titles in 1.5.23
+
+The companion can read a visible title while the page body is still arriving
+when the browser confirms a successful HTTP response. Linked clicks and
+typing still wait for loading to finish. Reload an unpacked extension once
+after updating its files.
+
 ## Connection recovery in 1.5.22
 
 If a pairing request or a connection check stops responding, the companion

@@ -308,7 +308,10 @@ async function checkPageLoad(tab) {
         if (status >= 400 && status <= 599) return status;
         if (!status && /^403 forbidden$/i.test(document.title.trim())) return 403;
         if (/^client challenge$/i.test(document.title.trim())) return "challenge";
-        return !document.hidden && document.readyState !== "loading" && Boolean(document.title.trim());
+        // A streamed document can display its title and body long before
+        // parsing ends. Only navigation and title reads use this shortcut.
+        const streaming = status >= 200 && status < 300 && Boolean(document.body);
+        return !document.hidden && (document.readyState !== "loading" || streaming) && Boolean(document.title.trim());
       },
     });
   } catch (error) {

@@ -866,6 +866,34 @@ for (const browserName of ["edge", "firefox"]) {
     } finally { clearTimeout(timer); }
   });
 
+  test(`${browserName} only trusts a streaming title on a visible successful document with a body`, async () => {
+    const url = "https://example.org/stream";
+    let probe;
+    const harness = createBrowserActionHarness(browserName, [
+      { id: 1, active: true, status: "complete", url },
+    ], { pageScript: details => {
+      probe = ({ status = 200, title = "Catalogue", hidden = false, body = {}, href = url } = {}) =>
+        vm.runInNewContext("(" + details.func.toString() + ")(expected)", {
+          expected: url, location: { href }, document: { readyState: "loading", title, hidden, body },
+          performance: { getEntriesByType: () => [{ responseStatus: status }] },
+        });
+      return probe();
+    } });
+    await harness.connect();
+    const opened = await harness.command({ id: "stream", type: "SIA_OPEN_URL", params: { url } });
+    assert.equal(opened.ok, true, opened.error);
+    assert.equal(probe(), true);
+    assert.equal(probe({ status: 0 }), false);
+    assert.equal(probe({ status: 302 }), false);
+    assert.equal(probe({ hidden: true }), false);
+    assert.equal(probe({ body: null }), false);
+    assert.equal(probe({ title: " " }), false);
+    assert.equal(probe({ title: "Client Challenge" }), "challenge");
+    assert.equal(probe({ status: 403 }), 403);
+    assert.equal(probe({ status: 503 }), 503);
+    assert.equal(probe({ href: url + "/other" }), "changed");
+  });
+
   test(`${browserName} reads an interactive title without waiting for slow page assets`, async () => {
     const url = "https://example.org/slow";
     let observed = 0;
