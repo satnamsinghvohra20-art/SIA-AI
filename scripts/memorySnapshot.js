@@ -74,17 +74,22 @@ function openSnapshot(file) {
   return { bytes, snapshot, counts: inspect(snapshot) };
 }
 
-async function create(sql, dir) {
+async function create(sql, dir, progress = () => {}) {
   if (process.platform !== "win32") throw new Error("Windows is required.");
+  progress("read");
   const files = await sql.query("SELECT file_key AS key, content, updated_at::text AS updated_at FROM sia_memory_files ORDER BY file_key");
+  progress("validate");
   const snapshot = { format, createdAt: new Date().toISOString(), files };
   inspect(snapshot);
   const bytes = Buffer.from(JSON.stringify(snapshot));
+  progress("encrypt");
   const encrypted = protect(bytes);
+  progress("write");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const name = "sia-memory-backup-" + snapshot.createdAt.replace(/[:.]/g, "-") + ".dpapi";
   const file = path.join(dir, name);
   fs.writeFileSync(file, encrypted, { flag: "wx", mode: 0o600, flush: true });
+  progress("verify");
   const verified = openSnapshot(file);
   if (!verified.bytes.equals(bytes)) throw new Error("Snapshot mismatch.");
   return { name, ...verified.counts, verified: true };

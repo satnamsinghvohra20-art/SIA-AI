@@ -504,7 +504,19 @@ As an alternative to a mounted disk, set `NEON_DATABASE_URL` to a Neon PostgreSQ
 2. Verify a file later under the same Windows profile with `node scripts/memorySnapshot.js verify <file.dpapi>`. This is an offline check.
 3. To rehearse recovery, point `SIA_RESTORE_DATABASE_URL` at a separate, empty Neon database and run `node --use-system-ca scripts/memorySnapshot.js restore <file.dpapi>`. The target must have no `sia_memory_files` table. Creation and import run together in a transaction. Use a separate test instance with an empty data directory to check restored chats before switching any live service.
 
-Keep database URLs out of command arguments, logs and Git. A local snapshot is a point-in-time copy. It does not automatically capture new messages or protect against losing the computer.
+Keep database URLs out of command arguments, logs and Git. A manual snapshot is a point-in-time copy. Keep separate recovery arrangements in case you lose the PC or the Windows profile.
+
+### Daily encrypted memory backups on Windows
+
+Run `scripts\installDailyMemoryBackup.ps1 -BackupRoot "C:\path\to\private\backups"` from PowerShell in this checkout after installing the locked dependencies. Use the same Windows account used for recovery. Choose a private, existing backup directory outside the repository, owned by this account. Disable inherited access on that folder and allow only your account, SYSTEM and Administrators. The installer checks the directory permissions.
+
+The **SIA Daily Encrypted Memory Backup** task runs at 9 AM local time and at sign-in. It requires this Windows account to be signed in. Windows can catch up missed starts and is configured to retry failures up to three times at 30-minute intervals. It does not wake the PC. A verified copy with a matching checksum for the local day prevents a second database read. To test immediately, select the task in Windows Task Scheduler and choose **Run**.
+
+The task uses a private copy of the reviewed utility and its required modules in `BackupRunner`. Keep Node.js installed, the backup directory in place and the original checkout's `.env` configured with a Neon database URL. The password and URL stay out of the task arguments. The schedule requires no additional paid service. Database usage counts against the existing plan.
+
+- Check `Automatic\status.json` for the last attempt and Task Scheduler for its result. A missing or stale status file can mean Windows did not launch the task.
+- The task retains the newest 30 checksum-valid daily files in `Automatic`. It leaves manual snapshots and unrecognized or damaged files alone. The filename checksum detects changed bytes. Use `node scripts/memorySnapshot.js verify "<path-to-daily-file>"` to check decryption and structure.
+- Disable the task in Task Scheduler to pause it. To update the pinned utility, stop and remove the task, keep the backup files, rename the old `BackupRunner` folder and reinstall from a reviewed checkout.
 
 OpenRouter paid inference stays disabled by default (`SIA_FREE_ONLY=true`). If you explicitly opt in with `SIA_FREE_ONLY=false`, configure Neon and `SIA_DAILY_SPEND_LIMIT_USD` (default `$0.25`) for the durable daily ledger. Each paid text request is rate-capped against the remaining allowance; paid image/audio inputs are rejected by this guard. Requests without usage cost are held against the day’s allowance rather than treated as free. This guard covers OpenRouter chat completions, not Runway, ElevenLabs, or other paid services.
 
