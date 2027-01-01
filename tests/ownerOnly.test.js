@@ -328,6 +328,88 @@ test("verified owners recover only their own memory on a new PC and keep separat
   assert.deepEqual((await call(history, 200)).messages, first.messages);
 });
 
+test("shared chats revoke obsolete device reviews across browsers and owners stay independent", { timeout:100000 }, async t => {
+  const {call, jar, login, store, port} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+  await login("selected", 200);
+  const pair = await call("/api/browser-companion/pair", 200, {});
+  const wsUrl = new URL("/ws/browser", "ws://127.0.0.1:" + port);
+  wsUrl.searchParams.set("sessionId", pair.sessionId);
+  wsUrl.searchParams.set("pairToken", pair.pairToken);
+  const companion = new WebSocket(wsUrl);
+  t.after(() => companion.terminate());
+  const actions = [];
+  companion.on("message", raw => {
+    const {id, type, params} = JSON.parse(raw);
+    if (type === "ping") return;
+    actions.push(type);
+    const contact = params?.candidates?.[0];
+    companion.send(JSON.stringify({id, ok:true, result:{available:true, contact, matches:[contact]}}));
+  });
+  await require("node:events").once(companion,"open");
+  const first = new Map(jar);
+  const switchTo = cookies => {
+    jar.clear();
+    for (const [key,value] of cookies) jar.set(key,value);
+  };
+  jar.clear();
+  await login("selected", 200);
+  const second = new Map(jar);
+  const review = async conversationId => {
+    const pending = await call("/api/device/command",200,{
+      instruction:"Send WhatsApp message Alex: Synthetic review only.", reviewBeforeSend:true, conversationId,
+    });
+    assert.equal(pending.status, "awaiting_confirmation");
+    return {url:"/api/device/task/"+pending.taskId, decline:{
+      taskId:pending.taskId, confirmationId:pending.pendingConfirmation.confirmationId, approved:false, conversationId,
+    }};
+  };
+  for (const change of ["edit","delete"]) await t.test(change + " from another browser", async () => {
+    switchTo(first);
+    const {conversation} = await call("/api/conversations",201,{});
+    const history = "/api/history?conversationId="+conversation.id;
+    const pending = await review(conversation.id);
+    const original = await call(history,200);
+    assert.equal(original.pendingApprovals.length,1);
+    switchTo(second);
+    assert.deepEqual((await call(history,200)).pendingApprovals,[]);
+    const route = "/api/conversations/"+conversation.id;
+    if (change === "edit") {
+      await call(route+"/edit",200,{messageId:original.messages[0].id,content:"Check the time"});
+    } else {
+      const response = await fetch("http://127.0.0.1:"+port+route, {
+        method:"DELETE", headers:{"Content-Type":"application/json",cookie:[...jar.values()].join("; ")},
+        body:JSON.stringify({confirm:true}),
+      });
+      assert.equal(response.status,200);
+    }
+    switchTo(first);
+    await call(pending.url,404);
+    if (change === "edit") {
+      assert.deepEqual((await call(history,200)).pendingApprovals,[]);
+      await call("/api/device/confirm",400,pending.decline);
+    }
+  });
+  switchTo(first);
+  const privateReview = await review();
+  await call(privateReview.url,200);
+  await call("/api/accounts/logout",200,{});
+  await login("invited",200);
+  assert.equal((await call("/api/browser-companion/pair",200,{})).sessionId,pair.sessionId);
+  await t.test("a different owner on the same browser cannot read a prior task", async () => {
+    await call(privateReview.url,404);
+  });
+  await t.test("voice review cannot resume a prior owner's command", async () => {
+    await call("/api/voice-command/confirm",400,privateReview.decline);
+  });
+  await call("/api/device/confirm",400,privateReview.decline);
+  assert.ok(actions.every(action=>action==="resolve_whatsapp_contact"));
+});
+
 test("a reviewed legacy export can be restored under the verified owner on a new installation", { timeout:100000 }, async t => {
   const { toMemoryRecords } = require("../server/memoryImport");
   const { bindLegacyExport } = require("../server/accounts/memoryIdentity");

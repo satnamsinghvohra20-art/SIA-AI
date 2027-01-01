@@ -4,7 +4,7 @@ const { Router } = require("express");
 const { randomBytes, randomUUID, createHash } = require("node:crypto");
 const auth = require("../auth");
 const { createAccountStore } = require("./store");
-const { ownerMemoryId } = require("./memoryIdentity");
+const { ownerMemoryId, withOwnerMemory } = require("./memoryIdentity");
 const { installGoogleSignIn } = require("./google");
 const { installMemberChat } = require("./router");
 const { quickReply } = require("./quickReply");
@@ -74,7 +74,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     const subject = await ownerSubject(req);
     if (!subject) return res.status(401).json({ error: "Google sign-in required.", authRequired: true });
     req.memoryId = ownerMemoryId(subject);
-    return next();
+    return withOwnerMemory(req.memoryId, next);
   });
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");
