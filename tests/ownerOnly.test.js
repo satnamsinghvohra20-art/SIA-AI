@@ -118,7 +118,7 @@ async function privateServer(t) {
     await call("/api/accounts/google", expected, data);
     return data;
   };
-  return {call, jar, login, password, port, store};
+  return {call, jar, login, password, port, store, dir};
 }
 
 test("the default Google workspace rejects every non-owner and obsolete entry point", { timeout:100000 }, async t => {
@@ -271,6 +271,96 @@ test("two verified owners can use the same tools with independent sign-ins and r
   await store.update("owner", data => { delete data.invite; });
   await call("/api/conversations", 401, null, {cookie:current});
   await login("invited", 403);
+});
+
+test("verified owners recover only their own memory on a new PC and keep separate browser connections", {timeout:100000}, async t => {
+  const {call, jar, login, store} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+
+  const loginOnNewBrowser = async subject => {
+    jar.clear();
+    await login(subject, 200);
+    return (await call("/api/browser-companion/pair", 200, {})).sessionId;
+  };
+  const firstDevice = await loginOnNewBrowser("selected");
+  const {conversation} = await call("/api/conversations", 201, {});
+  const history = "/api/history?conversationId=" + conversation.id;
+  const turn = {message:"What is 62 plus 19?", conversationId:conversation.id};
+  await call("/api/chat", 200, turn);
+  await call("/api/memory/knowledge", 200, {category:"fact",value:"Test preference for this owner"});
+  const first = await call(history, 200);
+  assert.equal(first.messages.length, 2);
+  assert.equal(first.messages[0].content, turn.message);
+  assert.match(first.messages[1].content, /81/);
+  const saved = await call("/api/memory/export", 200);
+  assert.match(JSON.stringify(saved.knowledge), /Test preference/);
+
+  const secondDevice = await loginOnNewBrowser("selected");
+  assert.notEqual(firstDevice, secondDevice);
+  const restored = await call("/api/conversations", 200, null, {"X-SIA-Restore-Chat":conversation.id});
+  assert.equal(restored.restored?.id, conversation.id);
+  assert.deepEqual(restored.restored.page.messages, first.messages);
+  assert.deepEqual((await call(history, 200)).messages, first.messages);
+  assert.deepEqual((await call("/api/memory/export", 200)).knowledge, saved.knowledge);
+  await call("/api/accounts/logout", 200, {});
+
+  // A shared browser retains storage when a different person signs in.
+  await login("invited", 200);
+  assert.deepEqual((await call("/api/conversations", 200)).conversations, []);
+  await call(history, 404);
+  assert.doesNotMatch(JSON.stringify(await call("/api/memory/export", 200)), /Test preference/);
+  await call("/api/voice-command", 200, {text:"What is 12 plus 32?",sessionId:saved.sessionId});
+  const guestHistory = await call("/api/history", 200);
+  assert.equal(guestHistory.messages.length, 2);
+  assert.match(guestHistory.messages[1].content, /44/);
+  const invitedDevice = await loginOnNewBrowser("invited");
+  assert.notEqual(invitedDevice, secondDevice);
+  assert.deepEqual((await call("/api/history", 200)).messages, guestHistory.messages);
+
+  await loginOnNewBrowser("selected");
+  const original = await call("/api/memory/export", 200);
+  assert.deepEqual(original.conversations, saved.conversations);
+  assert.deepEqual((await call("/api/history", 200)).messages, []);
+  assert.deepEqual((await call(history, 200)).messages, first.messages);
+});
+
+test("a reviewed legacy export can be restored under the verified owner on a new installation", { timeout:100000 }, async t => {
+  const { toMemoryRecords } = require("../server/memoryImport");
+  const { bindLegacyExport } = require("../server/accounts/memoryIdentity");
+  const source = await privateServer(t);
+  await source.store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(source.store, owner.email);
+  await source.login("selected", 200);
+  const {conversation} = await source.call("/api/conversations", 201, {});
+  await source.call("/api/chat", 200, {message:"What is 26 times 12?", conversationId:conversation.id});
+  const backup = await source.call("/api/memory/export", 200);
+  const legacy = { ...backup, sessionId:randomUUID() };
+
+  const fresh = await privateServer(t);
+  await fresh.store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(fresh.store, owner.email);
+  const config = await fresh.store.read("owner");
+  assert.throws(() => bindLegacyExport(backup, config, "primary"), /browser export/);
+  assert.throws(() => bindLegacyExport(legacy, config, "invited"), /second owner/);
+  assert.throws(() => bindLegacyExport(legacy, {}, "primary"), /not configured/);
+  const rebound = bindLegacyExport(legacy, config, "primary");
+  assert.equal(rebound.sessionId, backup.sessionId);
+  assert.notEqual(legacy.sessionId, rebound.sessionId);
+  for (const {key,content} of toMemoryRecords(rebound)) {
+    const name = path.join(fresh.dir, key);
+    await fs.mkdir(path.dirname(name), {recursive:true});
+    await fs.writeFile(name, content, {flag:"wx"});
+  }
+  await fresh.call("/api/history", 401);
+  await fresh.login("selected", 200);
+  const page = await fresh.call("/api/history?conversationId=" + conversation.id, 200);
+  assert.deepEqual(page.messages.map(m=>m.content), backup.conversations[0].messages.map(m=>m.content));
+  assert.match(page.messages[1].content, /312/);
+  assert.deepEqual((await fresh.call("/api/memory/export", 200)).conversations, backup.conversations);
 });
 
 test("only the invited verified identity can reach its own saved chat and no owner tools", {timeout:100000}, async t => {
