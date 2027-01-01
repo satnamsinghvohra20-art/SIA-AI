@@ -334,3 +334,50 @@ test("only the invited verified identity can reach its own saved chat and no own
   await call("/api/conversations", 200, null, {cookie:ownerCookie});
   await login("invited", 403);
 });
+
+test("a device review belongs only to the owner who started it", { timeout:100000 }, async t => {
+  const {call, jar, login, store, port} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+  await login("selected", 200);
+  const pair = await call("/api/browser-companion/pair", 200, {});
+  const wsUrl = new URL("/ws/browser", "ws://127.0.0.1:" + port);
+  wsUrl.searchParams.set("sessionId", pair.sessionId);
+  wsUrl.searchParams.set("pairToken", pair.pairToken);
+  const companion = new WebSocket(wsUrl);
+  t.after(() => companion.terminate());
+  const actions = [];
+  companion.on("message", raw => {
+    const {id, type, params} = JSON.parse(raw);
+    if (type === "ping") return;
+    actions.push(type);
+    const contact = params?.candidates?.[0];
+    companion.send(JSON.stringify({id, ok:true, result:{available:true, contact, matches:[contact]}}));
+  });
+  await require("node:events").once(companion,"open");
+  const review = async conversationId => {
+    const pending = await call("/api/device/command",200,{
+      instruction:"Send WhatsApp message Alex: Synthetic review only.", reviewBeforeSend:true, conversationId,
+    });
+    assert.equal(pending.status, "awaiting_confirmation");
+    return {url:"/api/device/task/"+pending.taskId, decline:{
+      taskId:pending.taskId, confirmationId:pending.pendingConfirmation.confirmationId, approved:false, conversationId,
+    }};
+  };
+  const privateReview = await review();
+  await call(privateReview.url,200);
+  await call("/api/accounts/logout",200,{});
+  await login("invited",200);
+  assert.equal((await call("/api/browser-companion/pair",200,{})).sessionId,pair.sessionId);
+  await t.test("a different owner on the same browser cannot read a prior task", async () => {
+    await call(privateReview.url,404);
+  });
+  await t.test("voice review cannot resume a prior owner's command", async () => {
+    await call("/api/voice-command/confirm",400,privateReview.decline);
+  });
+  await call("/api/device/confirm",400,privateReview.decline);
+  assert.ok(actions.every(action=>action==="resolve_whatsapp_contact"));
+});

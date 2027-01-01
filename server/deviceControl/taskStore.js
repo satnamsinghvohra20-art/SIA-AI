@@ -1,4 +1,5 @@
 const { randomUUID } = require("crypto");
+const { currentOwnerMemory } = require("../accounts/memoryIdentity");
 
 /**
  * TASK STORE
@@ -43,6 +44,7 @@ function createTask(sessionId, instruction, ownerId = null) {
     id,
     sessionId,
     ownerId,
+    workspace: currentOwnerMemory(),
     instruction,
     status: "running", // running | awaiting_confirmation | done | error
     log: [],
@@ -56,7 +58,7 @@ function createTask(sessionId, instruction, ownerId = null) {
 
 function getTask(id, sessionId) {
   const task = tasks.get(id);
-  if (!task || task.sessionId !== sessionId) return null;
+  if (!task || task.sessionId !== sessionId || task.workspace !== currentOwnerMemory()) return null;
   if (expired(task, Date.now() - TASK_RETENTION_MS)) {
     tasks.delete(id);
     return null;
@@ -80,8 +82,10 @@ function getReviewTask(id, sessionId, scope) {
 
 function pendingForChat(sessionId, scope) {
   pruneOldTasks();
+  const workspace = currentOwnerMemory();
   return [...tasks.values()]
-    .filter(task => scope && !task.parentTaskId && task.sessionId === sessionId && task.chatScope === scope &&
+    .filter(task => scope && !task.parentTaskId && task.workspace === workspace &&
+      task.sessionId === sessionId && task.chatScope === scope &&
       task.status === "awaiting_confirmation" && task.pendingConfirmation)
     .map(task => {
       const { confirmationId, action, params, comparison } = task.pendingConfirmation;
@@ -91,8 +95,12 @@ function pendingForChat(sessionId, scope) {
 
 function forgetChat(sessionId, scope) {
   const removed = [];
+  // A verified owner's edit or deletion invalidates approvals in every
+  // browser for this chat. Local sessions still have separate histories.
+  const workspace = currentOwnerMemory();
   for (const [id, task] of tasks) {
-    if (scope && task.sessionId === sessionId && task.chatScope === scope) {
+    if (scope && task.chatScope === scope && task.workspace === workspace &&
+        (workspace || task.sessionId === sessionId)) {
       tasks.delete(id);
       removed.push(id);
     }

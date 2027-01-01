@@ -14,6 +14,7 @@ const RECIPIENT_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message|tell|dm)\s+(?
 const MESSAGE_FIRST_ON_WHATSAPP = /^(?:please\s+)?(?:send|text|message)\s+(?<message>[\s\S]+?)\s+to\s+(?<to>[+\p{L}\p{N}][\p{L}\p{M}\p{N}\s.'’()‐‑–-]{0,80}?)\s+on\s+whatsapp[.!?]*$/iu;
 const MAX_CONTACT_NAME_WORDS = 8;
 const CONTACT_CLARIFICATION_TTL_MS = 5 * 60 * 1000;
+const { currentOwnerMemory } = require("./accounts/memoryIdentity");
 const pendingContactClarifications = new Map();
 const SHORT_MESSAGE = /^(?:(?:send\s+(?:a\s+)?)?(?:message|msg|text)|(?:send\s+)?whatsapp)\s+(?:to\s+)?([\s\S]+)$/iu;
 const CHANNEL = /\b(?:on|via|through|using)\s+(?:whatsapp|telegram|instagram|messenger|sms|signal|email|gmail|imessage|facebook|slack)\b/i;
@@ -285,11 +286,20 @@ function parseWhatsAppBody(raw, contactName, missingMessage) {
 }
 
 function clarificationKey(sessionId, chatScope) {
-  return JSON.stringify([sessionId, chatScope || sessionId]);
+  const workspace = currentOwnerMemory();
+  return JSON.stringify([sessionId, chatScope || workspace || sessionId, workspace]);
 }
 
 function clearWhatsAppClarification(sessionId, chatScope) {
-  pendingContactClarifications.delete(clarificationKey(sessionId, chatScope));
+  const workspace = currentOwnerMemory();
+  if (!workspace || !chatScope) {
+    pendingContactClarifications.delete(clarificationKey(sessionId, chatScope));
+    return;
+  }
+  for (const key of pendingContactClarifications.keys()) {
+    const [, scope, owner] = JSON.parse(key);
+    if (owner === workspace && scope === chatScope) pendingContactClarifications.delete(key);
+  }
 }
 
 function whatsappSignInRequired(error) {
