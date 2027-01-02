@@ -48,11 +48,16 @@ test("SIA and Google members get isolated chats and the owner manages access wit
   function browser() {
     const cookies = new Map();
     return async (route, body, expected = 200, overrides = {}) => {
-      const res = await fetch(base + (route.startsWith("/") ? route : "/api/accounts/" + route), {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1", cookie: [...cookies.values()].join("; "), ...overrides },
-        body: body && JSON.stringify(body),
-      });
+      let res;
+      try {
+        res = await fetch(base + (route.startsWith("/") ? route : "/api/accounts/" + route), {
+          method: body ? "POST" : "GET",
+          headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1", cookie: [...cookies.values()].join("; "), ...overrides },
+          body: body && JSON.stringify(body),
+        });
+      } catch (error) {
+        throw new Error("Account test request failed for " + route + " at " + base + ": " + error.message + "\nChild exit: " + child?.exitCode + "\nServer output:\n" + output, { cause: error });
+      }
       for (const header of res.headers.getSetCookie()) {
         const record = header.split(";")[0];
         cookies.set(record.split("=")[0], record);

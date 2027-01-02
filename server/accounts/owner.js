@@ -8,6 +8,8 @@ const { ownerMemoryId, withOwnerMemory } = require("./memoryIdentity");
 const { installGoogleSignIn } = require("./google");
 const { installMemberChat } = require("./router");
 const { quickReply } = require("./quickReply");
+const browserBridge = require("../deviceControl/browserBridge");
+const { createSecurityAlerts } = require("../securityAlerts");
 
 const issue = (accountStatus, message) => Object.assign(new Error(message), { accountStatus });
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -31,6 +33,20 @@ function activeInvite(owner) {
 
 function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify, chatLimiter, answer }) {
   const router = Router();
+  const ownerBrowserSessions = new Map();
+  const securityAlerts = createSecurityAlerts({
+    browserBridge,
+    async getOwnerSessions() {
+      const config = await read();
+      const validKeys = new Set(config.sessions.filter(row => row.expiresAt > Date.now()).map(row => row.key));
+      const invite = activeInvite(config);
+      if (invite?.role === "owner") {
+        for (const row of invite.sessions) if (row.role === "owner" && row.expiresAt > Date.now()) validKeys.add(row.key);
+      }
+      for (const [sessionId, key] of ownerBrowserSessions) if (!validKeys.has(key)) ownerBrowserSessions.delete(sessionId);
+      return [...ownerBrowserSessions.keys()];
+    },
+  });
   const read = async () => requireConfig(await store.read("owner"));
   const route = handle => async (req, res, next) => {
     try { await handle(req, res, next); }
@@ -73,6 +89,11 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   router.requireOwner = route(async (req, res, next) => {
     const subject = await ownerSubject(req);
     if (!subject) return res.status(401).json({ error: "Google sign-in required.", authRequired: true });
+    if (req.sessionId) {
+      ownerBrowserSessions.delete(req.sessionId);
+      ownerBrowserSessions.set(req.sessionId, keyFor(req));
+      while (ownerBrowserSessions.size > 100) ownerBrowserSessions.delete(ownerBrowserSessions.values().next().value);
+    }
     req.memoryId = ownerMemoryId(subject);
     return withOwnerMemory(req.memoryId, next);
   });
@@ -97,6 +118,8 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   installGoogleSignIn(router, {
     loginLimiter, route, read, verify,
     signedIn: async req => await signedIn(req) || await router.hasInvite(req),
+    onRejected: (req, error) => securityAlerts.failedSignIn(req, error),
+    onAccepted: req => req.siaSignInRole === "owner" ? securityAlerts.successfulSignIn(req) : undefined,
     async accept(req, res, claims, clientId) {
       const config = await read();
       if (config.clientId !== clientId) throw issue(403, "Google sign-in settings changed. Reload the page.");
@@ -126,7 +149,8 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
             ...(ownerAccess ? { role: "owner", subject: claims.sub, email } : {}) });
         });
         auth.setSignInCookie(res, cookie, remembered);
-        return res.json({ ok: true, role: ownerAccess ? "owner" : "member" });
+        req.siaSignInRole = ownerAccess ? "owner" : "member";
+        return res.json({ ok: true, role: req.siaSignInRole });
       }
       const cookie = "google-" + randomBytes(32).toString("hex");
       await store.update("owner", owner => {
@@ -139,6 +163,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
         owner.sessions.unshift({ key: digest(cookie), expiresAt: now + auth.AUTH_MAX_AGE_MS });
       });
       auth.setSignInCookie(res, cookie, req.body.rememberDevice);
+      req.siaSignInRole = "owner";
       res.json({ ok: true, role: "owner" });
     },
   });
@@ -161,6 +186,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
       if (key) owner.sessions = owner.sessions.filter(keep);
       if (owner.invite) owner.invite.sessions = owner.invite.sessions.filter(keep);
     });
+    if (req.sessionId) ownerBrowserSessions.delete(req.sessionId);
     auth.clearAuthCookie(res);
     res.json({ ok: true });
   });
