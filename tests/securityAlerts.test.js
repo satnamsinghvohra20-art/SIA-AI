@@ -42,6 +42,27 @@ test("repeated failed Google sign-ins alert both configured numbers through one 
   assert.equal((await alerts.failedSignIn(req, unauthorized)).reason, "below_threshold");
 });
 
+test("accepted sign-in notifies an already connected owner device, never the newly signed-in device", async () => {
+  const commands = [];
+  const alerts = createSecurityAlerts({
+    browserBridge: {
+      isConnected: () => true,
+      async sendCommand(sessionId, type, params) {
+        commands.push({ sessionId, type, params });
+        return { sent: true, verified: true };
+      },
+    },
+    getOwnerSessions: () => ["existing-owner-tab", "new-tab"],
+    recipients: "+14155550101,+14155550102",
+    now: () => 2_000_000,
+    log: () => {},
+  });
+  const result = await alerts.successfulSignIn({ sessionId: "new-tab" });
+  assert.equal(result.sent, 2);
+  assert.ok(commands.every(item => item.sessionId === "existing-owner-tab"));
+  assert.ok(commands.every(item => item.params.message.includes("new Google sign-in")));
+});
+
 test("security alerts do not send when the browser companion is offline", async () => {
   const alerts = createSecurityAlerts({
     browserBridge: { isConnected: () => false, sendCommand: async () => { throw new Error("should not send"); } },
