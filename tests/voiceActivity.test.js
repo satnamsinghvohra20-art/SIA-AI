@@ -612,7 +612,7 @@ test("voice replies default to natural TTS and request microphone echo cancellat
   assert.ok(app.includes('const VOICE_PROFILE_VERSION = "natural-conversation-v1"'));
   assert.ok(app.includes('? (readPreference("sia_voice_engine") || "elevenlabs")'));
   assert.ok(app.includes(': true;'));
-  assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
+  assert.ok(app.includes('savePreference(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.deepEqual(voiceActivity.recordingConstraints(false), { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
   assert.deepEqual(voiceActivity.recordingConstraints(true), { echoCancellation: true, noiseSuppression: false, autoGainControl: false });
   assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_200"));
