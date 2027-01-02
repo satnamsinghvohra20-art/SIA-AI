@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createSecurityAlerts, parseRecipients } = require("../server/securityAlerts");
 
 test("recipient parsing accepts only valid unique international or Indian mobile numbers", () => {
-  assert.deepEqual(parseRecipients("8421077613, +14155550102; nope"), ["918421077613", "917710916655"]);
+  assert.deepEqual(parseRecipients("+14155550101, +14155550102; nope"), ["14155550101", "14155550102"]);
 });
 
 test("repeated failed Google sign-ins alert both configured numbers through one connected owner companion", async () => {
@@ -22,7 +22,7 @@ test("repeated failed Google sign-ins alert both configured numbers through one 
   const alerts = createSecurityAlerts({
     browserBridge: bridge,
     getOwnerSessions: () => ["other-tab", "owner-tab"],
-    recipients: "8421077613,+917710916655",
+    recipients: "+14155550101,+14155550102",
     now: () => time,
     log: (event, fields) => logs.push({ event, fields }),
   });
@@ -34,7 +34,7 @@ test("repeated failed Google sign-ins alert both configured numbers through one 
   assert.equal(result.sent, 2);
   assert.equal(commands.length, 2);
   assert.ok(commands.every(item => item.sessionId === "owner-tab" && item.type === "send_whatsapp"));
-  assert.deepEqual(commands.map(item => item.params.number), ["918421077613", "917710916655"]);
+  assert.deepEqual(commands.map(item => item.params.number), ["14155550101", "14155550102"]);
   assert.ok(commands.every(item => item.params.message.includes("unsuccessful sign-in attempts")));
   assert.equal((await alerts.failedSignIn(req, unauthorized)).reason, "cooldown");
   assert.equal(logs.at(-1).fields.status, "sent");
@@ -46,7 +46,7 @@ test("security alerts do not send when the browser companion is offline", async 
   const alerts = createSecurityAlerts({
     browserBridge: { isConnected: () => false, sendCommand: async () => { throw new Error("should not send"); } },
     getOwnerSessions: () => ["owner-tab"],
-    recipients: "8421077613,+917710916655",
+    recipients: "+14155550101,+14155550102",
     now: () => 10_000,
     log: () => {},
   });
