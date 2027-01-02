@@ -27,7 +27,12 @@ function createSecurityAlerts({
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
     }
-    const ownerSessions = await getOwnerSessions();
+    let ownerSessions;
+    try { ownerSessions = await getOwnerSessions(); }
+    catch (error) {
+      log("security.alert", { action: reason, status: "session_check_failed", code: error?.code || "OWNER_SESSION_CHECK_FAILED" });
+      return { sent: 0, reason: "session_check_failed" };
+    }
     const sessionId = [...new Set(ownerSessions || [])].find(id => browserBridge?.isConnected(id));
     if (!sessionId) {
       log("security.alert", { action: reason, status: "companion_offline" });
