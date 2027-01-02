@@ -8,6 +8,8 @@ const { ownerMemoryId, withOwnerMemory } = require("./memoryIdentity");
 const { installGoogleSignIn } = require("./google");
 const { installMemberChat } = require("./router");
 const { quickReply } = require("./quickReply");
+const browserBridge = require("../deviceControl/browserBridge");
+const { createSecurityAlerts } = require("../securityAlerts");
 
 const issue = (accountStatus, message) => Object.assign(new Error(message), { accountStatus });
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -31,6 +33,8 @@ function activeInvite(owner) {
 
 function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify, chatLimiter, answer }) {
   const router = Router();
+  const ownerBrowserSessions = new Set();
+  const securityAlerts = createSecurityAlerts({ browserBridge, getOwnerSessions: () => [...ownerBrowserSessions] });
   const read = async () => requireConfig(await store.read("owner"));
   const route = handle => async (req, res, next) => {
     try { await handle(req, res, next); }
@@ -73,6 +77,11 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   router.requireOwner = route(async (req, res, next) => {
     const subject = await ownerSubject(req);
     if (!subject) return res.status(401).json({ error: "Google sign-in required.", authRequired: true });
+    if (req.sessionId) {
+      ownerBrowserSessions.delete(req.sessionId);
+      ownerBrowserSessions.add(req.sessionId);
+      while (ownerBrowserSessions.size > 100) ownerBrowserSessions.delete(ownerBrowserSessions.values().next().value);
+    }
     req.memoryId = ownerMemoryId(subject);
     return withOwnerMemory(req.memoryId, next);
   });
@@ -97,6 +106,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
   installGoogleSignIn(router, {
     loginLimiter, route, read, verify,
     signedIn: async req => await signedIn(req) || await router.hasInvite(req),
+    onRejected: (req, error) => securityAlerts.failedSignIn(req, error),
     async accept(req, res, claims, clientId) {
       const config = await read();
       if (config.clientId !== clientId) throw issue(403, "Google sign-in settings changed. Reload the page.");
@@ -161,6 +171,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
       if (key) owner.sessions = owner.sessions.filter(keep);
       if (owner.invite) owner.invite.sessions = owner.invite.sessions.filter(keep);
     });
+    if (req.sessionId) ownerBrowserSessions.delete(req.sessionId);
     auth.clearAuthCookie(res);
     res.json({ ok: true });
   });
