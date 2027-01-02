@@ -62,8 +62,15 @@ To give this exact account full SIA owner access, supply the same address and ru
 `node --use-system-ca scripts/configureGoogleInvite.js promote`. This closes
 existing chat-only sessions. A fresh verified Google sign-in opens the main
 workspace. Both owners can control the same paired desktop and change its
-pairing. Browser sessions keep their own chat history, memory and browser
-companion connections. Signing out of one session leaves the others active.
+pairing. Each verified owner has a separate chat history and memory that
+follow that Google account across browsers. Browser companion connections
+remain specific to the browser session. Signing out of one session leaves
+the others active.
+
+Before upgrading an existing installation, export each owner's earlier
+browser-based history from its original session. Those histories are not
+assigned automatically. See [second PC setup](docs/SECOND_PC_SETUP.md)
+for recovery in a separate database before switching deployments.
 
 To revoke, supply the same address and run
 `node --use-system-ca scripts/configureGoogleInvite.js revoke`. This ends

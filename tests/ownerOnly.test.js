@@ -118,7 +118,7 @@ async function privateServer(t) {
     await call("/api/accounts/google", expected, data);
     return data;
   };
-  return {call, jar, login, password, port, store};
+  return {call, jar, login, password, port, store, dir};
 }
 
 test("the default Google workspace rejects every non-owner and obsolete entry point", { timeout:100000 }, async t => {
@@ -273,6 +273,178 @@ test("two verified owners can use the same tools with independent sign-ins and r
   await login("invited", 403);
 });
 
+test("verified owners recover only their own memory on a new PC and keep separate browser connections", {timeout:100000}, async t => {
+  const {call, jar, login, store} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+
+  const loginOnNewBrowser = async subject => {
+    jar.clear();
+    await login(subject, 200);
+    return (await call("/api/browser-companion/pair", 200, {})).sessionId;
+  };
+  const firstDevice = await loginOnNewBrowser("selected");
+  const {conversation} = await call("/api/conversations", 201, {});
+  const history = "/api/history?conversationId=" + conversation.id;
+  const turn = {message:"What is 62 plus 19?", conversationId:conversation.id};
+  await call("/api/chat", 200, turn);
+  await call("/api/memory/knowledge", 200, {category:"fact",value:"Test preference for this owner"});
+  const first = await call(history, 200);
+  assert.equal(first.messages.length, 2);
+  assert.equal(first.messages[0].content, turn.message);
+  assert.match(first.messages[1].content, /81/);
+  const saved = await call("/api/memory/export", 200);
+  assert.match(JSON.stringify(saved.knowledge), /Test preference/);
+
+  const secondDevice = await loginOnNewBrowser("selected");
+  assert.notEqual(firstDevice, secondDevice);
+  const restored = await call("/api/conversations", 200, null, {"X-SIA-Restore-Chat":conversation.id});
+  assert.equal(restored.restored?.id, conversation.id);
+  assert.deepEqual(restored.restored.page.messages, first.messages);
+  assert.deepEqual((await call(history, 200)).messages, first.messages);
+  assert.deepEqual((await call("/api/memory/export", 200)).knowledge, saved.knowledge);
+  await call("/api/accounts/logout", 200, {});
+
+  // A shared browser retains storage when a different person signs in.
+  await login("invited", 200);
+  assert.deepEqual((await call("/api/conversations", 200)).conversations, []);
+  await call(history, 404);
+  assert.doesNotMatch(JSON.stringify(await call("/api/memory/export", 200)), /Test preference/);
+  await call("/api/voice-command", 200, {text:"What is 12 plus 32?",sessionId:saved.sessionId});
+  const guestHistory = await call("/api/history", 200);
+  assert.equal(guestHistory.messages.length, 2);
+  assert.match(guestHistory.messages[1].content, /44/);
+  const invitedDevice = await loginOnNewBrowser("invited");
+  assert.notEqual(invitedDevice, secondDevice);
+  assert.deepEqual((await call("/api/history", 200)).messages, guestHistory.messages);
+
+  await loginOnNewBrowser("selected");
+  const original = await call("/api/memory/export", 200);
+  assert.deepEqual(original.conversations, saved.conversations);
+  assert.deepEqual((await call("/api/history", 200)).messages, []);
+  assert.deepEqual((await call(history, 200)).messages, first.messages);
+});
+
+test("shared chats revoke obsolete device reviews across browsers and owners stay independent", { timeout:100000 }, async t => {
+  const {call, jar, login, store, port} = await privateServer(t);
+  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(store, owner.email);
+  await store.update("owner", data => {
+    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
+  });
+  await login("selected", 200);
+  const pair = await call("/api/browser-companion/pair", 200, {});
+  const wsUrl = new URL("/ws/browser", "ws://127.0.0.1:" + port);
+  wsUrl.searchParams.set("sessionId", pair.sessionId);
+  wsUrl.searchParams.set("pairToken", pair.pairToken);
+  const companion = new WebSocket(wsUrl);
+  t.after(() => companion.terminate());
+  const actions = [];
+  companion.on("message", raw => {
+    const {id, type, params} = JSON.parse(raw);
+    if (type === "ping") return;
+    actions.push(type);
+    const contact = params?.candidates?.[0];
+    companion.send(JSON.stringify({id, ok:true, result:{available:true, contact, matches:[contact]}}));
+  });
+  await require("node:events").once(companion,"open");
+  const first = new Map(jar);
+  const switchTo = cookies => {
+    jar.clear();
+    for (const [key,value] of cookies) jar.set(key,value);
+  };
+  jar.clear();
+  await login("selected", 200);
+  const second = new Map(jar);
+  const review = async conversationId => {
+    const pending = await call("/api/device/command",200,{
+      instruction:"Send WhatsApp message Alex: Synthetic review only.", reviewBeforeSend:true, conversationId,
+    });
+    assert.equal(pending.status, "awaiting_confirmation");
+    return {url:"/api/device/task/"+pending.taskId, decline:{
+      taskId:pending.taskId, confirmationId:pending.pendingConfirmation.confirmationId, approved:false, conversationId,
+    }};
+  };
+  for (const change of ["edit","delete"]) await t.test(change + " from another browser", async () => {
+    switchTo(first);
+    const {conversation} = await call("/api/conversations",201,{});
+    const history = "/api/history?conversationId="+conversation.id;
+    const pending = await review(conversation.id);
+    const original = await call(history,200);
+    assert.equal(original.pendingApprovals.length,1);
+    switchTo(second);
+    assert.deepEqual((await call(history,200)).pendingApprovals,[]);
+    const route = "/api/conversations/"+conversation.id;
+    if (change === "edit") {
+      await call(route+"/edit",200,{messageId:original.messages[0].id,content:"Check the time"});
+    } else {
+      const response = await fetch("http://127.0.0.1:"+port+route, {
+        method:"DELETE", headers:{"Content-Type":"application/json",cookie:[...jar.values()].join("; ")},
+        body:JSON.stringify({confirm:true}),
+      });
+      assert.equal(response.status,200);
+    }
+    switchTo(first);
+    await call(pending.url,404);
+    if (change === "edit") {
+      assert.deepEqual((await call(history,200)).pendingApprovals,[]);
+      await call("/api/device/confirm",400,pending.decline);
+    }
+  });
+  switchTo(first);
+  const privateReview = await review();
+  await call(privateReview.url,200);
+  await call("/api/accounts/logout",200,{});
+  await login("invited",200);
+  assert.equal((await call("/api/browser-companion/pair",200,{})).sessionId,pair.sessionId);
+  await t.test("a different owner on the same browser cannot read a prior task", async () => {
+    await call(privateReview.url,404);
+  });
+  await t.test("voice review cannot resume a prior owner's command", async () => {
+    await call("/api/voice-command/confirm",400,privateReview.decline);
+  });
+  await call("/api/device/confirm",400,privateReview.decline);
+  assert.ok(actions.every(action=>action==="resolve_whatsapp_contact"));
+});
+
+test("a reviewed legacy export can be restored under the verified owner on a new installation", { timeout:100000 }, async t => {
+  const { toMemoryRecords } = require("../server/memoryImport");
+  const { bindLegacyExport } = require("../server/accounts/memoryIdentity");
+  const source = await privateServer(t);
+  await source.store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(source.store, owner.email);
+  await source.login("selected", 200);
+  const {conversation} = await source.call("/api/conversations", 201, {});
+  await source.call("/api/chat", 200, {message:"What is 26 times 12?", conversationId:conversation.id});
+  const backup = await source.call("/api/memory/export", 200);
+  const legacy = { ...backup, sessionId:randomUUID() };
+
+  const fresh = await privateServer(t);
+  await fresh.store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
+  await configureOwner(fresh.store, owner.email);
+  const config = await fresh.store.read("owner");
+  assert.throws(() => bindLegacyExport(backup, config, "primary"), /browser export/);
+  assert.throws(() => bindLegacyExport(legacy, config, "invited"), /second owner/);
+  assert.throws(() => bindLegacyExport(legacy, {}, "primary"), /not configured/);
+  const rebound = bindLegacyExport(legacy, config, "primary");
+  assert.equal(rebound.sessionId, backup.sessionId);
+  assert.notEqual(legacy.sessionId, rebound.sessionId);
+  for (const {key,content} of toMemoryRecords(rebound)) {
+    const name = path.join(fresh.dir, key);
+    await fs.mkdir(path.dirname(name), {recursive:true});
+    await fs.writeFile(name, content, {flag:"wx"});
+  }
+  await fresh.call("/api/history", 401);
+  await fresh.login("selected", 200);
+  const page = await fresh.call("/api/history?conversationId=" + conversation.id, 200);
+  assert.deepEqual(page.messages.map(m=>m.content), backup.conversations[0].messages.map(m=>m.content));
+  assert.match(page.messages[1].content, /312/);
+  assert.deepEqual((await fresh.call("/api/memory/export", 200)).conversations, backup.conversations);
+});
+
 test("only the invited verified identity can reach its own saved chat and no owner tools", {timeout:100000}, async t => {
   const {call, jar, login, store} = await privateServer(t);
   await store.update("directory", data => Object.assign(data, { accounts: [owner], clientId }));
@@ -333,51 +505,4 @@ test("only the invited verified identity can reach its own saved chat and no own
   assert.equal((await call("/api/accounts/current", 200)).role,"visitor");
   await call("/api/conversations", 200, null, {cookie:ownerCookie});
   await login("invited", 403);
-});
-
-test("a device review belongs only to the owner who started it", { timeout:100000 }, async t => {
-  const {call, jar, login, store, port} = await privateServer(t);
-  await store.update("directory", data => Object.assign(data, {accounts:[owner], clientId}));
-  await configureOwner(store, owner.email);
-  await store.update("owner", data => {
-    data.invite = { email:"invited@example.test", subject:null, sessions:[], clientId, chatId:randomUUID(), role:"owner" };
-  });
-  await login("selected", 200);
-  const pair = await call("/api/browser-companion/pair", 200, {});
-  const wsUrl = new URL("/ws/browser", "ws://127.0.0.1:" + port);
-  wsUrl.searchParams.set("sessionId", pair.sessionId);
-  wsUrl.searchParams.set("pairToken", pair.pairToken);
-  const companion = new WebSocket(wsUrl);
-  t.after(() => companion.terminate());
-  const actions = [];
-  companion.on("message", raw => {
-    const {id, type, params} = JSON.parse(raw);
-    if (type === "ping") return;
-    actions.push(type);
-    const contact = params?.candidates?.[0];
-    companion.send(JSON.stringify({id, ok:true, result:{available:true, contact, matches:[contact]}}));
-  });
-  await require("node:events").once(companion,"open");
-  const review = async conversationId => {
-    const pending = await call("/api/device/command",200,{
-      instruction:"Send WhatsApp message Alex: Synthetic review only.", reviewBeforeSend:true, conversationId,
-    });
-    assert.equal(pending.status, "awaiting_confirmation");
-    return {url:"/api/device/task/"+pending.taskId, decline:{
-      taskId:pending.taskId, confirmationId:pending.pendingConfirmation.confirmationId, approved:false, conversationId,
-    }};
-  };
-  const privateReview = await review();
-  await call(privateReview.url,200);
-  await call("/api/accounts/logout",200,{});
-  await login("invited",200);
-  assert.equal((await call("/api/browser-companion/pair",200,{})).sessionId,pair.sessionId);
-  await t.test("a different owner on the same browser cannot read a prior task", async () => {
-    await call(privateReview.url,404);
-  });
-  await t.test("voice review cannot resume a prior owner's command", async () => {
-    await call("/api/voice-command/confirm",400,privateReview.decline);
-  });
-  await call("/api/device/confirm",400,privateReview.decline);
-  assert.ok(actions.every(action=>action==="resolve_whatsapp_contact"));
 });

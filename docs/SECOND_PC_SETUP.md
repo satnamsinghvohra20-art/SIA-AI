@@ -4,6 +4,27 @@ Open the hosted SIA page on any computer to use chat. To let SIA control that
 computer, install and pair the local Desktop Companion on the computer you
 want to control. The hosted server cannot operate a PC by itself.
 
+## Recover chats on a replacement PC
+
+With this version deployed, sign in to the same SIA service with the same verified Google account and open **Previous chats**. New owner chats and saved knowledge follow that Google identity. A second verified owner has a separate history. Both owners can still use the deployment's shared PC controls. Browser connections, approvals and PC pairing remain separate from saved history.
+
+**Before upgrading an existing deployment**, open the old workspace on the original browser. Each owner should use **Memory → Download backup** for their own history. Keep these private JSON files outside source control and shared folders. Older records are indexed by browser ID and have no verified Google owner. Upgrading without migration can leave the new chat list empty even though the old records remain stored.
+
+### Restore an older browser export
+
+Use a trusted operator console. Confirm the owner of the specific export before selecting a destination. If the original browser is gone and only a multi-session archive exists, restore it in isolation first. Keep unassigned sessions private until their owner is established.
+
+1. Verify a single private export with `node scripts/importNeonMemoryBackup.js "<file>" --check-only`.
+2. Prepare a separate Neon recovery database with Google sign-in already configured for the verified owner. Keep the source connection in `NEON_DATABASE_URL` or `DATABASE_URL` and set `SIA_RESTORE_DATABASE_URL` privately to the recovery connection with `sslmode=require`. The destination must have the appropriate verified account record. The memory archive alone does not include the account store.
+3. Before opening the recovered workspace, run **one** of the commands below. For the second owner, the invitation must already have been verified and granted owner access.
+
+   - Primary owner — `node scripts/importNeonMemoryBackup.js "<file>" --recover-primary`
+   - Second owner — `node scripts/importNeonMemoryBackup.js "<file>" --recover-invited`
+
+4. Check the chats and knowledge on the separate installation with the intended account. Verify the other owner cannot read them. Keep the original deployment and backups intact until the result has been reviewed.
+
+These commands copy one reviewed browser export. They reject conflicting keys and cannot be combined with `--replace-existing`. Stop on any conflict. Preserve separate copies of any additional exports for a reviewed merge. A memory restore does not recreate Google sign-in, provider credentials or device pairings.
+
 ## Quick setup on another Windows PC
 
 Install Node.js **22.15.0 or newer** from the [official Node.js download page](https://nodejs.org/en/download), then open PowerShell on the target PC and run:

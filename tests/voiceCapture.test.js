@@ -228,7 +228,8 @@ test("standalone voice agent uses the direct continuous capture service", () => 
 
   const server = fs.readFileSync(path.join(__dirname, "..", "server", "index.js"), "utf8");
   assert.match(server, /const whatsAppRequest = await resolveWhatsAppMessageRequest\(text, sid\)/);
-  assert.match(server, /const fastResult = await tryFastDispatch\(text, \{ sessionId: sid, ownerId, playbackHistory: playbackHistory\(sid\) \}\)/);
+  assert.match(server, /const voiceMemoryId = localAccounts \? sid : req\.memoryId;/);
+  assert.match(server, /const fastResult = await tryFastDispatch\(text, \{ sessionId: sid, ownerId, playbackHistory: playbackHistory\(voiceMemoryId\) \}\)/);
   assert.match(server, /const voiceClassification = fastResult\.deferredForApproval[\s\S]*?: await classify\(text\)/);
   assert.doesNotMatch(server, /const DEVICE_VERBS =/);
 });

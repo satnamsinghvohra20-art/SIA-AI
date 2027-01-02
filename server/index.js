@@ -404,13 +404,14 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
     return res.status(400).json({ error: "text (string) is required" });
   }
 
-  const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
+  const sid = localAccounts ? (sessionId || process.env.VOICE_SESSION_ID || "voice-loop") : req.sessionId;
+  const voiceMemoryId = localAccounts ? sid : req.memoryId;
   const ownerId = auth.getOwnerId();
 
   try {
     const mediaReply = await prepareMediaIntent(text, mediaProvider, ownerId);
     if (mediaReply) {
-      await brain.appendTurn(sid, text, mediaReply.answer, { mediaIntent: mediaReply.intent });
+      await brain.appendTurn(voiceMemoryId, text, mediaReply.answer, { mediaIntent: mediaReply.intent });
       return res.json({
         ok: !mediaReply.error,
         reply: mediaReply.answer,
@@ -441,8 +442,8 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         : snapshot.finalAnswer || (snapshot.status === "done"
           ? "The WhatsApp message was sent and verified."
           : "The WhatsApp message was not confirmed as sent.");
-      await brain.appendMessage(sid, "user", text);
-      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
+      await brain.appendMessage(voiceMemoryId, "user", text);
+      if (!awaitingConfirmation) await brain.appendMessage(voiceMemoryId, "assistant", answer);
       return res.json({
         ok: snapshot.status === "done",
         awaitingConfirmation: Boolean(awaitingConfirmation),
@@ -457,8 +458,8 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
 
     if (goalPlanner.isCompoundGoal(text)) {
       const report = await goalPlanner.executeDAG(goalPlanner.decompose(text), { sessionId: sid, ownerId });
-      await brain.appendMessage(sid, "user", text);
-      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      await brain.appendMessage(voiceMemoryId, "user", text);
+      if (!report.awaitingConfirmation) await brain.appendMessage(voiceMemoryId, "assistant", report.summary);
       return res.json({
         ok: report.completed, answer: report.summary, reply: report.summary,
         steps: report.executedNodes, dag: report,
@@ -468,9 +469,9 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         routing: { category: "autonomous_dag", classifiedBy: "goal_planner", modelLabel: "SIA task planner" },
       });
     }
-    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId, playbackHistory: playbackHistory(sid) });
+    const fastResult = await tryFastDispatch(text, { sessionId: sid, ownerId, playbackHistory: playbackHistory(voiceMemoryId) });
     if (fastResult.matched) {
-      await brain.appendTurn(sid, text, fastResult.answer, { extractKnowledge: false });
+      await brain.appendTurn(voiceMemoryId, text, fastResult.answer, { extractKnowledge: false });
       return res.json({
         ok: fastResult.ok !== false,
         reply: fastResult.answer,
@@ -487,10 +488,10 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
 
     if (!forceModel && !fastResult.deferredForApproval) {
       const direct = instantAnswer(text, {
-        timeZone: req.body.timeZone, history: () => brain.readHistory(sid, { limit: 2 }).messages,
+        timeZone: req.body.timeZone, history: () => brain.readHistory(voiceMemoryId, { limit: 2 }).messages,
       });
       if (direct) {
-        await brain.appendTurn(sid, text, direct.answer, { extractKnowledge: false });
+        await brain.appendTurn(voiceMemoryId, text, direct.answer, { extractKnowledge: false });
         return res.json({ ...direct, reply: direct.answer });
       }
     }
@@ -507,8 +508,8 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         : snapshot.finalAnswer || (snapshot.status === "done"
           ? "The device action completed successfully."
           : "The device action was not confirmed as complete.");
-      await brain.appendMessage(sid, "user", text);
-      if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", answer);
+      await brain.appendMessage(voiceMemoryId, "user", text);
+      if (!awaitingConfirmation) await brain.appendMessage(voiceMemoryId, "assistant", answer);
       return res.json({
         ok: snapshot.status === "done",
         awaitingConfirmation: Boolean(awaitingConfirmation),
@@ -525,7 +526,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
         },
       });
     }
-    const persistedHistory = brain.getContextForModel(sid, text);
+    const persistedHistory = brain.getContextForModel(voiceMemoryId, text);
     const result = await route({
       message: text,
       history: persistedHistory,
@@ -535,7 +536,7 @@ app.post("/api/voice-command", chatLimiter, requireVoiceUser, async (req, res) =
       ownerId,
       classification: voiceClassification,
     });
-    await brain.appendTurn(sid, text, result.answer);
+    await brain.appendTurn(voiceMemoryId, text, result.answer);
     return res.json({ reply: result.answer, answer: result.answer, routing: result.routing });
   } catch (err) {
     logStructuredEvent("api.error", { requestId: req.requestId, action: "voice_command", status: "failed", code: err?.code || "VOICE_COMMAND_FAILED" });
@@ -550,7 +551,8 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
   if (!taskId || typeof taskId !== "string" || !confirmationId || typeof confirmationId !== "string" || typeof approved !== "boolean") {
     return res.status(400).json({ error: "taskId, confirmationId, and approved (boolean) are required" });
   }
-  const sid = sessionId || process.env.VOICE_SESSION_ID || "voice-loop";
+  const sid = localAccounts ? (sessionId || process.env.VOICE_SESSION_ID || "voice-loop") : req.sessionId;
+  const voiceMemoryId = localAccounts ? sid : req.memoryId;
   if (typeof sid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(sid)) {
     return res.status(400).json({ error: "sessionId contains unsupported characters" });
   }
@@ -567,7 +569,7 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
 
     const report = await goalPlanner.resumeAfterApproval(taskId, snapshot);
     if (report) {
-      if (!report.awaitingConfirmation) await brain.appendMessage(sid, "assistant", report.summary);
+      if (!report.awaitingConfirmation) await brain.appendMessage(voiceMemoryId, "assistant", report.summary);
       return res.json({
         ...snapshot, taskId: report.awaitingConfirmation?.taskId || taskId,
         status: report.awaitingConfirmation ? "awaiting_confirmation" : report.completed ? "done" : "error",
@@ -582,7 +584,7 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
       : snapshot.finalAnswer || (snapshot.status === "done"
         ? "The device action completed successfully."
         : "The device action was not confirmed as complete.");
-    if (!awaitingConfirmation) await brain.appendMessage(sid, "assistant", reply);
+    if (!awaitingConfirmation) await brain.appendMessage(voiceMemoryId, "assistant", reply);
     return res.json({
       ...snapshot,
       ok: snapshot.status === "done",
@@ -598,6 +600,7 @@ app.post("/api/voice-command/confirm", chatLimiter, requireVoiceUser, async (req
 
 // All remaining endpoints require the same workspace identity.
 app.use("/api", requireWorkspace, (req, _res, next) => {
+  if (localAccounts) req.memoryId = req.sessionId;
   req.ownerId = auth.getOwnerId();
   desktopBridge.registerSessionOwner(req.sessionId, req.ownerId);
   next();
@@ -693,6 +696,7 @@ function withChatWork(handler) {
 const waitingPanels = new WeakMap();
 const runningPanelTasks = new WeakSet();
 function scheduleDeviceWork(req, task, run) {
+  task.memoryId = req.memoryId;
   runningPanelTasks.add(task);
   req.backgroundWork = new Promise(resolve => setImmediate(resolve)).then(run)
     .finally(() => {
@@ -743,7 +747,7 @@ function chatIndexUnavailable(res, error) {
 
 function getConversationScope(req, res, conversationId) {
   try {
-    const scope = conversations.resolveSessionId(req.sessionId, conversationId);
+    const scope = conversations.resolveSessionId(req.memoryId, conversationId);
     if (deletingChats.has(scope)) {
       res.status(409).json({ error: "This chat is being deleted." });
       return null;
@@ -778,7 +782,7 @@ function prepareResend(req, res, memorySessionId) {
 
 function chatContext(req, memorySessionId, message) {
   return brain.getContextForModel(memorySessionId, message, {
-    knowledgeSessionId: req.sessionId, excludeMessageId: req.editedMessageId,
+    knowledgeSessionId: req.memoryId, excludeMessageId: req.editedMessageId,
   });
 }
 
@@ -796,7 +800,7 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
   // of the prompt separate from the time the answer actually finished.
   const state = await brain.appendMessage(memorySessionId, role, content, {
     mediaIntent, clientTurnId: req.body?.clientTurnId, extractKnowledge,
-    knowledgeSessionId: req.sessionId, at: role === "user" ? req.chatReceivedAt : undefined,
+    knowledgeSessionId: req.memoryId, at: role === "user" ? req.chatReceivedAt : undefined,
   });
   const saved = state.recent_messages.at(-1);
   if (saved.mediaTaskId) mediaProvider.attachImageToChat(saved.mediaTaskId, req.ownerId, memorySessionId);
@@ -807,7 +811,7 @@ async function appendConversationMessage(req, conversationId, memorySessionId, r
     req.assistantMessageId = saved.id;
     req.assistantMessageAt = saved.at;
   }
-  conversations.touch(req.sessionId, conversationId, role, content);
+  conversations.touch(req.memoryId, conversationId, role, content);
 }
 
 async function appendConversationTurn(req, conversationId, memorySessionId, text, answer, { mediaIntent, extractKnowledge = true } = {}) {
@@ -818,7 +822,7 @@ async function appendConversationTurn(req, conversationId, memorySessionId, text
   }
   const state = await brain.appendTurn(memorySessionId, text, answer, {
     at: req.chatReceivedAt, clientTurnId: req.body?.clientTurnId,
-    knowledgeSessionId: req.sessionId, mediaIntent, extractKnowledge,
+    knowledgeSessionId: req.memoryId, mediaIntent, extractKnowledge,
   });
   const [prompt, reply] = state.recent_messages.slice(-2);
   req.userMessageId = prompt.id;
@@ -827,7 +831,7 @@ async function appendConversationTurn(req, conversationId, memorySessionId, text
   req.assistantMessageAt = reply.at;
   if (reply.mediaTaskId) mediaProvider.attachImageToChat(reply.mediaTaskId, req.ownerId, memorySessionId);
   // A single touch after the reply also sets the title from the first prompt.
-  conversations.touch(req.sessionId, conversationId, "user", text);
+  conversations.touch(req.memoryId, conversationId, "user", text);
 }
 
 function playbackHistory(scope, currentPrompt = () => null) {
@@ -857,20 +861,20 @@ async function persistDeviceTaskMessage(task, role, content, { extractKnowledge 
   if (!task?.conversationId || !task.chatScope || !content || deletingChats.has(task.chatScope)) return;
   // The default chat is indexed by touch() after its first prompt. Only
   // that prompt may create it. A late reply must never revive a deleted chat.
-  if (!conversations.hasConversation(task.sessionId, task.conversationId) &&
+  if (!conversations.hasConversation(task.memoryId, task.conversationId) &&
       !(role === "user" && task.conversationId === conversations.LEGACY_CONVERSATION_ID &&
-        task.chatScope === task.sessionId && writingChats.has(task.chatScope))) return;
+        task.chatScope === task.memoryId && writingChats.has(task.chatScope))) return;
   // A failed storage flush can reach the error handler after the record was
   // appended locally. Never append the same side of this task a second time.
   if (task.chatMessageInfo?.[role + "MessageId"]) return;
   const state = await brain.appendMessage(task.chatScope, role, content, {
-    knowledgeSessionId: task.sessionId, clientTurnId: task.clientTurnId, extractKnowledge,
+    knowledgeSessionId: task.memoryId, clientTurnId: task.clientTurnId, extractKnowledge,
   });
   const saved = state.recent_messages.at(-1);
   task.chatMessageInfo ??= {};
   task.chatMessageInfo[role + "MessageId"] = saved.id;
   task.chatMessageInfo[role + "MessageAt"] = saved.at;
-  conversations.touch(task.sessionId, task.conversationId, role, content);
+  conversations.touch(task.memoryId, task.conversationId, role, content);
   await memoryPersistence.flush();
 }
 
@@ -922,7 +926,7 @@ function markBackgroundTaskFailure(task, message) {
 app.get("/api/conversations", (req, res) => {
   try {
     res.set("Cache-Control", "no-store, private");
-    const list = conversations.list(req.sessionId);
+    const list = conversations.list(req.memoryId);
     const requested = req.get("X-SIA-Restore-Chat");
     if (!requested) return res.json({ conversations: list });
     // Resolve only IDs in this owner's list. A deleted chat falls back to
@@ -941,7 +945,7 @@ app.get("/api/conversations", (req, res) => {
 app.post("/api/conversations", (req, res) => {
   try {
     res.set("Cache-Control", "no-store, private");
-    res.status(201).json({ conversation: conversations.create(req.sessionId) });
+    res.status(201).json({ conversation: conversations.create(req.memoryId) });
   } catch (error) {
     if (chatIndexUnavailable(res, error)) return;
     logStructuredEvent("api.error", { requestId: req.requestId, action: "conversation_create", status: "failed", code: error?.code || "CONVERSATION_CREATE_FAILED" });
@@ -957,7 +961,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
   if (writingChats.has(scope)) return res.status(409).json({ error: "Wait for the current reply to finish before deleting this chat." });
   deletingChats.add(scope);
   try {
-    if (!conversations.list(req.sessionId).some(item => item.id === id)) {
+    if (!conversations.list(req.memoryId).some(item => item.id === id)) {
       return res.status(404).json({ error: "Conversation not found." });
     }
     brain.eraseConversation(scope);
@@ -966,7 +970,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
     for (const id of deviceTasks.forgetChat(req.sessionId, scope)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(scope);
     await memoryPersistence.flush();
-    conversations.remove(req.sessionId, id);
+    conversations.remove(req.memoryId, id);
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
     return res.json({ ok: true });
@@ -981,7 +985,7 @@ app.delete("/api/conversations/:conversationId", async (req, res) => {
 app.patch("/api/conversations/:conversationId", (req, res) => {
   const title = typeof req.body?.title === "string" ? req.body.title : "";
   try {
-    const conversation = conversations.rename(req.sessionId, req.params.conversationId, title);
+    const conversation = conversations.rename(req.memoryId, req.params.conversationId, title);
     res.set("Cache-Control", "no-store, private");
     return res.json({ conversation });
   } catch (error) {
@@ -993,7 +997,7 @@ app.patch("/api/conversations/:conversationId", (req, res) => {
 
 app.post("/api/conversations/:conversationId/pin", (req, res) => {
   try {
-    const conversation = conversations.setPinned(req.sessionId, req.params.conversationId, req.body?.pinned);
+    const conversation = conversations.setPinned(req.memoryId, req.params.conversationId, req.body?.pinned);
     res.set("Cache-Control", "no-store, private");
     return res.json({ conversation });
   } catch (error) {
@@ -1010,8 +1014,8 @@ app.get("/api/conversations/search", chatLimiter, (req, res) => {
   if (!query) return res.json({ results: [] });
   try {
     const results = [];
-    for (const conversation of conversations.list(req.sessionId)) {
-      const scope = conversations.resolveSessionId(req.sessionId, conversation.id);
+    for (const conversation of conversations.list(req.memoryId)) {
+      const scope = conversations.resolveSessionId(req.memoryId, conversation.id);
       for (const message of brain.searchHistory(scope, query, 10)) {
         results.push({
           conversationId: conversation.id,
@@ -1765,8 +1769,8 @@ app.post("/api/files/process", chatLimiter, express.json({ limit: LARGE_JSON_BOD
 // --- Knowledge Graph Memory Endpoints ---
 app.get("/api/memory/export", (req, res) => {
   try {
-    const conversationBackups = conversations.list(req.sessionId).map((conversation) => {
-      const memorySessionId = conversations.resolveSessionId(req.sessionId, conversation.id);
+    const conversationBackups = conversations.list(req.memoryId).map((conversation) => {
+      const memorySessionId = conversations.resolveSessionId(req.memoryId, conversation.id);
       return {
         conversation,
         state: brain.readState(memorySessionId, { forExport: true }),
@@ -1776,8 +1780,8 @@ app.get("/api/memory/export", (req, res) => {
     const backup = {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
-      sessionId: req.sessionId,
-      knowledge: knowledgeGraph.readKnowledge(req.sessionId),
+      sessionId: req.memoryId,
+      knowledge: knowledgeGraph.readKnowledge(req.memoryId),
       conversations: conversationBackups,
     };
     if (!backup.knowledge || typeof backup.knowledge !== "object" || Array.isArray(backup.knowledge)) {
@@ -1798,7 +1802,7 @@ app.get("/api/memory/knowledge", (req, res) => {
   const scope = getConversationScope(req, res, req.query.conversationId);
   if (!scope) return;
   res.set("Cache-Control", "no-store, private");
-  const knowledge = knowledgeGraph.readKnowledge(req.sessionId);
+  const knowledge = knowledgeGraph.readKnowledge(req.memoryId);
   res.json({ ok: true, knowledge, taskPlaybook: brain.getTaskPlaybook(scope) });
 });
 
@@ -1807,12 +1811,12 @@ app.post("/api/memory/knowledge", (req, res) => {
   if (!value) {
     return res.status(400).json({ error: "value is required" });
   }
-  const updated = knowledgeGraph.addFact(req.sessionId, category, key, value);
+  const updated = knowledgeGraph.addFact(req.memoryId, category, key, value);
   res.json({ ok: true, knowledge: updated });
 });
 
 app.delete("/api/memory/knowledge/:factId", (req, res) => {
-  const updated = knowledgeGraph.deleteFact(req.sessionId, req.params.factId);
+  const updated = knowledgeGraph.deleteFact(req.memoryId, req.params.factId);
   res.json({ ok: true, knowledge: updated });
 });
 
@@ -2080,7 +2084,7 @@ app.post("/api/conversations/:conversationId/edit", withChatWork(async (req, res
     clearWhatsAppClarification(req.sessionId, memorySessionId);
     for (const id of deviceTasks.forgetChat(req.sessionId, memorySessionId)) goalPlanner.pendingPlans.delete(id);
     semanticCache.clearScope(memorySessionId);
-    conversations.touch(req.sessionId, req.params.conversationId, "user", content, { previousFirstPrompt });
+    conversations.touch(req.memoryId, req.params.conversationId, "user", content, { previousFirstPrompt });
     await memoryPersistence.flush();
     res.set("Cache-Control", "no-store, private");
     return res.json({ ok: true, message });
