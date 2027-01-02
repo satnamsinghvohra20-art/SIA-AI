@@ -6,6 +6,47 @@ const path = require("node:path");
 const appSource = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
 const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
 
+test("chat selection stays with its tab and optional browser storage cannot stop chat or voice setup", () => {
+  const helperStart = appSource.indexOf("const ACTIVE_CONVERSATION_KEY =");
+  const helperEnd = appSource.indexOf("// Keep drafts in this signed-in tab only", helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const helpers = appSource.slice(helperStart, helperEnd);
+  const shared = new Map();
+  const makeTab = (state = null, blocked = false) => {
+    const history = {
+      state,
+      replaceState(nextState) { this.state = nextState; },
+    };
+    const storage = {
+      getItem(key) { if (blocked) throw new Error("storage blocked"); return shared.get(key) ?? null; },
+      setItem(key, value) { if (blocked) throw new Error("storage blocked"); shared.set(key, String(value)); },
+    };
+    const api = require("node:vm").runInNewContext(
+      helpers + "\n({ get active() { return activeConversationId; }, setActiveConversationId, readPreference, savePreference })",
+      { localStorage: storage, window: { history } }
+    );
+    api.history = history;
+    return api;
+  };
+
+  const firstTab = makeTab();
+  assert.equal(firstTab.active, "default");
+  assert.equal(firstTab.history.state.siaConversationId, "default", "startup should snapshot the shared choice into this tab");
+  firstTab.setActiveConversationId("chat_one");
+  const secondTab = makeTab();
+  assert.equal(secondTab.active, "chat_one", "a new tab may inherit the last selected chat");
+  secondTab.setActiveConversationId("chat_two");
+  assert.equal(makeTab(firstTab.history.state).active, "chat_one", "reload must restore the first tab's own chat");
+  assert.equal(makeTab(secondTab.history.state).active, "chat_two", "reload must restore the second tab's own chat");
+
+  const blockedTab = makeTab(null, true);
+  assert.equal(blockedTab.active, "default");
+  assert.doesNotThrow(() => blockedTab.setActiveConversationId("chat_three"));
+  assert.equal(blockedTab.active, "chat_three", "in-tab history should keep working when localStorage is denied");
+  assert.doesNotThrow(() => blockedTab.readPreference("sia_voice_mode"));
+  assert.doesNotThrow(() => blockedTab.savePreference("sia_voice_mode", false));
+});
+
 test("pending actions are isolated by chat and view and settle on success and network failure", async () => {
   const start = appSource.indexOf("const pendingChatPosts =");
   const end = appSource.indexOf("function stopWatchingChatWork(", start);
@@ -73,7 +114,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   const refreshEnd = appSource.indexOf("async function initializeConversations()", refreshStart);
   const refreshHandler = appSource.slice(refreshStart, refreshEnd);
   assert.ok(refreshHandler.includes("conversationItems.some((item) => item.id === activeConversationId)"));
-  assert.ok(refreshHandler.includes('localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId)'));
+  assert.ok(refreshHandler.includes("setActiveConversationId(replacement)"), "a repaired selection must be saved for this tab and fresh tabs");
   const historyStart = appSource.indexOf("function loadHistory(before = null,");
   assert.ok(historyStart > 0 && refreshStart > 0);
   const historyEnd = appSource.indexOf("function renderConversationList", historyStart);
@@ -85,7 +126,7 @@ test("login refreshes valid conversations before restoring the saved chat", () =
   assert.ok(appSource.includes('className = "edit-message-btn"'));
   assert.ok(appSource.includes('/edit`, {'), "edited prompts should update the saved conversation before resending");
   assert.ok(appSource.includes("renderedMessages.slice(editIndex + 1).forEach((element) => element.remove())"), "resending an edit should remove stale later messages from the visible chat");
-  assert.ok(htmlSource.includes('app.js?v=2.7.104'), "load the current chat and voice script");
+  assert.ok(htmlSource.includes('app.js?v=2.7.105'), "load the current chat and voice script");
   assert.ok(htmlSource.includes('workflows.js?v=1.0.2'), "load the current meeting workflow");
   assert.ok(htmlSource.includes('style.css?v=2.6.29'), "the updated chat controls must bypass the prior cached stylesheet");
   assert.ok(htmlSource.includes('fileDownload.js?v=1.0.0'), "the safe generated-file download helper should load before chat rendering");

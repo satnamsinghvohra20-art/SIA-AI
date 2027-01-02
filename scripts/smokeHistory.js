@@ -6,7 +6,7 @@ const path = require("node:path");
 
 // Only the disposable server started by smokeBrowser. Seed old archives before
 // the first read so no model requests, private chats or real accounts are used.
-module.exports = async function smokeHistory(page, dataDir, wait) {
+module.exports = async function smokeHistory(page, dataDir, wait, secondTab) {
   const run = expression => page.evaluate(expression);
   assert.equal(await run("location.hostname"), "127.0.0.1");
   await wait(page, "historyLoadToken > 0 && !historyLoading", "initial history");
@@ -77,11 +77,22 @@ module.exports = async function smokeHistory(page, dataDir, wait) {
     assert.deepEqual(await run("historyObserver.disconnect(); historyBatches"), [count === 100 ? 50 : 26]);
     assert.ok(Math.abs(delta) <= 2, "the previous first message must stay in view");
   };
+  if (!secondTab) throw new Error("The second browser tab is required for chat-isolation coverage.");
   await page.send("Performance.enable");
+  const runSecond = expression => secondTab.evaluate(expression);
+  await wait(secondTab, "historyLoadToken > 0 && !historyLoading", "second tab initial history");
   await run("refreshConversationList().then(()=>true)");
+  await runSecond("refreshConversationList().then(()=>true)");
   await choose(id);
   const expected = records.map(({id, content, at}) => ({id, content, at}));
   assert.deepEqual(await displayed(), expected.slice(-50));
+  await runSecond("selectConversation(" + JSON.stringify(other) + ").then(()=>true)");
+  await wait(secondTab, "activeConversationId === " + JSON.stringify(other) + " && !historyLoading", "second tab chat selection");
+  await page.send("Page.reload", {ignoreCache:true});
+  await wait(page, "typeof historyLoadToken !== \"undefined\" && historyLoadToken > 0 && !historyLoading && activeConversationId === " + JSON.stringify(id), "first tab chat after the other tab changed selection");
+  assert.equal(await runSecond("activeConversationId"), other, "the other tab should keep its independent selection");
+  assert.deepEqual(await displayed(), expected.slice(-50));
+  console.log("Verified a refresh keeps its chat when another tab selects a different conversation.");
   await older();
   assert.deepEqual(await displayed(), expected.slice(-100));
   await older();

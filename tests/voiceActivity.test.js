@@ -610,9 +610,9 @@ test("Live Voice captures user audio only while listening, never during Sia play
 test("voice replies default to natural TTS and request microphone echo cancellation", () => {
   const app = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
   assert.ok(app.includes('const VOICE_PROFILE_VERSION = "natural-conversation-v1"'));
-  assert.ok(app.includes('? (localStorage.getItem("sia_voice_engine") || "elevenlabs")'));
+  assert.ok(app.includes('? (readPreference("sia_voice_engine") || "elevenlabs")'));
   assert.ok(app.includes(': true;'));
-  assert.ok(app.includes('localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
+  assert.ok(app.includes('savePreference(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION)'));
   assert.deepEqual(voiceActivity.recordingConstraints(false), { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
   assert.deepEqual(voiceActivity.recordingConstraints(true), { echoCancellation: true, noiseSuppression: false, autoGainControl: false });
   assert.ok(app.includes("const LIVE_FINAL_PAUSE_MS = 1_200"));
@@ -644,7 +644,7 @@ test("Live Voice defaults to English (India) and offers explicit speech language
   assert.ok(html.includes('<option value="hi-IN">🇮🇳 Hindi (India)</option>'));
   assert.ok(app.includes('recognition.lang = liveRecognitionLanguageSelect?.value || "en-IN"'));
   assert.ok(app.includes("recognition.maxAlternatives = 3"));
-  assert.ok(app.includes('localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language)'));
+  assert.ok(app.includes('savePreference(LIVE_SPEECH_LANGUAGE_KEY, language)'));
   assert.match(app, /"X-SIA-Transcription-Language": SiaVoiceActivity\.getTranscriptionLanguageCode\([\s\S]*?liveRecognitionLanguageSelect\?\.value,[\s\S]*?recognition\?\.lang,[\s\S]*?navigator\.language/);
   assert.equal(voiceActivity.getTranscriptionLanguageCode("hi-IN", "en-IN", "en-US"), "hi", "the selected Hindi locale must win in audio-transcription fallback mode");
   assert.equal(voiceActivity.getTranscriptionLanguageCode("", "hi-IN", "en-US"), "hi");

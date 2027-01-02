@@ -923,7 +923,32 @@ async function main() {
     await devtools.evaluate(`setVoiceEngine("browser"); true`);
 
     if (process.argv.includes("--long-history")) {
-      await require("./smokeHistory")(devtools, dataDir, waitForPageValue);
+      const browserInfo = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/version`)).json();
+      const browserDevtools = await DevToolsClient.connect(browserInfo.webSocketDebuggerUrl);
+      let secondTargetId;
+      let secondTab;
+      try {
+        ({ targetId: secondTargetId } = await browserDevtools.send("Target.createTarget", { url: baseUrl }));
+        const targetDeadline = Date.now() + timeoutMs;
+        let secondTarget;
+        while (Date.now() < targetDeadline && !secondTarget) {
+          const targets = await (await fetch(`http://127.0.0.1:${devtoolsPort}/json/list`)).json();
+          secondTarget = targets.find(item => item.id === secondTargetId && item.type === "page");
+          if (!secondTarget) await delay(100);
+        }
+        if (!secondTarget?.webSocketDebuggerUrl) throw new Error("Chrome did not expose the second history-test tab.");
+        secondTab = await DevToolsClient.connect(secondTarget.webSocketDebuggerUrl);
+        await Promise.all([secondTab.send("Page.enable"), secondTab.send("Runtime.enable")]);
+        await waitForPageValue(secondTab, `document.getElementById("accounts-btn")?.hidden === false &&
+            Boolean(document.getElementById("message-input")) && typeof setVoiceEngine === "function" &&
+            typeof historyLoadToken !== "undefined" && historyLoadToken > 0 && !historyLoading`,
+          "the second authenticated history-test tab");
+        await require("./smokeHistory")(devtools, dataDir, waitForPageValue, secondTab);
+      } finally {
+        secondTab?.close();
+        if (secondTargetId) await browserDevtools.send("Target.closeTarget", { targetId: secondTargetId }).catch(() => {});
+        browserDevtools.close();
+      }
       if (browserErrors.exceptions.length || browserErrors.consoleErrors.length || browserErrors.badResponses.length) {
         throw new Error("History browser errors: " + JSON.stringify(browserErrors));
       }
