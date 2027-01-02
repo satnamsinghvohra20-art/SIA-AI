@@ -89,7 +89,7 @@ module.exports = async function smokeHistory(page, dataDir, wait, secondTab) {
   await runSecond("selectConversation(" + JSON.stringify(other) + ").then(()=>true)");
   await wait(secondTab, "activeConversationId === " + JSON.stringify(other) + " && !historyLoading", "second tab chat selection");
   await page.send("Page.reload", {ignoreCache:true});
-  await wait(page, "historyLoadToken > 0 && !historyLoading && activeConversationId === " + JSON.stringify(id), "first tab chat after the other tab changed selection");
+  await wait(page, "typeof historyLoadToken !== \"undefined\" && historyLoadToken > 0 && !historyLoading && activeConversationId === " + JSON.stringify(id), "first tab chat after the other tab changed selection");
   assert.equal(await runSecond("activeConversationId"), other, "the other tab should keep its independent selection");
   assert.deepEqual(await displayed(), expected.slice(-50));
   console.log("Verified a refresh keeps its chat when another tab selects a different conversation.");
