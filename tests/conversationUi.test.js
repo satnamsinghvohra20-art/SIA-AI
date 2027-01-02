@@ -6,7 +6,6 @@ const path = require("node:path");
 const appSource = fs.readFileSync(path.join(__dirname, "..", "client", "app.js"), "utf8");
 const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.html"), "utf8");
 
-
 test("chat selection stays with its tab and optional browser storage cannot stop chat or voice setup", () => {
   const helperStart = appSource.indexOf("const ACTIVE_CONVERSATION_KEY =");
   const helperEnd = appSource.indexOf("// Keep drafts in this signed-in tab only", helperStart);
@@ -23,7 +22,7 @@ test("chat selection stays with its tab and optional browser storage cannot stop
       setItem(key, value) { if (blocked) throw new Error("storage blocked"); shared.set(key, String(value)); },
     };
     const context = require("node:vm").runInNewContext(
-      helpers + "\\nglobalThis.__chatTestApi = { get active() { return activeConversationId; }, setActiveConversationId, readPreference, savePreference };",
+      helpers + "\nglobalThis.__chatTestApi = { get active() { return activeConversationId; }, setActiveConversationId, readPreference, savePreference };",
       { localStorage: storage, window: { history } }
     );
     context.__chatTestApi.history = history;
