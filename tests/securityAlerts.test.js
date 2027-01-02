@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { createSecurityAlerts, parseRecipients } = require("../server/securityAlerts");
 
 test("recipient parsing accepts only valid unique international or Indian mobile numbers", () => {
-  assert.deepEqual(parseRecipients("8421077613, +91 77109 16655; nope"), ["918421077613", "917710916655"]);
+  assert.deepEqual(parseRecipients("8421077613, +14155550102; nope"), ["918421077613", "917710916655"]);
 });
 
 test("repeated failed Google sign-ins alert both configured numbers through one connected owner companion", async () => {
