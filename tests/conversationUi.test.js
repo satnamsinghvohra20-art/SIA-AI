@@ -23,10 +23,11 @@ test("chat selection stays with its tab and optional browser storage cannot stop
       setItem(key, value) { if (blocked) throw new Error("storage blocked"); shared.set(key, String(value)); },
     };
     const context = require("node:vm").runInNewContext(
-      helpers + "\\n({ get active() { return activeConversationId; }, setActiveConversationId, readPreference, savePreference })",
+      helpers + "\\nglobalThis.__chatTestApi = { get active() { return activeConversationId; }, setActiveConversationId, readPreference, savePreference };",
       { localStorage: storage, window: { history } }
     );
-    return { ...context, history };
+    context.__chatTestApi.history = history;
+    return context.__chatTestApi;
   };
 
   const firstTab = makeTab();
