@@ -119,6 +119,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     loginLimiter, route, read, verify,
     signedIn: async req => await signedIn(req) || await router.hasInvite(req),
     onRejected: (req, error) => securityAlerts.failedSignIn(req, error),
+    onAccepted: req => req.siaSignInRole === "owner" ? securityAlerts.successfulSignIn(req) : undefined,
     async accept(req, res, claims, clientId) {
       const config = await read();
       if (config.clientId !== clientId) throw issue(403, "Google sign-in settings changed. Reload the page.");
@@ -148,7 +149,8 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
             ...(ownerAccess ? { role: "owner", subject: claims.sub, email } : {}) });
         });
         auth.setSignInCookie(res, cookie, remembered);
-        return res.json({ ok: true, role: ownerAccess ? "owner" : "member" });
+        req.siaSignInRole = ownerAccess ? "owner" : "member";
+        return res.json({ ok: true, role: req.siaSignInRole });
       }
       const cookie = "google-" + randomBytes(32).toString("hex");
       await store.update("owner", owner => {
@@ -161,6 +163,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
         owner.sessions.unshift({ key: digest(cookie), expiresAt: now + auth.AUTH_MAX_AGE_MS });
       });
       auth.setSignInCookie(res, cookie, req.body.rememberDevice);
+      req.siaSignInRole = "owner";
       res.json({ ok: true, role: "owner" });
     },
   });
