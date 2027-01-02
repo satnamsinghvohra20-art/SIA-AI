@@ -939,7 +939,9 @@ async function main() {
         if (!secondTarget?.webSocketDebuggerUrl) throw new Error("Chrome did not expose the second history-test tab.");
         secondTab = await DevToolsClient.connect(secondTarget.webSocketDebuggerUrl);
         await Promise.all([secondTab.send("Page.enable"), secondTab.send("Runtime.enable")]);
-        await waitForPageValue(secondTab, `document.body.dataset.view !== "login" && Boolean(document.getElementById("message-input"))`,
+        await waitForPageValue(secondTab, `document.getElementById("accounts-btn")?.hidden === false &&
+            Boolean(document.getElementById("message-input")) && typeof setVoiceEngine === "function" &&
+            typeof historyLoadToken !== "undefined" && historyLoadToken > 0 && !historyLoading`,
           "the second authenticated history-test tab");
         await require("./smokeHistory")(devtools, dataDir, waitForPageValue, secondTab);
       } finally {
