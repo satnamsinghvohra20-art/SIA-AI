@@ -132,11 +132,31 @@ test("Meta Cloud failures return a safe status and never include the access toke
       META_ACCESS_TOKEN: "do-not-return-this-token",
       SIA_SECURITY_ALERT_TEMPLATE: "sia_security_alert",
     },
-    fetchImpl: async () => ({ ok: false, json: async () => ({ error: { message: "do-not-return-this-provider-detail" } }) }),
+    fetchImpl: async () => ({ ok: false, json: async () => ({ error: { code: 190, message: "do-not-return-this-provider-detail" } }) }),
   });
   const result = await client.sendTemplate("14155550101", "alert");
-  assert.deepEqual(result, { accepted: false, reason: "provider_rejected" });
+  assert.deepEqual(result, { accepted: false, reason: "provider_rejected", providerCode: 190 });
   assert.doesNotMatch(JSON.stringify(result), /do-not-return-this/);
+});
+
+test("Meta alert failures log only the provider's numeric error code", async () => {
+  const logs = [];
+  const alerts = createSecurityAlerts({
+    metaClient: {
+      isConfigured: () => true,
+      async sendTemplate() { return { accepted: false, reason: "provider_rejected", providerCode: 132001 }; },
+    },
+    recipients: "+14155550101",
+    log: (event, fields) => logs.push({ event, fields }),
+  });
+  const denied = Object.assign(new Error("denied"), { accountStatus: 401 });
+  await alerts.failedSignIn({ ip: "203.0.113.10" }, denied);
+  await alerts.failedSignIn({ ip: "203.0.113.10" }, denied);
+  await alerts.failedSignIn({ ip: "203.0.113.10" }, denied);
+  assert.deepEqual(logs.at(-1), {
+    event: "security.alert",
+    fields: { action: "repeated_sign_in_failures", status: "failed", code: "META_132001" },
+  });
 });
 
 test("security alerts prefer configured Meta Cloud delivery and report API acceptance, not delivery", async () => {
