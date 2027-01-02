@@ -17,7 +17,7 @@ ownerSignout.addEventListener("click", async () => {
       method: "POST", headers: { "Content-Type": "application/json", "X-SIA-Accounts": "1" }, body: "{}",
     });
     if (!result.ok) throw new Error("Sign-out failed.");
-    try { localStorage.setItem("sia-account-changed", String(Date.now())); } catch { /* Storage is optional. */ }
+    try { savePreference("sia-account-changed", Date.now()); } catch { /* Storage is optional. */ }
     showLogin();
   } catch {
     ownerSignout.disabled = false;
@@ -35,7 +35,38 @@ const chatHistoryList = document.getElementById("chat-history-list");
 const chatHistoryItems = document.getElementById("chat-history-items");
 const chatHistorySearch = document.getElementById("chat-history-search");
 const ACTIVE_CONVERSATION_KEY = "sia_active_conversation";
-let activeConversationId = localStorage.getItem(ACTIVE_CONVERSATION_KEY) || "default";
+const TAB_CONVERSATION_STATE_KEY = "siaConversationId";
+const CONVERSATION_ID_PATTERN = /^(?:default|[a-zA-Z0-9_-]{1,128})$/;
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+function savePreference(key, value) {
+  try { localStorage.setItem(key, String(value)); } catch (_) { /* Browser storage is optional. */ }
+}
+function validConversationId(value) {
+  return typeof value === "string" && CONVERSATION_ID_PATTERN.test(value);
+}
+function restoreActiveConversationId() {
+  try {
+    const tabConversationId = window.history.state?.[TAB_CONVERSATION_STATE_KEY];
+    if (validConversationId(tabConversationId)) return tabConversationId;
+  } catch (_) { /* Fall back to the shared preference for a new tab. */ }
+  const savedConversationId = readPreference(ACTIVE_CONVERSATION_KEY);
+  return validConversationId(savedConversationId) ? savedConversationId : "default";
+}
+let activeConversationId = restoreActiveConversationId();
+function setActiveConversationId(value) {
+  activeConversationId = validConversationId(value) ? value : "default";
+  savePreference(ACTIVE_CONVERSATION_KEY, activeConversationId);
+  try {
+    const currentState = window.history.state;
+    const nextState = currentState && typeof currentState === "object" && !Array.isArray(currentState)
+      ? { ...currentState }
+      : {};
+    nextState[TAB_CONVERSATION_STATE_KEY] = activeConversationId;
+    window.history.replaceState(nextState, "");
+  } catch (_) { /* A tab state failure must not interrupt chat work. */ }
+}
 // Keep drafts in this signed-in tab only, including files and unsent cards.
 // Never write them to web storage or turn edits into new messages.
 const conversationDrafts = new Map();
@@ -125,17 +156,17 @@ let currentSpeechRate = 1.0;
 const SPEECH_RATES = [1.0, 1.2, 1.5, 0.85];
 const VOICE_PROFILE_VERSION_KEY = "sia_voice_profile_version";
 const VOICE_PROFILE_VERSION = "natural-conversation-v1";
-const savedVoiceProfileVersion = localStorage.getItem(VOICE_PROFILE_VERSION_KEY);
+const savedVoiceProfileVersion = readPreference(VOICE_PROFILE_VERSION_KEY);
 let currentVoiceEngine = savedVoiceProfileVersion === VOICE_PROFILE_VERSION
-  ? (localStorage.getItem("sia_voice_engine") || "elevenlabs")
+  ? (readPreference("sia_voice_engine") || "elevenlabs")
   : "elevenlabs";
-let currentNeuralVoiceId = localStorage.getItem("sia_neural_voice_id") || "Xb7hH8MSUJpSbSDYk0k2";
+let currentNeuralVoiceId = readPreference("sia_neural_voice_id") || "Xb7hH8MSUJpSbSDYk0k2";
 
 function setVoiceEngine(engine, persist = true) {
   currentVoiceEngine = engine === "elevenlabs" ? "elevenlabs" : "browser";
   if (voiceEngineSelect) voiceEngineSelect.value = currentVoiceEngine;
   if (neuralVoiceSelect) neuralVoiceSelect.hidden = currentVoiceEngine !== "elevenlabs";
-  if (persist) localStorage.setItem("sia_voice_engine", currentVoiceEngine);
+  if (persist) savePreference("sia_voice_engine", currentVoiceEngine);
 }
 
 if (voiceEngineSelect) {
@@ -152,7 +183,7 @@ if (voiceEngineSelect) {
 if (neuralVoiceSelect) {
   neuralVoiceSelect.addEventListener("change", (e) => {
     currentNeuralVoiceId = e.target.value;
-    localStorage.setItem("sia_neural_voice_id", currentNeuralVoiceId);
+    savePreference("sia_neural_voice_id", currentNeuralVoiceId);
   });
 }
 
@@ -604,8 +635,7 @@ async function deleteConversation(conversationId) {
   if (activeConversationId === conversationId) {
     stopSpeaking(false);
     resetConversationView();
-    activeConversationId = conversationItems[0]?.id || "default";
-    localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+    setActiveConversationId(conversationItems[0]?.id || "default");
     restoreConversationDraft();
     loadHistory();
   }
@@ -694,8 +724,7 @@ async function refreshConversationList(restore = false) {
       // invalidate late responses before showing a different conversation.
       stopSpeaking(false);
       resetConversationView();
-      activeConversationId = replacement;
-      localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+      setActiveConversationId(replacement);
       restoreConversationDraft();
       loadHistory(null, data.restored);
     }
@@ -781,8 +810,7 @@ async function selectConversation(conversationId) {
     return;
   }
   rememberConversationDraft();
-  activeConversationId = conversationId;
-  localStorage.setItem(ACTIVE_CONVERSATION_KEY, conversationId);
+  setActiveConversationId(conversationId);
   if (chatHistoryList) chatHistoryList.hidden = true;
   if (chatHistoryBtn) chatHistoryBtn.setAttribute("aria-expanded", "false");
   resetConversationView();
@@ -940,8 +968,7 @@ if (newChatBtn) {
       }
       rememberConversationDraft();
       resetConversationView();
-      activeConversationId = data.conversation.id;
-      localStorage.setItem(ACTIVE_CONVERSATION_KEY, activeConversationId);
+      setActiveConversationId(data.conversation.id);
       conversationItems = [data.conversation, ...conversationItems.filter(item => item.id !== activeConversationId)];
       renderConversationList();
       loadHistory();
@@ -1702,10 +1729,10 @@ function addThinking() {
 // Voice Output Engine (Browser TTS + ElevenLabs Neural AI)
 // -------------------------------------------------------------
 let autoVoiceEnabled = savedVoiceProfileVersion === VOICE_PROFILE_VERSION
-  ? localStorage.getItem("sia_voice_mode") !== "false"
+  ? readPreference("sia_voice_mode") !== "false"
   : true;
 if (savedVoiceProfileVersion !== VOICE_PROFILE_VERSION) {
-  localStorage.setItem(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION);
+  savePreference(VOICE_PROFILE_VERSION_KEY, VOICE_PROFILE_VERSION);
 }
 let activeSpeakerBtn = null;
 let speechQueue = [];
@@ -1733,7 +1760,7 @@ updateVoiceToggleUI();
 if (voiceToggleBtn) {
   voiceToggleBtn.addEventListener("click", () => {
     autoVoiceEnabled = !autoVoiceEnabled;
-    localStorage.setItem("sia_voice_mode", autoVoiceEnabled);
+    savePreference("sia_voice_mode", autoVoiceEnabled);
     updateVoiceToggleUI();
     if (!autoVoiceEnabled) {
       stopSpeaking(false);
@@ -2235,13 +2262,13 @@ if (dictationSource) {
     if (liveRecognitionLanguageSelect) liveRecognitionLanguageSelect.hidden = pc;
   };
   try {
-    if (localStorage.getItem("siaDictationSource") === "pc") dictationSource.value = "pc";
+    if (readPreference("siaDictationSource") === "pc") dictationSource.value = "pc";
   } catch (_) { }
   syncDictationMode();
   dictationSource.addEventListener("change", () => {
     cancelVoiceCapture();
     syncDictationMode();
-    try { localStorage.setItem("siaDictationSource", dictationSource.value); } catch (_) { }
+    try { savePreference("siaDictationSource", dictationSource.value); } catch (_) { }
   });
 }
 
@@ -2433,7 +2460,7 @@ const LIVE_SPEECH_LANGUAGE_KEY = "siaLiveSpeechLanguage";
 
 if (liveRecognitionLanguageSelect) {
   try {
-    const savedLanguage = localStorage.getItem(LIVE_SPEECH_LANGUAGE_KEY);
+    const savedLanguage = readPreference(LIVE_SPEECH_LANGUAGE_KEY);
     if (LIVE_SPEECH_LANGUAGES.has(savedLanguage)) liveRecognitionLanguageSelect.value = savedLanguage;
   } catch (_) { }
 }
@@ -2508,7 +2535,7 @@ if (liveRecognitionLanguageSelect) {
   liveRecognitionLanguageSelect.addEventListener("change", () => {
     const language = liveRecognitionLanguageSelect.value;
     if (!LIVE_SPEECH_LANGUAGES.has(language)) return;
-    try { localStorage.setItem(LIVE_SPEECH_LANGUAGE_KEY, language); } catch (_) { }
+    try { savePreference(LIVE_SPEECH_LANGUAGE_KEY, language); } catch (_) { }
     if (!recognition) return;
     recognition.lang = language;
     if (shouldBeListening) {
