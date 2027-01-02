@@ -27,7 +27,8 @@ function createSecurityAlerts({
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
     }
-    const sessionId = [...new Set(getOwnerSessions())].find(id => browserBridge?.isConnected(id));
+    const ownerSessions = await getOwnerSessions();
+    const sessionId = [...new Set(ownerSessions || [])].find(id => browserBridge?.isConnected(id));
     if (!sessionId) {
       log("security.alert", { action: reason, status: "companion_offline" });
       return { sent: 0, reason: "companion_offline" };
