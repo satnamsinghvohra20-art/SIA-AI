@@ -5,6 +5,7 @@ const { logStructuredEvent } = require("./structuredLogger");
 
 const WINDOW_MS = 15 * 60 * 1000;
 const FAILURE_THRESHOLD = 3;
+const MAX_TRACKED_SOURCES = 5000;
 
 function parseRecipients(value) {
   return [...new Set(String(value || "").split(/[\s,;]+/).map(item => toWaMeNumber(item)).filter(Boolean))];
@@ -51,19 +52,20 @@ function createSecurityAlerts({
 
   async function failedSignIn(req, error) {
     if (![401, 403].includes(error?.accountStatus)) return { sent: 0, reason: "not_security_failure" };
-    const key = String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 128);
+    const source = String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 128);
     const time = now();
-    for (const [source, entry] of failures) if (time - entry.startedAt > WINDOW_MS) failures.delete(source);
-    let entry = failures.get(key);
+    for (const [key, entry] of failures) if (time - entry.startedAt > WINDOW_MS) failures.delete(key);
+    for (const [key, at] of cooldowns) if (time - at > WINDOW_MS) cooldowns.delete(key);
+    if (failures.size >= MAX_TRACKED_SOURCES && !failures.has(source)) failures.delete(failures.keys().next().value);
+    let entry = failures.get(source);
     if (!entry || time - entry.startedAt > WINDOW_MS) {
       entry = { startedAt: time, count: 0 };
-      failures.set(key, entry);
+      failures.set(source, entry);
     }
     entry.count++;
     if (entry.count < FAILURE_THRESHOLD) return { sent: 0, reason: "below_threshold" };
-    const lastAlertAt = cooldowns.get(key) || 0;
-    if (time - lastAlertAt < WINDOW_MS) return { sent: 0, reason: "cooldown" };
-    cooldowns.set(key, time);
+    if (time - (cooldowns.get(source) || 0) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
+    cooldowns.set(source, time);
     return deliver("SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.", "repeated_sign_in_failures");
   }
 
