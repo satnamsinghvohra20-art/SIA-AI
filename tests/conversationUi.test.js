@@ -8,7 +8,7 @@ const htmlSource = fs.readFileSync(path.join(__dirname, "..", "client", "index.h
 
 
 test("chat selection stays with its tab and optional browser storage cannot stop chat or voice setup", () => {
-  const helperStart = appSource.indexOf("function readPreference(key)");
+  const helperStart = appSource.indexOf("const ACTIVE_CONVERSATION_KEY =");
   const helperEnd = appSource.indexOf("// Keep drafts in this signed-in tab only", helperStart);
   assert.ok(helperStart >= 0 && helperEnd > helperStart);
   const helpers = appSource.slice(helperStart, helperEnd);
