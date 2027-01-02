@@ -44,10 +44,11 @@ module.exports = async function smokeHistory(page, dataDir, wait, secondTab) {
     await run("selectConversation(" + JSON.stringify(key) + ").then(()=>true)");
     await wait(page, "activeConversationId === " + JSON.stringify(key) + " && !historyLoading", "chat selection");
   };
-  const displayed = () => run(`[...chatWindow.querySelectorAll(".msg")].map(el => ({
+  const displayed = () => run(`[...document.getElementById("chat-window").querySelectorAll(".msg")].map(el => ({
     id: el.dataset.messageId, content: el.querySelector(".bubble").textContent.trim(), at: el.querySelector("time")?.dateTime
   }))`);
   const visibleInChat = selector => run(`(() => {
+    const chatWindow = document.getElementById("chat-window");
     const box = chatWindow.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
     const view = chatWindow.getBoundingClientRect();
     return Boolean(box?.height && box.bottom > view.top && box.top < view.bottom);
@@ -56,6 +57,7 @@ module.exports = async function smokeHistory(page, dataDir, wait, secondTab) {
   const older = async () => {
     const start = await layouts();
     const top = await run(`(() => {
+      const chatWindow = document.getElementById("chat-window");
       chatWindow.scrollTop = 0;
       window.historyBatches = [];
       window.historyObserver = new MutationObserver(events=>{
@@ -352,9 +354,9 @@ module.exports = async function smokeHistory(page, dataDir, wait, secondTab) {
       fetch("/api/history?conversationId=" + encodeURIComponent(activeConversationId)).then(r=>r.json()).then(d=>d.messages.slice(-2))`);
     assert.deepEqual(tail.map(m => m.content), [prompt, answer]);
     assert.deepEqual((await displayed()).slice(-2), tail.map(({id,content,at}) => ({id,content,at})));
-    assert.equal(await run('chatWindow.innerText.includes("unfinished")'), false);
+    assert.equal(await run('document.getElementById("chat-window").innerText.includes("unfinished")'), false);
     if (mode === "final") {
-      assert.equal(await run('Array.from(chatWindow.querySelectorAll(".msg")).at(-1).dataset.downloadText'), answer);
+      assert.equal(await run('Array.from(document.getElementById("chat-window").querySelectorAll(".msg")).at(-1).dataset.downloadText'), answer);
     }
     console.log("Verified one submission, saved response and unlocked chat after a stalled " + mode + " reply.");
   }

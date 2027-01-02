@@ -119,7 +119,9 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     loginLimiter, route, read, verify,
     signedIn: async req => await signedIn(req) || await router.hasInvite(req),
     onRejected: (req, error) => securityAlerts.failedSignIn(req, error),
-    onAccepted: req => req.siaSignInRole === "owner" ? securityAlerts.successfulSignIn(req) : undefined,
+    onAccepted: (req, claims) => req.siaSignInRole === "owner"
+      ? securityAlerts.successfulSignIn(req, claims?.email)
+      : undefined,
     async accept(req, res, claims, clientId) {
       const config = await read();
       if (config.clientId !== clientId) throw issue(403, "Google sign-in settings changed. Reload the page.");
