@@ -67,6 +67,8 @@ function setActiveConversationId(value) {
     window.history.replaceState(nextState, "");
   } catch (_) { /* A tab state failure must not interrupt chat work. */ }
 }
+// Snapshot the initial choice into this tab before any other tab can change the shared default.
+setActiveConversationId(activeConversationId);
 // Keep drafts in this signed-in tab only, including files and unsent cards.
 // Never write them to web storage or turn edits into new messages.
 const conversationDrafts = new Map();
