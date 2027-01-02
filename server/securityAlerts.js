@@ -22,7 +22,7 @@ function createSecurityAlerts({
   const failures = new Map();
   const cooldowns = new Map();
 
-  async function deliver(message, reason) {
+  async function deliver(message, reason, excludeSessionId = null) {
     if (!numbers.length) {
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
@@ -33,7 +33,7 @@ function createSecurityAlerts({
       log("security.alert", { action: reason, status: "session_check_failed", code: error?.code || "OWNER_SESSION_CHECK_FAILED" });
       return { sent: 0, reason: "session_check_failed" };
     }
-    const sessionId = [...new Set(ownerSessions || [])].find(id => browserBridge?.isConnected(id));
+    const sessionId = [...new Set(ownerSessions || [])].find(id => id !== excludeSessionId && browserBridge?.isConnected(id));
     if (!sessionId) {
       log("security.alert", { action: reason, status: "companion_offline" });
       return { sent: 0, reason: "companion_offline" };
@@ -75,7 +75,18 @@ function createSecurityAlerts({
     return deliver("SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.", "repeated_sign_in_failures");
   }
 
-  return { failedSignIn, parseRecipients: () => [...numbers] };
+  async function successfulSignIn(req) {
+    const sessionId = req?.sessionId;
+    if (!sessionId) return { sent: 0, reason: "no_session" };
+    const key = "success/" + sessionId;
+    const time = now();
+    for (const [item, at] of cooldowns) if (time - at > WINDOW_MS) cooldowns.delete(item);
+    if (time - (cooldowns.get(key) || 0) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
+    cooldowns.set(key, time);
+    return deliver("SIA security alert: a new Google sign-in to your SIA account was accepted. If this was not you, revoke active SIA sessions and secure your Google account.", "accepted_sign_in", sessionId);
+  }
+
+  return { failedSignIn, successfulSignIn, parseRecipients: () => [...numbers] };
 }
 
 module.exports = { createSecurityAlerts, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
