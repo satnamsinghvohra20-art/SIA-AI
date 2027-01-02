@@ -31,6 +31,7 @@ test("chat selection stays with its tab and optional browser storage cannot stop
 
   const firstTab = makeTab();
   assert.equal(firstTab.active, "default");
+  assert.equal(firstTab.history.state.siaConversationId, "default", "startup should snapshot the shared choice into this tab");
   firstTab.setActiveConversationId("chat_one");
   const secondTab = makeTab();
   assert.equal(secondTab.active, "chat_one", "a new tab may inherit the last selected chat");
