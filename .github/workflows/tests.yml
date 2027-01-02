@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Check locked dependencies for high-severity advisories
+        run: npm audit --audit-level=high
+
   test:
     runs-on: ubuntu-latest
     steps:
