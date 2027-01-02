@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createSecurityAlerts, createMetaWhatsAppClient, parseRecipients } = require("../server/securityAlerts");
+const { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, parseRecipients } = require("../server/securityAlerts");
 
 test("recipient parsing accepts only valid unique international or Indian mobile numbers", () => {
   assert.deepEqual(parseRecipients("+14155550101, +14155550102; nope"), ["14155550101", "14155550102"]);
@@ -185,4 +185,56 @@ test("security alerts prefer configured Meta Cloud delivery and report API accep
     "Several unsuccessful sign-in attempts were rejected",
   ]);
   time += 15 * 60 * 1000 + 1;
+});
+
+test("Telegram security alerts send only to the configured chat and confirm API acceptance", async () => {
+  let request;
+  const client = createTelegramClient({
+    env: { TELEGRAM_BOT_TOKEN: "1234567890:abcdefghijklmnopqrstuvwxyz_123456", TELEGRAM_CHAT_ID: "8648862366" },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, json: async () => ({ ok: true, result: { message_id: 42 } }) };
+    },
+  });
+  assert.equal(client.isConfigured(), true);
+  assert.deepEqual(await client.sendMessage("SIA security alert: a sign-in was rejected."), { accepted: true });
+  assert.match(request.url, /^https:\/\/api\.telegram\.org\/bot1234567890:/);
+  assert.equal(request.options.method, "POST");
+  const body = JSON.parse(request.options.body);
+  assert.equal(body.chat_id, "8648862366");
+  assert.equal(body.text, "SIA security alert: a sign-in was rejected.");
+});
+
+test("Telegram-only security alerts work without WhatsApp recipients", async () => {
+  const messages = [];
+  const logs = [];
+  const alerts = createSecurityAlerts({
+    recipients: "",
+    telegramClient: {
+      isConfigured: () => true,
+      async sendMessage(message) { messages.push(message); return { accepted: true }; },
+    },
+    metaClient: { isConfigured: () => false },
+    log: (event, fields) => logs.push({ event, fields }),
+  });
+  const denied = Object.assign(new Error("denied"), { accountStatus: 401 });
+  await alerts.failedSignIn({ ip: "203.0.113.21" }, denied);
+  await alerts.failedSignIn({ ip: "203.0.113.21" }, denied);
+  const result = await alerts.failedSignIn({ ip: "203.0.113.21" }, denied);
+  assert.equal(result.sent, 1);
+  assert.equal(result.provider, "telegram");
+  assert.deepEqual(result.telegram, { accepted: true });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /unsuccessful sign-in attempts/);
+  assert.equal(logs.at(-1).fields.telegram, "accepted");
+});
+
+test("Telegram provider errors are reduced to safe status codes", async () => {
+  const client = createTelegramClient({
+    env: { TELEGRAM_BOT_TOKEN: "1234567890:abcdefghijklmnopqrstuvwxyz_123456", TELEGRAM_CHAT_ID: "8648862366" },
+    fetchImpl: async () => ({ ok: false, json: async () => ({ error_code: 401, description: "private provider detail" }) }),
+  });
+  const result = await client.sendMessage("test");
+  assert.deepEqual(result, { accepted: false, reason: "provider_rejected", providerCode: 401 });
+  assert.doesNotMatch(JSON.stringify(result), /private provider detail|abcdefghijklmnopqrstuvwxyz/);
 });

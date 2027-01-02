@@ -53,6 +53,41 @@ function createMetaWhatsAppClient({ env = process.env, fetchImpl = globalThis.fe
   return { isConfigured: () => configured, sendTemplate };
 }
 
+function createTelegramClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+  const chatId = String(env.TELEGRAM_CHAT_ID || "").trim();
+  const configured = /^\d+:[A-Za-z0-9_-]{20,}$/.test(botToken) && /^-?\d+$/.test(chatId) &&
+    typeof fetchImpl === "function";
+
+  async function sendMessage(text) {
+    if (!configured) return { accepted: false, reason: "not_configured" };
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    timeout.unref?.();
+    try {
+      const response = await fetchImpl(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: String(text).slice(0, 4096), disable_web_page_preview: true }),
+        signal: controller.signal,
+      });
+      let payload = null;
+      try { payload = await response.json(); } catch {}
+      if (!response.ok || payload?.ok !== true || !Number.isSafeInteger(payload?.result?.message_id)) {
+        const providerCode = Number.isSafeInteger(payload?.error_code) ? payload.error_code : null;
+        return { accepted: false, reason: response.ok ? "unconfirmed_response" : "provider_rejected", providerCode };
+      }
+      return { accepted: true };
+    } catch (error) {
+      return { accepted: false, reason: error?.name === "AbortError" ? "timeout" : "network_error" };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return { isConfigured: () => configured, sendMessage };
+}
+
 const WINDOW_MS = 15 * 60 * 1000;
 const FAILURE_THRESHOLD = 3;
 const MAX_TRACKED_SOURCES = 5000;
@@ -68,15 +103,33 @@ function createSecurityAlerts({
   now = Date.now,
   log = logStructuredEvent,
   metaClient = createMetaWhatsAppClient(),
+  telegramClient = createTelegramClient(),
 } = {}) {
   const numbers = parseRecipients(recipients);
   const failures = new Map();
   const cooldowns = new Map();
 
   async function deliver(message, reason, excludeSessionId = null, templateParameter = message) {
-    if (!numbers.length) {
+    const telegramConfigured = telegramClient?.isConfigured?.() === true;
+    let telegramResult = null;
+    if (telegramConfigured) {
+      try { telegramResult = await telegramClient.sendMessage(message); }
+      catch { telegramResult = { accepted: false, reason: "send_error" }; }
+    }
+    const telegramAccepted = telegramResult?.accepted === true;
+    if (!numbers.length && !telegramConfigured) {
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
+    }
+    if (!numbers.length) {
+      const status = telegramAccepted ? "accepted" : "failed";
+      log("security.alert", {
+        action: reason,
+        status,
+        telegram: status,
+        code: telegramAccepted ? undefined : `TELEGRAM_${String(telegramResult?.providerCode || telegramResult?.reason || "send_error").toUpperCase()}`,
+      });
+      return { sent: telegramAccepted ? 1 : 0, total: 1, provider: "telegram", ...(telegramConfigured ? { telegram: { accepted: telegramAccepted } } : {}) };
     }
     if (metaClient?.isConfigured?.()) {
       let accepted = 0;
@@ -96,19 +149,34 @@ function createSecurityAlerts({
         action: reason,
         status: accepted === numbers.length ? "accepted" : accepted ? "partial" : "failed",
         code: accepted === numbers.length ? undefined : failureCode,
+        ...(telegramConfigured ? { telegram: telegramAccepted ? "accepted" : "failed" } : {}),
       });
-      return { sent: accepted, total: numbers.length, provider: "meta_cloud" };
+      return {
+        sent: accepted,
+        total: numbers.length,
+        provider: "meta_cloud",
+        ...(telegramConfigured ? { telegram: { accepted: telegramAccepted } } : {}),
+      };
     }
     let ownerSessions;
     try { ownerSessions = await getOwnerSessions(); }
     catch (error) {
-      log("security.alert", { action: reason, status: "session_check_failed", code: error?.code || "OWNER_SESSION_CHECK_FAILED" });
-      return { sent: 0, reason: "session_check_failed" };
+      log("security.alert", {
+        action: reason,
+        status: "session_check_failed",
+        code: error?.code || "OWNER_SESSION_CHECK_FAILED",
+        ...(telegramConfigured ? { telegram: telegramAccepted ? "accepted" : "failed" } : {}),
+      });
+      return { sent: 0, reason: "session_check_failed", ...(telegramConfigured ? { telegram: { accepted: telegramAccepted } } : {}) };
     }
     const sessionId = [...new Set(ownerSessions || [])].find(id => id !== excludeSessionId && browserBridge?.isConnected(id));
     if (!sessionId) {
-      log("security.alert", { action: reason, status: "companion_offline" });
-      return { sent: 0, reason: "companion_offline" };
+      log("security.alert", {
+        action: reason,
+        status: "companion_offline",
+        ...(telegramConfigured ? { telegram: telegramAccepted ? "accepted" : "failed" } : {}),
+      });
+      return { sent: 0, reason: "companion_offline", ...(telegramConfigured ? { telegram: { accepted: telegramAccepted } } : {}) };
     }
     let sent = 0;
     for (const number of numbers) {
@@ -124,8 +192,12 @@ function createSecurityAlerts({
         // second owner-controlled destination if the first send fails.
       }
     }
-    log("security.alert", { action: reason, status: sent === numbers.length ? "sent" : sent ? "partial" : "failed" });
-    return { sent, total: numbers.length };
+    log("security.alert", {
+      action: reason,
+      status: sent === numbers.length ? "sent" : sent ? "partial" : "failed",
+      ...(telegramConfigured ? { telegram: telegramAccepted ? "accepted" : "failed" } : {}),
+    });
+    return { sent, total: numbers.length, ...(telegramConfigured ? { telegram: { accepted: telegramAccepted } } : {}) };
   }
 
   async function failedSignIn(req, error) {
@@ -171,4 +243,4 @@ function createSecurityAlerts({
   return { failedSignIn, successfulSignIn, parseRecipients: () => [...numbers] };
 }
 
-module.exports = { createSecurityAlerts, createMetaWhatsAppClient, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
+module.exports = { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
