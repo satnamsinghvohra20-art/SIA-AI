@@ -70,7 +70,7 @@ function createSecurityAlerts({
     }
     entry.count++;
     if (entry.count < FAILURE_THRESHOLD) return { sent: 0, reason: "below_threshold" };
-    if (time - (cooldowns.get(source) || 0) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
+    if (cooldowns.has(source) && time - cooldowns.get(source) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(source, time);
     return deliver("SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.", "repeated_sign_in_failures");
   }
@@ -81,7 +81,7 @@ function createSecurityAlerts({
     const key = "success/" + sessionId;
     const time = now();
     for (const [item, at] of cooldowns) if (time - at > WINDOW_MS) cooldowns.delete(item);
-    if (time - (cooldowns.get(key) || 0) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
+    if (cooldowns.has(key) && time - cooldowns.get(key) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(key, time);
     return deliver("SIA security alert: a new Google sign-in to your SIA account was accepted. If this was not you, revoke active SIA sessions and secure your Google account.", "accepted_sign_in", sessionId);
   }
