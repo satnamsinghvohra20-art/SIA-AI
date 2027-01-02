@@ -1,0 +1,73 @@
+"use strict";
+
+const { toWaMeNumber } = require("./whatsappNumber");
+const { logStructuredEvent } = require("./structuredLogger");
+
+const WINDOW_MS = 15 * 60 * 1000;
+const FAILURE_THRESHOLD = 3;
+
+function parseRecipients(value) {
+  return [...new Set(String(value || "").split(/[\s,;]+/).map(item => toWaMeNumber(item)).filter(Boolean))];
+}
+
+function createSecurityAlerts({
+  browserBridge,
+  getOwnerSessions = () => [],
+  recipients = process.env.SIA_SECURITY_ALERT_NUMBERS,
+  now = Date.now,
+  log = logStructuredEvent,
+} = {}) {
+  const numbers = parseRecipients(recipients);
+  const failures = new Map();
+  const cooldowns = new Map();
+
+  async function deliver(message, reason) {
+    if (!numbers.length) {
+      log("security.alert", { action: reason, status: "not_configured" });
+      return { sent: 0, reason: "not_configured" };
+    }
+    const sessionId = [...new Set(getOwnerSessions())].find(id => browserBridge?.isConnected(id));
+    if (!sessionId) {
+      log("security.alert", { action: reason, status: "companion_offline" });
+      return { sent: 0, reason: "companion_offline" };
+    }
+    let sent = 0;
+    for (const number of numbers) {
+      try {
+        const result = await browserBridge.sendCommand(sessionId, "send_whatsapp", {
+          to: number,
+          number,
+          message,
+        });
+        if (result?.sent && result?.verified) sent++;
+      } catch {
+        // Never log recipient numbers or message contents. Continue to the
+        // second owner-controlled destination if the first send fails.
+      }
+    }
+    log("security.alert", { action: reason, status: sent === numbers.length ? "sent" : sent ? "partial" : "failed" });
+    return { sent, total: numbers.length };
+  }
+
+  async function failedSignIn(req, error) {
+    if (![401, 403].includes(error?.accountStatus)) return { sent: 0, reason: "not_security_failure" };
+    const key = String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 128);
+    const time = now();
+    for (const [source, entry] of failures) if (time - entry.startedAt > WINDOW_MS) failures.delete(source);
+    let entry = failures.get(key);
+    if (!entry || time - entry.startedAt > WINDOW_MS) {
+      entry = { startedAt: time, count: 0 };
+      failures.set(key, entry);
+    }
+    entry.count++;
+    if (entry.count < FAILURE_THRESHOLD) return { sent: 0, reason: "below_threshold" };
+    const lastAlertAt = cooldowns.get(key) || 0;
+    if (time - lastAlertAt < WINDOW_MS) return { sent: 0, reason: "cooldown" };
+    cooldowns.set(key, time);
+    return deliver("SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.", "repeated_sign_in_failures");
+  }
+
+  return { failedSignIn, parseRecipients: () => [...numbers] };
+}
+
+module.exports = { createSecurityAlerts, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
