@@ -73,7 +73,7 @@ function createSecurityAlerts({
   const failures = new Map();
   const cooldowns = new Map();
 
-  async function deliver(message, reason, excludeSessionId = null) {
+  async function deliver(message, reason, excludeSessionId = null, templateParameter = message) {
     if (!numbers.length) {
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
@@ -83,7 +83,7 @@ function createSecurityAlerts({
       let failureCode = null;
       for (const number of numbers) {
         try {
-          const result = await metaClient.sendTemplate(number, message);
+          const result = await metaClient.sendTemplate(number, templateParameter);
           if (result?.accepted === true) accepted++;
           else if (!failureCode && Number.isSafeInteger(result?.providerCode)) failureCode = `META_${result.providerCode}`;
           else if (!failureCode && typeof result?.reason === "string") failureCode = `META_${result.reason.toUpperCase()}`;
@@ -144,7 +144,12 @@ function createSecurityAlerts({
     if (entry.count < FAILURE_THRESHOLD) return { sent: 0, reason: "below_threshold" };
     if (cooldowns.has(source) && time - cooldowns.get(source) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(source, time);
-    return deliver("SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.", "repeated_sign_in_failures");
+    return deliver(
+      "SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.",
+      "repeated_sign_in_failures",
+      null,
+      "Several unsuccessful sign-in attempts were rejected",
+    );
   }
 
   async function successfulSignIn(req) {
@@ -155,7 +160,12 @@ function createSecurityAlerts({
     for (const [item, at] of cooldowns) if (time - at > WINDOW_MS) cooldowns.delete(item);
     if (cooldowns.has(key) && time - cooldowns.get(key) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(key, time);
-    return deliver("SIA security alert: a new Google sign-in to your SIA account was accepted. If this was not you, revoke active SIA sessions and secure your Google account.", "accepted_sign_in", sessionId);
+    return deliver(
+      "SIA security alert: a new Google sign-in to your SIA account was accepted. If this was not you, revoke active SIA sessions and secure your Google account.",
+      "accepted_sign_in",
+      sessionId,
+      "A new Google sign-in was accepted",
+    );
   }
 
   return { failedSignIn, successfulSignIn, parseRecipients: () => [...numbers] };

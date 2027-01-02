@@ -180,6 +180,9 @@ test("security alerts prefer configured Meta Cloud delivery and report API accep
   const result = await alerts.failedSignIn(req, denied);
   assert.deepEqual(result, { sent: 2, total: 2, provider: "meta_cloud" });
   assert.deepEqual(calls.map(item => item.to), ["14155550101", "14155550102"]);
-  assert.ok(calls.every(item => item.message.includes("unsuccessful sign-in attempts")));
+  assert.deepEqual(calls.map(item => item.message), [
+    "Several unsuccessful sign-in attempts were rejected",
+    "Several unsuccessful sign-in attempts were rejected",
+  ]);
   time += 15 * 60 * 1000 + 1;
 });
