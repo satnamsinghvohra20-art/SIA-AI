@@ -18,7 +18,7 @@ function notify(callback, ...args) {
   try { Promise.resolve(callback(...args)).catch(() => {}); } catch {}
 }
 
-function installGoogleSignIn(router, { loginLimiter, route, read, verify = verifyGoogle, signedIn, accept, onRejected }) {
+function installGoogleSignIn(router, { loginLimiter, route, read, verify = verifyGoogle, signedIn, accept, onRejected, onAccepted }) {
   const challenges = new Map();
   router.post("/challenge", loginLimiter, route(async (req, res) => {
     if (await signedIn(req)) throw issue(409, "Sign out before switching accounts.");
