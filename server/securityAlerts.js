@@ -1,7 +1,77 @@
 "use strict";
 
+const net = require("node:net");
 const { toWaMeNumber } = require("./whatsappNumber");
 const { logStructuredEvent } = require("./structuredLogger");
+
+const LOCATION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_LOCATION_CACHE_ENTRIES = 500;
+
+function normalizePublicIp(value) {
+  let ip = String(value || "").trim().toLowerCase();
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7);
+  if (net.isIP(ip) === 4) {
+    const octets = ip.split(".").map(Number);
+    const [a, b, c] = octets;
+    if (a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 192 && b === 0 && c === 0) ||
+        (a === 192 && b === 0 && c === 2) ||
+        (a === 192 && b === 88 && c === 99) ||
+        (a === 198 && (b === 18 || b === 19)) ||
+        (a === 198 && b === 51 && c === 100) ||
+        (a === 203 && b === 0 && c === 113)) return null;
+    return ip;
+  }
+  if (net.isIP(ip) !== 6) return null;
+  // Only global unicast IPv6 addresses (2000::/3) leave this service.
+  const firstHextet = Number.parseInt(ip.split(":")[0] || "0", 16);
+  if (!Number.isFinite(firstHextet) || firstHextet < 0x2000 || firstHextet > 0x3fff ||
+      ip.startsWith("2001:db8:")) return null;
+  return ip;
+}
+
+function createIpLocationLookup({ fetchImpl = globalThis.fetch, now = Date.now, timeoutMs = 1800 } = {}) {
+  const cache = new Map();
+  return async function lookupIpLocation(value) {
+    const ip = normalizePublicIp(value);
+    if (!ip || typeof fetchImpl !== "function") return "Unavailable";
+    const time = now();
+    const cached = cache.get(ip);
+    if (cached && cached.until > time) return cached.location;
+    cache.delete(ip);
+    if (cache.size >= MAX_LOCATION_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    timeout.unref?.();
+    try {
+      const url = `https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country,region,city`;
+      const response = await fetchImpl(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+      if (!response.ok) return "Unavailable";
+      const payload = await response.json();
+      if (payload?.success !== true) return "Unavailable";
+      const parts = [payload.city, payload.region, payload.country]
+        .filter(value => typeof value === "string")
+        .map(value => value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80))
+        .filter(Boolean);
+      const location = parts.length ? `${[...new Set(parts)].join(", ")} (IP estimate; may be inaccurate)` : "Unavailable";
+      cache.set(ip, { location, until: time + LOCATION_CACHE_TTL_MS });
+      return location;
+    } catch {
+      return "Unavailable";
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+}
+
+function verifiedEmail(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return email.length <= 320 && /^[^\s@<>]+@[^\s@<>]+$/.test(email) ? email : "Unavailable";
+}
 
 function createMetaWhatsAppClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const phoneNumberId = String(env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
@@ -104,6 +174,7 @@ function createSecurityAlerts({
   log = logStructuredEvent,
   metaClient = createMetaWhatsAppClient(),
   telegramClient = createTelegramClient(),
+  locationLookup = createIpLocationLookup({ now }),
 } = {}) {
   const numbers = parseRecipients(recipients);
   const failures = new Map();
@@ -216,15 +287,17 @@ function createSecurityAlerts({
     if (entry.count < FAILURE_THRESHOLD) return { sent: 0, reason: "below_threshold" };
     if (cooldowns.has(source) && time - cooldowns.get(source) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(source, time);
+    let location = "Unavailable";
+    try { location = await locationLookup(req?.ip); } catch {}
     return deliver(
-      "SIA security alert: several unsuccessful sign-in attempts were rejected. If this was not you, review active SIA sessions and secure your Google account.",
+      `SIA security alert: several unsuccessful sign-in attempts were rejected. Email: not verified. Approximate location: ${location}. If this was not you, secure your Google account.`,
       "repeated_sign_in_failures",
       null,
-      "Several unsuccessful sign-in attempts were rejected",
+      `Several unsuccessful sign-in attempts were rejected; email not verified; approximate location: ${location}`,
     );
   }
 
-  async function successfulSignIn(req) {
+  async function successfulSignIn(req, email) {
     const sessionId = req?.sessionId;
     if (!sessionId) return { sent: 0, reason: "no_session" };
     const key = "success/" + sessionId;
@@ -232,15 +305,18 @@ function createSecurityAlerts({
     for (const [item, at] of cooldowns) if (time - at > WINDOW_MS) cooldowns.delete(item);
     if (cooldowns.has(key) && time - cooldowns.get(key) < WINDOW_MS) return { sent: 0, reason: "cooldown" };
     cooldowns.set(key, time);
+    let location = "Unavailable";
+    try { location = await locationLookup(req?.ip); } catch {}
+    const accountEmail = verifiedEmail(email);
     return deliver(
-      "SIA security alert: a new Google sign-in to your SIA account was accepted. If this was not you, revoke active SIA sessions and secure your Google account.",
+      `SIA security alert: a new Google sign-in was accepted. Email: ${accountEmail}. Approximate location: ${location}. If this was not you, revoke active SIA sessions and secure your Google account.`,
       "accepted_sign_in",
       sessionId,
-      "A new Google sign-in was accepted",
+      `Google sign-in accepted; email: ${accountEmail}; approximate location: ${location}`,
     );
   }
 
   return { failedSignIn, successfulSignIn, parseRecipients: () => [...numbers] };
 }
 
-module.exports = { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
+module.exports = { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, createIpLocationLookup, normalizePublicIp, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };

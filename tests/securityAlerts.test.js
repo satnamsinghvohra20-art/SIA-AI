@@ -2,10 +2,43 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, parseRecipients } = require("../server/securityAlerts");
+const { createSecurityAlerts, createMetaWhatsAppClient, createTelegramClient, createIpLocationLookup, normalizePublicIp, parseRecipients } = require("../server/securityAlerts");
 
 test("recipient parsing accepts only valid unique international or Indian mobile numbers", () => {
   assert.deepEqual(parseRecipients("+14155550101, +14155550102; nope"), ["14155550101", "14155550102"]);
+});
+
+test("IP location lookup only sends public IPs and returns coarse place names", async () => {
+  const requests = [];
+  const lookup = createIpLocationLookup({
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, json: async () => ({ success: true, city: "New Delhi", region: "Delhi", country: "India", latitude: 28.6 }) };
+    },
+  });
+  assert.equal(normalizePublicIp("10.0.0.4"), null);
+  assert.equal(await lookup("10.0.0.4"), "Unavailable");
+  assert.equal(requests.length, 0);
+  assert.equal(await lookup("8.8.8.8"), "New Delhi, Delhi, India (IP estimate; may be inaccurate)");
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /^https:\/\/ipwho\.is\/8\.8\.8\.8\?fields=success,country,region,city$/);
+  assert.equal(requests[0].options.headers.Accept, "application/json");
+});
+
+test("accepted sign-in alert includes only the verified email and coarse IP location", async () => {
+  const messages = [];
+  const alerts = createSecurityAlerts({
+    recipients: "",
+    metaClient: { isConfigured: () => false },
+    telegramClient: { isConfigured: () => true, async sendMessage(message) { messages.push(message); return { accepted: true }; } },
+    locationLookup: async ip => ip === "8.8.8.8" ? "New Delhi, Delhi, India (IP estimate; may be inaccurate)" : "Unavailable",
+    now: () => 1_000_000,
+    log: () => {},
+  });
+  await alerts.successfulSignIn({ sessionId: "owner-session", ip: "8.8.8.8" }, "Satnam@Example.com");
+  assert.match(messages[0], /Email: satnam@example\.com/);
+  assert.match(messages[0], /New Delhi, Delhi, India \(IP estimate; may be inaccurate\)/);
+  assert.doesNotMatch(messages[0], /8\.8\.8\.8|28\.6/);
 });
 
 test("repeated failed Google sign-ins alert both configured numbers through one connected owner companion", async () => {
@@ -55,12 +88,15 @@ test("accepted sign-in notifies an already connected owner device, never the new
     getOwnerSessions: () => ["existing-owner-tab", "new-tab"],
     recipients: "+14155550101,+14155550102",
     now: () => 2_000_000,
+    locationLookup: async () => "Auckland, New Zealand (IP estimate; may be inaccurate)",
     log: () => {},
   });
-  const result = await alerts.successfulSignIn({ sessionId: "new-tab" });
+  const result = await alerts.successfulSignIn({ sessionId: "new-tab", ip: "8.8.8.8" }, "owner@example.com");
   assert.equal(result.sent, 2);
   assert.ok(commands.every(item => item.sessionId === "existing-owner-tab"));
   assert.ok(commands.every(item => item.params.message.includes("new Google sign-in")));
+  assert.ok(commands.every(item => item.params.message.includes("owner@example.com")));
+  assert.ok(commands.every(item => item.params.message.includes("Auckland, New Zealand")));
 });
 
 test("security alerts do not send when the browser companion is offline", async () => {
@@ -181,8 +217,8 @@ test("security alerts prefer configured Meta Cloud delivery and report API accep
   assert.deepEqual(result, { sent: 2, total: 2, provider: "meta_cloud" });
   assert.deepEqual(calls.map(item => item.to), ["14155550101", "14155550102"]);
   assert.deepEqual(calls.map(item => item.message), [
-    "Several unsuccessful sign-in attempts were rejected",
-    "Several unsuccessful sign-in attempts were rejected",
+    "Several unsuccessful sign-in attempts were rejected; email not verified; approximate location: Unavailable",
+    "Several unsuccessful sign-in attempts were rejected; email not verified; approximate location: Unavailable",
   ]);
   time += 15 * 60 * 1000 + 1;
 });
