@@ -39,7 +39,8 @@ function createMetaWhatsAppClient({ env = process.env, fetchImpl = globalThis.fe
       try { payload = await response.json(); } catch {}
       const messageId = payload?.messages?.[0]?.id;
       if (!response.ok || typeof messageId !== "string" || !messageId) {
-        return { accepted: false, reason: response.ok ? "unconfirmed_response" : "provider_rejected" };
+        const providerCode = Number.isSafeInteger(payload?.error?.code) ? payload.error.code : null;
+        return { accepted: false, reason: response.ok ? "unconfirmed_response" : "provider_rejected", providerCode };
       }
       return { accepted: true };
     } catch (error) {
@@ -79,15 +80,23 @@ function createSecurityAlerts({
     }
     if (metaClient?.isConfigured?.()) {
       let accepted = 0;
+      let failureCode = null;
       for (const number of numbers) {
         try {
           const result = await metaClient.sendTemplate(number, message);
           if (result?.accepted === true) accepted++;
+          else if (!failureCode && Number.isSafeInteger(result?.providerCode)) failureCode = `META_${result.providerCode}`;
+          else if (!failureCode && typeof result?.reason === "string") failureCode = `META_${result.reason.toUpperCase()}`;
         } catch {
           // Keep provider errors and credentials out of application logs.
+          if (!failureCode) failureCode = "META_SEND_ERROR";
         }
       }
-      log("security.alert", { action: reason, status: accepted === numbers.length ? "accepted" : accepted ? "partial" : "failed", provider: "meta_cloud" });
+      log("security.alert", {
+        action: reason,
+        status: accepted === numbers.length ? "accepted" : accepted ? "partial" : "failed",
+        code: accepted === numbers.length ? undefined : failureCode,
+      });
       return { sent: accepted, total: numbers.length, provider: "meta_cloud" };
     }
     let ownerSessions;
