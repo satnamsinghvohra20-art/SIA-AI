@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createSecurityAlerts, parseRecipients } = require("../server/securityAlerts");
+const { createSecurityAlerts, createMetaWhatsAppClient, parseRecipients } = require("../server/securityAlerts");
 
 test("recipient parsing accepts only valid unique international or Indian mobile numbers", () => {
   assert.deepEqual(parseRecipients("+14155550101, +14155550102; nope"), ["14155550101", "14155550102"]);
@@ -95,4 +95,71 @@ test("security alert delivery fails closed when no valid recipients are configur
   const result = await alerts.failedSignIn(req, unauthorized);
   assert.deepEqual(result, { sent: 0, reason: "not_configured" });
   assert.equal(commands.length, 0);
+});
+
+
+test("Meta Cloud sends an approved utility template without exposing provider errors", async () => {
+  let request;
+  const client = createMetaWhatsAppClient({
+    env: {
+      WHATSAPP_PHONE_NUMBER_ID: "123456789012345",
+      META_ACCESS_TOKEN: "unit-test-secret",
+      META_GRAPH_VERSION: "v27.0",
+      SIA_SECURITY_ALERT_TEMPLATE: "sia_security_alert",
+      SIA_SECURITY_ALERT_TEMPLATE_LANGUAGE: "en_US",
+    },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, json: async () => ({ messages: [{ id: "wamid.test" }] }) };
+    },
+  });
+  assert.equal(client.isConfigured(), true);
+  assert.deepEqual(await client.sendTemplate("14155550101", "SIA security alert."), { accepted: true });
+  assert.equal(request.url, "https://graph.facebook.com/v27.0/123456789012345/messages");
+  assert.equal(request.options.method, "POST");
+  assert.equal(request.options.headers.Authorization, "Bearer unit-test-secret");
+  const body = JSON.parse(request.options.body);
+  assert.equal(body.to, "14155550101");
+  assert.equal(body.type, "template");
+  assert.equal(body.template.name, "sia_security_alert");
+  assert.equal(body.template.components[0].parameters[0].text, "SIA security alert.");
+});
+
+test("Meta Cloud failures return a safe status and never include the access token or provider body", async () => {
+  const client = createMetaWhatsAppClient({
+    env: {
+      WHATSAPP_PHONE_NUMBER_ID: "123456789012345",
+      META_ACCESS_TOKEN: "do-not-return-this-token",
+      SIA_SECURITY_ALERT_TEMPLATE: "sia_security_alert",
+    },
+    fetchImpl: async () => ({ ok: false, json: async () => ({ error: { message: "do-not-return-this-provider-detail" } }) }),
+  });
+  const result = await client.sendTemplate("14155550101", "alert");
+  assert.deepEqual(result, { accepted: false, reason: "provider_rejected" });
+  assert.doesNotMatch(JSON.stringify(result), /do-not-return-this/);
+});
+
+test("security alerts prefer configured Meta Cloud delivery and report API acceptance, not delivery", async () => {
+  const calls = [];
+  let time = 3_000_000;
+  const alerts = createSecurityAlerts({
+    metaClient: {
+      isConfigured: () => true,
+      async sendTemplate(to, message) { calls.push({ to, message }); return { accepted: true }; },
+    },
+    browserBridge: { isConnected: () => { throw new Error("browser path must not be used"); } },
+    getOwnerSessions: () => { throw new Error("browser path must not be used"); },
+    recipients: "+14155550101,+14155550102",
+    now: () => time,
+    log: () => {},
+  });
+  const req = { ip: "203.0.113.9" };
+  const denied = Object.assign(new Error("denied"), { accountStatus: 401 });
+  await alerts.failedSignIn(req, denied);
+  await alerts.failedSignIn(req, denied);
+  const result = await alerts.failedSignIn(req, denied);
+  assert.deepEqual(result, { sent: 2, total: 2, provider: "meta_cloud" });
+  assert.deepEqual(calls.map(item => item.to), ["14155550101", "14155550102"]);
+  assert.ok(calls.every(item => item.message.includes("unsuccessful sign-in attempts")));
+  time += 15 * 60 * 1000 + 1;
 });

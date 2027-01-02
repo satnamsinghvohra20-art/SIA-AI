@@ -3,6 +3,55 @@
 const { toWaMeNumber } = require("./whatsappNumber");
 const { logStructuredEvent } = require("./structuredLogger");
 
+function createMetaWhatsAppClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const phoneNumberId = String(env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+  const accessToken = String(env.META_ACCESS_TOKEN || "").trim();
+  const templateName = String(env.SIA_SECURITY_ALERT_TEMPLATE || "").trim();
+  const templateLanguage = String(env.SIA_SECURITY_ALERT_TEMPLATE_LANGUAGE || "en_US").trim();
+  const configured = /^\d{5,30}$/.test(phoneNumberId) && Boolean(accessToken) &&
+    /^[a-z0-9_]{1,512}$/.test(templateName) && /^[a-z]{2,3}_[A-Z]{2}$/.test(templateLanguage) &&
+    typeof fetchImpl === "function";
+  const version = /^v\d+\.\d+$/.test(String(env.META_GRAPH_VERSION || ""))
+    ? String(env.META_GRAPH_VERSION) : "v27.0";
+
+  async function sendTemplate(to, message) {
+    if (!configured) return { accepted: false, reason: "not_configured" };
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    timeout.unref?.();
+    try {
+      const response = await fetchImpl(`https://graph.facebook.com/${version}/${phoneNumberId}/messages`, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to,
+          type: "template",
+          template: {
+            name: templateName,
+            language: { code: templateLanguage },
+            components: [{ type: "body", parameters: [{ type: "text", text: message }] }],
+          },
+        }),
+        signal: controller.signal,
+      });
+      let payload = null;
+      try { payload = await response.json(); } catch {}
+      const messageId = payload?.messages?.[0]?.id;
+      if (!response.ok || typeof messageId !== "string" || !messageId) {
+        return { accepted: false, reason: response.ok ? "unconfirmed_response" : "provider_rejected" };
+      }
+      return { accepted: true };
+    } catch (error) {
+      return { accepted: false, reason: error?.name === "AbortError" ? "timeout" : "network_error" };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return { isConfigured: () => configured, sendTemplate };
+}
+
 const WINDOW_MS = 15 * 60 * 1000;
 const FAILURE_THRESHOLD = 3;
 const MAX_TRACKED_SOURCES = 5000;
@@ -17,6 +66,7 @@ function createSecurityAlerts({
   recipients = process.env.SIA_SECURITY_ALERT_NUMBERS,
   now = Date.now,
   log = logStructuredEvent,
+  metaClient = createMetaWhatsAppClient(),
 } = {}) {
   const numbers = parseRecipients(recipients);
   const failures = new Map();
@@ -26,6 +76,19 @@ function createSecurityAlerts({
     if (!numbers.length) {
       log("security.alert", { action: reason, status: "not_configured" });
       return { sent: 0, reason: "not_configured" };
+    }
+    if (metaClient?.isConfigured?.()) {
+      let accepted = 0;
+      for (const number of numbers) {
+        try {
+          const result = await metaClient.sendTemplate(number, message);
+          if (result?.accepted === true) accepted++;
+        } catch {
+          // Keep provider errors and credentials out of application logs.
+        }
+      }
+      log("security.alert", { action: reason, status: accepted === numbers.length ? "accepted" : accepted ? "partial" : "failed", provider: "meta_cloud" });
+      return { sent: accepted, total: numbers.length, provider: "meta_cloud" };
     }
     let ownerSessions;
     try { ownerSessions = await getOwnerSessions(); }
@@ -89,4 +152,4 @@ function createSecurityAlerts({
   return { failedSignIn, successfulSignIn, parseRecipients: () => [...numbers] };
 }
 
-module.exports = { createSecurityAlerts, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
+module.exports = { createSecurityAlerts, createMetaWhatsAppClient, parseRecipients, FAILURE_THRESHOLD, WINDOW_MS };
