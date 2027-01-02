@@ -60,6 +60,7 @@ function installGoogleSignIn(router, { loginLimiter, route, read, verify = verif
 
       res.clearCookie(COOKIE, cookieOptions);
       await accept(req, res, claims, challenge.clientId);
+      notify(onAccepted, req, claims);
     } catch (error) {
       notify(onRejected, req, error);
       throw error;
