@@ -8,10 +8,10 @@ function createMetaWhatsAppClient({ env = process.env, fetchImpl = globalThis.fe
   const accessToken = String(env.META_ACCESS_TOKEN || "").trim();
   const templateName = String(env.SIA_SECURITY_ALERT_TEMPLATE || "").trim();
   const templateLanguage = String(env.SIA_SECURITY_ALERT_TEMPLATE_LANGUAGE || "en_US").trim();
-  const configured = /^\\d{5,30}$/.test(phoneNumberId) && Boolean(accessToken) &&
+  const configured = /^\d{5,30}$/.test(phoneNumberId) && Boolean(accessToken) &&
     /^[a-z0-9_]{1,512}$/.test(templateName) && /^[a-z]{2,3}_[A-Z]{2}$/.test(templateLanguage) &&
     typeof fetchImpl === "function";
-  const version = /^v\\d+\\.\\d+$/.test(String(env.META_GRAPH_VERSION || ""))
+  const version = /^v\d+\.\d+$/.test(String(env.META_GRAPH_VERSION || ""))
     ? String(env.META_GRAPH_VERSION) : "v27.0";
 
   async function sendTemplate(to, message) {
