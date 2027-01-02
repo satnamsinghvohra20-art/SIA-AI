@@ -33,8 +33,20 @@ function activeInvite(owner) {
 
 function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify, chatLimiter, answer }) {
   const router = Router();
-  const ownerBrowserSessions = new Set();
-  const securityAlerts = createSecurityAlerts({ browserBridge, getOwnerSessions: () => [...ownerBrowserSessions] });
+  const ownerBrowserSessions = new Map();
+  const securityAlerts = createSecurityAlerts({
+    browserBridge,
+    async getOwnerSessions() {
+      const config = await read();
+      const validKeys = new Set(config.sessions.filter(row => row.expiresAt > Date.now()).map(row => row.key));
+      const invite = activeInvite(config);
+      if (invite?.role === "owner") {
+        for (const row of invite.sessions) if (row.role === "owner" && row.expiresAt > Date.now()) validKeys.add(row.key);
+      }
+      for (const [sessionId, key] of ownerBrowserSessions) if (!validKeys.has(key)) ownerBrowserSessions.delete(sessionId);
+      return [...ownerBrowserSessions.keys()];
+    },
+  });
   const read = async () => requireConfig(await store.read("owner"));
   const route = handle => async (req, res, next) => {
     try { await handle(req, res, next); }
@@ -79,7 +91,7 @@ function createOwnerRouter({ store = createAccountStore(), loginLimiter, verify,
     if (!subject) return res.status(401).json({ error: "Google sign-in required.", authRequired: true });
     if (req.sessionId) {
       ownerBrowserSessions.delete(req.sessionId);
-      ownerBrowserSessions.add(req.sessionId);
+      ownerBrowserSessions.set(req.sessionId, keyFor(req));
       while (ownerBrowserSessions.size > 100) ownerBrowserSessions.delete(ownerBrowserSessions.values().next().value);
     }
     req.memoryId = ownerMemoryId(subject);
